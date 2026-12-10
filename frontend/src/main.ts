@@ -606,6 +606,7 @@ const quitConfirm = createQuitConfirmController({
 // First-day exit feedback (docs/telemetry.md, "Exit feedback prompt"). The
 // facts are kept ready while the app runs; a quit only reads memory.
 const exitFeedbackLaunchedAtMs = Date.now();
+const EXIT_FEEDBACK_PROMPT_ENABLED = false;
 const exitFeedbackOverride = parseExitFeedbackOverride(process.env.AO_EXIT_FEEDBACK_FORCE);
 // Set when the OS is shutting down or logging out; such a quit is never held.
 let systemSessionEnding = false;
@@ -647,6 +648,8 @@ function exitFeedbackAnalyticsOn(): boolean {
 	return telemetryPolicyController !== null && !telemetryIdentity.isOptedOut() && desktopPostHogEnabled(process.env, app.isPackaged, import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY, existsSync);
 }
 function decideExitFeedbackNow() {
+	// Fork: the first-day exit feedback prompt (upstream #9208) is off.
+	if (!EXIT_FEEDBACK_PROMPT_ENABLED && !exitFeedbackOverride.force) return null;
 	if (systemSessionEnding || isUpdateRestartRequested() || browserQuitRequested) return null;
 	// Cached facts count only while the daemon that reported them is still up.
 	if (daemonStatus.state !== "ready") return null;

@@ -1,3 +1,4 @@
+import { forkPolicy } from "../../lib/fork-policy";
 import { BrowserApprovalsSection } from "./BrowserApprovalsSection";
 import { BrowserIcon, type AppIcon } from "../icons";
 import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, MousePointerClick, Plug, RefreshCw, ScrollText, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
@@ -162,7 +163,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "billing",
 		icon: CreditCard,
 		label: (t) => t("settings.billing.navLabel"),
-		visible: ({ cloudEnabled, selfServeBilling }) => cloudEnabled && selfServeBilling,
+		visible: ({ cloudEnabled, selfServeBilling }) => forkPolicy.cloudPromotion && cloudEnabled && selfServeBilling,
 		render: (_t, titleHidden, { singlePage }) => <BillingSection titleHidden={titleHidden || Boolean(singlePage)} />,
 	},
 	{

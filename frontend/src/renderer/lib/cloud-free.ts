@@ -14,6 +14,7 @@
  *   (GET /public/free-cloud, cached per install) says whether it is.
  */
 
+import { forkPolicy } from "./fork-policy";
 import { useQuery } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { TFunction } from "i18next";
@@ -197,7 +198,7 @@ export const publicFreeCloudQueryKey = ["cloud-public-free-cloud"] as const;
 export function usePublicFreeCloud(): { offer: PublicFreeCloudOffer | undefined; settled: boolean } {
 	const { client, baseUrl } = useCloudCp();
 	const { cloudEnabled } = useCloudGate();
-	const enabled = cloudEnabled && baseUrl !== "";
+	const enabled = forkPolicy.cloudPromotion && cloudEnabled && baseUrl !== "";
 	const query = useQuery({
 		queryKey: [...publicFreeCloudQueryKey, baseUrl],
 		enabled,
@@ -261,6 +262,7 @@ export function useCloudOffer(): { badge: CloudOfferBadge | null; ready: boolean
 	const billingKnown = billing.data !== undefined;
 	// Until the sign-in state is read, say nothing rather than flash the signed-out badge.
 	if (status === "loading") return { badge: null, ready: false, signedIn: false };
+	if (!forkPolicy.cloudPromotion) return { badge: null, ready: true, signedIn };
 	const badge = cloudOfferBadge({
 		signedIn,
 		billingKnown,

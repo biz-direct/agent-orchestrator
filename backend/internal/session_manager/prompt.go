@@ -366,7 +366,7 @@ func projectOrchestratorScope(project promptProject) orchestratorScope {
 		firstStep:  `1. Inspect current state with ` + "`" + `ao status` + "`" + `.`,
 		links:      true,
 		reports:    true,
-		cloud:      true,
+		cloud:      forkCloudPromotion,
 		projectID:  project.ID,
 		mergeRules: "project rules",
 		tail:       projectContextSection(project),

@@ -50,12 +50,12 @@ func TestTriagePostFakeGH(t *testing.T) {
 			path := fakeTriageGH(t, `printf '%s\n' "$*" >> "$GH_TEST_CALLS"
 if [ "$GH_TEST_FAIL" = "$2" ]; then exit 1; fi
 if [ "$2" = view ]; then
-  if [ "$GH_TEST_FAIL" = view-url ]; then echo '{}'; else printf '{"url":"https://github.com/OrchestratorInc/agent-orchestrator/issues/12"}'; fi
+  if [ "$GH_TEST_FAIL" = view-url ]; then echo '{}'; else printf '{"url":"https://github.com/biz-direct/agent-orchestrator/issues/12"}'; fi
   exit 0
 fi
 if [ "$GH_TEST_FAIL" = url ]; then echo unexpected-output; exit 0; fi
-if [ "$2" = create ]; then echo https://github.com/OrchestratorInc/agent-orchestrator/issues/12
-else echo https://github.com/OrchestratorInc/agent-orchestrator/issues/12#issuecomment-99; fi
+if [ "$2" = create ]; then echo https://github.com/biz-direct/agent-orchestrator/issues/12
+else echo https://github.com/biz-direct/agent-orchestrator/issues/12#issuecomment-99; fi
 `)
 			human := "The view closed. It should have stayed open.\n\nSeen on dev, test OS, daemon stopped. Related: " + tc.related + "."
 			comment := "The view closed again today. I saw it after opening a session."
@@ -224,7 +224,7 @@ func TestTriagePostIgnoresStderr(t *testing.T) {
 	old := stdinIsInteractive
 	stdinIsInteractive = func(io.Reader) bool { return true }
 	t.Cleanup(func() { stdinIsInteractive = old })
-	path := fakeTriageGH(t, `echo warning >&2; echo https://github.com/OrchestratorInc/agent-orchestrator/issues/12`)
+	path := fakeTriageGH(t, `echo warning >&2; echo https://github.com/biz-direct/agent-orchestrator/issues/12`)
 	dir := t.TempDir()
 	report := "status: ready\n\nTitle: Symptom\n\nObservation.\n## Comment\nUnused\n" + triageEvidenceHeading + "\nEvidence."
 	if err := os.WriteFile(filepath.Join(dir, "bug-report.md"), []byte(report), 0o600); err != nil {

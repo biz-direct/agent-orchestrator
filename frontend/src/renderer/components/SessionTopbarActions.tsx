@@ -1,3 +1,4 @@
+import { forkPolicy } from "../lib/fork-policy";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "@tanstack/react-router";
@@ -158,7 +159,7 @@ export function SessionTopbarActions({
 				</div>
 			) : null}
 			{/* A running local worker moves to Orchestrator Cloud in one click. */}
-			{session && !hostId && !isOrchestrator && project?.kind !== CLOUD_PROJECT_KIND ? <ContinueInCloudButton session={session} /> : null}
+			{forkPolicy.cloudPromotion && session && !hostId && !isOrchestrator && project?.kind !== CLOUD_PROJECT_KIND ? <ContinueInCloudButton session={session} /> : null}
 			{/* Cloud sessions have no local workspace to hand off to an editor: the
 			    local daemon has never heard of them, so querying it just surfaces
 			    its 404 as a confusing "Unknown session" error (see workspace.ts's

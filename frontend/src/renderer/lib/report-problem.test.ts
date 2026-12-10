@@ -18,7 +18,7 @@ describe("GitHub report fallback", () => {
 			...diagnostics,
 			daemonMessage: "Failed /Users/alice/private/repo at http://127.0.0.1:5173/?token=private with API_KEY=secret",
 		}));
-		expect(`${url.origin}${url.pathname}`).toBe("https://github.com/OrchestratorInc/agent-orchestrator/issues/new");
+		expect(`${url.origin}${url.pathname}`).toBe("https://github.com/biz-direct/agent-orchestrator/issues/new");
 		expect(url.searchParams.get("title")).toBe("Report a problem");
 		const body = url.searchParams.get("body")!;
 		for (const expected of ["What happened?", "App version: 1.2.3-test", "Daemon: ready", "Route surface: session_detail", "[redacted-local-path]", "[redacted-local-url]", "[redacted-secret]"]) expect(body).toContain(expected);

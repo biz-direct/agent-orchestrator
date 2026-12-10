@@ -16,7 +16,8 @@ import (
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
-const triageRepo = "OrchestratorInc/agent-orchestrator"
+// The fork files problem reports in its own repository, not upstream.
+const triageRepo = "biz-direct/agent-orchestrator"
 
 type triageGitHub struct{ Path, Auth, Label string }
 

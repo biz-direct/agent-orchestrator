@@ -6,6 +6,7 @@
  * at most one nudge shows at a time.
  */
 
+import { forkPolicy } from "../fork-policy";
 import { useEffect, useMemo } from "react";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { useCloudGate } from "../../hooks/useCloudGate";
@@ -129,7 +130,7 @@ export function useNearLimitNudge(
 /** The next plan for the signed-in person whose account keeps reaching its limits (Usage page, Settings > Plans). */
 export function useUpgradeNudge(surface: NudgeSurface): ShownNudge<NonNullable<ReturnType<typeof upgradeNudge>>> | null {
 	const { config, billing } = useNudgesConfig();
-	const tips = useNudgeLedger((state) => state.tipsEnabled);
+	const tips = useNudgeLedger((state) => state.tipsEnabled) && forkPolicy.cloudPromotion;
 	const suggestionOnScreen = useSuggestionOnScreen();
 	const nudge = upgradeNudge(billing.data, config);
 	const id = nudge ? `upgrade:${billing.orgId}:${nudge.key}` : "";
@@ -145,7 +146,7 @@ export function useUpgradeNudge(surface: NudgeSurface): ShownNudge<NonNullable<R
 /** The reminder on Home for a paying org whose cloud went quiet. */
 export function useReengageNudge(): ShownNudge<NonNullable<ReturnType<typeof reengageNudge>>> | null {
 	const { config, billing } = useNudgesConfig();
-	const tips = useNudgeLedger((state) => state.tipsEnabled);
+	const tips = useNudgeLedger((state) => state.tipsEnabled) && forkPolicy.cloudPromotion;
 	const suggestionOnScreen = useSuggestionOnScreen();
 	const nudge = reengageNudge(billing.data, config);
 	const id = nudge ? `reengage:${billing.orgId}` : "";
@@ -171,7 +172,7 @@ export function useTryCloudNudge(): ShownNudge<NonNullable<ReturnType<typeof try
 	const { status } = useCloudSession();
 	const signedIn = status === "authenticated";
 	const publicFree = usePublicFreeCloud();
-	const tips = useNudgeLedger((state) => state.tipsEnabled);
+	const tips = useNudgeLedger((state) => state.tipsEnabled) && forkPolicy.cloudPromotion;
 	const suggestionOnScreen = useSuggestionOnScreen();
 	const entry = useNudgeLedger((state) => state.entries.try_cloud);
 	// Local tasks this install has, archived ones included: Try Cloud waits for a few.

@@ -36,7 +36,7 @@ func fakeTriageGH(t *testing.T, script string) string {
 	t.Setenv("GH_HOST", "other.example")
 	t.Setenv("GH_DEBUG", "api")
 	script = "#!/bin/sh\n[ \"$GH_HOST\" = github.com ] || exit 91\n[ \"$GH_PROMPT_DISABLED\" = 1 ] && [ \"$GH_NO_UPDATE_NOTIFIER\" = 1 ] || exit 90\n" + script
-	script = strings.Replace(script, "#!/bin/sh\n", "#!/bin/sh\nif [ \"$1\" != auth ]; then\ncase \" $* \" in *\" --repo OrchestratorInc/agent-orchestrator \"*) ;; *) exit 92;; esac\nfi\n", 1)
+	script = strings.Replace(script, "#!/bin/sh\n", "#!/bin/sh\nif [ \"$1\" != auth ]; then\ncase \" $* \" in *\" --repo biz-direct/agent-orchestrator \"*) ;; *) exit 92;; esac\nfi\n", 1)
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestTriageAuthTimeoutStillWritesFiles(t *testing.T) {
 
 func TestTriageDuplicateEvidence(t *testing.T) {
 	for _, tc := range []struct{ name, script, want string }{
-		{"candidate", `printf '[{"number":12,"title":"Stream breaks","state":"OPEN","url":"https://github.com/OrchestratorInc/agent-orchestrator/issues/12"}]'`, "issue #12 [OPEN] Stream breaks"},
+		{"candidate", `printf '[{"number":12,"title":"Stream breaks","state":"OPEN","url":"https://github.com/biz-direct/agent-orchestrator/issues/12"}]'`, "issue #12 [OPEN] Stream breaks"},
 		{"none", "printf '[]'", "none found"},
 		{"unavailable", "exit 1", "unavailable: issue stream connection failed: search failed"},
 	} {
@@ -385,7 +385,7 @@ func TestTriageDuplicateSearchFakeGH(t *testing.T) {
 		name, script, want string
 		count              int
 	}{
-		{"results deduped", `printf '[{"number":12,"title":"Stream breaks","state":"OPEN","url":"https://github.com/OrchestratorInc/agent-orchestrator/issues/12"}]'`, "- issue #12 [OPEN] Stream breaks", 1},
+		{"results deduped", `printf '[{"number":12,"title":"Stream breaks","state":"OPEN","url":"https://github.com/biz-direct/agent-orchestrator/issues/12"}]'`, "- issue #12 [OPEN] Stream breaks", 1},
 		{"none", "printf '[]'", "none found for: session stream disconnected; terminal launch failure", 0},
 		{"issue timeout", `if [ "$1" = issue ]; then exec /bin/sleep 10; fi; printf '[]'`, "unavailable: issue session stream disconnected: timeout", 0},
 		{"failed", "echo raw-secret; exit 1", "search failed", 0},

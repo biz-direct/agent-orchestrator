@@ -1,3 +1,4 @@
+import { forkPolicy } from "../lib/fork-policy";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useWindowZoomFactor } from "../hooks/useWindowZoomFactor";
@@ -1784,7 +1785,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
 				<MoveSessionDialog />
-				<CloudSuggestionsHost />
+				{forkPolicy.cloudPromotion ? <CloudSuggestionsHost /> : null}
 				<LeaveShareDialog />
 				<UnfinishedMoves />
 				{quitConfirmDialog}

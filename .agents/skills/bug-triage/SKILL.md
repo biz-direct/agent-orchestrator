@@ -241,7 +241,7 @@ Use the resolved name, not the reporter's project repository. Search open and cl
 issues and related PRs using the symptom or exact error:
 
 ```bash
-if ao_triage_repo=$(gh api repos/OrchestratorInc/agent-orchestrator --jq .full_name) && [ -n "$ao_triage_repo" ]; then
+if ao_triage_repo=$(gh api repos/biz-direct/agent-orchestrator --jq .full_name) && [ -n "$ao_triage_repo" ]; then
   gh issue list --repo "$ao_triage_repo" --state all --search '<symptom or error>' --limit 100
   gh pr list --repo "$ao_triage_repo" --state all --search '<symptom or error>' --limit 100
 else
