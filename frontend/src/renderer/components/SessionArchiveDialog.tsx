@@ -10,6 +10,10 @@ import { Checkbox } from "./ui/checkbox";
 
 export type SessionArchiveChoice = { deleteArtifacts: boolean };
 
+// Fork override of upstream #6630: archiving never deletes artifacts, so the
+// dialog does not offer it. The daemon ignores the flag as well.
+const ARCHIVE_OFFERS_ARTIFACT_DELETE = false;
+
 // Archiving is reversible — the session moves to the board's Archive section and
 // can be restored from there — so this reuses the shared confirm modal without
 // the destructive red fill rather than the old inline popover, which read like a
@@ -70,7 +74,7 @@ function SessionArchiveDialogModal({
 	// Counted as every list shows them: registered files, a bundle as one. The
 	// delete still takes the whole folder, so its other files are mentioned.
 	const deliverables = session ? sessionDeliverables(session) : [];
-	const artifactCount = deliverables.length;
+	const artifactCount = ARCHIVE_OFFERS_ARTIFACT_DELETE ? deliverables.length : 0;
 	const otherFiles = session ? sessionArtifacts(session).length > deliverables.reduce((sum, artifact) => sum + (artifact.bundle?.fileCount ?? 1), 0) : false;
 	const published = sessionPublishedCheck(session);
 	const deleting = artifactCount > 0 && deleteArtifacts;
