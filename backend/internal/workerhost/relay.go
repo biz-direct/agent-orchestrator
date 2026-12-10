@@ -3,7 +3,6 @@ package workerhost
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -49,50 +48,73 @@ func (s *Service) RelayOnce(ctx context.Context) {
 	// a host whose listing failed for any project is left out of pruning.
 	listed := map[string]map[string]bool{}
 	incomplete := map[string]bool{}
+	relayed := map[string]map[string]bool{}
+	for name, ids := range st.RelayedReports {
+		relayed[name] = make(map[string]bool, len(ids))
+		for _, id := range ids {
+			relayed[name][id] = true
+		}
+	}
 	for _, link := range st.Projects {
 		host, ok := st.host(link.Host)
 		if !ok {
 			continue
 		}
-		c := &client{http: s.http, base: host.URL, bearer: host.Token, hostID: host.HostID}
-		var page struct {
-			Reports []remoteReport `json:"reports"`
-		}
-		path := "/api/v1/reports?projectId=" + url.QueryEscape(link.RemoteProjectID)
-		if err := c.do(ctx, http.MethodGet, path, nil, nil, &page); err != nil {
-			s.log.Debug("worker hosts: list reports", "host", host.Name, "error", err)
-			incomplete[host.Name] = true
-			continue
-		}
 		if listed[host.Name] == nil {
 			listed[host.Name] = map[string]bool{}
 		}
-		for _, report := range page.Reports {
-			listed[host.Name][report.ID] = true
+		if relayed[host.Name] == nil {
+			relayed[host.Name] = map[string]bool{}
 		}
-		for _, report := range page.Reports {
-			session, owned := st.session(host.Name, report.SessionID)
-			if !owned || st.relayed(host.Name, report.ID) {
-				continue
-			}
-			delivered, err := s.orchestrators.DeliverToOrchestrator(ctx, link.LocalProjectID, formatReport(session, report))
-			if err != nil {
-				s.log.Warn("worker hosts: deliver report", "host", host.Name, "report", report.ID, "error", err)
-			}
-			if err != nil || !delivered {
-				// Keep order: later reports wait behind the first undelivered one.
-				break
-			}
-			if err := s.store.update(func(next *state) error {
-				next.markRelayed(host.Name, report.ID)
+		c := &client{http: s.http, base: host.URL, bearer: host.Token, hostID: host.HostID}
+		path := "/api/v1/reports?projectId=" + url.QueryEscape(link.RemoteProjectID)
+		// blocked stops delivery (not reading) after the first undelivered
+		// report, so later reports wait behind it and the listing stays whole.
+		blocked := false
+		err := c.streamReports(ctx, path, func(report remoteReport) error {
+			listed[host.Name][report.ID] = true
+			if blocked {
 				return nil
-			}); err != nil {
-				s.log.Warn("worker hosts: record relayed report", "host", host.Name, "report", report.ID, "error", err)
-				break
 			}
+			session, owned := st.session(host.Name, report.SessionID)
+			if !owned || relayed[host.Name][report.ID] {
+				return nil
+			}
+			// A failed delivery or record is logged and blocks this project's
+			// later reports; it does not stop reading the listing.
+			blocked = !s.relayReport(ctx, host.Name, link.LocalProjectID, session, report)
+			if !blocked {
+				relayed[host.Name][report.ID] = true
+			}
+			return nil
+		})
+		if err != nil {
+			s.log.Debug("worker hosts: list reports", "host", host.Name, "error", err)
+			incomplete[host.Name] = true
 		}
 	}
 	s.pruneRelayed(listed, incomplete)
+}
+
+// relayReport delivers one report to the local orchestrator and records it as
+// relayed. It reports whether both succeeded.
+func (s *Service) relayReport(ctx context.Context, hostName, localProjectID string, session RemoteSession, report remoteReport) bool {
+	delivered, err := s.orchestrators.DeliverToOrchestrator(ctx, localProjectID, formatReport(session, report))
+	if err != nil {
+		s.log.Warn("worker hosts: deliver report", "host", hostName, "report", report.ID, "error", err)
+		return false
+	}
+	if !delivered {
+		return false
+	}
+	if err := s.store.update(func(next *state) error {
+		next.markRelayed(hostName, report.ID)
+		return nil
+	}); err != nil {
+		s.log.Warn("worker hosts: record relayed report", "host", hostName, "report", report.ID, "error", err)
+		return false
+	}
+	return true
 }
 
 // pruneRelayed keeps a host's delivered-report memory equal to what the host

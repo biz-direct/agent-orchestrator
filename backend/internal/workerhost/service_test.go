@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -30,6 +31,17 @@ type fakeHost struct {
 	sent     []string
 	actions  []string
 	reports  []remoteReport
+	// delay holds back the answers to the Setup calls (clone, spawn, restore)
+	// and to the session listing, to exercise the per-call timeouts.
+	delay time.Duration
+}
+
+// wait holds a response back by the configured delay.
+func (f *fakeHost) wait() {
+	f.mu.Lock()
+	delay := f.delay
+	f.mu.Unlock()
+	time.Sleep(delay)
 }
 
 func (f *fakeHost) handler(t *testing.T) http.Handler {
@@ -59,16 +71,41 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		}
 		write(w, http.StatusOK, map[string]any{"hostId": testHostID, "token": testToken})
 	})
+	// The real list returns project summaries, which carry no origin; only the
+	// project details do.
 	mux.HandleFunc("GET /api/v1/projects", authed(func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		write(w, http.StatusOK, map[string]any{"projects": f.projects})
+		summaries := make([]map[string]any, 0, len(f.projects))
+		for _, p := range f.projects {
+			summaries = append(summaries, map[string]any{"id": p["id"], "name": p["id"], "path": "/home/ao/ao-projects/" + p["id"], "kind": "single_repo"})
+		}
+		write(w, http.StatusOK, map[string]any{"projects": summaries})
+	}))
+	mux.HandleFunc("GET /api/v1/projects/{id}", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, p := range f.projects {
+			if p["id"] == r.PathValue("id") {
+				write(w, http.StatusOK, map[string]any{"status": "ok", "project": map[string]any{"id": p["id"], "repo": p["repo"], "kind": "single_repo"}})
+				return
+			}
+		}
+		write(w, http.StatusNotFound, map[string]any{"code": "PROJECT_NOT_FOUND", "message": "not found"})
 	}))
 	mux.HandleFunc("POST /api/v1/projects/clone", authed(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.wait()
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		// Like the real host: a second clone into the same folder is refused.
+		for _, p := range f.projects {
+			if p["id"] == "remote-proj" {
+				write(w, http.StatusConflict, map[string]any{"code": "CLONE_DESTINATION_EXISTS", "message": "destination exists"})
+				return
+			}
+		}
 		project := map[string]string{"id": "remote-proj", "repo": body["remoteUrl"], "parent": body["destinationParent"]}
 		f.projects = append(f.projects, project)
 		write(w, http.StatusCreated, map[string]any{"project": project})
@@ -76,18 +113,23 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 	mux.HandleFunc("POST /api/v1/sessions", authed(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.wait()
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.spawned = append(f.spawned, body)
 		write(w, http.StatusCreated, map[string]any{"session": map[string]any{"id": "remote-proj-1", "projectId": body["projectId"], "displayName": body["displayName"], "status": "working"}})
 	}))
 	mux.HandleFunc("GET /api/v1/sessions", authed(func(w http.ResponseWriter, _ *http.Request) {
+		f.wait()
 		write(w, http.StatusOK, map[string]any{"sessions": []map[string]any{
 			{"id": "remote-proj-1", "projectId": "remote-proj", "status": "working"},
 			{"id": "someone-elses", "projectId": "remote-proj", "status": "working"},
 		}})
 	}))
 	mux.HandleFunc("POST /api/v1/sessions/{id}/{action}", authed(func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("action") == "restore" {
+			f.wait()
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if r.PathValue("action") == "send" {
@@ -362,5 +404,128 @@ func TestRemoveForgetsHost(t *testing.T) {
 	}
 	if err := svc.Remove(ctx, "vm"); apiCode(err) != "WORKER_HOST_NOT_FOUND" {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// Regression: the host's project list has no origin, so matching must read the
+// project details. A host project for the same repository (here over SSH while
+// the local origin is HTTPS) is reused, and so is the one a previous pairing
+// cloned, instead of a second clone that the host refuses.
+func TestSpawnReusesHostProjectForSameRepository(t *testing.T) {
+	ctx := context.Background()
+	svc, host, _, url, _ := newTestService(t, "https://github.com/Acme/app")
+	host.projects = []map[string]string{
+		{"id": "other", "repo": "https://github.com/acme/other"},
+		{"id": "remote-proj", "repo": "git@github.com:acme/app.git"},
+	}
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+		t.Fatalf("spawn must reuse the host's project: %v", err)
+	}
+	// Forget the host and pair again: the local project link is gone, the
+	// host's clone is not.
+	if err := svc.Remove(ctx, "vm"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+		t.Fatalf("spawn after re-pairing must reuse the host's project: %v", err)
+	}
+	if len(host.projects) != 2 {
+		t.Fatalf("nothing may be cloned: %+v", host.projects)
+	}
+	for _, spawned := range host.spawned {
+		if spawned["projectId"] != "remote-proj" {
+			t.Fatalf("worker spawned in %v, want remote-proj", spawned["projectId"])
+		}
+	}
+}
+
+// Regression: clone, spawn and restore run the host project's Setup and must
+// not be cut off by the short per-call timeout that bounds other calls.
+func TestSetupCallsAreNotBoundByRequestTimeout(t *testing.T) {
+	saved := requestTimeout
+	requestTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { requestTimeout = saved })
+
+	ctx := context.Background()
+	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app")
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	host.mu.Lock()
+	host.delay = 400 * time.Millisecond
+	host.mu.Unlock()
+
+	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+		t.Fatalf("a slow clone and spawn must finish: %v", err)
+	}
+	if err := svc.Restore(ctx, "vm", "remote-proj-1"); err != nil {
+		t.Fatalf("a slow restore must finish: %v", err)
+	}
+	// A short call stays bounded.
+	if _, err := svc.Sessions(ctx, "vm"); err == nil {
+		t.Fatal("a session listing slower than requestTimeout must fail")
+	}
+}
+
+// Regression: the host returns a project's whole report history in one
+// response. Past the response cap it must still be read in full, so a new
+// report at the end is relayed.
+func TestRelayReadsReportHistoryPastResponseCap(t *testing.T) {
+	ctx := context.Background()
+	svc, host, orchestrators, url, _ := newTestService(t, "https://github.com/acme/app")
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	note := strings.Repeat("x", 512)
+	var history []remoteReport
+	for i := 0; len(history)*(len(note)+100) < 2*maxResponseBytes; i++ {
+		history = append(history, remoteReport{ID: fmt.Sprintf("old_%06d", i), SessionID: "someone-elses", State: "checkpoint", Note: note})
+	}
+	history = append(history, remoteReport{ID: "rpt_new", SessionID: "remote-proj-1", State: "done", Note: "finished"})
+	if raw, _ := json.Marshal(map[string]any{"reports": history}); len(raw) <= maxResponseBytes {
+		t.Fatalf("history is %d bytes, want more than the %d-byte cap", len(raw), maxResponseBytes)
+	}
+	host.mu.Lock()
+	host.reports = history
+	host.mu.Unlock()
+
+	svc.RelayOnce(ctx)
+	if len(orchestrators.delivered) != 1 || !strings.Contains(orchestrators.delivered[0], "finished") {
+		t.Fatalf("the new report must be relayed once past the cap: %d delivered", len(orchestrators.delivered))
+	}
+	svc.RelayOnce(ctx)
+	if len(orchestrators.delivered) != 1 {
+		t.Fatalf("a later pass re-delivered: %d delivered", len(orchestrators.delivered))
+	}
+}
+
+func TestSameRepo(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"https://github.com/acme/app", "https://github.com/acme/app.git", true},
+		{"https://github.com/Acme/App/", "https://github.com/acme/app", true},
+		{"git@github.com:acme/app.git", "https://github.com/acme/app", true},
+		{"ssh://git@github.com/acme/app.git", "https://github.com/acme/app", true},
+		{"ssh://git@github.com:22/acme/app", "git@github.com:acme/app", true},
+		{"https://user:token@github.com/acme/app", "https://github.com/acme/app", true},
+		{"https://github.com/acme/app", "https://github.com/acme/other", false},
+		{"https://github.com/acme/app", "https://gitlab.com/acme/app", false},
+		{"git@github.com:acme/app.git", "git@github.com:other/app.git", false},
+		{"", "", false},
+	} {
+		if got := sameRepo(tc.a, tc.b); got != tc.want {
+			t.Errorf("sameRepo(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
 	}
 }

@@ -144,15 +144,6 @@ func (st state) session(host, sessionID string) (RemoteSession, bool) {
 	return RemoteSession{}, false
 }
 
-func (st state) relayed(host, reportID string) bool {
-	for _, id := range st.RelayedReports[host] {
-		if id == reportID {
-			return true
-		}
-	}
-	return false
-}
-
 func (st *state) markRelayed(host, reportID string) {
 	if st.RelayedReports == nil {
 		st.RelayedReports = map[string][]string{}

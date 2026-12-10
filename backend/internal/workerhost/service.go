@@ -72,7 +72,9 @@ type Service struct {
 // New constructs a Service.
 func New(d Deps) *Service {
 	if d.HTTP == nil {
-		d.HTTP = &http.Client{Timeout: 60 * time.Second}
+		// No client-wide timeout: each call sets its own (requestTimeout,
+		// reportListTimeout, or none for Setup calls; see client).
+		d.HTTP = &http.Client{}
 	}
 	if d.Now == nil {
 		d.Now = time.Now
@@ -125,7 +127,7 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 		HostID     string `json:"hostId"`
 		APIVersion int    `json:"apiVersion"`
 	}
-	probe := &client{http: s.http, base: base}
+	probe := &client{http: s.http, base: base, timeout: requestTimeout}
 	if err := probe.do(ctx, http.MethodGet, "/api/v1/identity", nil, nil, &identity); err != nil {
 		return HostView{}, apierr.Unavailable("WORKER_HOST_UNREACHABLE", "Could not reach an AO daemon at that address: "+err.Error())
 	}
@@ -140,7 +142,7 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 		HostID string `json:"hostId"`
 		Token  string `json:"token"`
 	}
-	pairing := &client{http: s.http, base: base, bearer: in.Password, hostID: identity.HostID}
+	pairing := &client{http: s.http, base: base, bearer: in.Password, hostID: identity.HostID, timeout: requestTimeout}
 	headers := map[string]string{"X-AO-Account-ID": "controller:" + s.localHostID}
 	if err := pairing.do(ctx, http.MethodPost, "/api/v1/remote-host/account-token", headers, nil, &issued); err != nil {
 		var remote *RemoteError
@@ -229,7 +231,7 @@ func (s *Service) clientFor(name string) (*client, Host, error) {
 	if !ok {
 		return nil, Host{}, apierr.NotFound("WORKER_HOST_NOT_FOUND", "Unknown worker host")
 	}
-	return &client{http: s.http, base: host.URL, bearer: host.Token, hostID: host.HostID}, host, nil
+	return &client{http: s.http, base: host.URL, bearer: host.Token, hostID: host.HostID, timeout: requestTimeout}, host, nil
 }
 
 // SpawnInput describes a worker to start on a host for a local project.
@@ -300,7 +302,7 @@ func (s *Service) Spawn(ctx context.Context, in SpawnInput) (SessionView, error)
 	var spawned struct {
 		Session remoteSession `json:"session"`
 	}
-	if err := c.do(ctx, http.MethodPost, "/api/v1/sessions", nil, request, &spawned); err != nil {
+	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", nil, request, &spawned); err != nil {
 		return SessionView{}, remoteFailure("WORKER_HOST_SPAWN_FAILED", "The host could not start the worker", err)
 	}
 	if spawned.Session.ID == "" {
@@ -337,21 +339,9 @@ func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host Host,
 		return "", apierr.Invalid("WORKER_HOST_PROJECT_HAS_NO_REMOTE", "The project has no origin repository, so a worker host cannot clone it", nil)
 	}
 
-	var listed struct {
-		Projects []struct {
-			ID   string `json:"id"`
-			Repo string `json:"repo"`
-		} `json:"projects"`
-	}
-	if err := c.do(ctx, http.MethodGet, "/api/v1/projects", nil, nil, &listed); err != nil {
-		return "", remoteFailure("WORKER_HOST_PROJECT_FAILED", "Could not list the host's projects", err)
-	}
-	remoteID := ""
-	for _, project := range listed.Projects {
-		if sameRepo(project.Repo, local.Repo) {
-			remoteID = project.ID
-			break
-		}
+	remoteID, err := s.findRemoteProject(ctx, c, local.Repo)
+	if err != nil {
+		return "", err
 	}
 	if remoteID == "" {
 		var cloned struct {
@@ -360,7 +350,7 @@ func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host Host,
 			} `json:"project"`
 		}
 		body := map[string]any{"remoteUrl": local.Repo, "destinationParent": RemoteProjectsDir}
-		if err := c.do(ctx, http.MethodPost, "/api/v1/projects/clone", nil, body, &cloned); err != nil {
+		if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/projects/clone", nil, body, &cloned); err != nil {
 			return "", remoteFailure("WORKER_HOST_PROJECT_FAILED", "The host could not clone the project", err)
 		}
 		remoteID = cloned.Project.ID
@@ -380,12 +370,66 @@ func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host Host,
 	return remoteID, nil
 }
 
-// sameRepo compares two origin URLs ignoring a trailing ".git" or slash.
-func sameRepo(a, b string) bool {
-	normalize := func(raw string) string {
-		return strings.ToLower(strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(raw), "/"), ".git"))
+// findRemoteProject returns the id of the host project whose origin is repo,
+// or "" when there is none. The project list carries no origin, so each
+// listed project's details are read to compare it.
+func (s *Service) findRemoteProject(ctx context.Context, c *client, repo string) (string, error) {
+	var listed struct {
+		Projects []struct {
+			ID string `json:"id"`
+		} `json:"projects"`
 	}
-	return normalize(a) != "" && normalize(a) == normalize(b)
+	if err := c.do(ctx, http.MethodGet, "/api/v1/projects", nil, nil, &listed); err != nil {
+		return "", remoteFailure("WORKER_HOST_PROJECT_FAILED", "Could not list the host's projects", err)
+	}
+	for _, project := range listed.Projects {
+		if project.ID == "" {
+			continue
+		}
+		var detail struct {
+			Project struct {
+				ID   string `json:"id"`
+				Repo string `json:"repo"`
+			} `json:"project"`
+		}
+		if err := c.do(ctx, http.MethodGet, "/api/v1/projects/"+url.PathEscape(project.ID), nil, nil, &detail); err != nil {
+			// A project the host cannot describe (degraded, removed meanwhile)
+			// is not a match; it must not block finding the right one.
+			s.log.Debug("worker hosts: read host project", "project", project.ID, "error", err)
+			continue
+		}
+		if sameRepo(detail.Project.Repo, repo) {
+			return project.ID, nil
+		}
+	}
+	return "", nil
+}
+
+// sameRepo reports whether two origin URLs name the same repository. Case, a
+// trailing ".git" or slash, the transport (https, ssh, scp-style git@host:path)
+// and credentials or ports in the address are ignored.
+func sameRepo(a, b string) bool {
+	na, nb := repoKey(a), repoKey(b)
+	return na != "" && na == nb
+}
+
+// repoKey reduces an origin URL to "host/path" in lower case.
+func repoKey(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var host, path string
+	if parsed, err := url.Parse(raw); err == nil && parsed.Scheme != "" && parsed.Host != "" {
+		host, path = parsed.Hostname(), parsed.Path
+	} else if at := strings.Index(raw, "@"); at >= 0 && strings.Contains(raw[at:], ":") && !strings.Contains(raw, "://") {
+		// scp-style: user@host:owner/repo
+		host, path, _ = strings.Cut(raw[at+1:], ":")
+	} else {
+		return strings.ToLower(strings.TrimSuffix(strings.TrimRight(raw, "/"), ".git"))
+	}
+	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
+	return strings.ToLower(host + "/" + path)
 }
 
 func remoteFailure(code, message string, err error) error {
@@ -481,7 +525,7 @@ func (s *Service) Restore(ctx context.Context, name, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), nil, struct{}{}, nil); err != nil {
+	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), nil, struct{}{}, nil); err != nil {
 		return remoteFailure("WORKER_HOST_RESTORE_FAILED", "The host could not restore the session", err)
 	}
 	return nil
