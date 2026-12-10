@@ -1335,6 +1335,7 @@ func Run(buildVersion string) (retErr error) {
 			Stacker:       prReader,
 			HeadChecks:    prReader,
 			Queuer:        prReader,
+			AdminMerge:    prReader,
 			Details:       store,
 			Lifecycle:     lcStack.LCM,
 			Logger:        log,
