@@ -104,10 +104,10 @@ func TestPairAcceptsHostWithoutProtocolVersion(t *testing.T) {
 }
 
 func TestUpdateCommandNamesTheControllerRelease(t *testing.T) {
-	if got := UpdateCommand("v0.3.0"); !strings.HasSuffix(got, "| sh -s -- --version 0.3.0") {
+	if got := UpdateCommand("v0.3.0"); !strings.HasSuffix(got, "install-worker-host.sh | bash -s -- --version 0.3.0") {
 		t.Fatalf("UpdateCommand(v0.3.0) = %q", got)
 	}
-	if got := UpdateCommand(""); !strings.HasSuffix(got, "| sh") {
+	if got := UpdateCommand(""); !strings.HasSuffix(got, "install-worker-host.sh | bash") {
 		t.Fatalf("UpdateCommand for a development build = %q", got)
 	}
 }

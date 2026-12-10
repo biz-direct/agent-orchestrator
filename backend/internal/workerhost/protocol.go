@@ -25,15 +25,18 @@ func ProtocolSupported(version int) bool {
 	return version == ProtocolVersion
 }
 
-// forkInstallScript is the fork's CLI installer; the server package is the
-// same headless host package it installs.
-const forkInstallScript = "https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install.sh"
+// workerHostInstallScript is the fork's worker-host installer. It is read from
+// main, not from a release tag, because releases cut before it existed do not
+// carry it. It installs the Linux x64 server package of the release it is
+// given, after checking its checksum, and restarts the server's service
+// without stopping its sessions.
+const workerHostInstallScript = "https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh"
 
 // UpdateCommand is the command, run on a worker host, that installs the
 // server package of the controller's release. An unversioned (development)
-// controller names no release, so the installer takes the latest one.
+// controller names no release.
 func UpdateCommand(controllerVersion string) string {
-	command := "curl -fsSL " + forkInstallScript + " | sh"
+	command := "curl -fsSL " + workerHostInstallScript + " | bash"
 	if version := strings.TrimPrefix(strings.TrimSpace(controllerVersion), "v"); version != "" {
 		command += " -s -- --version " + version
 	}
