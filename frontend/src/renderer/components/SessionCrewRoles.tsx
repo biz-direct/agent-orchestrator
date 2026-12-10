@@ -1,3 +1,4 @@
+import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, PencilLine, UserPlus, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
@@ -36,7 +37,7 @@ export function useSessionCrewRoles(session: WorkspaceSession | undefined, hostI
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/crew/roles", {
 				params: { path: { sessionId } },
 			});
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 			return data.roles;
 		},
 	});
@@ -50,7 +51,7 @@ export function useRemoveCrewRole(sessionId: string, hostId?: string) {
 			const { error } = await clientForSessionHost(hostId).DELETE("/api/v1/sessions/{sessionId}/crew/roles/{role}", {
 				params: { path: { sessionId, role } },
 			});
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 		},
 		onSettled: () => queryClient.invalidateQueries({ queryKey: sessionCrewRolesQueryKey(sessionId, hostId) }),
 	});
@@ -70,24 +71,23 @@ const sameHolder = (a: CrewBatonHolder, b: CrewBatonHolder) => a.kind === b.kind
 export function CrewBatonMenu({ hostId, roles, session }: { hostId?: string; roles: CrewRoleSession[]; session: WorkspaceSession }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const client = clientForSessionHost(hostId);
 	const queryKey = sessionCrewBatonQueryKey(session.id, hostId);
 	const baton = useQuery({
 		queryKey,
 		refetchInterval: 5000,
 		queryFn: async () => {
-			const { data, error } = await client.GET("/api/v1/sessions/{sessionId}/crew/baton", { params: { path: { sessionId: session.id } } });
-			if (error) throw new Error(apiErrorMessage(error));
+			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/crew/baton", { params: { path: { sessionId: session.id } } });
+			if (error) throw apiErrorException(error);
 			return data;
 		},
 	});
 	const move = useMutation({
 		mutationFn: async (to: CrewBatonHolder) => {
-			const { data, error } = await client.PUT("/api/v1/sessions/{sessionId}/crew/baton", {
+			const { data, error } = await clientForSessionHost(hostId).PUT("/api/v1/sessions/{sessionId}/crew/baton", {
 				params: { path: { sessionId: session.id } },
 				body: { to },
 			});
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: (data) => queryClient.setQueryData(queryKey, data),
@@ -197,22 +197,21 @@ export function AddCrewRoleMenu({
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const client = clientForSessionHost(hostId);
 	const catalog = useQuery({
 		queryKey: hostId ? ["project-crew", hostId, session.workspaceId] : ["project-crew", session.workspaceId],
 		queryFn: async () => {
-			const { data, error } = await client.GET("/api/v1/projects/{id}/crew", { params: { path: { id: session.workspaceId } } });
-			if (error) throw new Error(apiErrorMessage(error));
+			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}/crew", { params: { path: { id: session.workspaceId } } });
+			if (error) throw apiErrorException(error);
 			return data;
 		},
 	});
 	const add = useMutation({
 		mutationFn: async (role: string) => {
-			const { data, error } = await client.POST("/api/v1/sessions/{sessionId}/crew/roles", {
+			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/crew/roles", {
 				params: { path: { sessionId: session.id } },
 				body: { role },
 			});
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: (role) => {

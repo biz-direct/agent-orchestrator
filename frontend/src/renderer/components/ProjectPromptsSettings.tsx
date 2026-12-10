@@ -77,7 +77,7 @@ function RolePromptFields({
 					aria-expanded={previewOpen}
 					onClick={() => setPreviewOpen((open) => !open)}
 				>
-					<ChevronRight className={cn("size-3.5 transition-transform", previewOpen && "rotate-90")} aria-hidden="true" />
+					<ChevronRight className={cn("size-icon-sm transition-transform", previewOpen && "rotate-90")} aria-hidden="true" />
 					<span>{t(worker ? "settings.prompts.project.workerGlobalPreview" : "settings.prompts.project.globalPreview")}</span>
 					{skipGlobal ? <span className="text-xs font-normal text-muted-foreground">{t("settings.prompts.project.skipped")}</span> : null}
 				</button>

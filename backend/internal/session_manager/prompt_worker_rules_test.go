@@ -51,7 +51,7 @@ func TestSpawnWorker_GlobalRulesLayerOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	order := []string{
-		"## AO Worker Role",
+		"## Worker Role",
 		"## Docker Containers Started By This Session",
 		"## Global Worker Rules\nGlobal rule.",
 		"## Project Rules\nInline rule.\n\nFile rule.",
@@ -133,7 +133,7 @@ func TestStandaloneWorker_GetsGlobalWorkerRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	standalone := strings.Index(prompt, "## AO Standalone Agent")
+	standalone := strings.Index(prompt, "## Orchestrator Standalone Agent")
 	global := strings.Index(prompt, "## Global Worker Rules\nGlobal rule.")
 	scope := strings.Index(prompt, "## Publishing Scope")
 	if standalone < 0 || global < standalone || scope < global {

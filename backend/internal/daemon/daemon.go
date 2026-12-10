@@ -542,15 +542,16 @@ func Run(buildVersion string) (retErr error) {
 	reviewRefresher := &scmReviewRefresher{}
 	createdPRs := &createdPRClaimer{}
 	chatSvc := chatsvc.New(chatsvc.Options{
-		PRChanged:           reviewRefresher.RequestSessionRefresh,
-		PRCreated:           createdPRs.ClaimCreatedPRs,
-		Store:               store,
-		Sessions:            store,
-		Renders:             attachmentstore.New(cfg.DataDir),
-		DataDir:             cfg.DataDir,
-		SkillSharingEnabled: settingsSvc.SkillSharingEnabled,
-		ReconcileOutputType: lcStack.LCM.ReconcileSessionOutputType,
-		HibernationEnabled:  settingsSvc.ChatHibernationEnabled,
+		PRChanged:                 reviewRefresher.RequestSessionRefresh,
+		PRCreated:                 createdPRs.ClaimCreatedPRs,
+		Store:                     store,
+		Sessions:                  store,
+		Renders:                   attachmentstore.New(cfg.DataDir),
+		DataDir:                   cfg.DataDir,
+		SkillSharingEnabled:       settingsSvc.SkillSharingEnabled,
+		SuggestNextMessageEnabled: settingsSvc.SuggestNextMessageEnabled,
+		ReconcileOutputType:       lcStack.LCM.ReconcileSessionOutputType,
+		HibernationEnabled:        settingsSvc.ChatHibernationEnabled,
 		VersionRefresh: func() (time.Duration, bool) {
 			return cfg.VersionRefreshIdle, cfg.VersionRefresh && settingsSvc.VersionRefreshEnabled(ctx)
 		},
@@ -2255,7 +2256,7 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 // holds the data-dir lock (see deferredLogFile).
 func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 	file := &deferredLogFile{}
-	// The level is debug, as it always was, so support keeps the detail of every
+	// Fork: the level defaults to info. AO_LOG_LEVEL=debug restores the detail of every
 	// readiness check and observer poll; AO_LOG_LEVEL (trace, debug, info, warn,
 	// error) overrides it. Routine reads from the desktop app's polls log at
 	// trace, below debug: they were most of the lines at rest, and each one is
@@ -2293,7 +2294,7 @@ func logLevelFromEnv(value string) slog.Level {
 	}
 	var level slog.Level
 	if err := level.UnmarshalText([]byte(value)); err != nil || value == "" {
-		return slog.LevelDebug
+		return slog.LevelInfo
 	}
 	return level
 }

@@ -83,6 +83,8 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigateMock,
 }));
 
+// The fork pipeline section has its own tests; here it would only add requests.
+vi.mock("./SessionPipelineSection", () => ({ SessionPipelineSection: () => null }));
 vi.mock("../lib/preview-mode", () => ({
   usesPreviewWorkspaceData: false,
 }));
@@ -3019,46 +3021,8 @@ describe("SessionInspector Artifacts section", () => {
 });
 
 describe("SessionInspector usage", () => {
-	const canonicalTotals = {
-		inputTokens: 1200,
-		cachedInputTokens: 1000,
-		uncachedInputTokens: 200,
-		outputTokens: 300,
-		processedTokens: 1500,
-	};
-
-	const tokenTotals = (estimatedCost: unknown) => ({ ...canonicalTotals, estimatedCost });
-
-	function mockUsage(estimatedCost: unknown, harnesses?: unknown[]) {
-		const totals = tokenTotals(estimatedCost);
-		getMock.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/usage/sessions/{sessionId}") {
-				return {
-					data: {
-						sessionId: "sess-1",
-						incomplete: false,
-						totals,
-						harnesses: harnesses ?? [
-							{
-								harness: "codex",
-								totals,
-								models: [
-									{ modelId: "gpt-5.5", totals },
-									{ modelId: "gpt-5.5-mini", totals },
-								],
-							},
-						],
-					},
-					error: undefined,
-				};
-			}
-			return { data: undefined };
-		});
-	}
-
-	it("shows detailed token statistics only when Developer Mode is enabled", async () => {
+	it("does not show usage or cost, even in Developer Mode", async () => {
 		useUiStore.getState().setDeveloperMode(true);
-		mockUsage(null);
 
 		renderWithQuery(<SessionInspector session={session([])} />);
 		expect(await screen.findByText("Branch")).toBeInTheDocument();

@@ -195,6 +195,22 @@ var relaunchSteps = map[string]struct{}{
 // error code stays out of Sentry until it is deliberately added to this list.
 // Each is a fixed string in AO's source, never text from a request or an error.
 var safeErrorCodes = map[string]struct{}{
+	// Fork: pipelines and crews.
+	"CREW_BATON_LOAD_FAILED":                    {},
+	"CREW_BATON_MOVE_FAILED":                    {},
+	"CREW_DEFAULT_UPDATE_FAILED":                {},
+	"CREW_ROLES_LOAD_FAILED":                    {},
+	"CREW_ROLE_FAILED":                          {},
+	"PIPELINE_COMMIT_FAILED":                    {},
+	"PIPELINE_CONTROL_FAILED":                   {},
+	"PIPELINE_CREATE_FAILED":                    {},
+	"PIPELINE_DEFAULT_UPDATE_FAILED":            {},
+	"PIPELINE_INTENT_FAILED":                    {},
+	"PIPELINE_LOAD_FAILED":                      {},
+	"PIPELINE_PAUSE_FAILED":                     {},
+	"PIPELINE_SNAPSHOT_CORRUPT":                 {},
+	"PIPELINE_TRUST_UPDATE_FAILED":              {},
+	"SESSION_LOAD_FAILED":                       {},
 	"AGENT_RESUME_FAILED":                       {},
 	"AGENT_AUTH_DATA_HOME_UNAVAILABLE":          {},
 	"AGENT_AUTH_TERMINAL_UNAVAILABLE":           {},

@@ -1,5 +1,6 @@
+import { apiErrorException } from "../lib/api-error-exception";
 import { useQueries, useQuery, type QueryClient } from "@tanstack/react-query";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { apiClient } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
 import type { components } from "../../api/schema";
 
@@ -25,7 +26,7 @@ export function useBuiltinPrompts(hostId?: string, enabled = true) {
 		retry: false,
 		queryFn: async (): Promise<BuiltinPrompts> => {
 			const { data, error } = await clientFor(hostId).GET("/api/v1/prompts/builtin");
-			if (error || !data) throw new Error(apiErrorMessage(error));
+			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
 	});
@@ -41,7 +42,7 @@ export function useEffectivePrompt(projectId: string, role: PromptRole, hostId?:
 			const { data, error } = await clientFor(hostId).GET("/api/v1/projects/{id}/effective-prompt", {
 				params: { path: { id: projectId }, query: { role } },
 			});
-			if (error || !data) throw new Error(apiErrorMessage(error));
+			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
 	});
@@ -72,7 +73,7 @@ async function fetchPromptSessions(role: PromptRole, projectId: string | undefin
 	const { data, error } = await clientFor(hostId).GET("/api/v1/prompts/sessions", {
 		params: { query: { role, projectId } },
 	});
-	if (error || !data) throw new Error(apiErrorMessage(error));
+	if (error || !data) throw apiErrorException(error);
 	return data.sessions;
 }
 
@@ -89,6 +90,6 @@ export async function fetchAgentRulesFile(projectId: string, hostId: string | un
 	const { data, error } = await clientFor(hostId).GET("/api/v1/projects/{id}/agent-rules-file", {
 		params: { path: { id: projectId }, query: { path } },
 	});
-	if (error) throw new Error(apiErrorMessage(error));
+	if (error) throw apiErrorException(error);
 	return data?.content ?? "";
 }

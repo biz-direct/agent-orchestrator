@@ -1,10 +1,11 @@
+import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ProjectSettingsSection } from "@aoagents/product-ui";
 import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { apiClient } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
 import { cn } from "../lib/utils";
 import { SettingsOptionMenu, type SettingsOption } from "./settings/SettingsOptionMenu";
@@ -58,7 +59,7 @@ export function ProjectCrewSettings({ projectId, hostId }: { projectId: string; 
 			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/projects/{id}/crew", {
 				params: { path: { id: projectId } },
 			});
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 			return data as Catalog;
 		},
 	});
@@ -69,7 +70,7 @@ export function ProjectCrewSettings({ projectId, hostId }: { projectId: string; 
 				params: { path: { id: projectId } },
 				body: { selection: selectionFromValue(value) },
 			});
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 			return data as DefaultStatus;
 		},
 		onSuccess: (status) => {

@@ -223,9 +223,9 @@ func TestCaptureChecksDurableConsentAtEachCapture(t *testing.T) {
 	policyPath := filepath.Join(t.TempDir(), policyauthority.FileName)
 	reader := policyauthority.New(policyPath)
 	SetPolicyCheck(func(ctx context.Context) bool { return reader.EventsAllowed(ctx, true, true) })
-	writePolicy := func(eventsEnabled, productionConsent bool) {
+	writePolicy := func(schemaVersion int, eventsEnabled bool) {
 		t.Helper()
-		raw := fmt.Sprintf(`{"schema_version":2,"events_enabled":%t,"consent_generation":"7f80c8a9-ec67-4a16-a067-a444ffcc5cca","consent_production_enabled":%t,"updated_at":"2026-08-28T10:15:30.000Z"}`, eventsEnabled, productionConsent)
+		raw := fmt.Sprintf(`{"schema_version":%d,"events_enabled":%t,"consent_generation":"7f80c8a9-ec67-4a16-a067-a444ffcc5cca","updated_at":"2026-08-28T10:15:30.000Z"}`, schemaVersion, eventsEnabled)
 		if err := os.WriteFile(policyPath, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -233,23 +233,24 @@ func TestCaptureChecksDurableConsentAtEachCapture(t *testing.T) {
 	capture := func() {
 		CaptureError(context.Background(), errString("synthetic"), nil, "fp", telemetrymeta.RoutePattern(nil), telemetrymeta.FailureSite{})
 	}
+	// The desktop only passes an explicit events env after the fork's opt-in.
 	capture()
 	if len(transport.events) != 1 {
-		t.Fatal("missing policy did not use default on")
+		t.Fatal("explicit env without a policy file did not send")
 	}
-	writePolicy(true, false)
+	writePolicy(2, true)
+	capture()
+	if len(transport.events) != 1 {
+		t.Fatal("a record older than the fork's opt-in schema reached transport")
+	}
+	writePolicy(3, true)
 	capture()
 	if len(transport.events) != 2 {
-		t.Fatal("legacy production flag vetoed opt-in")
-	}
-	writePolicy(true, true)
-	capture()
-	if len(transport.events) != 3 {
 		t.Fatal("opt-in did not reach transport")
 	}
-	writePolicy(false, true)
+	writePolicy(3, false)
 	capture()
-	if len(transport.events) != 3 {
+	if len(transport.events) != 2 {
 		t.Fatal("durable opt-out reached transport")
 	}
 }

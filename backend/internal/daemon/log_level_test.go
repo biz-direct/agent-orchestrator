@@ -10,11 +10,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 )
 
-// The daemon keeps its debug detail by default; trace adds routine reads.
-func TestLogLevelFromEnvDefaultsToDebug(t *testing.T) {
+// Fork: the daemon logs at info by default; debug and trace are opt-in.
+func TestLogLevelFromEnvDefaultsToInfo(t *testing.T) {
 	cases := map[string]slog.Level{
-		"":       slog.LevelDebug,
-		"bogus":  slog.LevelDebug,
+		"":       slog.LevelInfo,
+		"bogus":  slog.LevelInfo,
 		"trace":  httpd.LevelTrace,
 		"TRACE":  httpd.LevelTrace,
 		"debug":  slog.LevelDebug,

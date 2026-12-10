@@ -325,13 +325,10 @@ describe("telemetry sanitizers", () => {
 		expect(config.disable_scroll_properties).toBe(true);
 	});
 
-	it("autocaptures masked clicks and configures replay safely while defaulting it off", () => {
+	it("turns click autocapture off on the fork and configures replay safely while keeping it off", () => {
 		const config = buildPostHogConfig("ins_stable-install-id");
 
-		expect(config.autocapture).toEqual({
-			dom_event_allowlist: ["click", "submit", "change"],
-			capture_copied_text: false,
-		});
+		expect(config.autocapture).toBe(false);
 		expect(config.mask_all_text).toBe(true);
 		expect(config.mask_all_element_attributes).toBe(true);
 
@@ -418,11 +415,8 @@ describe("telemetry sanitizers", () => {
 			area.remove();
 			madeUpArea.remove();
 		}
-		expect(captured[0].properties.control_id).toBe("sidebar.home");
-		expect(captured[0].properties.surface).toBe("settings_billing");
-		expect(captured[1].properties.control_id).toBeUndefined();
-		expect(captured[1].properties.surface).toBeUndefined();
-		expect(JSON.stringify(captured)).not.toContain("private-");
+		// Fork: an autocaptured click never leaves the app, labelled or not.
+		expect(captured).toEqual([null, null]);
 	});
 
 	it("drops SDK-generated events silenced by the kill switch", () => {
@@ -432,7 +426,8 @@ describe("telemetry sanitizers", () => {
 		try {
 			expect(send({ event: "$snapshot", properties: {} })).toBeNull();
 			expect(send({ event: "$autocapture", properties: {} })).toBeNull();
-			expect(send({ event: "$rageclick", properties: {} })).not.toBeNull();
+			// Fork: rage clicks are dropped whatever the kill switch says.
+			expect(send({ event: "$rageclick", properties: {} })).toBeNull();
 		} finally {
 			setDisabledEventsForTest([]);
 		}

@@ -170,7 +170,8 @@ describe("TelemetryPolicyAuthority", () => {
 		const dataDir = await makeDir();
 		const authority = new TelemetryPolicyAuthority({ dataDir, packagedDefault: true, platform: "win32" });
 		expect(authority.durabilitySupported).toBe(true);
-		expect(await authority.load()).toMatchObject({ eventsEnabled: true, acknowledged: true });
+		expect(await authority.load()).toMatchObject({ eventsEnabled: false });
+		expect(await authority.setEventsEnabled(true)).toMatchObject({ eventsEnabled: true, acknowledged: true });
 		expect(await authority.setEventsEnabled(false)).toMatchObject({ eventsEnabled: false, acknowledged: true });
 		expect(await new TelemetryPolicyAuthority({ dataDir, packagedDefault: true, platform: "win32" }).load()).toMatchObject({ eventsEnabled: false, acknowledged: true });
 	});

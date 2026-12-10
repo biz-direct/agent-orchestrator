@@ -45,7 +45,7 @@ func TestHelperRecordsFromBeforeTheLastConsentChangeAreSkipped(t *testing.T) {
 	dir := t.TempDir()
 	policy := policyauthority.New(filepath.Join(dir, policyauthority.FileName))
 	changed := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
-	body := `{"schema_version":1,"events_enabled":true,"consent_generation":"0b5e8a7c-3f4d-4c1a-9b2e-7d6f5a4c3b21","updated_at":"` + changed.Format(time.RFC3339Nano) + `"}`
+	body := `{"schema_version":3,"events_enabled":true,"consent_generation":"0b5e8a7c-3f4d-4c1a-9b2e-7d6f5a4c3b21","updated_at":"` + changed.Format(time.RFC3339Nano) + `"}`
 	if err := os.WriteFile(filepath.Join(dir, policyauthority.FileName), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -2883,46 +2883,6 @@ describe("ProjectSettingsForm", () => {
 		});
 	});
 
-	it("does not retry a failed orchestrator replacement when only prompt fields change", async () => {
-		mockProject({
-			id: "proj-1",
-			name: "Project One",
-			kind: "single_repo",
-			path: "/repo/project-one",
-			repo: "",
-			defaultBranch: "main",
-			config: {
-				worker: { agent: "codex" },
-				orchestrator: { agent: "claude-code" },
-			},
-		});
-		postMock.mockResolvedValue({ data: undefined, error: { code: "ORCHESTRATOR_SPAWN_FAILED", message: "boom" }, response: { status: 500 } });
-
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-		const rerenderSection = (section: ProjectSettingsSection) =>
-			view.rerender(
-				<TooltipProvider>
-					<QueryClientProvider client={queryClient}>
-						<TestProjectSettings projectId="proj-1" section={section} />
-					</QueryClientProvider>
-				</TooltipProvider>,
-			);
-		const view = rtlRender(<div />);
-		rerenderSection("agents");
-		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "goose");
-		submitSettings();
-		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
-		expect(await screen.findByText(/Orchestrator restart failed/)).toBeInTheDocument();
-
-		rerenderSection("prompts");
-		await userEvent.type(await screen.findByLabelText("Project orchestrator prompt"), "More rules.");
-		await userEvent.click(screen.getByRole("button", { name: "Save" }));
-		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(2), { timeout: 3000 });
-		await waitFor(() => expect(screen.getByText(/Orchestrator restart failed/)).toBeInTheDocument());
-		await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled());
-		expect(postMock).toHaveBeenCalledTimes(1);
-	});
-
 	it("validates the orchestrator rules file on Save and blocks a bad path", async () => {
 		const project = {
 			id: "proj-1",

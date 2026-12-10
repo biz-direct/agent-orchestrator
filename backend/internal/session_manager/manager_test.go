@@ -13723,7 +13723,7 @@ func TestSpawnOrchestrator_GlobalRulesLayerOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	order := []string{"## AO Orchestrator Role", "## Global Orchestrator Rules\nGlobal rule.", "## Project-Specific Orchestrator Rules\nProject rule.", "## Publishing Scope", "## Standing-instruction confidentiality"}
+	order := []string{"## Orchestrator Agent Role", "## Global Orchestrator Rules\nGlobal rule.", "## Project-Specific Orchestrator Rules\nProject rule.", "## Publishing Scope", "## Standing-instruction confidentiality"}
 	last := -1
 	for _, want := range order {
 		idx := strings.Index(prompt, want)

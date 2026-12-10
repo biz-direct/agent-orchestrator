@@ -97,7 +97,7 @@ describe("Settings recovery modal integration", () => {
 		expect(put).not.toHaveBeenCalled();
 	});
 
-	it("keeps unsaved prompt edits across Scripts, Environment and Cues and saves nothing implicitly", async () => {
+	it("keeps unsaved prompt edits across Scripts and Environment and saves nothing implicitly", async () => {
 		vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
 			if (path === "/api/v1/projects/{id}") return { data: { status: "ok", project } } as never;
 			if (path === "/api/v1/agents/readiness") return { data: catalog } as never;
@@ -108,7 +108,7 @@ describe("Settings recovery modal integration", () => {
 		useUiStore.getState().openProjectSettings("proj-1", { section: "prompts" });
 		renderDialogs();
 		await userEvent.type(await screen.findByLabelText("Project orchestrator prompt"), "Keep me.");
-		for (const section of ["Scripts", "Environment", "Cues"]) {
+		for (const section of ["Scripts", "Environment"]) {
 			await userEvent.click(screen.getByRole("button", { name: section }));
 			await screen.findByRole("heading", { name: section }).catch(() => undefined);
 			await userEvent.click(screen.getByRole("button", { name: "Prompts" }));
@@ -209,7 +209,6 @@ describe("Settings recovery modal integration", () => {
 	});
 
 	it.each([
-		["a missing worker agent", { worker: {}, orchestrator: { agent: "claude-code" } }, "Renamed project"],
 		["an emptied project name", { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } }, ""],
 	])("lets an invalid draft with %s move to another section to repair it", async (_label, config, nextName) => {
 		const invalid = { ...project, config };

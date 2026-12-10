@@ -653,7 +653,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			const { data, error: apiError } = await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/projects/{id}/pipelines", {
 				params: { path: { id: projectId ?? "" } },
 			});
-			if (apiError) throw new Error(apiErrorMessage(apiError));
+			if (apiError) throw apiErrorException(apiError);
 			return data;
 		},
 	});

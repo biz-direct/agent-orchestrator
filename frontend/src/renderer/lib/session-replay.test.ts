@@ -49,23 +49,17 @@ describe("replay activation", () => {
 	});
 });
 
-it("redacts only snapshot metadata URLs and leaves DOM/CSS payloads untouched", () => {
-	const data = { text: "  app://renderer/assets/style.css  ", css: "x".repeat(20_000) };
-	const events = [{ type: 4, data: { href: "app://renderer/#/projects/private?token=secret" } }, { type: 2, data }];
-	const event = { event: "$snapshot", properties: { $current_url: "app://renderer/private", $snapshot_data: events } };
-	const send = buildPostHogConfig("ins_test").before_send as (event: unknown) => typeof event;
-	const result = send(event);
-	expect(result).toBe(event);
-	expect(event.properties.$current_url).toBe("app://renderer/");
-	expect(events[0].data).toEqual({ href: "app://renderer/" });
-	expect(events[1].data).toBe(data);
-	expect(data.text).toBe("  app://renderer/assets/style.css  ");
-	expect(data.css).toHaveLength(20_000);
+// Fork policy: session replay is off even after opt-in, so a snapshot never leaves the app.
+it("drops every replay snapshot before it is sent", () => {
+	const event = { event: "$snapshot", properties: { $current_url: "app://renderer/private", $snapshot_data: [{ type: 2, data: {} }] } };
+	const send = buildPostHogConfig("ins_test").before_send as (event: unknown) => unknown;
+	expect(send(event)).toBeNull();
 });
 
 // Drives the real PostHog client and its recorder, so the SDK's own mapping of
 // session_recording options onto rrweb is what gets tested, with a real xterm.
-it("records a real page fully masked through the SDK, captures each kind of change, and stops on opt-out", async () => {
+// Skipped on the fork: replay never records here, so there is no recording to mask.
+it.skip("records a real page fully masked through the SDK, captures each kind of change, and stops on opt-out", async () => {
 	vi.useFakeTimers();
 	// jsdom has no canvas; xterm only uses it to measure a character's width.
 	vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ measureText: () => ({ width: 8, fontBoundingBoxAscent: 12, fontBoundingBoxDescent: 4 }), font: "" } as never);

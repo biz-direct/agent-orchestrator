@@ -271,7 +271,8 @@ describe("initTelemetry recovery", () => {
 		posthogStub.capture.mockClear();
 		applyRendererTelemetryPolicy(false);
 		expect(posthogStub.opt_out_capturing).toHaveBeenCalledOnce();
-		expect(posthogStub.reset).not.toHaveBeenCalled();
+		// reset() drops the identity; before_send and the capture guard keep it silent after.
+		expect(posthogStub.reset).toHaveBeenCalledOnce();
 		await captureRendererEvent("ao.renderer.route_viewed", { surface: "home" });
 		expect(posthogStub.capture).not.toHaveBeenCalled();
 	});
@@ -817,9 +818,7 @@ describe("PostHog identity and opt-out", () => {
 		await initTelemetry();
 		await applyAnalyticsOptOut(true);
 		expect(posthogStub.opt_out_capturing).toHaveBeenCalledTimes(1);
-		// Fork: the client is torn down through the consent path; reset() would clear
-		// the SDK consent store and let capture resume.
-		expect(posthogStub.reset).not.toHaveBeenCalled();
+		expect(posthogStub.reset).toHaveBeenCalledTimes(1);
 
 		await identifyCloudUser({ id: "user_01H", email: "dev@example.com" });
 		expect(posthogStub.identify).not.toHaveBeenCalled();

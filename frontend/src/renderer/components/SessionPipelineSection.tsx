@@ -1,9 +1,9 @@
+import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { InspectorSection as Section, inspectorEmptyClass } from "@aoagents/product-ui";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
-import { apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { cn } from "../lib/utils";
 import type { WorkspaceSession } from "../types/workspace";
@@ -42,7 +42,6 @@ export function SessionPipelineSection({ session, hostId }: { session: Workspace
 	const queryClient = useQueryClient();
 	const [selected, setSelected] = useState<string | null>(null);
 	const eligible = session.kind !== "orchestrator" && !session.cloud && session.isTerminated !== true;
-	const client = clientForSessionHost(hostId);
 
 	const runQuery = useQuery({
 		queryKey: sessionPipelineQueryKey(session.id, hostId),
@@ -55,8 +54,8 @@ export function SessionPipelineSection({ session, hostId }: { session: Workspace
 			return !run && query.state.data?.intent?.state === "pending" ? 4000 : false;
 		},
 		queryFn: async () => {
-			const { data, error } = await client.GET("/api/v1/sessions/{sessionId}/pipeline", { params: { path: { sessionId: session.id } } });
-			if (error) throw new Error(apiErrorMessage(error));
+			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/pipeline", { params: { path: { sessionId: session.id } } });
+			if (error) throw apiErrorException(error);
 			return data;
 		},
 	});
@@ -68,8 +67,8 @@ export function SessionPipelineSection({ session, hostId }: { session: Workspace
 		queryKey: hostId ? ["project-pipelines", hostId, session.workspaceId] : ["project-pipelines", session.workspaceId],
 		enabled: eligible && runQuery.isSuccess && !unfinished,
 		queryFn: async () => {
-			const { data, error } = await client.GET("/api/v1/projects/{id}/pipelines", { params: { path: { id: session.workspaceId } } });
-			if (error) throw new Error(apiErrorMessage(error));
+			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}/pipelines", { params: { path: { id: session.workspaceId } } });
+			if (error) throw apiErrorException(error);
 			return data as Catalog;
 		},
 	});
@@ -78,11 +77,11 @@ export function SessionPipelineSection({ session, hostId }: { session: Workspace
 
 	const start = useMutation({
 		mutationFn: async (workflowId: string) => {
-			const { data, error } = await client.POST("/api/v1/sessions/{sessionId}/pipeline", {
+			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/pipeline", {
 				params: { path: { sessionId: session.id } },
 				body: { workflowId, requestedBy: "user" },
 			});
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: (data) => {
@@ -129,7 +128,7 @@ export function SessionPipelineSection({ session, hostId }: { session: Workspace
 					</Button>
 				</div>
 				{start.isError ? (
-					<p className="mt-1.5 text-pretty text-2xs leading-normal text-error" role="alert">
+					<p className="mt-1.5 text-pretty text-caption leading-normal text-error" role="alert">
 						{start.error instanceof Error ? start.error.message : t("inspector.pipeline.startFailed")}
 					</p>
 				) : null}
@@ -220,7 +219,7 @@ function RunSummary({ run, session, hostId }: { run: RunView; session: Workspace
 				<div className="text-xs leading-normal" role="alert">
 					<p className="text-pretty text-error">{run.lastRejection.message}</p>
 					{run.lastRejection.paths?.length ? (
-						<ul className="mt-1 font-mono text-2xs text-settings-muted">
+						<ul className="mt-1 font-mono text-caption text-settings-muted">
 							{run.lastRejection.paths.map((path) => (
 								<li key={path} className="truncate">
 									{path}
@@ -249,7 +248,7 @@ function latestValidation(attempts: AttemptView[], stageId: string): CommandResu
 function ValidationList({ checks }: { checks: CommandResult[] }) {
 	const { t } = useTranslation();
 	return (
-		<ul className="mt-1 flex flex-col gap-0.5 text-2xs leading-normal">
+		<ul className="mt-1 flex flex-col gap-0.5 text-caption leading-normal">
 			{checks.map((check) => {
 				const bad = check.status !== "passed" && check.status !== "skipped";
 				return (
@@ -264,8 +263,8 @@ function ValidationList({ checks }: { checks: CommandResult[] }) {
 						{bad && check.detail ? <p className="text-pretty text-settings-muted">{check.detail}</p> : null}
 						{bad && check.log ? (
 							<details>
-								<summary className="cursor-pointer text-settings-muted">{t("inspector.pipeline.checkOutput")}</summary>
-								<pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-2xs">{check.log}</pre>
+								<summary className="text-settings-muted">{t("inspector.pipeline.checkOutput")}</summary>
+								<pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-caption">{check.log}</pre>
 							</details>
 						) : null}
 					</li>
@@ -283,15 +282,14 @@ function ValidationList({ checks }: { checks: CommandResult[] }) {
 function RunControls({ run, session, hostId }: { run: RunView; session: WorkspaceSession; hostId?: string }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const client = clientForSessionHost(hostId);
 	const [confirm, setConfirm] = useState<"cancel" | "authorize" | "restore" | null>(null);
 	const control = useMutation({
 		mutationFn: async (input: Pick<ControlRequest, "action" | "additionalRepairs" | "requestKey" | "recovery">) => {
-			const { data, error } = await client.POST("/api/v1/sessions/{sessionId}/pipeline/control", {
+			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/pipeline/control", {
 				params: { path: { sessionId: session.id } },
 				body: { runId: run.id, requestedBy: "user", expectedRevision: run.revision, ...input },
 			});
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 			return data;
 		},
 		onSuccess: (data) => {
@@ -333,23 +331,23 @@ function RunControls({ run, session, hostId }: { run: RunView; session: Workspac
 				) : null}
 			</div>
 			{run.state === "paused" && state.resumeNeedsUser && !state.needsRepairAuthorization ? (
-				<p className="text-pretty text-2xs leading-normal text-settings-muted">{t("inspector.pipeline.control.humanOnly")}</p>
+				<p className="text-pretty text-caption leading-normal text-settings-muted">{t("inspector.pipeline.control.humanOnly")}</p>
 			) : null}
 			{lastStop ? (
-				<p className={cn("text-pretty text-2xs leading-normal", lastStop.confirmed ? "text-settings-muted" : "text-warning")} role="status">
+				<p className={cn("text-pretty text-caption leading-normal", lastStop.confirmed ? "text-settings-muted" : "text-warning")} role="status">
 					{lastStop.confirmed ? t("inspector.pipeline.control.stopConfirmed") : t("inspector.pipeline.control.stopUnconfirmed", { detail: lastStop.detail ?? "" })}
 				</p>
 			) : null}
 			{state.lastRecovery ? (
-				<p className="text-pretty text-2xs leading-normal text-settings-muted" data-recovery-outcome={state.lastRecovery.outcome}>
+				<p className="text-pretty text-caption leading-normal text-settings-muted" data-recovery-outcome={state.lastRecovery.outcome}>
 					{t("inspector.pipeline.control.recovery", { message: state.lastRecovery.message })}
 				</p>
 			) : null}
 			{run.repairGrants.length > 0 ? (
-				<p className="text-2xs text-settings-muted">{t("inspector.pipeline.control.grants", { count: run.repairGrants.reduce((sum, g) => sum + g.amount, 0) })}</p>
+				<p className="text-caption text-settings-muted">{t("inspector.pipeline.control.grants", { count: run.repairGrants.reduce((sum, g) => sum + g.amount, 0) })}</p>
 			) : null}
 			{control.isError ? (
-				<p className="text-pretty text-2xs leading-normal text-error" role="alert">
+				<p className="text-pretty text-caption leading-normal text-error" role="alert">
 					{control.error instanceof Error ? control.error.message : t("inspector.pipeline.control.failed")}
 				</p>
 			) : null}
@@ -408,17 +406,17 @@ function ReviewGatePanel({ gate }: { gate: ReviewGate }) {
 				{t(`inspector.pipeline.reviewGate.code.${gate.code}`, { defaultValue: gate.message })}
 			</p>
 			{gate.manual ? <p className="text-pretty text-settings-muted">{t("inspector.pipeline.reviewGate.manual")}</p> : null}
-			<p className="text-2xs text-settings-muted">{t("inspector.pipeline.reviewGate.revision", { revision: shortCommit(gate.checkpoint) })}</p>
-			{gate.headSha ? <p className="text-2xs text-settings-muted">{t("inspector.pipeline.reviewGate.head", { revision: shortCommit(gate.headSha) })}</p> : null}
+			<p className="text-caption text-settings-muted">{t("inspector.pipeline.reviewGate.revision", { revision: shortCommit(gate.checkpoint) })}</p>
+			{gate.headSha ? <p className="text-caption text-settings-muted">{t("inspector.pipeline.reviewGate.head", { revision: shortCommit(gate.headSha) })}</p> : null}
 			{gate.reviewStatus ? (
-				<p className="text-2xs text-settings-muted">
+				<p className="text-caption text-settings-muted">
 					{gate.verdict
 						? t("inspector.pipeline.reviewGate.reviewRunVerdict", { status: gate.reviewStatus, verdict: gate.verdict.replace("_", " ") })
 						: t("inspector.pipeline.reviewGate.reviewRun", { status: gate.reviewStatus })}
 				</p>
 			) : null}
 			{gate.ci ? (
-				<p className="text-pretty text-2xs text-settings-muted" title={gate.ciDetail}>
+				<p className="text-pretty text-caption text-settings-muted" title={gate.ciDetail}>
 					{t("inspector.pipeline.reviewGate.ci", { state: t(`inspector.pipeline.reviewGate.ciState.${gate.ci}`, { defaultValue: gate.ci }) })}
 				</p>
 			) : null}
@@ -484,13 +482,13 @@ function StageRow({ stage, report, validation, onOpenConversation }: { stage: St
 			</span>
 			</div>
 			{stage.allowedPaths?.length ? (
-				<p className="mt-0.5 text-pretty text-2xs leading-normal text-settings-muted" title={t("inspector.pipeline.scopeNote")}>
+				<p className="mt-0.5 text-pretty text-caption leading-normal text-settings-muted" title={t("inspector.pipeline.scopeNote")}>
 					{t("inspector.pipeline.scope", { paths: stage.allowedPaths.join(", ") })}
 				</p>
 			) : null}
 			{validation.length > 0 ? <ValidationList checks={validation} /> : null}
 			{report ? (
-				<div className="mt-0.5 text-pretty text-2xs leading-normal text-settings-muted">
+				<div className="mt-0.5 text-pretty text-caption leading-normal text-settings-muted">
 					<p>
 						{t("inspector.pipeline.reportSummary", {
 							findings: report.findings.length,

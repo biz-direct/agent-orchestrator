@@ -35,6 +35,13 @@ vi.mock("@sentry/electron/main", async () => ({
 	getCurrentScope: () => ({ clear: sdk.clearCurrent }),
 	getIsolationScope: () => ({ clear: sdk.clearIsolation }),
 }));
+// The fork ships blank DSNs. These stand in for a build that configures its own,
+// so the upstream behavior under a DSN stays covered.
+vi.mock("../shared/sentry-config", async (importOriginal) => ({
+	...await importOriginal<typeof import("../shared/sentry-config")>(),
+	DEFAULT_ELECTRON_SENTRY_DSN: "https://stable@o1.ingest.example.invalid/1",
+	NIGHTLY_ELECTRON_SENTRY_DSN: "https://nightly@o1.ingest.example.invalid/2",
+}));
 // sha256("ins_sampled_5") % 10 == 0: this install is in the 1-in-10 error sample.
 const installId = vi.hoisted(() => ({ value: "ins_sampled_5" }));
 vi.mock("../shared/telemetry", () => ({ loadOrCreateTelemetryInstallId: vi.fn(async () => installId.value) }));
