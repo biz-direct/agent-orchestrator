@@ -7231,6 +7231,7 @@
 	"settings.prompts.sources.state.skipped": "Skipped for this project",
 	"settings.prompts.sources.state.loading": "Loading",
 	"settings.prompts.sources.state.loadFailed": "Could not load",
+	"settings.prompts.sources.state.empty": "File is empty, not used",
 	"settings.prompts.sources.state.fileProblem": "Cannot be read",
 	"settings.prompts.project.skipped": "已跳过",
 	"settings.prompts.project.globalEmpty": "此主机尚未设置全局编排器提示词。",

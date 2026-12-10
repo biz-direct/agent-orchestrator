@@ -1,7 +1,28 @@
 import { useTranslation } from "react-i18next";
 import type { PromptRole } from "../../hooks/usePromptViews";
 
-export type RuleSourceState = "inUse" | "notSet" | "skipped" | "loading" | "loadFailed" | "fileProblem";
+export type RuleSourceState = "inUse" | "notSet" | "skipped" | "loading" | "loadFailed" | "fileProblem" | "empty";
+
+/**
+ * The rules file's state, from the preview read of the path in the field. The
+ * prompt trims the file and leaves an empty one out, so only a read of this
+ * exact path that returned text counts as in use.
+ */
+export function rulesFileSourceState({ path, problem, previewPath, content }: {
+	/** The trimmed path in the field. */
+	path: string;
+	/** A validation or read error for that path. */
+	problem?: string | null;
+	/** The path the preview read is for; it trails the field while typing. */
+	previewPath: string;
+	/** What the read returned; undefined until it has. */
+	content: string | undefined;
+}): RuleSourceState {
+	if (!path) return "notSet";
+	if (problem) return "fileProblem";
+	if (previewPath !== path || content === undefined) return "loading";
+	return content.trim() === "" ? "empty" : "inUse";
+}
 
 /**
  * Fork: where a role's standing rules come from, in the order they are added

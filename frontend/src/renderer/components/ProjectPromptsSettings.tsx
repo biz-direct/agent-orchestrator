@@ -10,7 +10,7 @@ import type { CommitProjectPrompts, ProjectPromptValues } from "./ProjectSetting
 import { PromptApplyNotice } from "./settings/PromptApplyNotice";
 import { isSaveShortcut, PromptsSaveBar } from "./settings/PromptsSaveBar";
 import { MAX_ORCHESTRATOR_RULES_BYTES, orchestratorRulesBytes } from "./settings/PromptsSettingsSection";
-import { PromptRuleSources } from "./settings/PromptRuleSources";
+import { PromptRuleSources, rulesFileSourceState } from "./settings/PromptRuleSources";
 import { EffectivePromptPanel } from "./settings/PromptViews";
 import { Input } from "./ui/input";
 import { Switch } from "./ui/switch";
@@ -75,7 +75,7 @@ function RolePromptFields({
 				role={role}
 				global={skipGlobal ? "skipped" : trimmedGlobal ? "inUse" : globalState === "loading" ? "loading" : globalState === "failed" ? "loadFailed" : "notSet"}
 				inline={rules.trim() ? "inUse" : "notSet"}
-				file={!trimmedFile ? "notSet" : fileMessage ? "fileProblem" : "inUse"}
+				file={rulesFileSourceState({ path: trimmedFile, problem: fileMessage, previewPath, content: filePreview.data })}
 				filePath={trimmedFile}
 			/>
 			<section className="flex flex-col gap-2" aria-label={t(worker ? "settings.prompts.project.workerGlobalPreview" : "settings.prompts.project.globalPreview")}>

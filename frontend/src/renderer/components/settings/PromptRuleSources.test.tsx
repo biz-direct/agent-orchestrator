@@ -1,6 +1,26 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { PromptRuleSources } from "./PromptRuleSources";
+import { PromptRuleSources, rulesFileSourceState } from "./PromptRuleSources";
+
+describe("rulesFileSourceState", () => {
+	const read = { path: "rules.md", previewPath: "rules.md", content: "Be brief." };
+	it("is in use only when this path was read and has text", () => {
+		expect(rulesFileSourceState(read)).toBe("inUse");
+	});
+	it("is loading until the read of this path returns", () => {
+		expect(rulesFileSourceState({ ...read, content: undefined })).toBe("loading");
+		// The read on screen is still the previous path's.
+		expect(rulesFileSourceState({ ...read, previewPath: "old.md" })).toBe("loading");
+	});
+	it("is empty when the file has no text, as the prompt leaves it out", () => {
+		expect(rulesFileSourceState({ ...read, content: "" })).toBe("empty");
+		expect(rulesFileSourceState({ ...read, content: " \n\t" })).toBe("empty");
+	});
+	it("reports a problem before anything else, and not set without a path", () => {
+		expect(rulesFileSourceState({ ...read, problem: "not found" })).toBe("fileProblem");
+		expect(rulesFileSourceState({ ...read, path: "", previewPath: "" })).toBe("notSet");
+	});
+});
 
 describe("PromptRuleSources", () => {
 	it("lists the sources in the order they apply: global, project instructions, rules file", () => {
@@ -27,5 +47,10 @@ describe("PromptRuleSources", () => {
 		expect(rows[1]).toHaveTextContent("Not set");
 		expect(rows[2]).toHaveTextContent("Cannot be read");
 		expect(rows.map((row) => row.getAttribute("data-state"))).toEqual(["skipped", "notSet", "fileProblem"]);
+	});
+
+	it("says an empty rules file is not used", () => {
+		render(<PromptRuleSources role="worker" global="notSet" inline="notSet" file="empty" filePath="rules.md" />);
+		expect(screen.getAllByRole("listitem")[2]).toHaveTextContent("File is empty, not used");
 	});
 });

@@ -7249,6 +7249,7 @@
 	"settings.prompts.sources.state.skipped": "Skipped for this project",
 	"settings.prompts.sources.state.loading": "Loading",
 	"settings.prompts.sources.state.loadFailed": "Could not load",
+	"settings.prompts.sources.state.empty": "File is empty, not used",
 	"settings.prompts.sources.state.fileProblem": "Cannot be read",
 	"settings.prompts.project.skipped": "Übersprungen",
 	"settings.prompts.project.globalEmpty": "Auf diesem Host ist kein globaler Orchestrator-Prompt festgelegt.",

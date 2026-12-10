@@ -7249,6 +7249,7 @@
 	"settings.prompts.sources.state.skipped": "Skipped for this project",
 	"settings.prompts.sources.state.loading": "Loading",
 	"settings.prompts.sources.state.loadFailed": "Could not load",
+	"settings.prompts.sources.state.empty": "File is empty, not used",
 	"settings.prompts.sources.state.fileProblem": "Cannot be read",
 	"settings.prompts.project.skipped": "건너뜀",
 	"settings.prompts.project.globalEmpty": "이 호스트에는 글로벌 오케스트레이터 프롬프트가 설정되어 있지 않습니다.",
