@@ -88,6 +88,8 @@ type APIDeps struct {
 	Bots           controllers.BotService
 	BotFolders     controllers.BotFolderService
 	Connectors     controllers.ConnectorService
+	// WorkerHosts runs worker sessions on paired worker hosts. Nil answers 501.
+	WorkerHosts controllers.WorkerHostService
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
@@ -232,6 +234,7 @@ type API struct {
 	bots          *controllers.BotsController
 	botFolders    *controllers.BotFoldersController
 	connectors    *controllers.ConnectorsController
+	workerHosts   *controllers.WorkerHostsController
 	conversations *controllers.ConversationsController
 	settings      *controllers.SettingsController
 	prompts       *controllers.PromptsController
@@ -321,6 +324,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		sessionMoves:  &controllers.SessionMovesController{Svc: deps.SessionMoves, HostID: deps.HostID},
 		fs:            &controllers.FSController{Svc: deps.Directories},
 		shellTerms:    &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
+		workerHosts:   &controllers.WorkerHostsController{Svc: deps.WorkerHosts},
 		bots:          &controllers.BotsController{Svc: deps.Bots},
 		botFolders:    &controllers.BotFoldersController{Svc: deps.BotFolders},
 		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors},
@@ -548,6 +552,7 @@ func (a *API) Register(root chi.Router) {
 			a.bots.Register(r)
 			a.botFolders.Register(r)
 			a.connectors.Register(r)
+			a.workerHosts.Register(r)
 			a.conversations.Register(r)
 			a.settings.Register(r)
 			a.prompts.Register(r)

@@ -271,6 +271,15 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao version":              {},
 
 	// Fork commands.
+	"ao worker-host":                {},
+	"ao worker-host add":            {},
+	"ao worker-host kill":           {},
+	"ao worker-host ls":             {},
+	"ao worker-host restore":        {},
+	"ao worker-host rm":             {},
+	"ao worker-host send":           {},
+	"ao worker-host sessions":       {},
+	"ao worker-host spawn":          {},
 	"ao crew":                       {},
 	"ao crew add":                   {},
 	"ao crew baton":                 {},
