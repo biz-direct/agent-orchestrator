@@ -75,10 +75,10 @@ describe("SessionUsageSection", () => {
 		expect(container).toBeEmptyDOMElement();
 	});
 
-	it("renders nothing for a Cloud session and does not read local usage for it", () => {
+	it("renders nothing for a Cloud session and makes no usage request for it", () => {
 		h.rows.set("sess-1", row({ estimatedCost: cost(1_000_000_000), processedTokens: 5 }));
 		const { container } = render(<SessionUsageSection session={{ ...session, cloud: {} } as WorkspaceSession} />);
 		expect(container).toBeEmptyDOMElement();
-		expect(h.calls[0]).toEqual([undefined, undefined]);
+		expect(h.calls).toEqual([]);
 	});
 });

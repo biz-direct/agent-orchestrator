@@ -13,11 +13,17 @@ import type { WorkspaceSession } from "../types/workspace";
  * session has usage to show.
  */
 export function SessionUsageSection({ hostId, session }: { hostId?: string; session: WorkspaceSession }) {
+	// Cloud sessions are metered by the control plane, not by this daemon. The
+	// usage hook has no off switch (no project means every project), so the
+	// read lives in a child that only local sessions mount.
+	if (session.cloud) return null;
+	return <LocalSessionUsage hostId={hostId} session={session} />;
+}
+
+function LocalSessionUsage({ hostId, session }: { hostId?: string; session: WorkspaceSession }) {
 	const { t, i18n } = useTranslation();
-	// Cloud sessions are metered by the control plane, not by this daemon.
-	const local = !session.cloud;
-	const usage = useSessionUsageSummaries(local ? session.workspaceId : undefined, hostId).data?.get(session.id);
-	if (!local || !usage) return null;
+	const usage = useSessionUsageSummaries(session.workspaceId, hostId).data?.get(session.id);
+	if (!usage) return null;
 	const cost = formatEstimatedCost(usage.estimatedCost);
 	const tokens = usage.processedTokens;
 	if (cost === null && (tokens === null || tokens === 0)) return null;
