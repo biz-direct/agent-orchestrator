@@ -102,6 +102,8 @@ var lanControlBlockedPrefixes = []string{
 	"/oauth/mcp",
 	"/mcp/s",
 	"/api/v1/connectors/import",
+	// Worker-host pairing and control hold credentials for other machines.
+	"/api/v1/worker-hosts",
 }
 
 // lanControlBlock returns 404 for any request whose path is, or is nested

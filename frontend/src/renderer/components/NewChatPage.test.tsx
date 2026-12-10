@@ -15,6 +15,7 @@ import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 
 const h = vi.hoisted(() => ({
+	pipeline: { startableWorkflows: [] as { id: string }[], projectDefaultWorkflow: undefined as string | undefined, choice: "__default__", setChoice: (_choice: string) => undefined as void },
 	navigate: vi.fn(),
 	launch: vi.fn(),
 	launchFallback: vi.fn(),
@@ -102,6 +103,8 @@ vi.mock("./TaskComposer", () => ({
 		renderAgentControl: () => null,
 		renderModelControl: () => null,
 		renderEffortControl: () => null,
+		pipeline: h.pipeline,
+		isSubmitting: false,
 	}),
 }));
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering }));
@@ -122,6 +125,7 @@ function renderPage() {
 }
 
 beforeEach(() => {
+	h.pipeline = { startableWorkflows: [], projectDefaultWorkflow: undefined, choice: "__default__", setChoice: () => undefined };
 	window.localStorage.removeItem("ao.newTask.pendingLaunch.v1");
 	h.navigate.mockReset();
 	h.launch.mockReset();
@@ -777,6 +781,31 @@ describe("New Chat permission menu capabilities", () => {
 		expect(screen.getByRole("menuitemradio")).toHaveTextContent("Use agent permissions");
 		expect(screen.queryByRole("menuitemradio", { name: /Auto-approve/ })).toBeNull();
 		expect(screen.queryByRole("menuitemradio", { name: /Bypass/ })).toBeNull();
+	});
+	it("shows no pipeline picker when the project has no startable workflows", () => {
+		const queryClient = renderPage();
+		render(<QueryClientProvider client={queryClient}>{h.workspace?.draftSettings}</QueryClientProvider>);
+		expect(screen.queryByTestId("new-chat-pipeline-picker")).toBeNull();
+	});
+	it("offers the pipeline picker beside the model controls and reports the choice", async () => {
+		const setChoice = vi.fn();
+		h.pipeline = { startableWorkflows: [{ id: "build-test-review" }, { id: "hotfix" }], projectDefaultWorkflow: "build-test-review", choice: "__default__", setChoice };
+		const queryClient = renderPage();
+		render(<QueryClientProvider client={queryClient}>{h.workspace?.draftSettings}</QueryClientProvider>);
+		const trigger = screen.getByRole("button", { name: "Pipeline" });
+		expect(trigger).toHaveTextContent("Project default (build-test-review)");
+		await userEvent.click(trigger);
+		expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual([
+			"Project default (build-test-review)",
+			"Normal worker",
+			"build-test-review",
+			"hotfix",
+		]);
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "hotfix" }));
+		expect(setChoice).toHaveBeenCalledWith("hotfix");
+		await userEvent.click(screen.getByRole("button", { name: "Pipeline" }));
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Normal worker" }));
+		expect(setChoice).toHaveBeenCalledWith("__normal_worker__");
 	});
 	it("does not advertise generic permissions before capability discovery", () => {
 		h.harness = "kimi";

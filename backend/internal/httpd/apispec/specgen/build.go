@@ -868,6 +868,19 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersBotRepoPlanEnvelope":       "BotRepoPlanEnvelope",
 	"ControllersBotRepoSetupEnvelope":      "BotRepoSetupEnvelope",
 	"ControllersBotRepoSetupStreamEvent":   "BotRepoSetupStreamEvent",
+	// httpd/controllers — worker host wire envelopes
+	"ControllersWorkerHostNameParam":            "WorkerHostNameParam",
+	"ControllersWorkerHostSessionParam":         "WorkerHostSessionParam",
+	"ControllersWorkerHostView":                 "WorkerHostView",
+	"ControllersListWorkerHostsResponse":        "ListWorkerHostsResponse",
+	"ControllersPairWorkerHostRequest":          "PairWorkerHostRequest",
+	"ControllersWorkerHostResponse":             "WorkerHostResponse",
+	"ControllersSpawnWorkerHostSessionRequest":  "SpawnWorkerHostSessionRequest",
+	"ControllersWorkerHostSessionView":          "WorkerHostSessionView",
+	"ControllersWorkerHostSessionResponse":      "WorkerHostSessionResponse",
+	"ControllersListWorkerHostSessionsResponse": "ListWorkerHostSessionsResponse",
+	"ControllersSendWorkerHostMessageRequest":   "SendWorkerHostMessageRequest",
+	"ControllersWorkerHostActionResponse":       "WorkerHostActionResponse",
 	// httpd/controllers — PR wire envelopes
 	"ControllersMergePRRequest":             "MergePRRequest",
 	"ControllersPRStackLayerResponse":       "PRStackLayerResponse",
@@ -1156,6 +1169,7 @@ func operations() []operation {
 	ops = append(ops, botOperations()...)
 	ops = append(ops, botFolderOperations()...)
 	ops = append(ops, connectorOperations()...)
+	ops = append(ops, workerHostOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, computerUseOperations()...)
 	ops = append(ops, remoteComputerUseOperations()...)
@@ -1389,6 +1403,75 @@ func reportOperations() []operation {
 			{http.StatusNotImplemented, envelope.APIError{}},
 		},
 	}}
+}
+
+// workerHostOperations declares the loopback-only routes that pair this
+// daemon with worker hosts and run worker sessions on them.
+func workerHostOperations() []operation {
+	failures := []respUnit{
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusConflict, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+		{http.StatusServiceUnavailable, envelope.APIError{}},
+	}
+	with := func(ok respUnit) []respUnit { return append([]respUnit{ok}, failures...) }
+	action := func(name, summary string) operation {
+		return operation{
+			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/sessions/{sessionId}/" + name,
+			id: name + "WorkerHostSession", tag: "worker-hosts", summary: summary,
+			pathParams: []any{controllers.WorkerHostSessionParam{}},
+			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostActionResponse{}}),
+		}
+	}
+	send := action("send", "Send a message to a worker session on a worker host")
+	send.reqBody = controllers.SendWorkerHostMessageRequest{}
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/worker-hosts", id: "listWorkerHosts", tag: "worker-hosts",
+			summary: "List paired worker hosts",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ListWorkerHostsResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/worker-hosts", id: "pairWorkerHost", tag: "worker-hosts",
+			summary: "Pair this daemon with a worker host",
+			reqBody: controllers.PairWorkerHostRequest{},
+			resps: append(with(respUnit{http.StatusCreated, controllers.WorkerHostResponse{}}),
+				respUnit{http.StatusForbidden, envelope.APIError{}}),
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/worker-hosts/{name}", id: "removeWorkerHost", tag: "worker-hosts",
+			summary:    "Forget a worker host without contacting it",
+			pathParams: []any{controllers.WorkerHostNameParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/worker-hosts/{name}/sessions", id: "listWorkerHostSessions", tag: "worker-hosts",
+			summary:    "List the sessions this daemon started on a worker host",
+			pathParams: []any{controllers.WorkerHostNameParam{}},
+			resps:      with(respUnit{http.StatusOK, controllers.ListWorkerHostSessionsResponse{}}),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/sessions", id: "spawnWorkerHostSession", tag: "worker-hosts",
+			summary:    "Start a worker session on a worker host for a local project",
+			pathParams: []any{controllers.WorkerHostNameParam{}},
+			reqBody:    controllers.SpawnWorkerHostSessionRequest{},
+			resps:      with(respUnit{http.StatusCreated, controllers.WorkerHostSessionResponse{}}),
+		},
+		send,
+		action("kill", "Terminate a worker session on a worker host"),
+		action("restore", "Restore a terminated worker session on a worker host"),
+	}
 }
 
 // systemOperations declares the startup requirements gate the desktop loading
