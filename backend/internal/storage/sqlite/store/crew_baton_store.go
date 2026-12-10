@@ -3,11 +3,11 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -34,7 +34,7 @@ func rawBaton(ctx context.Context, q batonQuerier, owner domain.SessionID) (effe
 		return domain.BatonHolder{Kind: domain.BatonHolderWorker}, domain.BatonHolder{}, false, nil
 	}
 	if err != nil {
-		return domain.BatonHolder{}, domain.BatonHolder{}, false, fmt.Errorf("read crew baton: %w", err)
+		return domain.BatonHolder{}, domain.BatonHolder{}, false, errors.Errorf("read crew baton: %w", err)
 	}
 	holder := domain.BatonHolder{Kind: domain.BatonHolderKind(kind), Role: role}
 	if holder.Kind == domain.BatonHolderRole {
@@ -59,7 +59,7 @@ func liveRoleSession(ctx context.Context, q batonQuerier, owner domain.SessionID
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("find live crew role: %w", err)
+		return "", false, errors.Errorf("find live crew role: %w", err)
 	}
 	return domain.SessionID(id), true, nil
 }
@@ -139,7 +139,7 @@ func (s *Store) ListCrewBatonEvents(ctx context.Context, owner domain.SessionID)
 		`SELECT id, from_kind, from_role, to_kind, to_role, actor, reason, created_at FROM crew_baton_events WHERE owner_session_id = ? ORDER BY id`,
 		string(owner))
 	if err != nil {
-		return nil, fmt.Errorf("list crew baton events: %w", err)
+		return nil, errors.Errorf("list crew baton events: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	out := []domain.BatonEvent{}
@@ -147,7 +147,7 @@ func (s *Store) ListCrewBatonEvents(ctx context.Context, owner domain.SessionID)
 		var e domain.BatonEvent
 		var fk, tk, actor string
 		if err := rows.Scan(&e.ID, &fk, &e.From.Role, &tk, &e.To.Role, &actor, &e.Reason, &e.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan crew baton event: %w", err)
+			return nil, errors.Errorf("scan crew baton event: %w", err)
 		}
 		e.From.Kind, e.To.Kind, e.Actor = domain.BatonHolderKind(fk), domain.BatonHolderKind(tk), domain.BatonActor(actor)
 		out = append(out, e)

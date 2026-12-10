@@ -5,11 +5,12 @@ package workerhost
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Host is one paired worker host. Token is the scoped credential the host

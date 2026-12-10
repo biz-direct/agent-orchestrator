@@ -59,7 +59,7 @@ func TestDefaultPipelineHappyPathWithAutoReview(t *testing.T) {
 	if g.State != "waiting" || g.Code != "review_running" && g.Code != "awaiting_auto_review" {
 		t.Fatalf("waiting for the reviewer: %+v", g)
 	}
-	p.setRun(reviewRun("rr1", testHead, domain.ReviewRunComplete, domain.VerdictApproved, time.Now()))
+	p.setRun(reviewRun("rr1", testHead, domain.ReviewRunCompleted, domain.VerdictApproved, time.Now()))
 	p.drive()
 	done := p.get()
 	if done.State != "completed" || done.RepairsUsed != 0 {
@@ -164,7 +164,7 @@ func TestDefaultPipelineTestRepairThenReviewRepairThatSkipsTheTesterWithAManualR
 	// 5. A person fixes the reviewer and resumes; a fresh approval for the head completes.
 	p.mustControl(paused, "resume", "user")
 	p.drive()
-	p.setRun(reviewRun("rr3", repairedHead, domain.ReviewRunComplete, domain.VerdictApproved, time.Now().Add(time.Minute)))
+	p.setRun(reviewRun("rr3", repairedHead, domain.ReviewRunCompleted, domain.VerdictApproved, time.Now().Add(time.Minute)))
 	p.drive()
 	end := p.get()
 	if end.State != "completed" || end.RepairsUsed != 2 {

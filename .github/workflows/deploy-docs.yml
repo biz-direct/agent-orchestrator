@@ -1,11 +1,8 @@
 name: Deploy docs to GitHub Pages
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "frontend/src/docs/**"
-      - ".github/workflows/deploy-docs.yml"
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
   workflow_dispatch:
 
 permissions:

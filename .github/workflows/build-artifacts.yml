@@ -53,6 +53,10 @@ permissions:
 
 env:
   VITE_WORKOS_CLIENT_ID: ${{ vars.VITE_WORKOS_CLIENT_ID }}
+  # Teams: unset (the default) gives it to nightly builds only; the repository
+  # variable set to "on" gives it to stable builds too, "off" to none. Any other
+  # value stops the build (frontend/src/shared/teams-flag.ts).
+  VITE_AO_TEAMS: ${{ vars.VITE_AO_TEAMS }}
 
 jobs:
   build:
@@ -179,7 +183,17 @@ jobs:
           # left every published build pointing its updater at the old owner,
           # alive only through GitHub's rename redirect (#3523).
           AO_RELEASE_REPO: ${{ github.repository }}
-        run: npm run make
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          if [[ "$PLATFORM" == darwin-* ]]; then
+            # macOS artifact collection only uploads the unsigned .zip; the release
+            # conductor signs/staples the .app downstream and builds the DMG via
+            # scripts/build-mac-dmg.mjs for stable releases only. Skipping MakerDMG
+            # here avoids building a discarded DMG and its hdiutil detach race.
+            npm run make -- --targets @electron-forge/maker-zip
+          else
+            npm run make
+          fi
       - name: Verify baked update feed repo
         # app-update.yml is what electron-updater reads at runtime to build the
         # feed URL; forge's prePackage hook writes it to the working dir and

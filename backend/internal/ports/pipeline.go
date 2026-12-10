@@ -2,9 +2,9 @@ package ports
 
 import (
 	"context"
-	"errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // PipelineGuard lets ordinary lifecycle shortcuts (automatic review, merge-driven

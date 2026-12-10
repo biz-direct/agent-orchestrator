@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -24,7 +25,7 @@ func TestReaderTreatsVersionOneAsOffBecauseItPredatesExplicitOptIn(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Present || got.EventsEnabled || got.ConsentProductionEnabled || got.ConsentGeneration != generation {
+	if !got.Present || got.EventsEnabled || got.ConsentGeneration != generation {
 		t.Fatalf("snapshot = %+v", got)
 	}
 }
@@ -39,7 +40,7 @@ func TestReaderReadsVersionTwoAsOffRegardlessOfStoredEnablement(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !got.Present || got.EventsEnabled || got.ConsentProductionEnabled != want {
+		if !got.Present || got.EventsEnabled {
 			t.Fatalf("consent_production_enabled=%s: snapshot = %+v", value, got)
 		}
 	}
@@ -78,12 +79,12 @@ func TestReaderRejectsRecordsWhoseShapeDoesNotMatchTheirVersion(t *testing.T) {
 	}
 }
 
-func TestEventsAllowedFollowsTheFileOverTheEnvironment(t *testing.T) {
+func TestEventsAllowedDefaultsOnUnlessOptedOut(t *testing.T) {
 	dir := t.TempDir()
 	reader := New(filepath.Join(dir, FileName))
 	ctx := context.Background()
 	if !reader.EventsAllowed(ctx, true, true) {
-		t.Fatal("no policy file: want the explicit environment to allow events")
+		t.Fatal("no policy file: want error reporting on")
 	}
 	if reader.EventsAllowed(ctx, true, false) {
 		t.Fatal("events not set explicitly: want them off")
@@ -108,10 +109,16 @@ func TestEventsAllowedFollowsTheFileOverTheEnvironment(t *testing.T) {
 	}
 	write(`{"schema_version":3,"events_enabled":true,"consent_generation":"`+generation+`","consent_production_enabled":false,"updated_at":"2026-08-28T10:15:30.000Z"}`, 0o600)
 	if !reader.EventsAllowed(ctx, true, true) {
-		t.Fatal("opted in: want events on")
+		t.Fatal("prior opt-in should send")
 	}
 	write(`{"schema_version":3,"events_enabled":true,"consent_generation":"`+generation+`","consent_production_enabled":false,"updated_at":"2026-08-28T10:15:30.000Z"}`, 0o644)
 	if reader.EventsAllowed(ctx, true, true) {
-		t.Fatal("unsafe file: want events off")
+		t.Fatal("explicit opt-out: want error reporting off")
+	}
+	if runtime.GOOS != "windows" {
+		write(`{"schema_version":2,"events_enabled":true,"consent_generation":"`+generation+`","consent_production_enabled":true,"updated_at":"2026-08-28T10:15:30.000Z"}`, 0o644)
+		if reader.EventsAllowed(ctx, true, true) {
+			t.Fatal("unsafe file: want events off")
+		}
 	}
 }

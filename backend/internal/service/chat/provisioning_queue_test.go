@@ -64,6 +64,30 @@ func provisioningServiceOver(t *testing.T, store chatsvc.Store, st *sqlite.Store
 	})
 }
 
+func TestQueueUserMessageExcludesSpawnOpeningPromptFromUsage(t *testing.T) {
+	st, id := openProvisioningStore(t, domain.SessionProvisionProvisioning)
+	st.SetUsageTelemetryAllowed(func() bool { return true })
+	svc := provisioningService(t, st)
+	ctx := context.Background()
+	if _, err := svc.QueueUserMessage(ctx, id, ports.ChatUserMessage{
+		Text: "spawn task brief", Origin: domain.MessageOriginHuman, SpawnOpeningPrompt: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if batches, err := st.DrainUsageMessages(ctx, 10, false, "install-one"); err != nil || len(batches) != 0 {
+		t.Fatalf("opening prompt batches = %+v, err=%v", batches, err)
+	}
+	if _, err := svc.QueueUserMessage(ctx, id, ports.ChatUserMessage{
+		Text: "direct follow-up", Origin: domain.MessageOriginHuman, ClientMessageID: "direct-follow-up",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	batches, err := st.DrainUsageMessages(ctx, 10, false, "install-one")
+	if err != nil || len(batches) != 1 || batches[0].Count != 1 {
+		t.Fatalf("direct message batches = %+v, err=%v", batches, err)
+	}
+}
+
 type staleProvisioningReader struct{ record domain.SessionRecord }
 
 func (r staleProvisioningReader) GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error) {
@@ -212,6 +236,67 @@ func TestSendWithoutControllerStillRefusedWhenNotProvisioning(t *testing.T) {
 	}
 }
 
+func startAccountMove(t *testing.T, st *sqlite.Store, id domain.SessionID, phase domain.SessionInterfaceTransitionPhase) {
+	t.Helper()
+	now := time.Now().UTC()
+	if _, created, err := st.CreateSessionInterfaceTransition(context.Background(), domain.SessionInterfaceTransition{
+		ID: "move-1", SessionID: id, SourceMode: domain.SessionModeChat, TargetMode: domain.SessionModeChat,
+		Policy: domain.SessionInterfaceTransitionDrain, HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict,
+		Phase: phase, SourceAccountID: "old-account", TargetAccountID: "new-account", CreatedAt: now, UpdatedAt: now,
+	}); err != nil || !created {
+		t.Fatalf("create account move: created=%v err=%v", created, err)
+	}
+}
+
+func TestSendWhileAccountMoveDrainsIsRefusedWithoutQueueing(t *testing.T) {
+	st, id := openProvisioningStore(t, domain.SessionProvisionReady)
+	svc := provisioningService(t, st)
+	startAccountMove(t, st, id, domain.SessionInterfaceTransitionDraining)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := svc.Send(ctx, id, ports.ChatUserMessage{Text: "sent while the turn drains", Origin: domain.MessageOriginHuman})
+	if !errors.Is(err, chatsvc.ErrNoController) {
+		t.Fatalf("send while the old agent drains = %v, want an immediate ErrNoController", err)
+	}
+	snapshot, err := svc.Snapshot(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Turns) != 0 {
+		t.Fatalf("turns = %+v, want nothing queued for the old agent", snapshot.Turns)
+	}
+}
+
+func TestSendDuringAccountMoveQueuesForTheNewAgent(t *testing.T) {
+	st, id := openProvisioningStore(t, domain.SessionProvisionReady)
+	svc := provisioningService(t, st)
+	ctx := context.Background()
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), id) })
+	startAccountMove(t, st, id, domain.SessionInterfaceTransitionSourceStopped)
+
+	turn, err := svc.Send(ctx, id, ports.ChatUserMessage{Text: "sent during the move", Origin: domain.MessageOriginHuman})
+	if err != nil || turn.State != domain.TurnStateQueued {
+		t.Fatalf("send during account move = %+v, err = %v; want queued", turn, err)
+	}
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: id, ProjectID: testProject, Kind: domain.KindWorker,
+		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(),
+		ControllerReady: func(chatsvc.StartResult) (chatsvc.ControllerCommit, error) {
+			return chatsvc.ControllerCommit{}, nil
+		},
+	}); err != nil {
+		t.Fatalf("start the new agent: %v", err)
+	}
+	snapshot, err := svc.Snapshot(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Turns) != 1 || snapshot.Turns[0].State == domain.TurnStateFailed {
+		t.Fatalf("turns after the new agent started = %+v, want the queued message kept", snapshot.Turns)
+	}
+}
+
 // The queue advances the conversation sequence without a single provider event.
 // Start must still treat this as a conversation's first controller: reserving a
 // fresh provider boundary here would open a brand-new session as if it were a
@@ -309,13 +394,28 @@ func provisioningOrchestrator(t *testing.T, st *sqlite.Store, id domain.SessionI
 	}
 }
 
-func startOrchestratorController(t *testing.T, svc *chatsvc.Service, id domain.SessionID) {
+func startOrchestratorController(t *testing.T, st *sqlite.Store, svc *chatsvc.Service, id domain.SessionID) {
 	t.Helper()
 	if _, err := svc.Start(context.Background(), chatsvc.StartConfig{
 		SessionID: id, ProjectID: testProject, Kind: domain.KindOrchestrator,
 		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(),
-		ControllerReady: func(chatsvc.StartResult) (chatsvc.ControllerCommit, error) {
-			return chatsvc.ControllerCommit{}, nil
+		ControllerReady: func(result chatsvc.StartResult) (chatsvc.ControllerCommit, error) {
+			if result.ProviderBoundary == nil {
+				return chatsvc.ControllerCommit{}, nil
+			}
+			record, _, err := st.GetSession(context.Background(), id)
+			if err != nil {
+				return chatsvc.ControllerCommit{}, err
+			}
+			record.ProvisionState = domain.SessionProvisionReady
+			record.Metadata.ProviderConversationID = result.ProviderConversationID
+			record.Metadata.ControllerGeneration = result.ControllerGeneration
+			if err := st.CommitChatSpawn(context.Background(), record, *result.ProviderBoundary); err != nil {
+				return chatsvc.ControllerCommit{}, err
+			}
+			committed := result.Conversation
+			committed.ActiveBranchID = result.ProviderBoundary.ID
+			return chatsvc.ControllerCommit{Conversation: committed}, nil
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -364,7 +464,7 @@ func TestOrchestratorOpeningPromptDrainsInProjectConversation(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			startOrchestratorController(t, svc, id)
+			startOrchestratorController(t, st, svc, id)
 			if err := svc.DrainQueued(ctx, id); err != nil {
 				t.Fatalf("drain after controller start: %v", err)
 			}
@@ -424,7 +524,7 @@ func TestStrandedPromptFromEarlierRunIsNotReplayed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	startOrchestratorController(t, svc, id)
+	startOrchestratorController(t, st, svc, id)
 	if err := svc.DrainQueued(ctx, id); err != nil {
 		t.Fatalf("drain after restart: %v", err)
 	}
@@ -475,7 +575,7 @@ func TestQueuedSendRacingFirstStartLandsInProjectConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	startOrchestratorController(t, svc, id)
+	startOrchestratorController(t, st, svc, id)
 	if err := svc.DrainQueued(ctx, id); err != nil {
 		t.Fatalf("drain after controller start: %v", err)
 	}
@@ -739,9 +839,10 @@ func TestReplacementOrchestratorFirstStartReservesBoundaryForInheritedThread(t *
 		{Kind: ports.ChatEventMessageCompleted, ProviderEventID: "replay-answer", ProviderTurnID: "replayed-turn", ProviderItemID: "replay-answer-item", Text: "On it."},
 		{Kind: ports.ChatEventTurnCompleted, ProviderEventID: "replay-complete", ProviderTurnID: "replayed-turn", TurnState: domain.TurnStateCompleted},
 	}}
+	var resumedCfg ports.ChatResumeConfig
 	restarted := chatsvc.New(chatsvc.Options{
 		Store: st, Sessions: st, Reader: fullSnapshotReader(st),
-		Drivers: fakeRegistry{driver: fakeDriver{conv: replay}},
+		Drivers: fakeRegistry{driver: fakeDriver{conv: replay, resumeCfg: &resumedCfg}},
 		Log:     slog.New(slog.DiscardHandler),
 		NewID:   sequentialIDs("restart"),
 	})
@@ -753,6 +854,9 @@ func TestReplacementOrchestratorFirstStartReservesBoundaryForInheritedThread(t *
 		t.Fatalf("resume after restart: %v", err)
 	}
 	t.Cleanup(func() { _ = restarted.Stop(context.Background(), id) })
+	if resumedCfg.FreshIfMissing {
+		t.Fatal("a boundary that answered a turn may start fresh, which would drop its thread")
+	}
 	if replay.historyReads() == 0 {
 		t.Fatal("resume did not replay native history")
 	}
@@ -768,6 +872,104 @@ func TestReplacementOrchestratorFirstStartReservesBoundaryForInheritedThread(t *
 	}
 	if prompts != 1 || len(resumed.Turns) != 1 || resumed.Turns[0].State != domain.TurnStateCompleted {
 		t.Fatalf("after restart: %d opening prompts, turns %+v; want one prompt on one completed turn", prompts, resumed.Turns)
+	}
+}
+
+// A replacement orchestrator nobody wrote to never had a turn on its own
+// boundary, so its provider may never have saved the thread (Codex keeps no
+// rollout before the first message). After a restart it starts fresh in place
+// instead of failing every resume, and the branch moves to the fresh thread.
+func TestUnansweredReplacementOrchestratorStartsFreshAfterRestart(t *testing.T) {
+	st, id := openProvisioningStore(t, domain.SessionProvisionProvisioning)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	provisioningOrchestrator(t, st, id)
+	previous, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: testProject, Kind: domain.KindOrchestrator,
+		Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+		CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("seed earlier orchestrator: %v", err)
+	}
+	project, err := st.CreateConversation(ctx, "project-narrative",
+		domain.ConversationScopeProject, testProject, previous.ID, now)
+	if err != nil {
+		t.Fatalf("seed project conversation: %v", err)
+	}
+	if err := st.UpsertActivity(ctx, project.ID, "", domain.ConversationActivity{
+		ID: "earlier-work", Kind: domain.ActivityKindSystem,
+		Status: domain.ActivityStatusCompleted, Summary: "earlier orchestrator work",
+	}, now); err != nil {
+		t.Fatalf("seed project history: %v", err)
+	}
+	previous.Metadata.ProviderConversationID = "predecessor-thread"
+	previous.IsTerminated = true
+	if err := st.UpdateSession(ctx, previous); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st, Reader: fullSnapshotReader(st),
+		Drivers: fakeRegistry{driver: fakeDriver{conv: newFakeConversation()}},
+		Log:     slog.New(slog.DiscardHandler),
+		NewID:   sequentialIDs("first-start"),
+	})
+	var boundary *domain.ConversationBranch
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: id, ProjectID: testProject, Kind: domain.KindOrchestrator,
+		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(),
+		ControllerReady: func(result chatsvc.StartResult) (chatsvc.ControllerCommit, error) {
+			boundary = result.ProviderBoundary
+			if boundary == nil {
+				return chatsvc.ControllerCommit{}, errors.New("no provider boundary for the replacement")
+			}
+			rec, _, err := st.GetSession(ctx, id)
+			if err != nil {
+				return chatsvc.ControllerCommit{}, err
+			}
+			rec.ProvisionState = domain.SessionProvisionReady
+			rec.Metadata.ProviderConversationID = result.ProviderConversationID
+			rec.Metadata.ControllerGeneration = result.ControllerGeneration
+			rec.UpdatedAt = now
+			if err := st.CommitChatSpawn(ctx, rec, *boundary); err != nil {
+				return chatsvc.ControllerCommit{}, err
+			}
+			committed := result.Conversation
+			committed.ActiveBranchID = boundary.ID
+			return chatsvc.ControllerCommit{Conversation: committed}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Stop(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+
+	// The provider cannot find thread-1 and starts fresh-thread in its place.
+	fresh := newFakeConversation()
+	fresh.providerConversationID = "fresh-thread"
+	var resumedCfg ports.ChatResumeConfig
+	restarted := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st, Reader: fullSnapshotReader(st),
+		Drivers: fakeRegistry{driver: fakeDriver{conv: fresh, resumeCfg: &resumedCfg}},
+		Log:     slog.New(slog.DiscardHandler),
+		NewID:   sequentialIDs("restart"),
+	})
+	if _, err := restarted.Start(ctx, chatsvc.StartConfig{
+		SessionID: id, ProjectID: testProject, Kind: domain.KindOrchestrator,
+		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(),
+		ProviderConversationID: "thread-1", HistoryMode: ports.ChatHistoryImport,
+	}); err != nil {
+		t.Fatalf("resume after restart: %v", err)
+	}
+	t.Cleanup(func() { _ = restarted.Stop(context.Background(), id) })
+	if !resumedCfg.FreshIfMissing {
+		t.Fatal("resume of an unanswered replacement boundary may not start fresh, so it fails forever")
+	}
+	branch, err := st.ConversationBranch(ctx, project.ID, boundary.ID)
+	if err != nil || branch.ProviderConversationID != "fresh-thread" {
+		t.Fatalf("boundary after fresh start = %+v, err=%v; want fresh-thread", branch, err)
 	}
 }
 

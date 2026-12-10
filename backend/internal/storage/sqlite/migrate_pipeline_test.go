@@ -21,6 +21,10 @@ func TestPipelineMigrationIsOneTransactionalMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
+		// The later migration only adds lookup indexes; it carries no schema.
+		if e.Name() == "20261209231000000_fork_pipeline_fk_indexes.sql" {
+			continue
+		}
 		if strings.Contains(e.Name(), "pipeline") && e.Name() != "0178_pipeline_runs.sql" {
 			t.Fatalf("unexpected extra pipeline migration %s: the schema is carried by 0178", e.Name())
 		}

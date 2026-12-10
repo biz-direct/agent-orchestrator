@@ -20,7 +20,7 @@ func gateBase() ReviewInput {
 		Checkpoint: gateHead, Branch: "feat/x", Git: GitState{Branch: "feat/x", Head: gateHead},
 		Facts: ReviewFacts{
 			PRs:    []domain.PullRequest{{URL: gatePR, Number: 9, SourceBranch: "feat/x", HeadSHA: gateHead, CI: domain.CIPassing, CIObservedAt: time.Now()}},
-			Runs:   []domain.ReviewRun{{ID: "r1", PRURL: gatePR, TargetSHA: gateHead, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved, CreatedAt: time.Now()}},
+			Runs:   []domain.ReviewRun{{ID: "r1", PRURL: gatePR, TargetSHA: gateHead, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved, CreatedAt: time.Now()}},
 			Checks: map[string][]domain.PullRequestCheck{},
 		},
 	}
@@ -70,14 +70,14 @@ func TestEvaluateReviewDecisions(t *testing.T) {
 			kind:   ReviewWait, code: WaitAwaitingManual,
 		},
 		{name: "review running", mutate: func(in *ReviewInput) { in.Facts.Runs[0].Status, in.Facts.Runs[0].Verdict = domain.ReviewRunRunning, "" }, kind: ReviewWait, code: WaitReviewRunning},
-		{name: "review delivered counts as complete", mutate: func(in *ReviewInput) { in.Facts.Runs[0].Status = domain.ReviewRunDelivered }, kind: ReviewComplete, code: GateReady},
+		{name: "review delivered counts as complete", mutate: func(in *ReviewInput) { in.Facts.Runs[0].Status = domain.ReviewRunCompleted }, kind: ReviewComplete, code: GateReady},
 		{name: "reviewer failed", mutate: func(in *ReviewInput) { in.Facts.Runs[0].Status = domain.ReviewRunFailed }, kind: ReviewPause, pause: ReasonReviewOperational},
 		{name: "no verdict", mutate: func(in *ReviewInput) { in.Facts.Runs[0].Verdict = "" }, kind: ReviewPause, pause: ReasonReviewOperational},
 		{name: "changes requested", mutate: func(in *ReviewInput) { in.Facts.Runs[0].Verdict = domain.VerdictChangesRequested }, kind: ReviewPause, pause: ReasonReviewChangesRequested, failedAt: true},
 		{
 			name: "the newest pass for the head wins",
 			mutate: func(in *ReviewInput) {
-				in.Facts.Runs = append(in.Facts.Runs, domain.ReviewRun{ID: "r2", PRURL: gatePR, TargetSHA: gateHead, Status: domain.ReviewRunComplete, Verdict: domain.VerdictChangesRequested, CreatedAt: time.Now().Add(time.Minute)})
+				in.Facts.Runs = append(in.Facts.Runs, domain.ReviewRun{ID: "r2", PRURL: gatePR, TargetSHA: gateHead, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictChangesRequested, CreatedAt: time.Now().Add(time.Minute)})
 			},
 			kind: ReviewPause, pause: ReasonReviewChangesRequested, failedAt: true,
 		},

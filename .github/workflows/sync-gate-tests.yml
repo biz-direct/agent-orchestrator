@@ -4,14 +4,9 @@ name: sync-gate tests
 # Lint the upstream-sync scripts.
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    paths:
-      - ".github/scripts/**"
-      - ".github/workflows/sync-upstream.yml"
-      - ".github/workflows/sync-upstream-gate.yml"
-      - ".github/workflows/sync-gate-tests.yml"
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
+  workflow_dispatch:
 
 permissions:
   contents: read

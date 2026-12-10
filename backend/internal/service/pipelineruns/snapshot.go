@@ -4,11 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pipeline"
 )
 
@@ -100,7 +100,7 @@ type snapshotInput struct {
 // definitions regardless of who started the run.
 func buildSnapshot(in snapshotInput) (Snapshot, string, string, error) {
 	if in.Workflow.Workflow == nil || !in.Workflow.Valid {
-		return Snapshot{}, "", "", fmt.Errorf("workflow %q is not valid", in.Workflow.ID)
+		return Snapshot{}, "", "", errors.Errorf("workflow %q is not valid", in.Workflow.ID)
 	}
 	w := in.Workflow.Workflow
 	snap := Snapshot{
@@ -122,7 +122,7 @@ func buildSnapshot(in snapshotInput) (Snapshot, string, string, error) {
 		if st.Profile != "" {
 			pe, ok := in.Catalog.FindProfile(st.Profile)
 			if !ok || !pe.Valid || pe.Profile == nil {
-				return Snapshot{}, "", "", fmt.Errorf("stage %q references unavailable profile %q", st.ID, st.Profile)
+				return Snapshot{}, "", "", errors.Errorf("stage %q references unavailable profile %q", st.ID, st.Profile)
 			}
 			profile = pe.Profile
 			if !seen[profile.ID] {
@@ -138,10 +138,10 @@ func buildSnapshot(in snapshotInput) (Snapshot, string, string, error) {
 		resolveStageSettings(&ss, profile, in.Worker)
 		if ov, ok := in.Overrides[st.ID]; ok {
 			if st.Kind == pipeline.StageBuild {
-				return Snapshot{}, "", "", fmt.Errorf("stage %q is the regular worker and keeps its own harness and model", st.ID)
+				return Snapshot{}, "", "", errors.Errorf("stage %q is the regular worker and keeps its own harness and model", st.ID)
 			}
 			if st.Kind == pipeline.StageReview {
-				return Snapshot{}, "", "", fmt.Errorf("stage %q is AO's built-in review and uses the configured reviewer; change the reviewer in the task's review settings", st.ID)
+				return Snapshot{}, "", "", errors.Errorf("stage %q is AO's built-in review and uses the configured reviewer; change the reviewer in the task's review settings", st.ID)
 			}
 			if ov.Harness != "" {
 				ss.Harness = ov.Harness
@@ -155,13 +155,13 @@ func buildSnapshot(in snapshotInput) (Snapshot, string, string, error) {
 	}
 	for id := range in.Overrides {
 		if !seen[id] && !stageExists(w.Stages, id) {
-			return Snapshot{}, "", "", fmt.Errorf("override names unknown stage %q", id)
+			return Snapshot{}, "", "", errors.Errorf("override names unknown stage %q", id)
 		}
 	}
 	sort.Slice(snap.Profiles, func(i, j int) bool { return snap.Profiles[i].ID < snap.Profiles[j].ID })
 	data, err := json.Marshal(snap)
 	if err != nil {
-		return Snapshot{}, "", "", fmt.Errorf("marshal snapshot: %w", err)
+		return Snapshot{}, "", "", errors.Errorf("marshal snapshot: %w", err)
 	}
 	sum := sha256.Sum256(data)
 	return snap, string(data), hex.EncodeToString(sum[:]), nil
@@ -196,7 +196,7 @@ func resolveStageSettings(ss *SnapshotStage, profile *pipeline.Profile, worker d
 func parseSnapshot(raw string) (Snapshot, error) {
 	var snap Snapshot
 	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
-		return Snapshot{}, fmt.Errorf("decode pipeline snapshot: %w", err)
+		return Snapshot{}, errors.Errorf("decode pipeline snapshot: %w", err)
 	}
 	return snap, nil
 }

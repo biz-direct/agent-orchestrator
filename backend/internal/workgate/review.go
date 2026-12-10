@@ -219,10 +219,10 @@ func EvaluateReview(in ReviewInput) ReviewDecision {
 		return d
 	}
 	switch {
-	case run.Status == domain.ReviewRunRunning:
+	case run.Status.IsActive():
 		d.Kind, d.Code, d.Detail = ReviewWait, WaitReviewRunning, "The built-in review is running for this revision"
 		return d
-	case run.Status == domain.ReviewRunFailed || run.Status == domain.ReviewRunCancelled:
+	case run.Status == domain.ReviewRunFailed || run.Status == domain.ReviewRunCancelled || run.Status == domain.ReviewRunSuperseded:
 		return withPR(pause(ReasonReviewOperational, fmt.Sprintf("The built-in review %s for revision %s. AO does not retry it behind the run's back; fix the reviewer and trigger it again", run.Status, ShortCommit(in.Checkpoint))), d)
 	case run.Verdict == domain.VerdictChangesRequested:
 		out := withPR(pause(ReasonReviewChangesRequested, fmt.Sprintf("The built-in review requested changes on revision %s. This workflow has no repair route, so resuming would re-evaluate the same revision; address the findings, then cancel this run and start a new one on the new head", ShortCommit(in.Checkpoint))), d)

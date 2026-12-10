@@ -1,32 +1,23 @@
 name: Optional private submodule
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".gitmodules"
-      - "private/ao-cloud"
-      - "test/submodule/**"
-      - ".github/workflows/optional-private-submodule.yml"
-  pull_request:
-    paths:
-      - ".gitmodules"
-      - "private/ao-cloud"
-      - "test/submodule/**"
-      - ".github/workflows/optional-private-submodule.yml"
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: true
 
 jobs:
   unauthenticated-recursive-clone:
     # Fork: upstream private-submodule layout.
     if: github.repository == 'OrchestratorInc/agent-orchestrator'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // maxResponseBytes bounds how much of a worker host's response is read.
@@ -63,12 +65,12 @@ func (c *client) do(ctx context.Context, method, path string, headers map[string
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("reach worker host: %w", err)
+		return errors.Errorf("reach worker host: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return fmt.Errorf("read worker host response: %w", err)
+		return errors.Errorf("read worker host response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		remote := &RemoteError{Status: resp.StatusCode}

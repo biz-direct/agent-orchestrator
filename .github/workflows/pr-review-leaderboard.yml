@@ -1,10 +1,11 @@
 name: PR Review Leaderboard
 
 on:
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
   # pull_request_target lets the workflow comment on PRs from forks. This job
   # deliberately does not check out or execute code from the pull request.
-  pull_request_target:
-    types: [opened]
+  workflow_dispatch:
 
 permissions:
   contents: read
