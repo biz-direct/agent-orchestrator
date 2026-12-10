@@ -22,7 +22,7 @@ function CopyButton({ text, label, copyLabel }: { text: string; label: string; c
 	};
 	return (
 		<Button type="button" size="sm" variant="secondary" aria-label={copyLabel ?? label} onClick={() => void copy()}>
-			<Copy className="size-3.5" aria-hidden="true" />
+			<Copy className="size-icon-sm" aria-hidden="true" />
 			{copied ? t("settings.prompts.copied") : label}
 		</Button>
 	);
@@ -57,7 +57,7 @@ export function PromptDisclosure({
 						onOpenChange?.(!open);
 					}}
 				>
-					<ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} aria-hidden="true" />
+					<ChevronRight className={cn("size-icon-sm shrink-0 transition-transform", open && "rotate-90")} aria-hidden="true" />
 					<span className="truncate">{title}</span>
 					{hint}
 				</button>

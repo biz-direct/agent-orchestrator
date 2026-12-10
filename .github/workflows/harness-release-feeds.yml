@@ -5,17 +5,11 @@ name: Harness release feeds
 # see fakes, so a daily live run surfaces a broken feed before users see an
 # "unknown" update status.
 on:
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
   schedule:
     - cron: "23 6 * * *"
   workflow_dispatch:
-  pull_request:
-    paths:
-      - "backend/internal/service/systeminstall/official_versions.go"
-      - "backend/internal/service/systeminstall/manager_versions.go"
-      - "backend/internal/service/systeminstall/update_version.go"
-      - "backend/internal/service/systeminstall/agentplans.go"
-      - "backend/internal/service/systeminstall/release_feeds_live_test.go"
-      - ".github/workflows/harness-release-feeds.yml"
 
 permissions:
   contents: read

@@ -228,7 +228,7 @@ func TestReviewManualWaitThenApprovedAndPassingCIcompletes(t *testing.T) {
 		t.Fatalf("review stage must be linked to the exact head and run: %+v ok=%v err=%v", link, ok, err)
 	}
 
-	r.setRun(reviewRun("rr1", head, domain.ReviewRunComplete, domain.VerdictApproved, now))
+	r.setRun(reviewRun("rr1", head, domain.ReviewRunCompleted, domain.VerdictApproved, now))
 	r.reviews.set(func(f *pipelineruns.ReviewFacts) {
 		f.PRs[0].CI = domain.CIPending
 	})
@@ -347,7 +347,7 @@ func TestReviewChangesRequestedWithoutARepairRoutePausesAndDoesNotWakeTheWorker(
 	r := newReviewing(t, false)
 	_, head := r.toReviewVia("review-norepair")
 	r.setPR(head)
-	r.setRun(reviewRun("rr1", head, domain.ReviewRunComplete, domain.VerdictChangesRequested, time.Now()))
+	r.setRun(reviewRun("rr1", head, domain.ReviewRunCompleted, domain.VerdictChangesRequested, time.Now()))
 	sent := len(r.messenger.sent)
 	r.drive()
 	v := r.get()
@@ -382,7 +382,7 @@ func TestReviewApprovalForAnotherHeadNeverCounts(t *testing.T) {
 	r := newReviewing(t, false)
 	_, head := r.toReview()
 	r.setPR(head)
-	r.setRun(reviewRun("old", "1111111111111111111111111111111111111111", domain.ReviewRunComplete, domain.VerdictApproved, time.Now()))
+	r.setRun(reviewRun("old", "1111111111111111111111111111111111111111", domain.ReviewRunCompleted, domain.VerdictApproved, time.Now()))
 	r.drive()
 	v := r.get()
 	if v.State != "running" || gateOf(t, v).Code != pipelineruns.WaitAwaitingManual || gateOf(t, v).ReviewRunID != "" {
@@ -465,7 +465,7 @@ func TestReviewUnknownOrUnclassifiedCINeverPasses(t *testing.T) {
 			r := newReviewing(t, false)
 			_, head := r.toReview()
 			r.setPR(head)
-			r.setRun(reviewRun("rr1", head, domain.ReviewRunComplete, domain.VerdictApproved, time.Now()))
+			r.setRun(reviewRun("rr1", head, domain.ReviewRunCompleted, domain.VerdictApproved, time.Now()))
 			r.reviews.set(tc.mutate)
 			r.drive()
 			v := r.get()
@@ -487,7 +487,7 @@ func TestReviewNoRequiredCIMeansNoInventedRequirement(t *testing.T) {
 	_, head := r.toReview()
 	r.setPR(head)
 	r.reviews.set(func(f *pipelineruns.ReviewFacts) { f.PRs[0].CI = domain.CIUnknown })
-	r.setRun(reviewRun("rr1", head, domain.ReviewRunComplete, domain.VerdictApproved, time.Now()))
+	r.setRun(reviewRun("rr1", head, domain.ReviewRunCompleted, domain.VerdictApproved, time.Now()))
 	r.drive()
 	if v := r.get(); v.State != "completed" {
 		t.Fatalf("a repository with no checks completes on approval alone: %+v", v.ReviewGate)
@@ -501,7 +501,7 @@ func TestReviewNonRequiredFailingChecksDoNotBlock(t *testing.T) {
 	r.reviews.set(func(f *pipelineruns.ReviewFacts) {
 		f.PRs[0].CI, f.PRs[0].ProviderMergeStateStatus = domain.CIFailing, "UNSTABLE"
 	})
-	r.setRun(reviewRun("rr1", head, domain.ReviewRunComplete, domain.VerdictApproved, time.Now()))
+	r.setRun(reviewRun("rr1", head, domain.ReviewRunCompleted, domain.VerdictApproved, time.Now()))
 	r.drive()
 	if v := r.get(); v.State != "completed" {
 		t.Fatalf("an UNSTABLE merge state means only non-required checks fail: %+v", v.ReviewGate)
@@ -592,7 +592,7 @@ func TestReviewSurvivesADaemonRestart(t *testing.T) {
 	if v := r.get(); v.State != "running" {
 		t.Fatalf("restart must not pause a waiting review: %+v", v)
 	}
-	r.setRun(reviewRun("rr1", head, domain.ReviewRunComplete, domain.VerdictApproved, time.Now()))
+	r.setRun(reviewRun("rr1", head, domain.ReviewRunCompleted, domain.VerdictApproved, time.Now()))
 	if err := again.DriveHandoffs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -622,7 +622,7 @@ func TestReviewPausedOnAWorkerFixableReasonAdmitsTheOwnerButNotWhileEvaluating(t
 		t.Fatal("while AO's review evaluates the revision nothing may change it")
 	}
 	// A failing, non-required-unprovable check pauses the run on ci_failing.
-	r.setRun(reviewRun("rr1", head, domain.ReviewRunComplete, domain.VerdictApproved, time.Now()))
+	r.setRun(reviewRun("rr1", head, domain.ReviewRunCompleted, domain.VerdictApproved, time.Now()))
 	r.reviews.set(func(f *pipelineruns.ReviewFacts) {
 		f.PRs[0].CI, f.PRs[0].ProviderMergeStateStatus = domain.CIFailing, "BLOCKED"
 	})

@@ -30,7 +30,7 @@ it("a fresh packaged profile makes zero outbound telemetry requests and initiali
 	expect(transportFactory).not.toHaveBeenCalled();
 	expect(readTelemetryOptInSync(dataDir)).toBe(false);
 	expect(await buildTelemetryBootstrap({ AO_DATA_DIR: dataDir }, "1.0.0", "linux", home, true, controller.snapshot())).toBeNull();
-	expect(daemonTelemetryEnv(readTelemetryOptInSync(dataDir), {}, false, "1.0.0")).toMatchObject({
+	expect(daemonTelemetryEnv(readTelemetryOptInSync(dataDir), { AO_TELEMETRY_EVENTS: "on", AO_TELEMETRY_REMOTE: "posthog", AO_TELEMETRY_POSTHOG_KEY: "phc_test", AO_SENTRY_DSN: "https://example.invalid/1" })).toMatchObject({
 		AO_TELEMETRY_EVENTS: "off",
 		AO_TELEMETRY_REMOTE: "off",
 		AO_TELEMETRY_POSTHOG_KEY: "",

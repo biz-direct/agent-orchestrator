@@ -100,7 +100,7 @@ func (p *fullPipeline) toReviewStage() string {
 }
 
 func changesRequested(id, head, body string) domain.ReviewRun {
-	r := reviewRun(id, head, domain.ReviewRunComplete, domain.VerdictChangesRequested, time.Now())
+	r := reviewRun(id, head, domain.ReviewRunCompleted, domain.VerdictChangesRequested, time.Now())
 	r.Body, r.GithubReviewID = body, "9001"
 	return r
 }
@@ -186,7 +186,7 @@ func TestReviewFeedbackReturnsToTheOriginalBuilderThenStraightBackToReview(t *te
 	if p.reviews.triggerCount() != 2 {
 		t.Fatalf("auto review triggers again on each return: %d", p.reviews.triggerCount())
 	}
-	p.setRun(reviewRun("rr2", newHead, domain.ReviewRunComplete, domain.VerdictApproved, time.Now()))
+	p.setRun(reviewRun("rr2", newHead, domain.ReviewRunCompleted, domain.VerdictApproved, time.Now()))
 	p.drive()
 	done := p.get()
 	if done.State != "completed" || done.RepairsUsed != 1 {

@@ -10,31 +10,23 @@ name: e2e-gate tests
 # test runner and need no dependency install.
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    paths:
-      - "scripts/ao-e2e-pod-gate.mjs"
-      - "scripts/ao-e2e-pod-gate.test.mjs"
-      - ".github/workflows/e2e-gate-tests.yml"
-      # The gate runner's verdict parser is a contract against what the pod
-      # harness emits (AO_VERDICT lines from boot-real.sh) and what the release
-      # conductor invokes. Re-run the contract tests when the harness moves so
-      # a producer change that breaks the contract cannot slip past.
-      - "test/e2e-pod/**"
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: true
 
 jobs:
   test:
     # Fork: tests the upstream release conductor's pod gate.
     if: github.repository == 'OrchestratorInc/agent-orchestrator'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

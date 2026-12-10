@@ -1,13 +1,11 @@
 name: Sync contributor Project
 
 on:
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
   workflow_dispatch:
   schedule:
     - cron: '*/15 * * * *'
-  pull_request:
-    paths:
-      - ".github/scripts/contributor-project/**"
-      - ".github/workflows/contributor-project.yml"
 
 permissions:
   contents: read

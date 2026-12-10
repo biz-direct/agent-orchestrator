@@ -1,4 +1,5 @@
-import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { apiErrorException } from "../lib/api-error-exception";
+import { apiClient } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
 
 export const orchestratorRulesFileQueryKey = (projectId: string, hostId: string | undefined, path: string) =>
@@ -13,6 +14,6 @@ export async function fetchOrchestratorRulesFile(projectId: string, hostId: stri
 	const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/projects/{id}/orchestrator-rules-file", {
 		params: { path: { id: projectId }, query: { path } },
 	});
-	if (error) throw new Error(apiErrorMessage(error));
+	if (error) throw apiErrorException(error);
 	return data?.content ?? "";
 }

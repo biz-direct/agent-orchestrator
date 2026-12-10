@@ -3,12 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -43,7 +43,7 @@ func (s *Store) CreatePipelineRun(ctx context.Context, run domain.PipelineRun, f
 		if strings.Contains(err.Error(), "idx_pipeline_runs_active_session") || strings.Contains(err.Error(), "pipeline_runs.session_id") {
 			return domain.PipelineRun{}, domain.PipelineStageAttempt{}, domain.ErrPipelineRunActive
 		}
-		return domain.PipelineRun{}, domain.PipelineStageAttempt{}, fmt.Errorf("create pipeline run: %w", err)
+		return domain.PipelineRun{}, domain.PipelineStageAttempt{}, errors.Errorf("create pipeline run: %w", err)
 	}
 	return pipelineRunFromGen(outRun), pipelineAttemptFromGen(outAttempt), nil
 }
@@ -70,7 +70,7 @@ func (s *Store) GetLatestPipelineRunBySession(ctx context.Context, id domain.Ses
 func (s *Store) ListUnfinishedPipelineRuns(ctx context.Context) ([]domain.PipelineRun, error) {
 	rows, err := s.qr.ListUnfinishedPipelineRuns(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list unfinished pipeline runs: %w", err)
+		return nil, errors.Errorf("list unfinished pipeline runs: %w", err)
 	}
 	out := make([]domain.PipelineRun, 0, len(rows))
 	for _, row := range rows {
@@ -84,7 +84,7 @@ func (s *Store) ListUnfinishedPipelineRuns(ctx context.Context) ([]domain.Pipeli
 func (s *Store) HasUnfinishedPipelineRun(ctx context.Context, id domain.SessionID) (bool, error) {
 	has, err := s.qr.HasUnfinishedPipelineRun(ctx, string(id))
 	if err != nil {
-		return false, fmt.Errorf("check pipeline run: %w", err)
+		return false, errors.Errorf("check pipeline run: %w", err)
 	}
 	return has, nil
 }
@@ -93,7 +93,7 @@ func (s *Store) HasUnfinishedPipelineRun(ctx context.Context, id domain.SessionI
 func (s *Store) ListPipelineStageAttempts(ctx context.Context, runID string) ([]domain.PipelineStageAttempt, error) {
 	rows, err := s.qr.ListPipelineStageAttempts(ctx, runID)
 	if err != nil {
-		return nil, fmt.Errorf("list pipeline attempts: %w", err)
+		return nil, errors.Errorf("list pipeline attempts: %w", err)
 	}
 	out := make([]domain.PipelineStageAttempt, 0, len(rows))
 	for _, row := range rows {
@@ -109,7 +109,7 @@ func (s *Store) GetPipelineStageAttempt(ctx context.Context, id string) (domain.
 		return domain.PipelineStageAttempt{}, false, nil
 	}
 	if err != nil {
-		return domain.PipelineStageAttempt{}, false, fmt.Errorf("get pipeline attempt: %w", err)
+		return domain.PipelineStageAttempt{}, false, errors.Errorf("get pipeline attempt: %w", err)
 	}
 	return pipelineAttemptFromGen(row), true, nil
 }
@@ -118,7 +118,7 @@ func (s *Store) GetPipelineStageAttempt(ctx context.Context, id string) (domain.
 func (s *Store) ListPipelineEvents(ctx context.Context, runID string, limit int) ([]domain.PipelineEvent, error) {
 	rows, err := s.qr.ListPipelineEvents(ctx, gen.ListPipelineEventsParams{RunID: runID, Limit: int64(limit)})
 	if err != nil {
-		return nil, fmt.Errorf("list pipeline events: %w", err)
+		return nil, errors.Errorf("list pipeline events: %w", err)
 	}
 	out := make([]domain.PipelineEvent, 0, len(rows))
 	for _, row := range rows {
@@ -264,7 +264,7 @@ func (s *Store) CommitPipelineTransition(ctx context.Context, t domain.PipelineT
 		if errors.Is(err, domain.ErrPipelineConflict) || errors.Is(err, domain.ErrPipelineGrantDuplicate) {
 			return domain.PipelineRun{}, err
 		}
-		return domain.PipelineRun{}, fmt.Errorf("commit pipeline transition: %w", err)
+		return domain.PipelineRun{}, errors.Errorf("commit pipeline transition: %w", err)
 	}
 	return pipelineRunFromGen(out), nil
 }
@@ -288,7 +288,7 @@ func optionalPipelineRun(row gen.PipelineRun, err error, what string) (domain.Pi
 		return domain.PipelineRun{}, false, nil
 	}
 	if err != nil {
-		return domain.PipelineRun{}, false, fmt.Errorf("%s: %w", what, err)
+		return domain.PipelineRun{}, false, errors.Errorf("%s: %w", what, err)
 	}
 	return pipelineRunFromGen(row), true, nil
 }
@@ -343,13 +343,13 @@ func (s *Store) CreateAttachedSessionForAttempt(ctx context.Context, rec domain.
 	err := s.inTx(ctx, "create attached session", func(q *gen.Queries) error {
 		num, err := q.NextSessionNum(ctx, optionalProjectID(rec.ProjectID))
 		if err != nil {
-			return fmt.Errorf("next session num for %s: %w", rec.ProjectID, err)
+			return errors.Errorf("next session num for %s: %w", rec.ProjectID, err)
 		}
 		for {
 			rec.ID = domain.SessionID(fmt.Sprintf("%s-%d", rec.ProjectID, num))
 			exists, err := q.SessionIDExists(ctx, rec.ID)
 			if err != nil {
-				return fmt.Errorf("check session id %s: %w", rec.ID, err)
+				return errors.Errorf("check session id %s: %w", rec.ID, err)
 			}
 			if !exists {
 				break
@@ -357,7 +357,7 @@ func (s *Store) CreateAttachedSessionForAttempt(ctx context.Context, rec domain.
 			num++
 		}
 		if err := q.InsertSession(ctx, recordToInsert(rec, num)); err != nil {
-			return fmt.Errorf("insert attached session %s: %w", rec.ID, err)
+			return errors.Errorf("insert attached session %s: %w", rec.ID, err)
 		}
 		if err := q.SetSessionAttachedTo(ctx, gen.SetSessionAttachedToParams{AttachedToSessionID: string(ownerID), ID: rec.ID}); err != nil {
 			return err
@@ -392,7 +392,7 @@ func (s *Store) GetSessionAttachedTo(ctx context.Context, id domain.SessionID) (
 		return "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("get attached owner %s: %w", id, err)
+		return "", errors.Errorf("get attached owner %s: %w", id, err)
 	}
 	return domain.SessionID(owner), nil
 }
@@ -401,7 +401,7 @@ func (s *Store) GetSessionAttachedTo(ctx context.Context, id domain.SessionID) (
 func (s *Store) ListAttachedSessionIDs(ctx context.Context, owner domain.SessionID) ([]domain.SessionID, error) {
 	ids, err := s.qr.ListAttachedSessionIDs(ctx, string(owner))
 	if err != nil {
-		return nil, fmt.Errorf("list attached sessions: %w", err)
+		return nil, errors.Errorf("list attached sessions: %w", err)
 	}
 	return append(make([]domain.SessionID, 0, len(ids)), ids...), nil
 }
@@ -439,7 +439,7 @@ func (s *Store) FinishPipelineCommandResult(ctx context.Context, id int64, r dom
 func (s *Store) ListPipelineCommandResults(ctx context.Context, attemptID string) ([]domain.PipelineCommandResult, error) {
 	rows, err := s.qr.ListPipelineCommandResults(ctx, attemptID)
 	if err != nil {
-		return nil, fmt.Errorf("list pipeline command results: %w", err)
+		return nil, errors.Errorf("list pipeline command results: %w", err)
 	}
 	out := make([]domain.PipelineCommandResult, 0, len(rows))
 	for _, r := range rows {
@@ -493,7 +493,7 @@ func derefTime(t *time.Time) time.Time {
 func (s *Store) ListPipelineRepairs(ctx context.Context, runID string) ([]domain.PipelineRepair, error) {
 	rows, err := s.qr.ListPipelineRepairs(ctx, runID)
 	if err != nil {
-		return nil, fmt.Errorf("list pipeline repairs: %w", err)
+		return nil, errors.Errorf("list pipeline repairs: %w", err)
 	}
 	out := make([]domain.PipelineRepair, 0, len(rows))
 	for _, r := range rows {
@@ -525,7 +525,7 @@ func (s *Store) LinkPipelineReview(ctx context.Context, l domain.PipelineReviewL
 		return err
 	})
 	if err != nil {
-		return domain.PipelineReviewLink{}, fmt.Errorf("link pipeline review: %w", err)
+		return domain.PipelineReviewLink{}, errors.Errorf("link pipeline review: %w", err)
 	}
 	return reviewLinkFromRow(out), nil
 }
@@ -537,7 +537,7 @@ func (s *Store) GetPipelineReviewLink(ctx context.Context, attemptID string) (do
 		return domain.PipelineReviewLink{}, false, nil
 	}
 	if err != nil {
-		return domain.PipelineReviewLink{}, false, fmt.Errorf("get pipeline review link: %w", err)
+		return domain.PipelineReviewLink{}, false, errors.Errorf("get pipeline review link: %w", err)
 	}
 	return reviewLinkFromRow(row), true, nil
 }
@@ -546,7 +546,7 @@ func (s *Store) GetPipelineReviewLink(ctx context.Context, attemptID string) (do
 func (s *Store) ListPipelineReviewLinks(ctx context.Context, runID string) ([]domain.PipelineReviewLink, error) {
 	rows, err := s.qr.ListPipelineReviewLinks(ctx, runID)
 	if err != nil {
-		return nil, fmt.Errorf("list pipeline review links: %w", err)
+		return nil, errors.Errorf("list pipeline review links: %w", err)
 	}
 	out := make([]domain.PipelineReviewLink, 0, len(rows))
 	for _, r := range rows {
@@ -566,7 +566,7 @@ func reviewLinkFromRow(r gen.PipelineReviewLink) domain.PipelineReviewLink {
 func (s *Store) ListPipelineRepairGrants(ctx context.Context, runID string) ([]domain.PipelineRepairGrant, error) {
 	rows, err := s.qr.ListPipelineRepairGrants(ctx, runID)
 	if err != nil {
-		return nil, fmt.Errorf("list pipeline repair grants: %w", err)
+		return nil, errors.Errorf("list pipeline repair grants: %w", err)
 	}
 	out := make([]domain.PipelineRepairGrant, 0, len(rows))
 	for _, r := range rows {
@@ -589,7 +589,7 @@ func (s *Store) FindAttachedSessionForAttempt(ctx context.Context, attemptID str
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("find attached session for attempt: %w", err)
+		return "", false, errors.Errorf("find attached session for attempt: %w", err)
 	}
 	return id, true, nil
 }
@@ -615,7 +615,7 @@ func (s *Store) GetPipelineIntent(ctx context.Context, id domain.SessionID) (dom
 		return domain.PipelineIntent{}, false, nil
 	}
 	if err != nil {
-		return domain.PipelineIntent{}, false, fmt.Errorf("get pipeline intent: %w", err)
+		return domain.PipelineIntent{}, false, errors.Errorf("get pipeline intent: %w", err)
 	}
 	return intentFromRow(row), true, nil
 }
@@ -624,7 +624,7 @@ func (s *Store) GetPipelineIntent(ctx context.Context, id domain.SessionID) (dom
 func (s *Store) ListPendingPipelineIntents(ctx context.Context) ([]domain.PipelineIntent, error) {
 	rows, err := s.qr.ListPendingPipelineIntents(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list pending pipeline intents: %w", err)
+		return nil, errors.Errorf("list pending pipeline intents: %w", err)
 	}
 	out := make([]domain.PipelineIntent, 0, len(rows))
 	for _, r := range rows {
@@ -663,7 +663,7 @@ func (s *Store) GetSessionCrewRole(ctx context.Context, id domain.SessionID) (st
 		return "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("get crew role %s: %w", id, err)
+		return "", errors.Errorf("get crew role %s: %w", id, err)
 	}
 	role, _ := domain.CrewRoleFromMarker(marker)
 	return role, nil
@@ -680,7 +680,7 @@ func (s *Store) FindCrewRoleSession(ctx context.Context, owner domain.SessionID,
 func (s *Store) ListLiveCrewRoleSessionIDs(ctx context.Context) ([]domain.SessionID, error) {
 	ids, err := s.qr.ListLiveCrewRoleSessionIDs(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list live crew roles: %w", err)
+		return nil, errors.Errorf("list live crew roles: %w", err)
 	}
 	return ids, nil
 }

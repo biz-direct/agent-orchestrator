@@ -2,12 +2,12 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -84,14 +84,14 @@ func (m *Manager) terminateAttachedSession(ctx context.Context, id domain.Sessio
 	// provider between the two. Pipeline stages keep their existing behavior.
 	role, err := m.crewRoleOf(ctx, id)
 	if err != nil {
-		return fmt.Errorf("terminate attached session %s: crew role lookup: %w", id, err)
+		return errors.Errorf("terminate attached session %s: crew role lookup: %w", id, err)
 	}
 	if role != "" {
 		if err := m.beginAgentOperation(ctx, id, agentOperationKill); err != nil {
 			if errors.Is(err, errAgentOperationInProgress) {
 				err = ErrOperationInProgress
 			}
-			return fmt.Errorf("terminate crew role %s (%s): %w", role, id, err)
+			return errors.Errorf("terminate crew role %s (%s): %w", role, id, err)
 		}
 		defer m.endAgentOperation(id, agentOperationKill)
 	}
@@ -106,11 +106,11 @@ func (m *Manager) terminateAttachedSessionHeld(ctx context.Context, id domain.Se
 	// teardown before the shared worktree is removed under a running provider.
 	role, err := m.crewRoleOf(ctx, id)
 	if err != nil {
-		return fmt.Errorf("terminate attached session %s: crew role lookup: %w", id, err)
+		return errors.Errorf("terminate attached session %s: crew role lookup: %w", id, err)
 	}
 	if role != "" && m.chat != nil {
 		if err := m.chat.StopChat(ctx, id); err != nil {
-			return fmt.Errorf("stop crew role %s (%s): %w", role, id, err)
+			return errors.Errorf("stop crew role %s (%s): %w", role, id, err)
 		}
 	} else {
 		m.stopChatBestEffort(ctx, id)
@@ -118,7 +118,7 @@ func (m *Manager) terminateAttachedSessionHeld(ctx context.Context, id domain.Se
 	termCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalIntentBudget)
 	defer cancel()
 	if err := m.lcm.MarkTerminated(termCtx, id); err != nil {
-		return fmt.Errorf("terminate attached stage session %s: %w", id, err)
+		return errors.Errorf("terminate attached stage session %s: %w", id, err)
 	}
 	m.cleanupSystemPromptDir(id)
 	// A crew role's claim is released with its conversation so the role can be
@@ -140,12 +140,12 @@ func (m *Manager) terminateAttachedSessionsOf(ctx context.Context, owner domain.
 	}
 	ids, err := store.ListAttachedSessionIDs(ctx, owner)
 	if err != nil {
-		return fmt.Errorf("list attached stage sessions of %s: %w", owner, err)
+		return errors.Errorf("list attached stage sessions of %s: %w", owner, err)
 	}
 	for _, id := range ids {
 		rec, found, err := m.store.GetSession(ctx, id)
 		if err != nil {
-			return fmt.Errorf("load attached stage session %s: %w", id, err)
+			return errors.Errorf("load attached stage session %s: %w", id, err)
 		}
 		if !found {
 			continue
@@ -187,7 +187,7 @@ func (m *Manager) admitPipelineExecution(ctx context.Context, id domain.SessionI
 		return nil
 	}
 	if ok, reason := m.pipelineGate.AdmitSessionExecution(ctx, id); !ok {
-		return fmt.Errorf("%w: %s", ports.ErrPipelineExecutionOwned, reason)
+		return errors.Errorf("%w: %s", ports.ErrPipelineExecutionOwned, reason)
 	}
 	return nil
 }
@@ -195,16 +195,16 @@ func (m *Manager) admitPipelineExecution(ctx context.Context, id domain.SessionI
 // PreflightStage implements ports.PipelineExecutor.
 func (m *Manager) PreflightStage(ctx context.Context, harness domain.AgentHarness) error {
 	if m.chat == nil {
-		return fmt.Errorf("%w: Chat is not available in this build", ports.ErrPipelineStageUnsupported)
+		return errors.Errorf("%w: Chat is not available in this build", ports.ErrPipelineStageUnsupported)
 	}
 	if !harness.IsKnown() {
-		return fmt.Errorf("%w: unknown harness %q", ports.ErrPipelineStageUnsupported, harness)
+		return errors.Errorf("%w: unknown harness %q", ports.ErrPipelineStageUnsupported, harness)
 	}
 	if !m.chat.SupportsChat(harness) {
-		return fmt.Errorf("%w: harness %s has no Chat driver (stages never fall back to a terminal)", ports.ErrPipelineStageUnsupported, harness)
+		return errors.Errorf("%w: harness %s has no Chat driver (stages never fall back to a terminal)", ports.ErrPipelineStageUnsupported, harness)
 	}
 	if err := m.chat.PreflightChat(ctx, harness, ports.PermissionModeAuto); err != nil {
-		return fmt.Errorf("%w: %w", ports.ErrPipelineStageUnsupported, err)
+		return errors.Errorf("%w: %w", ports.ErrPipelineStageUnsupported, err)
 	}
 	return nil
 }
@@ -239,7 +239,7 @@ func (m *Manager) ReleaseExecutor(ctx context.Context, id domain.SessionID) erro
 
 func (m *Manager) quiesceExecutor(ctx context.Context, id domain.SessionID, policy domain.SessionInterfaceTransitionPolicy) error {
 	uncertain := func(format string, args ...any) error {
-		return fmt.Errorf("%w: %s", ports.ErrPipelineExecutionUncertain, fmt.Sprintf(format, args...))
+		return errors.Errorf("%w: %s", ports.ErrPipelineExecutionUncertain, fmt.Sprintf(format, args...))
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
@@ -302,18 +302,18 @@ func (m *Manager) quiesceExecutor(ctx context.Context, id domain.SessionID, poli
 // StartStage implements ports.PipelineExecutor.
 func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart) (ports.PipelineStageStarted, error) {
 	if m.chat == nil {
-		return ports.PipelineStageStarted{}, fmt.Errorf("%w: Chat is not available in this build", ports.ErrPipelineStageUnsupported)
+		return ports.PipelineStageStarted{}, errors.Errorf("%w: Chat is not available in this build", ports.ErrPipelineStageUnsupported)
 	}
 	owner, err := m.getRecord(ctx, start.Owner)
 	if err != nil {
-		return ports.PipelineStageStarted{}, fmt.Errorf("load owner worker: %w", err)
+		return ports.PipelineStageStarted{}, errors.Errorf("load owner worker: %w", err)
 	}
 	if owner.IsTerminated || strings.TrimSpace(owner.Metadata.WorkspacePath) == "" {
 		return ports.PipelineStageStarted{}, errors.New("the owner worker has no live workspace to share")
 	}
 	project, ok, err := m.store.GetProject(ctx, string(owner.ProjectID))
 	if err != nil || !ok {
-		return ports.PipelineStageStarted{}, fmt.Errorf("load project %s: %w", owner.ProjectID, err)
+		return ports.PipelineStageStarted{}, errors.Errorf("load project %s: %w", owner.ProjectID, err)
 	}
 	releaseHarness, err := m.beginHarnessUse(start.Harness)
 	if err != nil {
@@ -340,7 +340,7 @@ func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart
 	// key; when it did not, AO will not start a fresh conversation in its place.
 	if adopter, ok := m.store.(attachedAttemptStore); ok && start.ExistingSessionID == "" && start.AttemptID != "" {
 		if id, found, ferr := adopter.FindAttachedSessionForAttempt(ctx, start.AttemptID); ferr != nil {
-			return ports.PipelineStageStarted{}, fmt.Errorf("look up the stage's existing session: %w", ferr)
+			return ports.PipelineStageStarted{}, errors.Errorf("look up the stage's existing session: %w", ferr)
 		} else if found {
 			return m.adoptStage(ctx, id, start)
 		}
@@ -350,7 +350,7 @@ func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart
 	if start.ExistingSessionID != "" {
 		rec, err = m.getRecord(ctx, start.ExistingSessionID)
 		if err != nil {
-			return ports.PipelineStageStarted{}, fmt.Errorf("load the stage's retained conversation: %w", err)
+			return ports.PipelineStageStarted{}, errors.Errorf("load the stage's retained conversation: %w", err)
 		}
 	} else {
 		maker, ok := m.store.(attachedAttemptStore)
@@ -371,7 +371,7 @@ func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart
 			ProvisionState: domain.SessionProvisionReady, CreatedAt: now, UpdatedAt: now,
 		}, owner.ID, start.AttemptID)
 		if err != nil {
-			return ports.PipelineStageStarted{}, fmt.Errorf("create attached stage session: %w", err)
+			return ports.PipelineStageStarted{}, errors.Errorf("create attached stage session: %w", err)
 		}
 		created = true
 	}
@@ -401,7 +401,7 @@ func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, rec, project.Config.Env, expected)
 			if prepareErr != nil {
-				return nil, fmt.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
+				return nil, errors.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
 			}
 			if agent, ok := m.agents.Agent(start.Harness); ok {
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
@@ -424,14 +424,14 @@ func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart
 	})
 	if err != nil {
 		if completionErr != nil {
-			return fail(fmt.Errorf("commit stage controller: %w", completionErr))
+			return fail(errors.Errorf("commit stage controller: %w", completionErr))
 		}
-		return fail(fmt.Errorf("start stage controller: %w", err))
+		return fail(errors.Errorf("start stage controller: %w", err))
 	}
 	// The stage prompt is a normal turn through the controller. The pipeline's
 	// own delivery is the one thing the execution gate must let through.
 	if err := m.deliverStagePrompt(m.stagePromptContext(ctx, start), rec.ID, start.Prompt); err != nil {
-		return fail(fmt.Errorf("deliver stage prompt: %w", err))
+		return fail(errors.Errorf("deliver stage prompt: %w", err))
 	}
 	final, err := m.getRecord(ctx, rec.ID)
 	if err != nil {
@@ -455,11 +455,11 @@ func (m *Manager) stagePromptContext(ctx context.Context, start ports.PipelineSt
 // adoptStage reconnects to the surviving session created for an attempt.
 func (m *Manager) adoptStage(ctx context.Context, id domain.SessionID, start ports.PipelineStageStart) (ports.PipelineStageStarted, error) {
 	unsafe := func(format string, args ...any) (ports.PipelineStageStarted, error) {
-		return ports.PipelineStageStarted{}, fmt.Errorf("%w: %s", ports.ErrPipelineResumeUnsafe, fmt.Sprintf(format, args...))
+		return ports.PipelineStageStarted{}, errors.Errorf("%w: %s", ports.ErrPipelineResumeUnsafe, fmt.Sprintf(format, args...))
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return ports.PipelineStageStarted{}, fmt.Errorf("load the stage's existing session: %w", err)
+		return ports.PipelineStageStarted{}, errors.Errorf("load the stage's existing session: %w", err)
 	}
 	if !ok || rec.IsTerminated {
 		return unsafe("the stage session %s created for this attempt is gone or terminated", id)
@@ -469,7 +469,7 @@ func (m *Manager) adoptStage(ctx context.Context, id domain.SessionID, start por
 		return unsafe("the stage session %s was created for this attempt but its controller is not running", id)
 	}
 	if err := m.deliverStagePrompt(m.stagePromptContext(ctx, start), id, start.Prompt); err != nil {
-		return ports.PipelineStageStarted{}, fmt.Errorf("deliver the stage prompt to the adopted session: %w", err)
+		return ports.PipelineStageStarted{}, errors.Errorf("deliver the stage prompt to the adopted session: %w", err)
 	}
 	after, err := m.getRecord(ctx, id)
 	if err != nil {
@@ -490,7 +490,7 @@ func (m *Manager) ReconnectExecutor(ctx context.Context, id domain.SessionID) (b
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return false, fmt.Errorf("load session %s: %w", id, err)
+		return false, errors.Errorf("load session %s: %w", id, err)
 	}
 	if !ok || rec.IsTerminated || rec.Metadata.ProviderConversationID == "" {
 		return false, nil
@@ -515,20 +515,20 @@ func (m *Manager) ReconnectExecutor(ctx context.Context, id domain.SessionID) (b
 // recorded provider conversation) and refuses anything that would start a new one.
 func (m *Manager) RestoreExecutor(ctx context.Context, id domain.SessionID) error {
 	if m.chat == nil {
-		return fmt.Errorf("%w: Chat is not available in this build", ports.ErrPipelineStageUnsupported)
+		return errors.Errorf("%w: Chat is not available in this build", ports.ErrPipelineStageUnsupported)
 	}
 	if m.chat.HasLiveChatController(id) {
 		return nil
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return fmt.Errorf("load session %s: %w", id, err)
+		return errors.Errorf("load session %s: %w", id, err)
 	}
 	if !ok || rec.IsTerminated {
-		return fmt.Errorf("session %s is gone or terminated", id)
+		return errors.Errorf("session %s is gone or terminated", id)
 	}
 	if rec.Metadata.ProviderConversationID == "" {
-		return fmt.Errorf("session %s has no recorded conversation to resume; AO will not start a fresh one", id)
+		return errors.Errorf("session %s has no recorded conversation to resume; AO will not start a fresh one", id)
 	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
@@ -536,7 +536,7 @@ func (m *Manager) RestoreExecutor(ctx context.Context, id domain.SessionID) erro
 	}
 	if _, err := m.resumeChatController(ports.WithPipelineBypass(ctx), "restore pipeline stage", rec, project,
 		workspaceInfo(rec), false, false, "", domain.SessionInterfaceTransitionHistoryStrict); err != nil {
-		return fmt.Errorf("resume the stage's conversation: %w", err)
+		return errors.Errorf("resume the stage's conversation: %w", err)
 	}
 	return nil
 }
@@ -557,10 +557,10 @@ func (m *Manager) StopStage(ctx context.Context, id domain.SessionID) error {
 func (m *Manager) DiscardStage(ctx context.Context, id domain.SessionID) error {
 	owner, err := m.attachedOwner(ctx, id)
 	if err != nil {
-		return fmt.Errorf("discard stage %s: %w", id, err)
+		return errors.Errorf("discard stage %s: %w", id, err)
 	}
 	if owner == "" {
-		return fmt.Errorf("discard stage %s: not an attached stage session", id)
+		return errors.Errorf("discard stage %s: not an attached stage session", id)
 	}
 	if err := m.terminateAttachedSession(ctx, id); err != nil {
 		return err
@@ -577,7 +577,7 @@ func (m *Manager) DiscardStage(ctx context.Context, id domain.SessionID) error {
 // unsafe so the run can ask a human.
 func (m *Manager) ResumeExecutor(ctx context.Context, id domain.SessionID, prompt string) (ports.PipelineStageStarted, error) {
 	unsafe := func(format string, args ...any) (ports.PipelineStageStarted, error) {
-		return ports.PipelineStageStarted{}, fmt.Errorf("%w: %s", ports.ErrPipelineResumeUnsafe, fmt.Sprintf(format, args...))
+		return ports.PipelineStageStarted{}, errors.Errorf("%w: %s", ports.ErrPipelineResumeUnsafe, fmt.Sprintf(format, args...))
 	}
 	if m.chat == nil {
 		return unsafe("Chat is not available in this build")
@@ -594,7 +594,7 @@ func (m *Manager) ResumeExecutor(ctx context.Context, id domain.SessionID, promp
 		handoff.AbortChatHandoff(id)
 	}
 	if err := m.deliverStagePrompt(ctx, id, prompt); err != nil {
-		return ports.PipelineStageStarted{}, fmt.Errorf("deliver the stage prompt: %w", err)
+		return ports.PipelineStageStarted{}, errors.Errorf("deliver the stage prompt: %w", err)
 	}
 	after, err := m.getRecord(ctx, id)
 	if err != nil {
