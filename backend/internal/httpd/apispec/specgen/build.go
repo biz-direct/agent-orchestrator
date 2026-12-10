@@ -869,25 +869,19 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersBotRepoSetupEnvelope":      "BotRepoSetupEnvelope",
 	"ControllersBotRepoSetupStreamEvent":   "BotRepoSetupStreamEvent",
 	// httpd/controllers — worker host wire envelopes
-	"ControllersWorkerHostNameParam":            "WorkerHostNameParam",
-	"ControllersWorkerHostSessionParam":         "WorkerHostSessionParam",
-	"ControllersWorkerHostView":                 "WorkerHostView",
-	"ControllersListWorkerHostsResponse":        "ListWorkerHostsResponse",
-	"ControllersPairWorkerHostRequest":          "PairWorkerHostRequest",
-	"ControllersUpdateWorkerHostRequest":        "UpdateWorkerHostRequest",
-	"ControllersWorkerHostResponse":             "WorkerHostResponse",
-	"ControllersSpawnWorkerHostSessionRequest":  "SpawnWorkerHostSessionRequest",
-	"ControllersWorkerHostSessionView":          "WorkerHostSessionView",
-	"ControllersWorkerHostSessionResponse":      "WorkerHostSessionResponse",
-	"ControllersListWorkerHostSessionsResponse": "ListWorkerHostSessionsResponse",
-	"ControllersSendWorkerHostMessageRequest":   "SendWorkerHostMessageRequest",
-	"ControllersWorkerHostActionResponse":       "WorkerHostActionResponse",
-	"ControllersWorkerPlacementView":            "WorkerPlacementView",
-	"ControllersProjectWorkerPlacement":         "ProjectWorkerPlacement",
-	"ControllersSetWorkerPlacementRequest":      "SetWorkerPlacementRequest",
-	"ControllersWorkerPlacementProjectParam":    "WorkerPlacementProjectParam",
-	"ControllersResolveWorkerPlacementQuery":    "ResolveWorkerPlacementQuery",
-	"ControllersSpawnPlacement":                 "SpawnPlacement",
+	"ControllersSessionWorkerHost":           "SessionWorkerHost",
+	"ControllersWorkerHostNameParam":         "WorkerHostNameParam",
+	"ControllersWorkerHostView":              "WorkerHostView",
+	"ControllersListWorkerHostsResponse":     "ListWorkerHostsResponse",
+	"ControllersPairWorkerHostRequest":       "PairWorkerHostRequest",
+	"ControllersUpdateWorkerHostRequest":     "UpdateWorkerHostRequest",
+	"ControllersWorkerHostResponse":          "WorkerHostResponse",
+	"ControllersWorkerPlacementView":         "WorkerPlacementView",
+	"ControllersProjectWorkerPlacement":      "ProjectWorkerPlacement",
+	"ControllersSetWorkerPlacementRequest":   "SetWorkerPlacementRequest",
+	"ControllersWorkerPlacementProjectParam": "WorkerPlacementProjectParam",
+	"ControllersResolveWorkerPlacementQuery": "ResolveWorkerPlacementQuery",
+	"ControllersSpawnPlacement":              "SpawnPlacement",
 	// httpd/controllers — PR wire envelopes
 	"ControllersMergePRRequest":             "MergePRRequest",
 	"ControllersPRStackLayerResponse":       "PRStackLayerResponse",
@@ -1425,16 +1419,6 @@ func workerHostOperations() []operation {
 		{http.StatusServiceUnavailable, envelope.APIError{}},
 	}
 	with := func(ok respUnit) []respUnit { return append([]respUnit{ok}, failures...) }
-	action := func(name, summary string) operation {
-		return operation{
-			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/sessions/{sessionId}/" + name,
-			id: name + "WorkerHostSession", tag: "worker-hosts", summary: summary,
-			pathParams: []any{controllers.WorkerHostSessionParam{}},
-			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostActionResponse{}}),
-		}
-	}
-	send := action("send", "Send a message to a worker session on a worker host")
-	send.reqBody = controllers.SendWorkerHostMessageRequest{}
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/worker-hosts", id: "listWorkerHosts", tag: "worker-hosts",
@@ -1487,22 +1471,6 @@ func workerHostOperations() []operation {
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
-		{
-			method: http.MethodGet, path: "/api/v1/worker-hosts/{name}/sessions", id: "listWorkerHostSessions", tag: "worker-hosts",
-			summary:    "List the sessions this daemon started on a worker host",
-			pathParams: []any{controllers.WorkerHostNameParam{}},
-			resps:      with(respUnit{http.StatusOK, controllers.ListWorkerHostSessionsResponse{}}),
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/sessions", id: "spawnWorkerHostSession", tag: "worker-hosts",
-			summary:    "Start a worker session on a worker host for a local project",
-			pathParams: []any{controllers.WorkerHostNameParam{}},
-			reqBody:    controllers.SpawnWorkerHostSessionRequest{},
-			resps:      with(respUnit{http.StatusCreated, controllers.WorkerHostSessionResponse{}}),
-		},
-		send,
-		action("kill", "Terminate a worker session on a worker host"),
-		action("restore", "Restore a terminated worker session on a worker host"),
 	}
 }
 

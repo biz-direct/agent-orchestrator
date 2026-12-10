@@ -77,6 +77,7 @@ import { SessionPullRequestsList } from "./PullRequestsView";
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { SessionPipelineSection } from "./SessionPipelineSection";
+import { SessionUsageSection } from "./SessionUsageSection";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
 import { activatePRTab, closePRTab, deactivatePRTab, openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
@@ -1196,7 +1197,12 @@ const SummaryView = memo(function SummaryView({
 			completion={showSessionControls && !guest ? <SessionControls hostId={hostId} policies={hasPRs} scratchpad={scratchpadSession} session={session} stopTurn={stopTurn} /> : undefined}
 			scripts={session.cloud ? <CloudScriptRunSections cloud={session.cloud} sessionId={session.id} /> : undefined}
 			workers={showWorkers ? <OrchestratorChildrenSection session={session} /> : <SessionForksSection session={session} />}
-			context={<SessionPipelineSection hostId={hostId} session={session} />}
+			context={(
+				<>
+					<SessionPipelineSection hostId={hostId} session={session} />
+					<SessionUsageSection hostId={hostId} session={session} />
+				</>
+			)}
 		/>
 	);
 });

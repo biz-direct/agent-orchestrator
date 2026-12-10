@@ -5,7 +5,7 @@
 #   scripts/fork-proof.sh            everything
 #   scripts/fork-proof.sh backend    Go build, vet, tests, lint
 #   scripts/fork-proof.sh frontend   typecheck, unit tests
-#   scripts/fork-proof.sh guards     workflow and script guard tests
+#   scripts/fork-proof.sh guards     workflow and script guard tests, worker host installer
 #
 # The fork's own tests (pipelines, crews, work gates, Prompts and worker rules,
 # telemetry off, archive keeps artifacts) are part of the Go and vitest suites.
@@ -27,6 +27,7 @@ step() {
 
 guards() {
   step "guard tests (workflows manual-only, CI lanes)" node --test scripts/fork-ci-manual-only.test.mjs scripts/ci-lanes.test.mjs
+  step "worker host installer (install-worker-host.sh)" bash scripts/install-worker-host.test.sh
 }
 
 # A few upstream adapter tests use 1-3 second timeouts and fail when the whole

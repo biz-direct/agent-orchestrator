@@ -14,10 +14,23 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
-	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
+
+type fakeRemoteSpawner struct {
+	controllers.RemoteSessionRouter
+	spawned []workerhost.SpawnInput
+}
+
+func (f *fakeRemoteSpawner) SpawnRemoteSession(_ context.Context, in workerhost.SpawnInput) (workerhost.RemoteSession, error) {
+	f.spawned = append(f.spawned, in)
+	id := in.Host + "-" + in.LocalProjectID + "-1"
+	return workerhost.RemoteSession{
+		ID: id, Host: in.Host, HostState: domain.WorkerHostStateConnected, LocalProjectID: in.LocalProjectID,
+		Session: json.RawMessage(`{"id":"` + id + `","projectId":"` + in.Host + `-` + in.LocalProjectID + `","kind":"worker","status":"working"}`),
+	}, nil
+}
 
 type knownProjects struct{}
 
@@ -25,7 +38,7 @@ func (knownProjects) ProjectPlacementInfo(_ context.Context, id domain.ProjectID
 	return workerhost.ProjectPlacementInfo{}, id == "ao", nil
 }
 
-func newPlacementServer(t *testing.T, hosts ...string) (*httptest.Server, *fakeSessionService, *sqlite.Store) {
+func newPlacementServer(t *testing.T, hosts ...string) (*httptest.Server, *fakeSessionService, *fakeRemoteSpawner) {
 	t.Helper()
 	st := sqlitetest.MustOpen(t)
 	for _, name := range hosts {
@@ -35,10 +48,11 @@ func newPlacementServer(t *testing.T, hosts ...string) (*httptest.Server, *fakeS
 		}
 	}
 	svc := newFakeSessionService()
-	deps := httpd.APIDeps{Sessions: svc, WorkerPlacement: workerhost.NewPlacer(st, knownProjects{})}
+	remote := &fakeRemoteSpawner{}
+	deps := httpd.APIDeps{Sessions: svc, RemoteSessions: remote, WorkerPlacement: workerhost.NewPlacer(st, knownProjects{})}
 	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, deps, httpd.ControlDeps{}))
 	t.Cleanup(srv.Close)
-	return srv, svc, st
+	return srv, svc, remote
 }
 
 func spawnPlacementOf(t *testing.T, body []byte) controllers.SpawnPlacement {
@@ -62,7 +76,7 @@ func TestSpawnRouteWithNoServerSpawnsHere(t *testing.T) {
 }
 
 func TestSpawnRouteSendsCodeWorkToTheServerAndKeepsDocumentsHere(t *testing.T) {
-	srv, svc, _ := newPlacementServer(t, "vm")
+	srv, svc, remote := newPlacementServer(t, "vm")
 	if body, status, _ := doRequest(t, srv, "PUT", "/api/v1/worker-placement/default", `{"runsOn":"vm"}`); status != http.StatusOK {
 		t.Fatalf("set default: %d %s", status, body)
 	}
@@ -77,8 +91,11 @@ func TestSpawnRouteSendsCodeWorkToTheServerAndKeepsDocumentsHere(t *testing.T) {
 
 	svc.lastSpawn.ProjectID = ""
 	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions", `{"projectId":"ao","harness":"codex","displayName":"Fix"}`)
-	if status == http.StatusCreated || svc.lastSpawn.ProjectID != "" {
-		t.Fatalf("a worker placed on vm must not start here: %d %s", status, body)
+	if status != http.StatusCreated || svc.lastSpawn.ProjectID != "" || len(remote.spawned) != 1 || remote.spawned[0].Host != "vm" || remote.spawned[0].LocalProjectID != "ao" {
+		t.Fatalf("a worker placed on vm must start there and not here: %d %s %+v", status, body, remote.spawned)
+	}
+	if got := spawnPlacementOf(t, body); got.RunsOn != "vm" || got.WorkerHost != "vm" || got.Reason != "global" {
+		t.Fatalf("server placement %+v", got)
 	}
 
 	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions", `{"projectId":"ao","harness":"codex","displayName":"Fix","workerHost":"local"}`)
@@ -87,6 +104,9 @@ func TestSpawnRouteSendsCodeWorkToTheServerAndKeepsDocumentsHere(t *testing.T) {
 	}
 	if got := spawnPlacementOf(t, body); got.RunsOn != "local" || got.Reason != "override" {
 		t.Fatalf("forced local placement %+v", got)
+	}
+	if len(remote.spawned) != 1 {
+		t.Fatalf("forced local reached the server: %+v", remote.spawned)
 	}
 }
 

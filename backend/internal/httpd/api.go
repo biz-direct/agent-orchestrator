@@ -90,6 +90,9 @@ type APIDeps struct {
 	Connectors     controllers.ConnectorService
 	// WorkerHosts runs worker sessions on paired worker hosts. Nil answers 501.
 	WorkerHosts controllers.WorkerHostService
+	// RemoteSessions serves sessions placed on worker hosts through the
+	// session routes. Nil keeps every session local.
+	RemoteSessions controllers.RemoteSessionRouter
 	// WorkerPlacement decides where spawns run. Nil keeps every spawn here.
 	WorkerPlacement controllers.WorkerPlacementService
 	// Conversations is nil until a Chat driver is wired; the controller then
@@ -293,6 +296,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		sessions: &controllers.SessionsController{
 			Pipelines:                pipelineSelector(deps.PipelineRuns),
 			Svc:                      deps.Sessions,
+			Remote:                   deps.RemoteSessions,
 			Projects:                 deps.Projects,
 			Activity:                 deps.Activity,
 			PRRefresh:                deps.PRRefresh,

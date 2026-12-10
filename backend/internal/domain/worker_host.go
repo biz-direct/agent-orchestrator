@@ -5,6 +5,9 @@ import "time"
 // WorkerHostState is what the controller last observed about a worker host.
 type WorkerHostState string
 
+// Worker host states: unknown until first checked, then connected,
+// unreachable, or needs sign-in when GitHub or a coding agent is not signed in
+// on the host.
 const (
 	WorkerHostStateUnknown     WorkerHostState = "unknown"
 	WorkerHostStateConnected   WorkerHostState = "connected"

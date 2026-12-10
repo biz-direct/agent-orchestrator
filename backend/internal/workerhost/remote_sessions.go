@@ -1,0 +1,519 @@
+package workerhost
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+)
+
+// liveReadTimeout bounds the live read behind a get, so an unreachable host
+// answers from the mirror quickly. A variable so tests can shorten it.
+var liveReadTimeout = 10 * time.Second
+
+// MirrorStore is the durable index of remote workers with their mirror.
+type MirrorStore interface {
+	ListMirroredRemoteWorkers(ctx context.Context) ([]domain.MirroredRemoteWorker, error)
+	GetMirroredRemoteWorker(ctx context.Context, sessionID string) (domain.MirroredRemoteWorker, bool, error)
+	UpdateRemoteWorkerMirror(ctx context.Context, host, sessionID string, mirror domain.RemoteWorkerMirror) error
+}
+
+func (s *Service) mirrorStore() (MirrorStore, error) {
+	store, ok := s.registry.(MirrorStore)
+	if !ok {
+		return nil, apierr.NotImplemented("WORKER_HOST_MIRROR_UNAVAILABLE", "This daemon keeps no index of remote workers")
+	}
+	return store, nil
+}
+
+// RemoteSession is a session this daemon placed on a worker host. Session is
+// the host's own view of it, as last read.
+type RemoteSession struct {
+	ID             string
+	Host           string
+	HostState      domain.WorkerHostState
+	LocalProjectID string
+	Session        json.RawMessage
+}
+
+// sessionFacts are the fields of a host's session view this package reads.
+type sessionFacts struct {
+	ID           string             `json:"id"`
+	Kind         domain.SessionKind `json:"kind"`
+	IsTerminated bool               `json:"isTerminated"`
+}
+
+func factsOf(snapshot json.RawMessage) sessionFacts {
+	var facts sessionFacts
+	if len(snapshot) > 0 {
+		_ = json.Unmarshal(snapshot, &facts)
+	}
+	return facts
+}
+
+func hostState(host domain.WorkerHost) domain.WorkerHostState {
+	if host.Health.State == "" {
+		return domain.WorkerHostStateUnknown
+	}
+	return host.Health.State
+}
+
+func (s *Service) remoteSessionOf(worker domain.MirroredRemoteWorker, state domain.WorkerHostState) RemoteSession {
+	snapshot := worker.Mirror.Snapshot
+	if len(snapshot) == 0 {
+		snapshot, _ = json.Marshal(map[string]any{
+			"id": worker.SessionID, "kind": domain.KindWorker, "displayName": worker.DisplayName,
+			"createdAt": worker.CreatedAt, "updatedAt": worker.CreatedAt,
+		})
+	}
+	return RemoteSession{ID: worker.SessionID, Host: worker.Host, HostState: state, LocalProjectID: worker.LocalProjectID, Session: snapshot}
+}
+
+// OwnsSession reports whether this daemon placed the session on a worker
+// host. Every other id is a local session.
+func (s *Service) OwnsSession(ctx context.Context, sessionID string) (bool, error) {
+	store, err := s.mirrorStore()
+	if err != nil {
+		return false, nil //nolint:nilerr // without an index no session is remote
+	}
+	_, ok, err := store.GetMirroredRemoteWorker(ctx, sessionID)
+	return ok, err
+}
+
+// owned returns the remote worker with a session id and a client for its host.
+func (s *Service) owned(ctx context.Context, sessionID string) (domain.MirroredRemoteWorker, *client, domain.WorkerHost, error) {
+	store, err := s.mirrorStore()
+	if err != nil {
+		return domain.MirroredRemoteWorker{}, nil, domain.WorkerHost{}, err
+	}
+	worker, ok, err := store.GetMirroredRemoteWorker(ctx, sessionID)
+	if err != nil {
+		return domain.MirroredRemoteWorker{}, nil, domain.WorkerHost{}, err
+	}
+	if !ok {
+		return domain.MirroredRemoteWorker{}, nil, domain.WorkerHost{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	c, host, err := s.clientFor(ctx, worker.Host)
+	if err != nil {
+		return domain.MirroredRemoteWorker{}, nil, domain.WorkerHost{}, err
+	}
+	return worker, c, host, nil
+}
+
+// GetRemoteSession reads a remote worker from its host and refreshes the
+// mirror. While the host cannot be reached it answers from the mirror, with
+// the host marked unreachable.
+func (s *Service) GetRemoteSession(ctx context.Context, sessionID string) (RemoteSession, error) {
+	worker, c, host, err := s.owned(ctx, sessionID)
+	if err != nil {
+		return RemoteSession{}, err
+	}
+	state := hostState(host)
+	if state == domain.WorkerHostStateUnreachable {
+		return s.remoteSessionOf(worker, state), nil
+	}
+	live := *c
+	live.timeout = liveReadTimeout
+	synced, err := s.syncWorker(ctx, &live, worker)
+	if err != nil {
+		var remote *RemoteError
+		if !errors.As(err, &remote) {
+			return s.remoteSessionOf(worker, domain.WorkerHostStateUnreachable), nil
+		}
+		return RemoteSession{}, forwardFailure(err)
+	}
+	if synced.Mirror.Gone {
+		return RemoteSession{}, apierr.NotFound("SESSION_NOT_FOUND", "The server no longer has this session")
+	}
+	return s.remoteSessionOf(synced, state), nil
+}
+
+// RemoteListFilter narrows ListRemoteSessions like the session list's query.
+type RemoteListFilter struct {
+	LocalProjectID string
+	// Active nil or true keeps live workers; false keeps only terminated ones.
+	Active *bool
+	Kind   domain.SessionKind
+}
+
+// ListRemoteSessions returns the mirrored remote workers that match. A worker
+// the host no longer has is never listed.
+func (s *Service) ListRemoteSessions(ctx context.Context, filter RemoteListFilter) ([]RemoteSession, error) {
+	store, err := s.mirrorStore()
+	if err != nil {
+		return nil, nil //nolint:nilerr // without an index there is nothing remote to list
+	}
+	if filter.Kind == domain.KindOrchestrator {
+		return nil, nil
+	}
+	workers, err := store.ListMirroredRemoteWorkers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hosts, err := s.registry.ListWorkerHosts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	states := make(map[string]domain.WorkerHostState, len(hosts))
+	for _, host := range hosts {
+		states[host.Name] = hostState(host)
+	}
+	wantTerminated := filter.Active != nil && !*filter.Active
+	out := []RemoteSession{}
+	for _, worker := range workers {
+		state, known := states[worker.Host]
+		if !known || worker.Mirror.Gone {
+			continue
+		}
+		if filter.LocalProjectID != "" && worker.LocalProjectID != filter.LocalProjectID {
+			continue
+		}
+		if factsOf(worker.Mirror.Snapshot).IsTerminated != wantTerminated {
+			continue
+		}
+		out = append(out, s.remoteSessionOf(worker, state))
+	}
+	return out, nil
+}
+
+// LiveRemoteWorkers returns the remote workers on a host that are not
+// terminated, as last mirrored.
+func (s *Service) LiveRemoteWorkers(ctx context.Context, host string) ([]domain.MirroredRemoteWorker, error) {
+	store, err := s.mirrorStore()
+	if err != nil {
+		return nil, err
+	}
+	workers, err := store.ListMirroredRemoteWorkers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var live []domain.MirroredRemoteWorker
+	for _, worker := range workers {
+		if worker.Host == host && !worker.Mirror.Gone && !factsOf(worker.Mirror.Snapshot).IsTerminated {
+			live = append(live, worker)
+		}
+	}
+	return live, nil
+}
+
+// SendInput is a message for a remote worker.
+type SendInput struct {
+	Message      string
+	SenderName   string
+	UserAuthored bool
+	// Attachment is the send route's attachment object, forwarded unchanged.
+	Attachment json.RawMessage
+}
+
+// SendRemoteSession delivers a message to a remote worker through its host.
+func (s *Service) SendRemoteSession(ctx context.Context, sessionID string, in SendInput) error {
+	_, c, host, err := s.owned(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if err := refuseUnreachable(host); err != nil {
+		return err
+	}
+	body := map[string]any{"message": in.Message}
+	if in.SenderName != "" {
+		body["senderName"] = in.SenderName
+	}
+	if in.UserAuthored {
+		body["userAuthored"] = true
+	}
+	if len(in.Attachment) > 0 {
+		body["attachment"] = in.Attachment
+	}
+	if err := c.do(ctx, http.MethodPost, sessionPath(sessionID, "send"), nil, body, nil); err != nil {
+		return forwardFailure(err)
+	}
+	s.requestSync(host.Name, sessionID)
+	return nil
+}
+
+// KillRemoteSession terminates a remote worker on its host. Its branch stays
+// there, so it can be restored.
+func (s *Service) KillRemoteSession(ctx context.Context, sessionID string) error {
+	worker, c, host, err := s.owned(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if err := refuseUnreachable(host); err != nil {
+		return err
+	}
+	if err := c.do(ctx, http.MethodPost, sessionPath(sessionID, "kill"), nil, struct{}{}, nil); err != nil {
+		return forwardFailure(err)
+	}
+	if _, err := s.syncWorker(ctx, c, worker); err != nil {
+		s.log.Debug("worker hosts: read killed worker", "session", sessionID, "error", err)
+	}
+	return nil
+}
+
+// RestoreInput carries the restore route's optional model and effort picks.
+type RestoreInput struct {
+	Model  string
+	Effort string
+}
+
+// RestoreRemoteSession brings a terminated remote worker back on its host.
+func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in RestoreInput) (RemoteSession, string, error) {
+	worker, c, host, err := s.owned(ctx, sessionID)
+	if err != nil {
+		return RemoteSession{}, "", err
+	}
+	if err := refuseUnreachable(host); err != nil {
+		return RemoteSession{}, "", err
+	}
+	body := map[string]any{}
+	if in.Model != "" {
+		body["model"] = in.Model
+	}
+	if in.Effort != "" {
+		body["effort"] = in.Effort
+	}
+	var restored struct {
+		RestoreMode string          `json:"restoreMode"`
+		Session     json.RawMessage `json:"session"`
+	}
+	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), nil, body, &restored); err != nil {
+		return RemoteSession{}, "", forwardFailure(err)
+	}
+	worker = s.recordSnapshot(ctx, worker, restored.Session)
+	return s.remoteSessionOf(worker, hostState(host)), restored.RestoreMode, nil
+}
+
+func refuseUnreachable(host domain.WorkerHost) error {
+	if host.Health.State == domain.WorkerHostStateUnreachable {
+		return apierr.Unavailable("WORKER_HOST_UNREACHABLE", "The server "+host.Name+" cannot be reached right now; its workers keep running there")
+	}
+	return nil
+}
+
+// forwardFailure turns a host's answer into the same error for this
+// daemon's caller, keeping its status and code. A host that could not be
+// reached is reported as such.
+func forwardFailure(err error) error {
+	var remote *RemoteError
+	if !errors.As(err, &remote) {
+		return apierr.Unavailable("WORKER_HOST_UNREACHABLE", "The server cannot be reached right now: "+err.Error())
+	}
+	code := remote.Code
+	if code == "" {
+		code = "WORKER_HOST_REQUEST_FAILED"
+	}
+	message := remote.Message
+	if message == "" {
+		message = "The server refused the request"
+	}
+	switch remote.Status {
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return apierr.Invalid(code, message, nil)
+	case http.StatusNotFound:
+		return apierr.NotFound(code, message)
+	case http.StatusConflict:
+		return apierr.Conflict(code, message, nil)
+	case http.StatusForbidden:
+		return apierr.Forbidden(code, message)
+	case http.StatusTooManyRequests:
+		return apierr.TooManyRequests(code, message)
+	case http.StatusUnauthorized:
+		return apierr.Unavailable("WORKER_HOST_CREDENTIAL_REJECTED", "The server no longer accepts this computer's credential; pair it again")
+	default:
+		return apierr.Unavailable(code, message)
+	}
+}
+
+// SpawnInput describes a worker to start on a host for a local project.
+type SpawnInput struct {
+	Host            string
+	LocalProjectID  string
+	ClientRequestID string
+	DisplayName     string
+	Prompt          string
+	Harness         string
+	Model           string
+	Effort          string
+	Mode            string
+	Branch          string
+	BaseBranch      string
+	IssueID         string
+	ApprovalMode    string
+}
+
+// SpawnRemoteSession starts a worker on the host. On first use for a project
+// it clones the project's origin repository there. The worker branches from
+// what origin has: commits that exist only on this computer are not visible
+// to it.
+func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (RemoteSession, error) {
+	if strings.TrimSpace(in.LocalProjectID) == "" {
+		return RemoteSession{}, apierr.Invalid("WORKER_HOST_PROJECT_REQUIRED", "A project is required to start a worker on a server", nil)
+	}
+	c, host, err := s.clientFor(ctx, in.Host)
+	if err != nil {
+		return RemoteSession{}, err
+	}
+	if err := refuseUnreachable(host); err != nil {
+		return RemoteSession{}, err
+	}
+	remoteProjectID, err := s.ensureRemoteProject(ctx, c, host, in.LocalProjectID)
+	if err != nil {
+		return RemoteSession{}, err
+	}
+	clientRequestID := in.ClientRequestID
+	if clientRequestID == "" {
+		clientRequestID = uuid.NewString()
+	}
+	request := map[string]any{"clientRequestId": clientRequestID, "projectId": remoteProjectID, "kind": domain.KindWorker}
+	for key, value := range map[string]string{
+		"displayName": in.DisplayName, "prompt": in.Prompt, "harness": in.Harness, "model": in.Model,
+		"effort": in.Effort, "mode": in.Mode, "branch": in.Branch, "baseBranch": in.BaseBranch,
+		"issueId": in.IssueID, "approvalMode": in.ApprovalMode,
+	} {
+		if strings.TrimSpace(value) != "" {
+			request[key] = value
+		}
+	}
+	if in.DisplayName != "" {
+		request["displayNameExplicit"] = true
+	}
+	var spawned struct {
+		Session json.RawMessage `json:"session"`
+	}
+	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", nil, request, &spawned); err != nil {
+		return RemoteSession{}, forwardFailure(err)
+	}
+	facts := factsOf(spawned.Session)
+	if facts.ID == "" {
+		return RemoteSession{}, apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The server did not return a session")
+	}
+	worker := domain.MirroredRemoteWorker{RemoteWorker: domain.RemoteWorker{
+		Host: host.Name, SessionID: facts.ID, RemoteProjectID: remoteProjectID,
+		LocalProjectID: in.LocalProjectID, DisplayName: in.DisplayName, CreatedAt: s.now().UTC(),
+	}}
+	if err := s.registry.AddRemoteWorker(ctx, worker.RemoteWorker); err != nil {
+		return RemoteSession{}, err
+	}
+	worker = s.recordSnapshot(ctx, worker, spawned.Session)
+	s.watchSession(host.Name, facts.ID)
+	return s.remoteSessionOf(worker, hostState(host)), nil
+}
+
+// RemoteProjectID is the id of a local project's clone on a worker host. A
+// session id is its project id and a number, so naming the clone after the
+// host keeps remote session ids apart from local ones and from other hosts'.
+func RemoteProjectID(host, localProjectID string) string {
+	return host + "-" + localProjectID
+}
+
+// ensureRemoteProject returns the host's project for a local project, cloning
+// the origin repository on the host the first time.
+func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host domain.WorkerHost, localProjectID string) (string, error) {
+	links, err := s.registry.ListWorkerHostProjects(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, link := range links {
+		if link.Host == host.Name && link.LocalProjectID == localProjectID {
+			return link.RemoteProjectID, nil
+		}
+	}
+	local, err := s.projects.WorkerHostProject(ctx, localProjectID)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(local.Repo) == "" {
+		return "", apierr.Invalid("WORKER_HOST_PROJECT_HAS_NO_REMOTE", "The project has no origin repository, so a server cannot clone it", nil)
+	}
+	remoteID := RemoteProjectID(host.Name, localProjectID)
+	if _, err := s.projects.WorkerHostProject(ctx, remoteID); err == nil {
+		return "", apierr.Conflict("WORKER_HOST_PROJECT_ID_TAKEN", "A project on this computer is already called "+remoteID+", so workers on "+host.Name+" could not get ids of their own", nil)
+	}
+
+	var existing struct {
+		Project struct {
+			ID   string `json:"id"`
+			Repo string `json:"repo"`
+		} `json:"project"`
+	}
+	err = c.do(ctx, http.MethodGet, "/api/v1/projects/"+url.PathEscape(remoteID), nil, nil, &existing)
+	var remote *RemoteError
+	switch {
+	case err == nil && existing.Project.ID == remoteID:
+		if !sameRepo(existing.Project.Repo, local.Repo) {
+			return "", apierr.Conflict("WORKER_HOST_PROJECT_MISMATCH", "The server already has a project "+remoteID+" for a different repository", nil)
+		}
+	case err == nil || (errors.As(err, &remote) && remote.Status == http.StatusNotFound):
+		var cloned struct {
+			Project struct {
+				ID string `json:"id"`
+			} `json:"project"`
+		}
+		body := map[string]any{
+			"remoteUrl":         local.Repo,
+			"destinationParent": RemoteProjectsDir + "/" + remoteID,
+			"projectId":         remoteID,
+			"config":            map[string]any{"sessionPrefix": remoteID},
+		}
+		if local.Name != "" {
+			body["name"] = local.Name
+		}
+		if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/projects/clone", nil, body, &cloned); err != nil {
+			return "", remoteFailure("WORKER_HOST_PROJECT_FAILED", "The server could not clone the project", err)
+		}
+		if cloned.Project.ID != remoteID {
+			return "", apierr.Unavailable("WORKER_HOST_PROJECT_FAILED", "The server registered the project under an unexpected id")
+		}
+	default:
+		return "", remoteFailure("WORKER_HOST_PROJECT_FAILED", "Could not read the server's project", err)
+	}
+	link := domain.WorkerHostProject{Host: host.Name, LocalProjectID: localProjectID, RemoteProjectID: remoteID}
+	if err := s.registry.AddWorkerHostProject(ctx, link); err != nil {
+		return "", err
+	}
+	return remoteID, nil
+}
+
+// sameRepo reports whether two origin URLs name the same repository. Case, a
+// trailing ".git" or slash, the transport (https, ssh, scp-style git@host:path)
+// and credentials or ports in the address are ignored.
+func sameRepo(a, b string) bool {
+	na, nb := repoKey(a), repoKey(b)
+	return na != "" && na == nb
+}
+
+// defaultGitPorts maps each Git URL scheme to its default port.
+var defaultGitPorts = map[string]string{"https": "443", "http": "80", "ssh": "22", "git": "9418"}
+
+// repoKey reduces an origin URL to "host/path" in lower case, keeping a
+// non-default port as "host:port/path".
+func repoKey(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var host, path string
+	if parsed, err := url.Parse(raw); err == nil && parsed.Scheme != "" && parsed.Host != "" {
+		host, path = parsed.Hostname(), parsed.Path
+		// Only a scheme's default port is dropped, so ssh://host:22 and
+		// https://host:443 still match git@host:, while two services on the
+		// same host name with explicit ports stay distinct.
+		if port := parsed.Port(); port != "" && port != defaultGitPorts[strings.ToLower(parsed.Scheme)] {
+			host += ":" + port
+		}
+	} else if at := strings.Index(raw, "@"); at >= 0 && strings.Contains(raw[at:], ":") && !strings.Contains(raw, "://") {
+		host, path, _ = strings.Cut(raw[at+1:], ":")
+	} else {
+		return strings.ToLower(strings.TrimSuffix(strings.TrimRight(raw, "/"), ".git"))
+	}
+	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
+	return strings.ToLower(host + "/" + path)
+}

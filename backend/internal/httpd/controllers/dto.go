@@ -650,6 +650,9 @@ type SessionView struct {
 	LastEventAt   time.Time             `json:"lastEventAt"`
 	PRs           []SessionPRFacts      `json:"prs"`
 	ArtifactFiles []SessionArtifactView `json:"artifactFiles,omitempty"`
+	// WorkerHost is set on a session that runs on a worker host; absent for a
+	// session on this computer.
+	WorkerHost *SessionWorkerHost `json:"workerHost,omitempty"`
 }
 
 // SessionArtifactView is one inferred file artifact for a session.
@@ -786,6 +789,9 @@ type SpawnSessionRequest struct {
 	// TerminateOnPRMerge explicitly sets whether this session auto-terminates
 	// when its PR is merged. Nil falls back to project/global defaults.
 	TerminateOnPRMerge *bool `json:"terminateOnPrMerge,omitempty"`
+	// WorkerHost is where the session runs: omitted lets placement decide,
+	// "local" keeps it on this computer, a server name runs it on that server.
+	WorkerHost string `json:"workerHost,omitempty" maxLength:"32"`
 	// Attachments are files pasted or dropped into the task brief. Each carries
 	// its bytes as standard base64 (no data: URL prefix). The daemon writes them
 	// into the session worktree and appends path references to the prompt.
@@ -801,9 +807,6 @@ type SpawnSessionRequest struct {
 	// to learn whether the start succeeded. Ignored for standalone and TUI
 	// sessions, which always start before the response.
 	Async bool `json:"async,omitempty"`
-	// WorkerHost is where the session runs: omitted lets placement decide,
-	// "local" keeps it on this computer, a server name runs it on that server.
-	WorkerHost string `json:"workerHost,omitempty" maxLength:"32"`
 }
 
 // AttachmentInput is one file attached to a spawn, delegate, stage, or send

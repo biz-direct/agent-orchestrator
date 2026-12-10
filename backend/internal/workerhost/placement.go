@@ -27,6 +27,7 @@ const (
 	PlacementRequestedOutput PlacementReason = "requested_output"
 	PlacementPipeline        PlacementReason = "pipeline"
 	PlacementAttachments     PlacementReason = "attachments"
+	PlacementAccount         PlacementReason = "account"
 	PlacementProject         PlacementReason = "project"
 	PlacementGlobal          PlacementReason = "global"
 )
@@ -40,6 +41,8 @@ type PlacementInput struct {
 	RequestedOutput domain.RequestedOutput
 	Pipeline        *domain.PipelineSelection
 	HasAttachments  bool
+	// HasAccount is a spawn that names an agent account on this computer.
+	HasAccount bool
 }
 
 // Placement is where a session runs: Host is empty for this computer.
@@ -187,7 +190,7 @@ func (p *Placer) Place(ctx context.Context, in PlacementInput) (Placement, error
 	if err != nil {
 		return Placement{}, err
 	}
-	if in.Pipeline == nil && project.DefaultWorkflow {
+	if project.DefaultWorkflow {
 		return Placement{Reason: PlacementPipeline}, nil
 	}
 	settings, err := p.Settings(ctx)
@@ -207,10 +210,12 @@ func staysLocal(in PlacementInput) (PlacementReason, bool) {
 		return PlacementStandalone, true
 	case in.RequestedOutput != "":
 		return PlacementRequestedOutput, true
-	case in.Pipeline != nil && in.Pipeline.Mode == domain.PipelineModeWorkflow:
+	case in.Pipeline != nil:
 		return PlacementPipeline, true
 	case in.HasAttachments:
 		return PlacementAttachments, true
+	case in.HasAccount:
+		return PlacementAccount, true
 	}
 	return "", false
 }

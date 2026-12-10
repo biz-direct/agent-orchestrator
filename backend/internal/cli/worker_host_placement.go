@@ -47,6 +47,7 @@ func placementLine(p *spawnPlacementView) string {
 		"requested_output": "document sessions stay on this Mac",
 		"pipeline":         "pipeline tasks stay on this Mac",
 		"attachments":      "sessions with attachments stay on this Mac",
+		"account":          "sessions on a chosen agent account stay on this Mac",
 		"project":          "project setting",
 		"global":           "global setting",
 	}[p.Reason]

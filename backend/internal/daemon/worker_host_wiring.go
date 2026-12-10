@@ -14,7 +14,7 @@ import (
 
 const (
 	// workerHostCredentialsFile holds each worker host's scoped credential.
-	workerHostCredentialsFile = "worker-host-credentials.json"
+	workerHostCredentialsFile = "worker-host-credentials.json" //nolint:gosec // a file name, not a credential.
 	// spikeWorkerHostsFile is where the CLI-only spike kept worker hosts.
 	spikeWorkerHostsFile = "worker-hosts.json"
 )
@@ -76,5 +76,6 @@ func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.R
 		log.Warn("worker hosts: import spike state", "error", err)
 	}
 	go svc.Run(ctx)
+	go svc.RunMirror(ctx)
 	return svc
 }

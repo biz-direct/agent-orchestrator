@@ -23746,323 +23746,6 @@ paths:
       summary: Check a worker host's state now
       tags:
       - worker-hosts
-  /api/v1/worker-hosts/{name}/sessions:
-    get:
-      operationId: listWorkerHostSessions
-      parameters:
-      - description: Name this computer saved the worker host under.
-        in: path
-        name: name
-        required: true
-        schema:
-          description: Name this computer saved the worker host under.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListWorkerHostSessionsResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-      summary: List the sessions this daemon started on a worker host
-      tags:
-      - worker-hosts
-    post:
-      operationId: spawnWorkerHostSession
-      parameters:
-      - description: Name this computer saved the worker host under.
-        in: path
-        name: name
-        required: true
-        schema:
-          description: Name this computer saved the worker host under.
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SpawnWorkerHostSessionRequest'
-        required: true
-      responses:
-        "201":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/WorkerHostSessionResponse'
-          description: Created
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-      summary: Start a worker session on a worker host for a local project
-      tags:
-      - worker-hosts
-  /api/v1/worker-hosts/{name}/sessions/{sessionId}/kill:
-    post:
-      operationId: killWorkerHostSession
-      parameters:
-      - description: Name this computer saved the worker host under.
-        in: path
-        name: name
-        required: true
-        schema:
-          description: Name this computer saved the worker host under.
-          type: string
-      - description: Session id on the worker host.
-        in: path
-        name: sessionId
-        required: true
-        schema:
-          description: Session id on the worker host.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/WorkerHostActionResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-      summary: Terminate a worker session on a worker host
-      tags:
-      - worker-hosts
-  /api/v1/worker-hosts/{name}/sessions/{sessionId}/restore:
-    post:
-      operationId: restoreWorkerHostSession
-      parameters:
-      - description: Name this computer saved the worker host under.
-        in: path
-        name: name
-        required: true
-        schema:
-          description: Name this computer saved the worker host under.
-          type: string
-      - description: Session id on the worker host.
-        in: path
-        name: sessionId
-        required: true
-        schema:
-          description: Session id on the worker host.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/WorkerHostActionResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-      summary: Restore a terminated worker session on a worker host
-      tags:
-      - worker-hosts
-  /api/v1/worker-hosts/{name}/sessions/{sessionId}/send:
-    post:
-      operationId: sendWorkerHostSession
-      parameters:
-      - description: Name this computer saved the worker host under.
-        in: path
-        name: name
-        required: true
-        schema:
-          description: Name this computer saved the worker host under.
-          type: string
-      - description: Session id on the worker host.
-        in: path
-        name: sessionId
-        required: true
-        schema:
-          description: Session id on the worker host.
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SendWorkerHostMessageRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/WorkerHostActionResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-      summary: Send a message to a worker session on a worker host
-      tags:
-      - worker-hosts
   /api/v1/worker-placement:
     get:
       operationId: getWorkerPlacement
@@ -30569,6 +30252,8 @@ components:
           description: Web address that opens this session in the Orchestrator app
             on a computer or phone, or offers to install it.
           type: string
+        workerHost:
+          $ref: '#/components/schemas/SessionWorkerHost'
         workspaceCleanup:
           enum:
           - pending
@@ -33871,15 +33556,6 @@ components:
           type: array
       required:
       - shellTerminals
-      type: object
-    ListWorkerHostSessionsResponse:
-      properties:
-        sessions:
-          items:
-            $ref: '#/components/schemas/WorkerHostSessionView'
-          type: array
-      required:
-      - sessions
       type: object
     ListWorkerHostsResponse:
       properties:
@@ -37470,15 +37146,6 @@ components:
       - text
       - clientMessageId
       type: object
-    SendWorkerHostMessageRequest:
-      properties:
-        message:
-          maxLength: 16384
-          minLength: 1
-          type: string
-      required:
-      - message
-      type: object
     SessionActivityResponse:
       properties:
         current:
@@ -38747,6 +38414,25 @@ components:
       - sessionId
       - reason
       type: object
+    SessionWorkerHost:
+      properties:
+        name:
+          description: Name this computer saved the worker host under.
+          type: string
+        state:
+          description: The host's last known state. While it is unreachable the session's
+            status is its last known one.
+          enum:
+          - unknown
+          - connected
+          - unreachable
+          - needs_sign_in
+          - needs_update
+          type: string
+      required:
+      - name
+      - state
+      type: object
     SetActivityRequest:
       properties:
         agentSessionId:
@@ -39835,8 +39521,9 @@ components:
       properties:
         reason:
           description: 'The input that decided: an explicit override, no server registered,
-            a session kind or requested output that stays on this computer, a pipeline
-            or attachments, the project''s choice, or the global choice.'
+            a session kind or requested output that stays on this computer, a pipeline,
+            attachments or an agent account on this computer, the project''s choice,
+            or the global choice.'
           enum:
           - override
           - no_hosts
@@ -39845,6 +39532,7 @@ components:
           - requested_output
           - pipeline
           - attachments
+          - account
           - project
           - global
           type: string
@@ -40006,34 +39694,6 @@ components:
       - session
       - promptBytes
       - systemPromptBytes
-      type: object
-    SpawnWorkerHostSessionRequest:
-      properties:
-        branch:
-          maxLength: 255
-          type: string
-        displayName:
-          maxLength: 100
-          type: string
-        harness:
-          maxLength: 64
-          type: string
-        mode:
-          enum:
-          - chat
-          - tui
-          type: string
-        model:
-          maxLength: 256
-          type: string
-        projectId:
-          minLength: 1
-          type: string
-        prompt:
-          maxLength: 16384
-          type: string
-      required:
-      - projectId
       type: object
     StageSessionAttachmentsRequest:
       properties:
@@ -41542,47 +41202,12 @@ components:
       required:
       - kind
       type: object
-    WorkerHostActionResponse:
-      properties:
-        ok:
-          type: boolean
-      required:
-      - ok
-      type: object
     WorkerHostResponse:
       properties:
         host:
           $ref: '#/components/schemas/WorkerHostView'
       required:
       - host
-      type: object
-    WorkerHostSessionResponse:
-      properties:
-        session:
-          $ref: '#/components/schemas/WorkerHostSessionView'
-      required:
-      - session
-      type: object
-    WorkerHostSessionView:
-      properties:
-        branch:
-          type: string
-        displayName:
-          type: string
-        harness:
-          type: string
-        host:
-          type: string
-        id:
-          type: string
-        projectId:
-          type: string
-        status:
-          type: string
-      required:
-      - host
-      - id
-      - projectId
       type: object
     WorkerHostView:
       properties:
