@@ -4301,6 +4301,7 @@
 	"inspector.usage.processedTokens": "İşlenen jetonlar",
 	"inspector.usage.processedTokensAria": "{{count}} jeton işlendi",
 	"inspector.usage.processedTokensUnavailable": "İşlenen jetonlar kullanılamıyor",
+	"inspector.usage.incomplete": "Some usage could not be read or priced, so these figures may be low.",
 	"artifacts.title": "Çıktılar",
 	"artifacts.recent": "Son kullanılanlar",
 	"artifacts.openInSession": "Oturumda aç",
