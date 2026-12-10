@@ -34,6 +34,7 @@ Rules for agents:
 
 | Upstream ref | Area | Decision | Fork commit | Reason | Date | Re-check |
 |---|---|---|---|---|---|---|
+| - | worker hosts | override | fork#77 | Fork-only experimental feature: this computer's daemon pairs with another machine's AO daemon and runs worker sessions there (`ao worker-host`, `backend/internal/workerhost`, loopback-only `/api/v1/worker-hosts`). It calls the host's existing remote-host listener API; the host side is unmodified. | 2026-12-09 | Upstream changes to `lan_listener.go`, the `/api/v1/remote-host/account-token` exchange, the session spawn/send/kill/restore or reports routes, or an upstream feature that places workers on remote hosts. |
 | - | telemetry | flag-off | 0b31831c1 (fork#59) | Telemetry, analytics and error reporting are off by default; the fork does not send data to upstream vendors. | 2026-10-12 | Any upstream change adding a network call, analytics event, PostHog/Sentry hook or telemetry default. |
 | - | ci / release | override | 095153ad8, 884303aa6 | Fork-only workflows: `fork-release.yml` (FORK_VERSION / `v*` tag releases of mac arm64 + linux AppImage), `build-artifacts.yml`, `sync-upstream*.yml`, Pullfrog. | 2026-10-12 | Upstream edits to `.github/workflows/`, `FORK_VERSION`, or release scripts under `frontend/scripts/`. |
 | - | ci / release | override | 095153ad8 (fork#56) | macOS signing and notarization use the fork's own Apple secrets; unsigned fallback when they are absent. | 2026-10-12 | Upstream changes to electron-builder / osx-sign config, entitlements, or `docs/macos-signing.md`. |

@@ -97,6 +97,43 @@ native host. Projects still need their own build dependencies on the host.
 Removing a saved connection on desktop/mobile does not stop the host or its
 sessions.
 
+## Run workers on a host from this computer (experimental, fork only)
+
+The steps above move a whole project to the host. `ao worker-host` instead keeps
+the orchestrator on this computer and runs only worker sessions on the host. It
+is CLI-only and needs no AO Cloud account.
+
+On the host, enable remote access and read the address and password with
+`ao remote-host status`. Then, on this computer:
+
+```sh
+ao worker-host add vm --url http://<host-address>:3011 --password-stdin
+ao worker-host spawn vm --project <project-id> --name "task" --prompt "..."
+ao worker-host sessions vm
+ao worker-host send vm <session> --message "..."
+ao worker-host kill vm <session>      # the branch is kept on the host
+ao worker-host restore vm <session>
+ao worker-host rm vm                  # forgets the host; its sessions keep running
+```
+
+- The password is exchanged for a scoped credential stored in
+  `worker-hosts.json` in the AO data directory with owner-only access; the
+  password itself is not stored. A host holds one scoped credential at a time,
+  so pairing it from another computer or account replaces this one.
+- The first spawn for a project clones its `origin` repository on the host under
+  `~/ao-projects`. The host needs its own Git credentials and a signed-in agent.
+  A remote worker branches from `origin`: commits that exist only on this
+  computer are not visible to it.
+- Reports the worker files with `ao report` are delivered, about every ten
+  seconds, as a message to the project's newest live orchestrator on this
+  computer. They wait while the project has no orchestrator or the host is
+  unreachable.
+- Remote workers do not appear in the desktop app, are not destroyed
+  automatically, and are only placed on a host when named explicitly.
+- For a host whose listener is bound to loopback (`enable --tunnel-only`), forward
+  it over SSH and pair with the forwarded address:
+  `ssh -N -L 127.0.0.1:3911:127.0.0.1:3011 <host>`, then `--url http://127.0.0.1:3911`.
+
 ## Security and limits
 
 - AO's unauthenticated listener stays on `127.0.0.1`. The opt-in remote

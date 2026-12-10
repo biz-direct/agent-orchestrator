@@ -1028,6 +1028,7 @@ func Run(buildVersion string) error {
 		Reviews:            reviewSvc,
 		Notifications:      notifier,
 		Reports:            reportSvc,
+		WorkerHosts:        startWorkerHosts(ctx, cfg.DataDir, hostIdentity.HostID, projectSvc, sessionSvc, log),
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
 		Presence:           presenceTracker,

@@ -200,6 +200,15 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao spawn":                      {},
 	"ao stop":                       {},
 	"ao version":                    {},
+	"ao worker-host":                {},
+	"ao worker-host add":            {},
+	"ao worker-host kill":           {},
+	"ao worker-host ls":             {},
+	"ao worker-host restore":        {},
+	"ao worker-host rm":             {},
+	"ao worker-host send":           {},
+	"ao worker-host sessions":       {},
+	"ao worker-host spawn":          {},
 
 	// Legacy commands observed in PostHog's current billing-period data.
 	"ao handoff":                   {},
