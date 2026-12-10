@@ -2,10 +2,10 @@ package pipelineruns
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pipeline"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -138,7 +138,7 @@ func (s *Service) assessReview(ctx context.Context, run domain.PipelineRun, atte
 	}
 	facts, err := s.reviews.Facts(ctx, run.SessionID)
 	if err != nil {
-		return gateDecision{}, nil, fmt.Errorf("load review facts: %w", err)
+		return gateDecision{}, nil, errors.Errorf("load review facts: %w", err)
 	}
 	in.Facts = facts
 	return evaluateReview(in), linkPtr, nil

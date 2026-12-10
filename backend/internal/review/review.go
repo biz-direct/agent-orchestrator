@@ -405,7 +405,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	if source == domain.ReviewTriggerManual && e.pipelines != nil && !ports.PipelineBypass(ctx) {
 		if g, ok := e.pipelines.(ports.PipelineReviewGuard); ok {
 			if allowed, reason := g.ReviewTriggerAllowed(ctx, workerID); !allowed {
-				return TriggerResult{}, fmt.Errorf("%w: %s", ports.ErrPipelineReviewNotReady, reason)
+				return TriggerResult{}, errors.Errorf("%w: %s", ports.ErrPipelineReviewNotReady, reason)
 			}
 		}
 	}

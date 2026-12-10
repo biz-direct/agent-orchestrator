@@ -55,7 +55,7 @@ type ConnectorsController struct {
 }
 
 // Register mounts the connector routes.
-func (c *ConnectorsController) Register(r chi.Router) {
+func (c *ConnectorsController) Register(r chi.Router) { //nolint:dupl // route tables share one shape by design; each line is a distinct route
 	r.Get("/connectors", c.list)
 	r.Post("/connectors", c.create)
 	r.Get("/connectors/import", c.importCandidates)

@@ -1690,7 +1690,7 @@ func (s *Service) requireChatSession(ctx context.Context, id domain.SessionID) (
 	// cannot wake it or create overlapping execution.
 	if s.executionGate != nil {
 		if ok, reason := s.executionGate.AdmitSessionExecution(ctx, id); !ok {
-			return domain.SessionRecord{}, fmt.Errorf("%w: %s", ports.ErrPipelineExecutionOwned, reason)
+			return domain.SessionRecord{}, errors.Errorf("%w: %s", ports.ErrPipelineExecutionOwned, reason)
 		}
 	}
 	return record, nil

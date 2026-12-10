@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -50,14 +51,14 @@ var _ ports.PipelineExecutionOwner = (*StoreGate)(nil)
 func (g *StoreGate) SessionOwnsPipelineExecution(ctx context.Context, id domain.SessionID) (bool, error) {
 	owner, err := g.store.GetSessionAttachedTo(ctx, id)
 	if err != nil {
-		return false, fmt.Errorf("resolve pipeline owner: %w", err)
+		return false, errors.Errorf("resolve pipeline owner: %w", err)
 	}
 	if owner == "" {
 		owner = id
 	}
 	_, ok, err := g.store.GetActivePipelineRunBySession(ctx, owner)
 	if err != nil {
-		return false, fmt.Errorf("load pipeline run: %w", err)
+		return false, errors.Errorf("load pipeline run: %w", err)
 	}
 	return ok, nil
 }

@@ -2,11 +2,11 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -44,16 +44,16 @@ func (m *Manager) crewRoleOf(ctx context.Context, id domain.SessionID) (string, 
 // harness without a Chat driver is refused, never run in a Terminal.
 func (m *Manager) PreflightCrewRole(ctx context.Context, harness domain.AgentHarness) error {
 	if m.chat == nil {
-		return fmt.Errorf("%w: Chat is not available in this build", ports.ErrCrewRoleUnsupported)
+		return errors.Errorf("%w: Chat is not available in this build", ports.ErrCrewRoleUnsupported)
 	}
 	if !harness.IsKnown() {
-		return fmt.Errorf("%w: unknown harness %q", ports.ErrCrewRoleUnsupported, harness)
+		return errors.Errorf("%w: unknown harness %q", ports.ErrCrewRoleUnsupported, harness)
 	}
 	if !m.chat.SupportsChat(harness) {
-		return fmt.Errorf("%w: harness %s has no Chat driver (roles never fall back to a terminal)", ports.ErrCrewRoleUnsupported, harness)
+		return errors.Errorf("%w: harness %s has no Chat driver (roles never fall back to a terminal)", ports.ErrCrewRoleUnsupported, harness)
 	}
 	if err := m.chat.PreflightChat(ctx, harness, ports.PermissionModeAuto); err != nil {
-		return fmt.Errorf("%w: %w", ports.ErrCrewRoleUnsupported, err)
+		return errors.Errorf("%w: %w", ports.ErrCrewRoleUnsupported, err)
 	}
 	return nil
 }
@@ -62,7 +62,7 @@ func (m *Manager) PreflightCrewRole(ctx context.Context, harness domain.AgentHar
 func (m *Manager) StartCrewRole(ctx context.Context, start ports.CrewRoleStart) (domain.SessionRecord, error) {
 	store, ok := m.store.(crewRoleStore)
 	if !ok || m.chat == nil {
-		return domain.SessionRecord{}, fmt.Errorf("%w: this build cannot host role sessions", ports.ErrCrewRoleUnsupported)
+		return domain.SessionRecord{}, errors.Errorf("%w: this build cannot host role sessions", ports.ErrCrewRoleUnsupported)
 	}
 	if err := m.PreflightCrewRole(ctx, start.Harness); err != nil {
 		return domain.SessionRecord{}, err
@@ -80,24 +80,24 @@ func (m *Manager) StartCrewRole(ctx context.Context, start ports.CrewRoleStart) 
 	defer m.endAgentOperation(start.Owner, agentOperationCrewRole)
 	owner, err := m.getRecord(ctx, start.Owner)
 	if err != nil {
-		return domain.SessionRecord{}, fmt.Errorf("%w: %w", ports.ErrCrewOwnerInvalid, err)
+		return domain.SessionRecord{}, errors.Errorf("%w: %w", ports.ErrCrewOwnerInvalid, err)
 	}
 	if owner.Kind != domain.KindWorker || owner.IsTerminated || strings.TrimSpace(owner.Metadata.WorkspacePath) == "" {
-		return domain.SessionRecord{}, fmt.Errorf("%w: %s is not a live worker with a workspace", ports.ErrCrewOwnerInvalid, owner.ID)
+		return domain.SessionRecord{}, errors.Errorf("%w: %s is not a live worker with a workspace", ports.ErrCrewOwnerInvalid, owner.ID)
 	}
 	if attachedTo, aerr := m.attachedOwner(ctx, owner.ID); aerr != nil {
 		return domain.SessionRecord{}, aerr
 	} else if attachedTo != "" {
-		return domain.SessionRecord{}, fmt.Errorf("%w: %s is itself an attached session", ports.ErrCrewOwnerInvalid, owner.ID)
+		return domain.SessionRecord{}, errors.Errorf("%w: %s is itself an attached session", ports.ErrCrewOwnerInvalid, owner.ID)
 	}
 	project, found, err := m.store.GetProject(ctx, string(owner.ProjectID))
 	if err != nil || !found {
-		return domain.SessionRecord{}, fmt.Errorf("load project %s: %w", owner.ProjectID, err)
+		return domain.SessionRecord{}, errors.Errorf("load project %s: %w", owner.ProjectID, err)
 	}
 	if _, exists, ferr := m.findCrewRole(ctx, store, owner.ID, start.RoleID); ferr != nil {
 		return domain.SessionRecord{}, ferr
 	} else if exists {
-		return domain.SessionRecord{}, fmt.Errorf("%w: %s", ports.ErrCrewRoleExists, start.RoleID)
+		return domain.SessionRecord{}, errors.Errorf("%w: %s", ports.ErrCrewRoleExists, start.RoleID)
 	}
 	releaseHarness, err := m.beginHarnessUse(start.Harness)
 	if err != nil {
@@ -134,9 +134,9 @@ func (m *Manager) StartCrewRole(ctx context.Context, start ports.CrewRoleStart) 
 	}, owner.ID, domain.CrewRoleMarker(owner.ID, start.RoleID))
 	if err != nil {
 		if exists, _ := m.crewRoleClaimed(ctx, store, owner.ID, start.RoleID); exists {
-			return domain.SessionRecord{}, fmt.Errorf("%w: %s", ports.ErrCrewRoleExists, start.RoleID)
+			return domain.SessionRecord{}, errors.Errorf("%w: %s", ports.ErrCrewRoleExists, start.RoleID)
 		}
-		return domain.SessionRecord{}, fmt.Errorf("create crew role session: %w", err)
+		return domain.SessionRecord{}, errors.Errorf("create crew role session: %w", err)
 	}
 	// Rollback proves the provider is stopped before the role is ended or its
 	// claim released. If shutdown cannot be confirmed the role stays live and
@@ -147,12 +147,12 @@ func (m *Manager) StartCrewRole(ctx context.Context, start ports.CrewRoleStart) 
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalIntentBudget)
 		defer cancel()
 		if err := m.chat.StopChat(cleanupCtx, rec.ID); err != nil {
-			return domain.SessionRecord{}, errors.Join(cause, fmt.Errorf("role %s left running; remove it again to retry: %w", rec.ID, err))
+			return domain.SessionRecord{}, errors.Join(cause, errors.Errorf("role %s left running; remove it again to retry: %w", rec.ID, err))
 		}
 		// The claim is released only once the row is durably terminated; a row
 		// that could not be ended stays claimed, discoverable, and retryable.
 		if err := m.lcm.MarkTerminated(cleanupCtx, rec.ID); err != nil {
-			return domain.SessionRecord{}, errors.Join(cause, fmt.Errorf("role %s could not be ended; remove it again to retry: %w", rec.ID, err))
+			return domain.SessionRecord{}, errors.Join(cause, errors.Errorf("role %s could not be ended; remove it again to retry: %w", rec.ID, err))
 		}
 		m.releaseAttachedAttempt(cleanupCtx, rec.ID)
 		return domain.SessionRecord{}, cause
@@ -162,15 +162,15 @@ func (m *Manager) StartCrewRole(ctx context.Context, start ports.CrewRoleStart) 
 	// provider being confirmed started. A removal that won the narrow gap before
 	// this reservation has already ended the row; never start a provider for it.
 	if err := m.beginAgentOperation(ctx, rec.ID, agentOperationCrewRole); err != nil {
-		return fail(fmt.Errorf("%w: reserve role %s: %w", ports.ErrCrewOwnerBusy, rec.ID, err))
+		return fail(errors.Errorf("%w: reserve role %s: %w", ports.ErrCrewOwnerBusy, rec.ID, err))
 	}
 	defer m.endAgentOperation(rec.ID, agentOperationCrewRole)
 	if current, err := m.getRecord(ctx, rec.ID); err != nil || current.IsTerminated {
-		return fail(fmt.Errorf("%w: role %s was removed while starting", ports.ErrCrewRoleNotFound, rec.ID))
+		return fail(errors.Errorf("%w: role %s was removed while starting", ports.ErrCrewRoleNotFound, rec.ID))
 	}
 	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
 	if err != nil {
-		return fail(fmt.Errorf("role system prompt: %w", err))
+		return fail(errors.Errorf("role system prompt: %w", err))
 	}
 	env := m.runtimeEnv(rec.ID, rec.ProjectID, owner.IssueID, project.Config.Env)
 	if agent, ok := m.agents.Agent(start.Harness); ok {
@@ -187,7 +187,7 @@ func (m *Manager) StartCrewRole(ctx context.Context, start ports.CrewRoleStart) 
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, rec, project.Config.Env, expected)
 			if prepareErr != nil {
-				return nil, fmt.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
+				return nil, errors.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
 			}
 			if agent, ok := m.agents.Agent(start.Harness); ok {
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
@@ -209,9 +209,9 @@ func (m *Manager) StartCrewRole(ctx context.Context, start ports.CrewRoleStart) 
 	})
 	if err != nil {
 		if completionErr != nil {
-			return fail(fmt.Errorf("commit role controller: %w", completionErr))
+			return fail(errors.Errorf("commit role controller: %w", completionErr))
 		}
-		return fail(fmt.Errorf("start role controller: %w", err))
+		return fail(errors.Errorf("start role controller: %w", err))
 	}
 	return m.getRecord(ctx, rec.ID)
 }
@@ -228,7 +228,7 @@ func (m *Manager) StopCrewRole(ctx context.Context, owner domain.SessionID, role
 		return err
 	}
 	if !found {
-		return fmt.Errorf("%w: %s", ports.ErrCrewRoleNotFound, role)
+		return errors.Errorf("%w: %s", ports.ErrCrewRoleNotFound, role)
 	}
 	return m.terminateAttachedSession(ctx, id)
 }
@@ -267,7 +267,7 @@ func (m *Manager) crewRolePrompt(ctx context.Context, id domain.SessionID) (stri
 	}
 	role, err := store.GetSessionCrewRole(ctx, id)
 	if err != nil {
-		return "", fmt.Errorf("crew role lookup: %w", err)
+		return "", errors.Errorf("crew role lookup: %w", err)
 	}
 	if role == "" {
 		return "", nil
@@ -286,7 +286,7 @@ func (m *Manager) crewRolePrompt(ctx context.Context, id domain.SessionID) (stri
 	}
 	siblings, err := store.ListAttachedSessionIDs(ctx, ownerID)
 	if err != nil {
-		return "", fmt.Errorf("list crew: %w", err)
+		return "", errors.Errorf("list crew: %w", err)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Crew role: %s\n\n", role)

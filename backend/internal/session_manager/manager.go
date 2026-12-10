@@ -3546,14 +3546,14 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	// An attached pipeline stage shares its owner's worktree and branch, which
 	// are not its to remove: stop its controller and end the row, nothing more.
 	if owner, err := m.attachedOwner(ctx, id); err != nil {
-		return KillResult{}, fmt.Errorf("kill %s: attached stage lookup: %w", id, err)
+		return KillResult{}, errors.Errorf("kill %s: attached stage lookup: %w", id, err)
 	} else if owner != "" {
 		return KillResult{}, m.terminateAttachedSessionHeld(ctx, id)
 	}
 	// Stage sessions attached to this worker die with it, before its workspace
 	// is removed, so none is left running in a deleted directory.
 	if err := m.terminateAttachedSessionsOf(ctx, id); err != nil {
-		return KillResult{}, fmt.Errorf("kill %s: %w", id, err)
+		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
 	}
 	if m.isBotSession(rec) {
 		return m.killBot(ctx, rec)
@@ -3723,12 +3723,12 @@ func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID)
 		return nil
 	}
 	if owner, err := m.attachedOwner(ctx, id); err != nil {
-		return fmt.Errorf("retire replacement %s: attached stage lookup: %w", id, err)
+		return errors.Errorf("retire replacement %s: attached stage lookup: %w", id, err)
 	} else if owner != "" {
 		return m.terminateAttachedSessionHeld(ctx, id)
 	}
 	if err := m.terminateAttachedSessionsOf(ctx, id); err != nil {
-		return fmt.Errorf("retire replacement %s: %w", id, err)
+		return errors.Errorf("retire replacement %s: %w", id, err)
 	}
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
@@ -7700,7 +7700,7 @@ func (m *Manager) buildSystemPromptSections(ctx context.Context, kind domain.Ses
 		if !project.Config.SkipGlobalOrchestratorRules && m.globalRules != nil {
 			global, err := m.globalRules.GlobalOrchestratorRules(ctx)
 			if err != nil {
-				return nil, fmt.Errorf("read global orchestrator rules: %w", err)
+				return nil, errors.Errorf("read global orchestrator rules: %w", err)
 			}
 			cfg.GlobalOrchestratorRules = global
 		}
@@ -7734,7 +7734,7 @@ func (m *Manager) buildSystemPromptSections(ctx context.Context, kind domain.Ses
 		if !project.Config.SkipGlobalWorkerRules && m.globalWorker != nil {
 			global, err := m.globalWorker.GlobalWorkerRules(ctx)
 			if err != nil {
-				return nil, fmt.Errorf("read global worker rules: %w", err)
+				return nil, errors.Errorf("read global worker rules: %w", err)
 			}
 			cfg.GlobalWorkerRules = global
 		}

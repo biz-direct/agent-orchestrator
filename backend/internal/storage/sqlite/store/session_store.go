@@ -1278,7 +1278,7 @@ func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, er
 func (s *Store) ListAllSessionsIncludingAttached(ctx context.Context) ([]domain.SessionRecord, error) {
 	rows, err := s.qr.ListAllSessions(ctx, 1)
 	if err != nil {
-		return nil, fmt.Errorf("list all sessions including attached: %w", err)
+		return nil, errors.Errorf("list all sessions including attached: %w", err)
 	}
 	return mapListAllSessionsRows(rows), nil
 }

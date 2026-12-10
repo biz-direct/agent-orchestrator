@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Specialist outcomes beyond the generic succeeded/failed.
@@ -63,15 +65,15 @@ type ReportDefect struct {
 func (r StageReport) validate(outcome string) (StageReport, error) {
 	out := StageReport{Findings: []ReportFinding{}, Commands: []ReportCommand{}, RemainingIssues: []string{}, Defects: []ReportDefect{}}
 	if len(r.Findings) > maxReportItems || len(r.Commands) > maxReportItems || len(r.RemainingIssues) > maxReportItems || len(r.Defects) > maxReportItems {
-		return out, fmt.Errorf("a report may list at most %d findings, commands, remaining issues, and defects each", maxReportItems)
+		return out, errors.Errorf("a report may list at most %d findings, commands, remaining issues, and defects each", maxReportItems)
 	}
 	text := func(field, v string, limit int) (string, error) {
 		v = strings.TrimSpace(v)
 		if !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
-			return "", fmt.Errorf("%s must be valid text", field)
+			return "", errors.Errorf("%s must be valid text", field)
 		}
 		if utf8.RuneCountInString(v) > limit {
-			return "", fmt.Errorf("%s must be at most %d characters", field, limit)
+			return "", errors.Errorf("%s must be at most %d characters", field, limit)
 		}
 		return v, nil
 	}
@@ -82,12 +84,12 @@ func (r StageReport) validate(outcome string) (StageReport, error) {
 			return out, err
 		}
 		if c == "" {
-			return out, fmt.Errorf("findings[%d].criterion is required", i)
+			return out, errors.Errorf("findings[%d].criterion is required", i)
 		}
 		switch f.Status {
 		case findingMet, findingUnmet, findingNotApplicable, findingUnverified:
 		default:
-			return out, fmt.Errorf("findings[%d].status must be met, unmet, not_applicable, or unverified", i)
+			return out, errors.Errorf("findings[%d].status must be met, unmet, not_applicable, or unverified", i)
 		}
 		if f.Status == findingUnmet {
 			unmet++
@@ -104,7 +106,7 @@ func (r StageReport) validate(outcome string) (StageReport, error) {
 			return out, err
 		}
 		if cmd == "" {
-			return out, fmt.Errorf("commands[%d].command is required", i)
+			return out, errors.Errorf("commands[%d].command is required", i)
 		}
 		s, err := text(fmt.Sprintf("commands[%d].summary", i), c.Summary, maxReportText)
 		if err != nil {
@@ -127,10 +129,10 @@ func (r StageReport) validate(outcome string) (StageReport, error) {
 			return out, err
 		}
 		if desc == "" {
-			return out, fmt.Errorf("defects[%d].description is required", i)
+			return out, errors.Errorf("defects[%d].description is required", i)
 		}
 		if len(d.Paths) > maxDefectPaths {
-			return out, fmt.Errorf("defects[%d].paths may list at most %d paths", i, maxDefectPaths)
+			return out, errors.Errorf("defects[%d].paths may list at most %d paths", i, maxDefectPaths)
 		}
 		paths := make([]string, 0, len(d.Paths))
 		for j, p := range d.Paths {
@@ -145,17 +147,17 @@ func (r StageReport) validate(outcome string) (StageReport, error) {
 	switch outcome {
 	case OutcomeSucceeded:
 		if len(out.Findings) == 0 {
-			return out, fmt.Errorf("a passing report needs at least one acceptance-criterion finding")
+			return out, errors.Errorf("a passing report needs at least one acceptance-criterion finding")
 		}
 		if unmet > 0 {
-			return out, fmt.Errorf("a passing report cannot contain %d unmet finding(s); report a production defect or failure instead", unmet)
+			return out, errors.Errorf("a passing report cannot contain %d unmet finding(s); report a production defect or failure instead", unmet)
 		}
 		if len(out.Defects) > 0 {
-			return out, fmt.Errorf("a passing report cannot list production defects")
+			return out, errors.Errorf("a passing report cannot list production defects")
 		}
 	case OutcomeProductionDefect:
 		if len(out.Defects) == 0 {
-			return out, fmt.Errorf("a production_defect report must describe at least one defect")
+			return out, errors.Errorf("a production_defect report must describe at least one defect")
 		}
 	}
 	return out, nil

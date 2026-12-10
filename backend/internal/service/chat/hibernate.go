@@ -370,7 +370,7 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		owned, err := owner.SessionOwnsPipelineExecution(ctx, id)
 		if err != nil {
 			controller.sendMu.Unlock()
-			return false, fmt.Errorf("check pipeline ownership: %w", err)
+			return false, errors.Errorf("check pipeline ownership: %w", err)
 		}
 		if owned {
 			controller.sendMu.Unlock()

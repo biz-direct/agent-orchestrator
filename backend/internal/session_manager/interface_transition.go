@@ -198,9 +198,9 @@ func (m *Manager) StartInterfaceTransition(
 	// Crew roles are Chat-only: a terminal runtime could outlive the role's
 	// Chat-only teardown, so the transition is refused before anything is fenced.
 	if role, rerr := m.crewRoleOf(ctx, id); rerr != nil {
-		return domain.SessionInterfaceTransition{}, fmt.Errorf("%w: crew role state could not be determined: %w", ErrInterfaceHandoffUnsupported, rerr)
+		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: crew role state could not be determined: %w", ErrInterfaceHandoffUnsupported, rerr)
 	} else if role != "" {
-		return domain.SessionInterfaceTransition{}, fmt.Errorf("%w: the %s crew role runs only as a Chat conversation", ErrInterfaceHandoffUnsupported, role)
+		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: the %s crew role runs only as a Chat conversation", ErrInterfaceHandoffUnsupported, role)
 	}
 	rec, found, err := m.store.GetSession(ctx, id)
 	if err != nil {
