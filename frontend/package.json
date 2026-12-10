@@ -1,10 +1,10 @@
 {
 	"name": "agent-orchestrator",
-	"productName": "Orchestrator",
+	"productName": "Agent Orchestrator",
 	"version": "0.15.3",
 	"private": true,
 	"description": "Run and manage a fleet of AI coding agents",
-	"author": "Orchestrator.inc",
+	"author": "Agent Orchestrator",
 	"license": "MIT",
 	"homepage": "https://github.com/aoagents/agent-orchestrator",
 	"main": ".vite/build/main.js",

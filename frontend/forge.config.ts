@@ -28,7 +28,9 @@ assertPackagingNode();
 // workflows set AO_RELEASE_REPO to the repo they run in, and build-artifacts.yml
 // asserts the baked app-update.yml matches it, so a future org/repo rename
 // fails the build instead of stranding the fleet on a redirect (#3523).
-const DEFAULT_RELEASE_REPO = "Untrivial-ai/agent-orchestrator";
+// Fork: a build without AO_RELEASE_REPO (a local build) still updates from the
+// fork, never from upstream.
+const DEFAULT_RELEASE_REPO = "biz-direct/agent-orchestrator";
 
 // The packaged binary name (no extension). Single source of truth: the packager
 // names the exe/ELF from this, and the NSIS + deb makers must point their
@@ -455,7 +457,7 @@ const config: ForgeConfig = {
 		new MakerAppImage(
 			{
 				appId: "dev.agent-orchestrator.desktop",
-				productName: "Orchestrator",
+				productName: "Agent Orchestrator",
 				appImage: { artifactName: "Agent Orchestrator-${version}.${ext}" },
 				icon: "assets/icon.png",
 				category: LINUX_DESKTOP_MAIN_CATEGORY,
