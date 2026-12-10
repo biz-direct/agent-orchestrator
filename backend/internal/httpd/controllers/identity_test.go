@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
 func identityServer(t *testing.T, hostID string) *httptest.Server {
@@ -44,11 +45,15 @@ func TestGetIdentityReturnsTheHostID(t *testing.T) {
 	if got["apiVersion"] == nil {
 		t.Fatal("apiVersion missing — the phone uses it to negotiate behaviour")
 	}
+	// A controller reads the worker-host protocol before it starts workers here.
+	if got["workerHostProtocol"] != float64(workerhost.ProtocolVersion) {
+		t.Fatalf("workerHostProtocol = %v, want %d", got["workerHostProtocol"], workerhost.ProtocolVersion)
+	}
 }
 
 // The probe is reachable without a credential, so it must not become a place
 // where anything else about the machine leaks.
-func TestGetIdentityExposesNothingBeyondIDAndVersion(t *testing.T) {
+func TestGetIdentityExposesNothingBeyondIDAndVersions(t *testing.T) {
 	srv := identityServer(t, "h_abc")
 
 	res, err := http.Get(srv.URL + "/api/v1/identity")
@@ -62,7 +67,7 @@ func TestGetIdentityExposesNothingBeyondIDAndVersion(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	for k := range got {
-		if k != "hostId" && k != "apiVersion" {
+		if k != "hostId" && k != "apiVersion" && k != "workerHostProtocol" {
 			t.Errorf("unexpected field %q in the unauthenticated identity probe", k)
 		}
 	}

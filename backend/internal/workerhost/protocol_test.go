@@ -1,0 +1,113 @@
+package workerhost
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+)
+
+func intPtr(v int) *int { return &v }
+
+// A host on the supported protocol takes new workers.
+func TestSpawnOnSupportedProtocol(t *testing.T) {
+	ctx := context.Background()
+	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatalf("Pair: %v", err)
+	}
+	host.protocol = intPtr(ProtocolVersion)
+	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+		t.Fatalf("Spawn on a supported host: %v", err)
+	}
+}
+
+// A host on an unsupported protocol, or one from before protocol versions,
+// refuses new workers with WORKER_HOST_NEEDS_UPDATE and the command that
+// updates it, without the spawn or revival reaching the host. Workers already
+// running there can still be listed, messaged and killed.
+func TestNeedsUpdateRefusesNewWorkersOnly(t *testing.T) {
+	cases := []struct {
+		name    string
+		set     func(*fakeHost)
+		version int
+	}{
+		{"unsupported version", func(f *fakeHost) { f.protocol = intPtr(ProtocolVersion + 1) }, ProtocolVersion + 1},
+		{"missing version", func(f *fakeHost) { f.legacy = true }, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
+			svc.version = "0.3.0"
+			// Paired and started a worker while the host was compatible.
+			if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+				t.Fatalf("Pair: %v", err)
+			}
+			if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			host.mu.Lock()
+			tc.set(host)
+			host.mu.Unlock()
+
+			_, spawnErr := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
+			restoreErr := svc.Restore(ctx, "vm", "remote-proj-1")
+			for label, err := range map[string]error{"spawn": spawnErr, "restore": restoreErr} {
+				var api *apierr.Error
+				if !errors.As(err, &api) || api.Code != "WORKER_HOST_NEEDS_UPDATE" || api.Kind != apierr.KindConflict {
+					t.Fatalf("%s: got %v, want a WORKER_HOST_NEEDS_UPDATE conflict", label, err)
+				}
+				want := UpdateCommand("0.3.0")
+				if !strings.Contains(api.Message, "needs an update") || !strings.Contains(api.Message, want) {
+					t.Fatalf("%s: message %q does not say to update or give the command %q", label, api.Message, want)
+				}
+				if api.Details["updateCommand"] != want || api.Details["protocolVersion"] != tc.version {
+					t.Fatalf("%s: details = %v", label, api.Details)
+				}
+			}
+			host.mu.Lock()
+			spawned, actions := len(host.spawned), append([]string(nil), host.actions...)
+			host.mu.Unlock()
+			if spawned != 1 || len(actions) != 0 {
+				t.Fatalf("a refused spawn or revival reached the host: spawned=%d actions=%v", spawned, actions)
+			}
+
+			sessions, err := svc.Sessions(ctx, "vm")
+			if err != nil || len(sessions) != 1 {
+				t.Fatalf("Sessions = %v, %v; want the running worker", sessions, err)
+			}
+			if err := svc.Send(ctx, "vm", "remote-proj-1", "hello"); err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if err := svc.Kill(ctx, "vm", "remote-proj-1"); err != nil {
+				t.Fatalf("Kill: %v", err)
+			}
+		})
+	}
+}
+
+// Pairing a host from before protocol versions succeeds: it is a host that
+// needs an update, not an error.
+func TestPairAcceptsHostWithoutProtocolVersion(t *testing.T) {
+	ctx := context.Background()
+	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
+	host.legacy = true
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatalf("Pair a legacy host: %v", err)
+	}
+	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); apiCode(err) != "WORKER_HOST_NEEDS_UPDATE" {
+		t.Fatalf("Spawn on a legacy host: got %v, want WORKER_HOST_NEEDS_UPDATE", err)
+	}
+}
+
+func TestUpdateCommandNamesTheControllerRelease(t *testing.T) {
+	if got := UpdateCommand("v0.3.0"); !strings.HasSuffix(got, "| sh -s -- --version 0.3.0") {
+		t.Fatalf("UpdateCommand(v0.3.0) = %q", got)
+	}
+	if got := UpdateCommand(""); !strings.HasSuffix(got, "| sh") {
+		t.Fatalf("UpdateCommand for a development build = %q", got)
+	}
+}

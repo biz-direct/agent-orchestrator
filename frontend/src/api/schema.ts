@@ -11267,6 +11267,7 @@ export interface components {
         IdentityResponse: {
             apiVersion: number;
             hostId: string;
+            workerHostProtocol: number;
         };
         ImportConnectorsRequest: {
             /** @description Candidate IDs to add as connectors. */

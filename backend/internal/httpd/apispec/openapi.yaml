@@ -32896,9 +32896,12 @@ components:
           type: integer
         hostId:
           type: string
+        workerHostProtocol:
+          type: integer
       required:
       - hostId
       - apiVersion
+      - workerHostProtocol
       type: object
     ImportConnectorsRequest:
       properties:
