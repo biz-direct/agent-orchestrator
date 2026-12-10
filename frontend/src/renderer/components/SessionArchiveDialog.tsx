@@ -70,7 +70,11 @@ function SessionArchiveDialogModal({
 	// A cloud session's teardown is restorable too — the control plane keeps its
 	// conversation and work so it can be re-provisioned later.
 	const isCloud = session?.cloud !== undefined;
-	const body = isCloud ? t("archive.bodyCloud") : t("archive.body");
+	// A remote worker is not restored from the app: its server keeps its work
+	// for a while, and the orchestrator can bring it back.
+	const body = session?.workerHost
+		? t("archive.bodyRemote", { host: session.workerHost.name })
+		: isCloud ? t("archive.bodyCloud") : t("archive.body");
 	// Counted as every list shows them: registered files, a bundle as one. The
 	// delete still takes the whole folder, so its other files are mentioned.
 	const deliverables = session ? sessionDeliverables(session) : [];

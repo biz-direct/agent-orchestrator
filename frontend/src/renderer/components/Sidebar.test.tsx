@@ -5811,3 +5811,75 @@ describe("Sidebar pins in their home group", () => {
 		expect(screen.queryByRole("button", { name: "Open pinned note" })).not.toBeInTheDocument();
 	});
 });
+
+describe("Sidebar remote workers", () => {
+	const working: WorkspaceSession = { ...session, activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" } };
+	const remote = (state: NonNullable<WorkspaceSession["workerHost"]>["state"], overrides: Partial<WorkspaceSession> = {}): WorkspaceSession => ({
+		...working,
+		id: "vm-proj-1-1",
+		title: "remote task",
+		workerHost: { name: "ao-worker", state },
+		...overrides,
+	});
+	const rowOf = (name: RegExp) => screen.getByRole("button", { name }).closest<HTMLElement>("[data-session-row]")!;
+
+	it("lists a remote worker under its project with the server icon and name", () => {
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [working, remote("connected")] }] });
+
+		const row = rowOf(/^Open remote task · Runs on ao-worker$/);
+		const mark = within(row).getByRole("img", { name: "Runs on ao-worker" });
+		expect(mark).toHaveAttribute("data-worker-host-state", "connected");
+		expect(mark.querySelector("svg")).toHaveClass("icon-server");
+		// Same status slot and meaning as a local worker: working shows the spinner.
+		expect(row.querySelector("[data-session-status]")).toHaveAttribute("data-session-spinner");
+	});
+
+	it("leaves local rows exactly as before", () => {
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [working, remote("connected")] }] });
+
+		const local = screen.getByLabelText("Open fix login").closest<HTMLElement>("[data-session-row]")!;
+		expect(local.querySelector("[data-worker-host]")).toBeNull();
+		expect(local.querySelector("[data-session-unreachable]")).toBeNull();
+		expect(local.querySelector("[data-session-status]")).toHaveAttribute("data-session-spinner");
+	});
+
+	it("shows an unreachable server instead of the last reported activity", () => {
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [remote("unreachable", { status: "working" })] }] });
+
+		const row = rowOf(/^Open remote task · ao-worker is unreachable$/);
+		expect(row.querySelector("[data-session-unreachable]")).toBeInTheDocument();
+		expect(row.querySelector("[data-session-spinner]")).toBeNull();
+		expect(row.querySelector(".sidebar-working-shimmer")).toBeNull();
+		expect(within(row).getByRole("img", { name: "ao-worker is unreachable" })).toHaveAttribute("data-worker-host-state", "unreachable");
+	});
+
+	it.each([
+		["needs_sign_in", "ao-worker needs sign-in"],
+		["needs_update", "ao-worker needs an update"],
+		["unknown", "Runs on ao-worker · checking server"],
+	] as const)("names a %s server on the row", (state, label) => {
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [remote(state)] }] });
+
+		const row = rowOf(new RegExp(`^Open remote task · ${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+		expect(within(row).getByRole("img", { name: label })).toHaveAttribute("data-worker-host-state", state);
+		expect(row.querySelector("[data-session-unreachable]")).toBeNull();
+	});
+
+	it("kills a remote worker through the normal archive control, without promising a restore", async () => {
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [remote("connected")] }] });
+
+		const row = rowOf(/^Open remote task/);
+		fireEvent.click(within(row).getByLabelText("Archive session"));
+		const dialog = await screen.findByRole("dialog");
+		expect(dialog).toHaveTextContent("ao-worker keeps its branch and conversation for a while, and your orchestrator can bring it back.");
+		expect(dialog).not.toHaveTextContent("restore it from the Archive section");
+		fireEvent.click(within(dialog).getByRole("button", { name: "Confirm, archive session" }));
+
+		await waitFor(() =>
+			expect(postMock).toHaveBeenCalledWith(
+				"/api/v1/sessions/{sessionId}/kill",
+				expect.objectContaining({ params: { path: { sessionId: "vm-proj-1-1" } } }),
+			),
+		);
+	});
+});

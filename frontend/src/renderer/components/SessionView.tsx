@@ -79,6 +79,7 @@ import { useShellAgentStore } from "../stores/shell-agent-store";
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import type { FileOpenOptions, FileViewMode } from "./FileContentPane";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
+import { RemoteWorkerPane } from "./RemoteWorkerPane";
 import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./chat/CloudSessionChatSurface";
 import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
@@ -2290,13 +2291,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// chat surface, so opening one never costs the user the conversation.
 	const chatTargetKind = routedTerminalTarget.kind;
 	const renderedSessionMode = interfaceUi.renderedMode;
+	// A remote worker's conversation and terminal stay on its server for now;
+	// RemoteWorkerPane takes their place.
+	const remoteWorker = session?.workerHost ? { ...session, workerHost: session.workerHost } : undefined;
 	const showChatSurface =
 		session !== undefined &&
+		!remoteWorker &&
 		(renderedSessionMode === "chat" || session.needsResume) &&
 		(chatTargetKind === "worker" || chatTargetKind === "reviewer" || chatTargetKind === "shell");
 	const chatViewActive =
 		session?.mode === "chat" &&
 		!session.cloud &&
+		!session.workerHost &&
 		(hostId ? Boolean(remoteBase) : daemonStatus.state === "ready") &&
 		routedTerminalTarget.kind === "worker" &&
 		(!activeShellTerminalHandleId ||
@@ -4016,7 +4022,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								</SessionTopbarScope>
 							) : null}
 							</KeepRecentAlive>
-							{!showChatSurface ? (
+							{remoteWorker ? <RemoteWorkerPane session={remoteWorker} topbarActions={sessionHeaderActions} /> : null}
+							{!showChatSurface && !remoteWorker ? (
 								<CenterPane
 									hostId={hostId}
 									agentInputDisabled={interfaceUi.agentInputDisabled}

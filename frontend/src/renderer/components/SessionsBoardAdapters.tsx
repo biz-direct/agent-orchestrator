@@ -66,6 +66,7 @@ import { MovedHereNote } from "./MovedHereNote";
 import { MovedToCloudNote } from "./MovedToCloudNote";
 import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
+import { WorkerHostMark } from "./WorkerHostMark";
 
 export function toBoardSessionPresentation(
 	session: WorkspaceSession,
@@ -230,7 +231,8 @@ export function ArchivedSessionCardAdapter({
 			action={
 				<div className="flex items-center">
 					{/* A session that moved (to Orchestrator Cloud, or a Cloud one to another computer) continues there; the footer says where. */}
-					{contentExpired || session.movedTo || session.cloud?.movedAway ? null : (
+					{/* No revive control for a remote worker: its server keeps it, and the orchestrator restores it. */}
+					{contentExpired || session.movedTo || session.cloud?.movedAway || session.workerHost ? null : (
 						<ArchiveRestoreButton
 							isDisabled={isRestoreDisabled}
 							isRestoring={isRestoring}
@@ -469,7 +471,11 @@ function DesktopSessionCard({
 				url: prBrowserUrl(pr),
 			}))}
 			renderAvatar={(provider) => <AgentAvatar provider={provider} />}
-			tag={session.cloud?.requestedBy ? <SessionOwnerTag session={session} /> : undefined}
+			tag={session.cloud?.requestedBy
+				? <SessionOwnerTag session={session} />
+				: session.workerHost
+					? <WorkerHostMark className="text-caption" variant="label" workerHost={session.workerHost} />
+					: undefined}
 			session={
 				hideTerminatedStatus
 					? hideTerminatedCardStatus(toBoardSessionPresentation(session, issue))

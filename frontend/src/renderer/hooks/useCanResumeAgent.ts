@@ -71,6 +71,8 @@ export function canResumeAgent(
 		session &&
 			(session.needsResume && sessionIsActive(session) || sessionAgentExited(session)) &&
 			!session.cloud &&
+			// A remote worker's agent runs on its server; nothing here restarts it.
+			!session.workerHost &&
 			!interfaceTransitionIsActive(transition),
 	);
 }

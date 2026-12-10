@@ -49,3 +49,10 @@ describe("resumeOpenElsewhere", () => {
 		expect(resumeOpenElsewhere(null)).toBe(false);
 	});
 });
+
+describe("canResumeAgent for a remote worker", () => {
+	it("never offers to restart a remote worker's agent from this Mac", () => {
+		expect(canResumeAgent(exitedSession)).toBe(true);
+		expect(canResumeAgent({ ...exitedSession, workerHost: { name: "vm", state: "connected" } })).toBe(false);
+	});
+});

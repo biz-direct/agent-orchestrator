@@ -10314,6 +10314,7 @@ export interface components {
             workspaceCleanupReportOnly?: boolean;
             /** @description Whether the session has a recorded workspace that workspace reads can use. */
             workspacePublished: boolean;
+            workerHost?: components["schemas"]["SessionWorkerHostRef"];
         };
         ControllersSetKeepAwakeRequest: {
             enabled: boolean;
@@ -14512,6 +14513,11 @@ export interface components {
             id: string;
             projectId: string;
             status?: string;
+        };
+        SessionWorkerHostRef: {
+            name: string;
+            /** @enum {string} */
+            state: "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
         };
         WorkerHostView: {
             /** Format: date-time */

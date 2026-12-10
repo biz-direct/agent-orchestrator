@@ -1,0 +1,109 @@
+import { Server, WifiOff } from "@/components/app-icons";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
+import { cn } from "../lib/utils";
+import type { SessionWorkerHost } from "../types/workspace";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+
+/**
+ * What a remote worker's server is doing, in one short phrase: where it runs
+ * while the server answers, otherwise what is wrong with the server.
+ */
+export function workerHostDescription(workerHost: SessionWorkerHost, t: TFunction): string {
+	switch (workerHost.state) {
+		case "unreachable":
+			return t("workerHost.unreachable", { host: workerHost.name });
+		case "needs_sign_in":
+			return t("workerHost.needsSignIn", { host: workerHost.name });
+		case "needs_update":
+			return t("workerHost.needsUpdate", { host: workerHost.name });
+		case "unknown":
+			return t("workerHost.checking", { host: workerHost.name });
+		default:
+			return t("shell.runsOnHost", { host: workerHost.name });
+	}
+}
+
+/** A server state worth naming beside the server, in a word or two; none while it answers. */
+export function workerHostStateWord(workerHost: SessionWorkerHost, t: TFunction): string | undefined {
+	switch (workerHost.state) {
+		case "unreachable":
+			return t("workerHost.unreachableShort");
+		case "needs_sign_in":
+			return t("workerHost.needsSignInShort");
+		case "needs_update":
+			return t("workerHost.needsUpdateShort");
+		default:
+			return undefined;
+	}
+}
+
+/** The server needs the user (sign in, update), not just time. */
+function workerHostNeedsUser(workerHost: SessionWorkerHost): boolean {
+	return workerHost.state === "needs_sign_in" || workerHost.state === "needs_update";
+}
+
+/**
+ * Marks a remote worker with a server icon, the way CloudMark marks a Cloud
+ * session: no border or fill. The server's name and health are on hover, or
+ * beside the icon in the `label` form, with a bad state in a word after it
+ * ("ao-worker · Unreachable"). A server that needs sign-in or an
+ * update takes the review amber (a person's turn); an unreachable one is said
+ * in words, while the row's status slot carries the unreachable glyph.
+ */
+export function WorkerHostMark({
+	workerHost,
+	variant = "icon",
+	className,
+}: {
+	workerHost: SessionWorkerHost;
+	/** `icon` shows the name on hover; `label` writes it beside the icon. */
+	variant?: "icon" | "label";
+	className?: string;
+}) {
+	const { t } = useTranslation();
+	const description = workerHostDescription(workerHost, t);
+	const stateWord = workerHostStateWord(workerHost, t);
+	const tone = workerHostNeedsUser(workerHost) ? "text-status-in-review" : "text-muted-foreground";
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<span
+					aria-label={description}
+					className={cn(
+						"inline-flex min-w-0 shrink-0 items-center gap-1",
+						variant === "label" && "max-w-1/2 shrink",
+						tone,
+						className,
+					)}
+					data-worker-host={workerHost.name}
+					data-worker-host-state={workerHost.state}
+					role="img"
+				>
+					<Server aria-hidden="true" className={variant === "label" ? "size-icon-xs shrink-0" : "size-icon-sm shrink-0"} />
+					{variant === "label" ? (
+						<span aria-hidden="true" className="truncate">
+							{stateWord ? `${workerHost.name} · ${stateWord}` : workerHost.name}
+						</span>
+					) : null}
+				</span>
+			</TooltipTrigger>
+			<TooltipContent side="top">{description}</TooltipContent>
+		</Tooltip>
+	);
+}
+
+/**
+ * The status slot of a remote worker whose server cannot be reached: a
+ * crossed-out signal in place of the last reported state, which is no longer
+ * known to be true.
+ */
+export function WorkerHostUnreachableGlyph({ className }: { className?: string }) {
+	return (
+		<WifiOff
+			aria-hidden="true"
+			className={cn("-mx-0.5 size-icon-xs shrink-0 text-muted-foreground", className)}
+			data-session-unreachable=""
+		/>
+	);
+}

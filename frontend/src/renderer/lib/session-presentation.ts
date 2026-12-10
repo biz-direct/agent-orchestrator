@@ -189,8 +189,13 @@ export function isSessionRowWorkingIndicator(indicator: SessionRowIndicator | nu
  * act on (input, CI, review), then the PR state. Null leaves the quiet dot.
  */
 export function getSessionRowIndicator(
-	session: Parameters<typeof getSessionRowMarker>[0] & Parameters<typeof isSessionRowWorking>[0],
+	session: Parameters<typeof getSessionRowMarker>[0] & Parameters<typeof isSessionRowWorking>[0] & {
+		workerHost?: { state: string };
+	},
 ): SessionRowIndicator | null {
+	// A remote worker whose server cannot be reached is shown as unreachable:
+	// its last reported state is not a spinner or a question happening now.
+	if (session.workerHost?.state === "unreachable") return null;
 	if (isSessionRowWorking(session)) {
 		return session.displayStatus === "Fixing CI failures" ? "fixing_ci" : "working";
 	}

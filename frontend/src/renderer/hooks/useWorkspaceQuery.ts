@@ -129,6 +129,22 @@ export function botHomeSessionIds(sessions: readonly Pick<components["schemas"][
 	return new Set(sessions.filter((session) => session.kind === "bot").map((session) => session.id));
 }
 
+/** A remote worker's server, copied so structural sharing can compare it. */
+function toWorkerHostField(
+	workerHost: components["schemas"]["ControllersSessionView"]["workerHost"],
+): Pick<WorkspaceSession, "workerHost"> {
+	return workerHost ? { workerHost: { name: workerHost.name, state: workerHost.state } } : {};
+}
+
+/**
+ * The desktop never lists a destroyed remote worker and offers no way to
+ * revive one. The daemon already leaves them out of the default listing; this
+ * keeps them out should a response carry one anyway.
+ */
+export function listedSession(session: Pick<components["schemas"]["ControllersSessionView"], "workerHost" | "isTerminated">): boolean {
+	return !(session.workerHost && session.isTerminated);
+}
+
 export function toWorkspaceSession(
 	session: components["schemas"]["ControllersSessionView"],
 	project: Pick<WorkspaceSummary, "id" | "name">,
@@ -207,6 +223,7 @@ export function toWorkspaceSession(
 		outputType: session.outputType,
 		...(session.requestedOutput ? { requestedOutput: session.requestedOutput } : {}),
 		artifactFiles: session.artifactFiles?.map(toSessionArtifact),
+		...toWorkerHostField(session.workerHost),
 	};
 }
 
@@ -321,6 +338,7 @@ function toLocalWorkspaceSession(
 		outputType: session.outputType,
 		...(session.requestedOutput ? { requestedOutput: session.requestedOutput } : {}),
 		artifactFiles: session.artifactFiles?.map(toSessionArtifact),
+		...toWorkerHostField(session.workerHost),
 	};
 }
 
@@ -363,7 +381,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 		throw projectsError ?? sessionsError;
 	}
 
-	const sessions = sessionsData?.sessions ?? [];
+	const sessions = (sessionsData?.sessions ?? []).filter(listedSession);
 	const botHomes = botHomeSessionIds(sessions);
 	const standaloneName = standaloneWorkspaceName();
 	const projects = (projectsData?.projects ?? []).map((project) => {
