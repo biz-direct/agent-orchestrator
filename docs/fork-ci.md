@@ -33,10 +33,11 @@ Automatic on the fork: PR/push CI that guards code quality, plus the fork's own 
 
 | workflow | trigger | fork decision | why |
 |---|---|---|---|
-| go.yml | PR (backend/cloud/pricing paths), push main | keep; `windows-workspace` job gated off | core backend checks; Windows is not shipped |
-| frontend.yml | PR (frontend/workflow paths), push main | keep; PR concurrency cancel added | typecheck, vitest, renderer smoke |
+| ci.yml | PR (not draft, not stacked), push main | keep as upstream | picks lanes from changed files and calls `go.yml`, `frontend.yml`, `cli-e2e.yml`, `mobile.yml`; drafts run nothing |
+| go.yml | called by ci.yml | keep; `windows-workspace` job gated off | core backend checks; Windows is not shipped |
+| frontend.yml | called by ci.yml | keep; macOS jobs on main pushes only | typecheck, vitest, renderer smoke |
 | gitleaks.yml | PR, push main | keep; PR concurrency cancel added | secret scan |
-| cli-e2e.yml | PR (backend/test paths), push main | keep on ubuntu+macOS; Windows dropped; concurrency added | real CLI/daemon coverage |
+| cli-e2e.yml | called by ci.yml | keep on ubuntu+macOS; Windows dropped | real CLI/daemon coverage |
 | build-artifacts.yml | dispatch, workflow_call | keep | fork builds (mac arm64, linux AppImage) |
 | fork-release.yml | dispatch, `v*` tag | keep | fork releases |
 | sync-upstream.yml | dispatch only | keep | opens the draft sync PR; never merges |
@@ -50,5 +51,6 @@ Automatic on the fork: PR/push CI that guards code quality, plus the fork's own 
 | optional-private-submodule.yml | PR/push (submodule paths) | gated off | upstream private submodule |
 | pricing-catalog-validate.yml | PR (pricing paths) | gated off | upstream-maintained catalog; external network |
 | version-floor-guard.yml | PR (version-floor file) | gated off | upstream desktop version-floor policy |
+| ci-retarget.yml, cloud-contract-compat.yml, host-packages.yml, linux-arm64-host.yml, open-interpreter-conformance.yml, public-boundary.yml, tau-conformance.yml | various | gated off | upstream-only checks added in the b0c87f4 sync |
 
 To re-enable one, remove its `if:` line (or run it from a branch where the gate is dropped).
