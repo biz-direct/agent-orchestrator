@@ -7651,7 +7651,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List paired worker hosts */
+        /** List paired worker hosts with their settings and last known state */
         get: operations["listWorkerHosts"];
         put?: never;
         /** Pair this daemon with a worker host */
@@ -7669,11 +7669,30 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read a worker host's settings and last known state */
+        get: operations["getWorkerHost"];
         put?: never;
         post?: never;
         /** Forget a worker host without contacting it */
         delete: operations["removeWorkerHost"];
+        options?: never;
+        head?: never;
+        /** Change a worker host's worker limit, retention period or idle-notice period */
+        patch: operations["updateWorkerHost"];
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check a worker host's state now */
+        post: operations["checkWorkerHost"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -11913,7 +11932,9 @@ export interface components {
         PairWorkerHostRequest: {
             name: string;
             password: string;
+            /** @description The host's LAN address and port, such as 192.168.1.20:3011 or http://192.168.1.20:3011. */
             url: string;
+            workerLimit?: null | number;
         };
         PipelineAttemptView: {
             attemptNo: number;
@@ -14298,6 +14319,11 @@ export interface components {
         UpdateVersionRefreshRequest: {
             enabled: null | boolean;
         };
+        UpdateWorkerHostRequest: {
+            idleNoticeMinutes?: null | number;
+            retentionDays?: null | number;
+            workerLimit?: null | number;
+        };
         UpdateWorkspaceFileRequest: {
             content: string;
             expectedFileFingerprint: string;
@@ -14516,9 +14542,31 @@ export interface components {
         WorkerHostView: {
             /** Format: date-time */
             addedAt: string;
+            /**
+             * Format: date-time
+             * @description When the state was last checked.
+             */
+            checkedAt?: null | string;
+            /** @description Identity the host proved at pairing; every call is pinned to it. */
             hostId: string;
+            /** @description Minutes a worker with no PR may stay idle before the orchestrator is told. */
+            idleNoticeMinutes: number;
+            /** @description Live worker sessions on the host, whoever started them. */
+            liveWorkers: number;
             name: string;
+            /** @description Days a destroyed worker's conversation and branch are kept on the host. */
+            retentionDays: number;
+            /**
+             * @description Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host.
+             * @enum {string}
+             */
+            state: "unknown" | "connected" | "unreachable" | "needs_sign_in";
+            /** @description Why the host is not connected, in words for the user. */
+            stateReason?: string;
+            /** @description LAN address the host's authenticated listener answers on. */
             url: string;
+            /** @description Most live workers the host may run. */
+            workerLimit: number;
         };
         WorkspaceBranchResponse: {
             checkedOut: boolean;
@@ -43982,6 +44030,56 @@ export interface operations {
             };
         };
     };
+    getWorkerHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     removeWorkerHost: {
         parameters: {
             query?: never;
@@ -44021,6 +44119,164 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateWorkerHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWorkerHostRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    checkWorkerHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
