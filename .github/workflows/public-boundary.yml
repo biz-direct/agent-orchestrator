@@ -6,9 +6,9 @@ name: Public boundary
 # private path, import or script from creeping back in.
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
+  workflow_dispatch:
 
 permissions:
   contents: read

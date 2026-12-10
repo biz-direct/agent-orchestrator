@@ -1,10 +1,8 @@
 name: Tau released TUI
 
 on:
-  pull_request:
-    paths:
-      - 'backend/internal/adapters/agent/tau/**'
-      - '.github/workflows/tau-conformance.yml'
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
   workflow_dispatch:
 
 permissions:

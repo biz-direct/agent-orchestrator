@@ -1,12 +1,9 @@
 name: Pricing catalog validation
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
-    branches: [main]
-    paths:
-      - "backend/internal/pricing/**"
-      - ".github/workflows/pricing-catalog-validate.yml"
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
+  workflow_dispatch:
 
 permissions:
   contents: read

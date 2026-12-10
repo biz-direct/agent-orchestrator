@@ -21,15 +21,28 @@ Per sync:
 1. **Draft PR + triage list.** The workflow opens the draft PR (conflicts are committed raw and listed in a "Conflict inventory"). One Pullfrog pass resolves any conflicts onto the branch and writes a triage list into the PR body: one `- [ ]` line per upstream PR/commit with area, one-line summary, risk flag and a recommendation (take / override / revert). Items already decided in [`FORK_DECISIONS.md`](../FORK_DECISIONS.md) are pre-filled and marked `decided:`. Anything touching the app name/bundle id, updater, signing, telemetry/analytics/network calls, or files covered by fork overrides carries a `FLAG:`. The pass ends by adding `<!-- sync-triage:done -->`; a later run re-dispatches Pullfrog only if that marker is missing (timeout or failure), so a sync costs one agent pass.
 2. **You tick the rejects.** Tick the box of every item the fork should not take. Edit the PR body; leave the rest unticked.
 3. **A worker applies them.** Ask a worker to add a revert or override commit for each ticked item on the sync branch and to record each decision in `FORK_DECISIONS.md` (same PR). Prefer `override`/`flag-off` to `revert` when only behavior must differ.
-4. **You merge** the PR once CI is green.
+4. **You merge** the PR once the local proof (`scripts/fork-proof.sh`) passes and the hands-on check is done.
 5. **Release when desired** (see "Builds and releases"); a sync does not bump `FORK_VERSION`.
 
 While a sync PR is open, later runs do not open another one (opening a newer PR would close the one being triaged and lose its worker commits). Merge or close the PR to start the next sync. If the Pullfrog pass fails, an `agent-review` issue is opened.
 
 **Why not cherry-pick:** cherry-picking upstream commits gives them new hashes and drops the merge relationship, so every later sync sees the same changes as new, conflicts repeat, and dependent commits get skipped or applied out of order. Merging all of upstream and opting out with reverts/overrides keeps history linear to upstream and makes each rejection explicit, recorded in `FORK_DECISIONS.md`, and reviewable.
 
+## Tests run locally
+Tests, typecheck and lint do not run on GitHub runners. No workflow starts on a push or a pull request; the only automatic one is `fork-release.yml`, which releases when `FORK_VERSION` changes on `main`. `scripts/fork-ci-manual-only.test.mjs` fails if a workflow gains a `push` or `pull_request` trigger (for example after an upstream sync).
+
+Before every push, run the full proof from the repository root:
+
+```bash
+scripts/fork-proof.sh
+```
+
+It runs the guard tests, the Go format check, build, vet, tests and lint, then the frontend typecheck and unit tests. The fork's own tests (pipelines, crews, work gates, Prompts and worker rules, telemetry off, archive keeps artifacts) are part of those suites. `scripts/fork-proof.sh backend`, `frontend` or `guards` runs one part. It removes the `AO_*` variables an AO session exports, and runs the two suites that load `better-sqlite3` under Node 22 when the default Node is newer.
+
+Any workflow can still be run by hand from the Actions tab (`workflow_dispatch`).
+
 ## Workflow audit
-Automatic on the fork: PR/push CI that guards code quality, plus the fork's own workflows. Upstream-only workflows are gated with a job-level `if: github.repository == 'OrchestratorInc/agent-orchestrator'` (skipped, not deleted, to keep upstream merges clean).
+Manual-only on the fork (see "Tests run locally"); the trigger column below shows upstream's trigger, which the fork removes.
 
 | workflow | trigger | fork decision | why |
 |---|---|---|---|

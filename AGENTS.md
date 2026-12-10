@@ -15,6 +15,8 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md) before choosing an issue or starting w
 
 ## Commands
 
+Fork rule: tests run locally, not on GitHub runners (workflows are manual-only). Before every push run `scripts/fork-proof.sh` from the repository root (guards, Go format/build/vet/tests/lint, frontend typecheck and unit tests). See [docs/fork-ci.md](docs/fork-ci.md#tests-run-locally).
+
 From the repo root unless noted:
 
 ```bash

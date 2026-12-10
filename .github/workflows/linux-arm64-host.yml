@@ -5,6 +5,8 @@ name: Linux arm64 host package
 # requests that touch its inputs build it too, so a break shows before a release.
 
 on:
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
   workflow_call:
     inputs:
       ref:
@@ -13,23 +15,7 @@ on:
       version:
         type: string
         required: true
-  pull_request:
-    paths:
-      - ".github/workflows/linux-arm64-host.yml"
-      - "backend/**"
-      - "!backend/**/*_test.go"
-      - "frontend/package.json"
-      - "frontend/acp-runtime/**"
-      - "frontend/scripts/build-acp-runtime*.mjs"
-      - "frontend/scripts/build-daemon.mjs"
-      - "frontend/scripts/build-host-bundle.mjs"
-      - "frontend/scripts/build-tmux.mjs"
-      - "frontend/scripts/go-version.mjs"
-      - "frontend/scripts/tmux-version.mjs"
-      - "scripts/bootstrap-self-hosted.sh"
-      - "scripts/setup-self-hosted.sh"
-      - "scripts/install.sh"
-      - "scripts/install.test.sh"
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -1,8 +1,8 @@
 name: Version Floor Guard
 on:
-  pull_request:
-    paths:
-      - desktop-version-floor.json
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}

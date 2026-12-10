@@ -16,12 +16,9 @@ name: Cloud contract compatibility
 # changes keep oasdiff's default levels.
 
 on:
-  pull_request:
-    paths:
-      - "contracts/cloud/openapi.yaml"
-      - ".github/cloud-contract-severity-levels.txt"
-      - ".github/workflows/cloud-contract-compat.yml"
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
+  workflow_dispatch:
 
 permissions:
   contents: read

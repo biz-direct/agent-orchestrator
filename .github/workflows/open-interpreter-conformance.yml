@@ -1,11 +1,8 @@
 name: Open Interpreter conformance
 
 on:
-  pull_request:
-    paths:
-      - backend/internal/adapters/agent/openinterpreter/**
-      - backend/internal/cli/hooks*.go
-      - .github/workflows/open-interpreter-conformance.yml
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
   workflow_dispatch:
 
 permissions:

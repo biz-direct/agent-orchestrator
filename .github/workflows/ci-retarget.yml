@@ -1,8 +1,9 @@
 name: CI retarget
 
 on:
-  pull_request:
-    types: [edited]
+  # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
+  # No push or pull_request trigger; run by hand when needed.
+  workflow_dispatch:
 
 permissions:
   actions: write
