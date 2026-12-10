@@ -49,6 +49,7 @@ import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { cloudDefaultModel, cloudModelLabel, isConcreteModelID, isModelSelectable, modelChoiceLabel, splitClaudeModels, withoutLocalAvailability } from "../lib/agent-model-choices";
 import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant } from "../lib/model-variants";
 import { autoCompactKind, ToggleRow } from "./chat/AgentSwitchPicker";
+import { PIPELINE_CHOICE_DEFAULT, PIPELINE_CHOICE_NORMAL } from "./chat/PipelinePicker";
 import { fallbackEffort } from "../lib/effort";
 import {
 	buildRankedAgentOptions,
@@ -112,10 +113,6 @@ type CreateTaskInput = {
 	fastMode?: boolean;
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
 };
-
-/** Pipeline choices that are not workflow ids. */
-const PIPELINE_CHOICE_DEFAULT = "__default__";
-const PIPELINE_CHOICE_NORMAL = "__normal_worker__";
 
 const CHAT_PREFLIGHT_CODES = new Set([
 	"SESSION_MODE_UNSUPPORTED",
@@ -243,6 +240,11 @@ export type LaunchReplay = {
 	accountId?: string;
 	fastMode?: boolean;
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
+	/**
+	 * Fork: the pipeline picked for the send. null is the project default (no
+	 * pipeline in the request); absent is a launch saved before this field.
+	 */
+	pipeline?: components["schemas"]["PipelineSelection"] | null;
 };
 
 /**
@@ -278,6 +280,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [autoCompactWindow, setAutoCompactWindow] = useState<TurnSettings["autoCompactWindow"]>();
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [pipelineChoice, setPipelineChoice] = useState<string>(PIPELINE_CHOICE_DEFAULT);
+	// The new chat page keeps this hook mounted while the project changes, so a
+	// pipeline picked for one project must not carry over to the next.
+	const pipelineScope = `${hostId ?? ""}\u0000${projectId ?? ""}`;
+	const [pipelineChoiceScope, setPipelineChoiceScope] = useState(pipelineScope);
+	if (pipelineChoiceScope !== pipelineScope) {
+		setPipelineChoiceScope(pipelineScope);
+		setPipelineChoice(PIPELINE_CHOICE_DEFAULT);
+	}
 	const [error, setError] = useState<string | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
 	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
@@ -661,12 +671,21 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const startableWorkflows = workflows.filter((workflow) => workflow.valid && workflow.executable);
 	const defaultSelection = pipelinesQuery.data?.default?.selection;
 	const projectDefaultWorkflow = defaultSelection?.mode === "workflow" ? defaultSelection.workflowId : undefined;
+	// The choice that is shown and sent. A workflow id this project cannot start
+	// (the choice was made on another project, or the workflow went away) counts
+	// as the project default, so the picker and the request always agree.
+	const effectivePipelineChoice =
+		pipelineChoice === PIPELINE_CHOICE_DEFAULT ||
+		pipelineChoice === PIPELINE_CHOICE_NORMAL ||
+		startableWorkflows.some((workflow) => workflow.id === pipelineChoice)
+			? pipelineChoice
+			: PIPELINE_CHOICE_DEFAULT;
 	const pipelineSelection: components["schemas"]["PipelineSelection"] | undefined =
-		pipelineChoice === PIPELINE_CHOICE_DEFAULT
+		effectivePipelineChoice === PIPELINE_CHOICE_DEFAULT
 			? undefined
-			: pipelineChoice === PIPELINE_CHOICE_NORMAL
+			: effectivePipelineChoice === PIPELINE_CHOICE_NORMAL
 				? { mode: "normal_worker" }
-				: { mode: "workflow", workflowId: pipelineChoice };
+				: { mode: "workflow", workflowId: effectivePipelineChoice };
 	const { settings, error: settingsError } = useSettings(hostId);
 	// The composer preselects the agent and model a spawn would actually use
 	// instead of parking the controls on a "default" label the user has to
@@ -1397,7 +1416,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}),
 				attachments: attachmentPayloads.length > 0 ? attachmentPayloads : undefined,
 				taskPreparation: submittedPreparation || undefined,
-				pipeline: startableWorkflows.length > 0 ? pipelineSelection : undefined,
+				// A replay repeats the pipeline saved with the send, whatever the picker
+				// shows now: the daemon fingerprints it under the same request id.
+				pipeline: replay && replay.pipeline !== undefined
+					? replay.pipeline ?? undefined
+					: startableWorkflows.length > 0 ? pipelineSelection : undefined,
 			};
 			const { taskPreparation: _, attachments: _attachments, ...requestPayload } = request;
 			const payload = JSON.stringify({ ...requestPayload, attachmentIds: attachments.map((attachment) => attachment.id) });
@@ -1673,6 +1696,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			accountId,
 			fastMode: requestedFast,
 			autoCompactWindow: requestedAutoCompact,
+			pipeline: startableWorkflows.length > 0 ? pipelineSelection ?? null : null,
 		}),
 		account: accountProvider && !isCloudProject ? {
 			provider: accountProvider,
@@ -1689,7 +1713,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		isCoderCloudProject,
 		canSubmit,
 		isSubmitting,
-		pipeline: { startableWorkflows, projectDefaultWorkflow, choice: pipelineChoice, setChoice: setPipelineChoice },
+		pipeline: { startableWorkflows, projectDefaultWorkflow, choice: effectivePipelineChoice, setChoice: setPipelineChoice },
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
 		error,
 		status,
