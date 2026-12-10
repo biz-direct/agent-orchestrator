@@ -386,6 +386,73 @@ describe("TaskComposer", () => {
 		expect(call?.[1].body).toMatchObject({ pipeline: { mode: "normal_worker" } });
 	});
 
+	it("drops a pipeline picked for one project when the project changes, in the picker and in the request", async () => {
+		h.agentCatalog = { agents: [agentReadiness("opencode", "OpenCode", { authentication: "unknown" })] };
+		const workflow = (id: string) => ({ id, valid: true, executable: true, file: `${id}.yml`, diagnostics: [] });
+		h.remoteGet.mockImplementation(async (path: string, init?: { params?: { path?: { id?: string } } }) => {
+			if (path.includes("/models")) return { data: { agent: "opencode", selectionMode: "text", models: [], allowCustom: true } };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["opencode"] } };
+			const id = init?.params?.path?.id ?? "project-a";
+			if (path === "/api/v1/projects/{id}/pipelines") {
+				return {
+					data: {
+						projectId: id, profiles: [], diagnostics: [],
+						workflows: id === "project-a" ? [workflow("build-test-review"), workflow("hotfix")] : [workflow("build-test-review")],
+						default: { selection: { mode: "workflow", workflowId: "build-test-review" }, state: "workflow_available", executable: true, message: "" },
+					},
+				};
+			}
+			return { data: { status: "ok", project: { id, config: { worker: { agent: "opencode" } } } } };
+		});
+		h.remotePost.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents/readiness/ensure") return { data: { agents: [agentReadiness("opencode", "OpenCode", { authentication: "unknown" })] } };
+			if (path === "/api/v1/projects/{id}/tasks/prepare") return { data: { taskPreparation: "" } };
+			if (path === "/api/v1/orchestrators/delegate") return { data: { workerId: "remote-task" } };
+			return { data: {} };
+		});
+		let launch!: ReturnType<typeof useTaskLaunch>;
+		function Page({ projectId }: { projectId: string }) {
+			launch = useTaskLaunch({ projectId, hostId: "box-a" });
+			return <p>{launch.canSubmit ? "ready" : "loading"}</p>;
+		}
+		const delegated = () => h.remotePost.mock.calls.filter(([path]) => path === "/api/v1/orchestrators/delegate").map(([, init]) => init.body);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { rerender } = render(<Wrap queryClient={queryClient}><Page projectId="project-a" /></Wrap>);
+		await waitFor(() => expect(launch.pipeline.startableWorkflows).toHaveLength(2));
+		act(() => launch.pipeline.setChoice("hotfix"));
+		expect(launch.pipeline.choice).toBe("hotfix");
+		await screen.findByText("ready");
+		await act(async () => { await launch.launch("Patch it", { clientRequestId: "req-a" }); });
+		expect(delegated().at(-1)).toMatchObject({ pipeline: { mode: "workflow", workflowId: "hotfix" } });
+
+		// A retry repeats the pipeline saved with the send, not the picker's current one.
+		const picked = launch.launchSnapshot();
+		expect(picked.pipeline).toEqual({ mode: "workflow", workflowId: "hotfix" });
+		act(() => launch.pipeline.setChoice("__default__"));
+		const projectDefault = launch.launchSnapshot();
+		expect(projectDefault.pipeline).toBeNull();
+		await act(async () => { await launch.launch("Patch it", { clientRequestId: "req-a", replay: JSON.parse(JSON.stringify(picked)) }); });
+		expect(delegated().at(-1)).toMatchObject({ pipeline: { mode: "workflow", workflowId: "hotfix" } });
+		act(() => launch.pipeline.setChoice("__normal_worker__"));
+		await act(async () => { await launch.launch("Default it", { clientRequestId: "req-d", replay: JSON.parse(JSON.stringify(projectDefault)) }); });
+		expect(delegated().at(-1)).not.toHaveProperty("pipeline");
+		act(() => launch.pipeline.setChoice("hotfix"));
+
+		// Same mounted hook, another project that has no "hotfix" workflow.
+		rerender(<Wrap queryClient={queryClient}><Page projectId="project-b" /></Wrap>);
+		expect(launch.pipeline.choice).toBe("__default__");
+		await waitFor(() => expect(launch.pipeline.startableWorkflows.map((item) => item.id)).toEqual(["build-test-review"]));
+		expect(launch.pipeline.choice).toBe("__default__");
+		await screen.findByText("ready");
+		await act(async () => { await launch.launch("Other task", { clientRequestId: "req-b" }); });
+		expect(delegated().at(-1)).not.toHaveProperty("pipeline");
+
+		// Coming back does not resurrect the old pick either.
+		rerender(<Wrap queryClient={queryClient}><Page projectId="project-a" /></Wrap>);
+		await waitFor(() => expect(launch.pipeline.startableWorkflows).toHaveLength(2));
+		expect(launch.pipeline.choice).toBe("__default__");
+	});
+
 	it("shows no pipeline control for a project without executable workflows", async () => {
 		render(<Wrap><TaskComposer projectId="project-a" onCreated={vi.fn()} /></Wrap>);
 		await screen.findByRole("textbox", { name: "Task" });

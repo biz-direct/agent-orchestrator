@@ -3,7 +3,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Cloud, Folder, Plus, Smartphone, StickyNote } from "@/components/app-icons";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useHostConnection } from "../hooks/useHostConnection";
@@ -44,6 +44,7 @@ import { CloudMark } from "./CloudMark";
 import { ProjectIcon } from "./ProjectIcon";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
+import { PipelinePicker, type PipelineChoiceState } from "./chat/PipelinePicker";
 import { agentAccountChoiceOption, agentAccountUsable, oneRowPerLogin, useAgentAccounts } from "../hooks/useAgentAccounts";
 import { switchEffort, type AccountChoice } from "./chat/AgentSwitchPicker";
 import { accountLetters } from "../lib/account-identity";
@@ -604,7 +605,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				// The Cloud session started for this task is still coming up.
 				// The session's own composer controls from the start: the same bar, held
 				// still once sent, with the agent at the top of the model menu.
-				draftSettings={frozen ? (frozenSettings ? <LaunchSettingsBar {...frozenSettings} /> : null) : (
+				draftSettings={frozen ? (frozenSettings ? <LaunchSettingsBar {...frozenSettings} /> : null) : withPipelinePicker(task.pipeline, task.isSubmitting, (
 					<>
 						<TurnSettingsBar
 							models={barSettings.models}
@@ -634,7 +635,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 							autoSelectEffortOnOpen
 						/>
 					</>
-				)}
+				))}
 				draftNotice={notice}
 			/>
 			{/* Try Cloud for someone who only works locally: one quiet line at the bottom
@@ -643,6 +644,20 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				<TryCloudNudge hidden={task.isCloudProject || Boolean(hostId) || frozen || Boolean(echo) || Boolean(report)} />
 			</div>
 		</div>
+	);
+}
+
+/**
+ * Fork: puts the pipeline picker beside the model and effort controls. A
+ * project without startable workflows gets the bar back untouched.
+ */
+function withPipelinePicker(pipeline: PipelineChoiceState | undefined, disabled: boolean, bar: ReactNode): ReactNode {
+	if (!pipeline || pipeline.startableWorkflows.length === 0) return bar;
+	return (
+		<>
+			{bar}
+			<PipelinePicker pipeline={pipeline} disabled={disabled} />
+		</>
 	);
 }
 
