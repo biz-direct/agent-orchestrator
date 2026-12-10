@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, PencilLine, UserPlus, X } from "lucide-react";
+import { Check, PencilLine, UserPlus, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { apiErrorMessage } from "../lib/api-client";
@@ -7,7 +7,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import type { WorkspaceSession } from "../types/workspace";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
 import { TerminalTabFrame } from "./TerminalTabFrame";
-import { TopbarButton } from "./TopbarButton";
+import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
@@ -105,9 +105,9 @@ export function CrewBatonMenu({ hostId, roles, session }: { hostId?: string; rol
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<DropdownMenuTrigger asChild>
-						<TopbarButton aria-label={label} type="button" variant="icon">
+						<Button aria-label={label} size="icon-sm" type="button" variant="quiet">
 							<PencilLine aria-hidden="true" className="size-icon-md" />
-						</TopbarButton>
+						</Button>
 					</DropdownMenuTrigger>
 				</TooltipTrigger>
 				<TooltipContent side="bottom">{move.error ? apiErrorMessage(move.error) : label}</TooltipContent>
@@ -178,11 +178,8 @@ export function SessionRoleTab({
 				title: t("session.crew.roleTabTitle", { role: role.role, harness: role.harness }),
 				type: "button",
 			}}
-			className="max-w-shell-tab-max"
-			contentClassName="font-medium"
-		>
-			<span className="truncate">{role.role}</span>
-		</TerminalTabFrame>
+			label={role.role}
+		/>
 	);
 }
 
@@ -231,9 +228,9 @@ export function AddCrewRoleMenu({
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<DropdownMenuTrigger asChild>
-						<TopbarButton aria-label={label} type="button" variant="icon">
+						<Button aria-label={label} size="icon-sm" type="button" variant="quiet">
 							<UserPlus aria-hidden="true" className="size-icon-md" />
-						</TopbarButton>
+						</Button>
 					</DropdownMenuTrigger>
 				</TooltipTrigger>
 				<TooltipContent side="bottom">{add.error ? apiErrorMessage(add.error) : label}</TooltipContent>

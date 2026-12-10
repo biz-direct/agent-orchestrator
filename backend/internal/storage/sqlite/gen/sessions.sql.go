@@ -191,6 +191,45 @@ func (q *Queries) CountStaleBinarySessions(ctx context.Context) ([]CountStaleBin
 	return items, nil
 }
 
+const endSessionMoveStarted = `-- name: EndSessionMoveStarted :execrows
+UPDATE sessions SET move_started = '', updated_at = ? WHERE id = ? AND moved_to = ''
+`
+
+type EndSessionMoveStartedParams struct {
+	UpdatedAt time.Time
+	ID        domain.SessionID
+}
+
+// Clears a move in progress unless the session has been marked moved.
+func (q *Queries) EndSessionMoveStarted(ctx context.Context, arg EndSessionMoveStartedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, endSessionMoveStarted, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const endSessionMoveStartedFor = `-- name: EndSessionMoveStartedFor :execrows
+UPDATE sessions SET move_started = '', updated_at = ? WHERE id = ? AND moved_to = '' AND move_started = ?
+`
+
+type EndSessionMoveStartedForParams struct {
+	UpdatedAt   time.Time
+	ID          domain.SessionID
+	MoveStarted string
+}
+
+// Clears the move in progress only while it is still this move and the
+// session has not been marked moved: abandoning an old move never clears a
+// newer one recorded in between.
+func (q *Queries) EndSessionMoveStartedFor(ctx context.Context, arg EndSessionMoveStartedForParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, endSessionMoveStartedFor, arg.UpdatedAt, arg.ID, arg.MoveStarted)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getAttachedSessionIDForAttempt = `-- name: GetAttachedSessionIDForAttempt :one
 SELECT id FROM sessions WHERE attached_for_attempt_id = ?
 `
@@ -203,7 +242,7 @@ func (q *Queries) GetAttachedSessionIDForAttempt(ctx context.Context, attachedFo
 }
 
 const getClientRequestSession = `-- name: GetClientRequestSession :one
-SELECT id, client_request_hash, client_request_committed FROM sessions WHERE client_request_id = ?
+SELECT id, client_request_hash, client_request_committed FROM sessions WHERE client_request_id = ? AND client_request_id <> ''
 `
 
 type GetClientRequestSessionRow struct {
@@ -223,7 +262,7 @@ const getSession = `-- name: GetSession :one
 SELECT id, project_id, num, issue_id, kind, harness,
     activity_state, activity_last_at, is_terminated, branch, workspace_path,
     runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
-    created_at, updated_at, revision, display_name, first_signal_at, preview_url,
+    created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
     preview_revision, cleanup_generation, runtime_launch_id,
     workspace_repo_path, terminate_on_pr_merge, diff_base_sha, diff_base_ref,
     reviewer_harness, reviewer_agent_config, is_pinned, pinned_at,
@@ -238,7 +277,8 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id
+    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
 FROM sessions WHERE id = ?
 `
 
@@ -263,6 +303,7 @@ type GetSessionRow struct {
 	UpdatedAt                        time.Time
 	Revision                         int64
 	DisplayName                      string
+	DisplayNameExplicit              bool
 	FirstSignalAt                    sql.NullTime
 	PreviewURL                       string
 	PreviewRevision                  int64
@@ -321,6 +362,16 @@ type GetSessionRow struct {
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
+	ImportSource                     string
+	RoleAgent                        string
+	MovedTo                          string
+	MoveConversationPlaced           int64
+	MoveStarted                      string
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -347,6 +398,7 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.UpdatedAt,
 		&i.Revision,
 		&i.DisplayName,
+		&i.DisplayNameExplicit,
 		&i.FirstSignalAt,
 		&i.PreviewURL,
 		&i.PreviewRevision,
@@ -405,6 +457,16 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.ClientRequestHash,
 		&i.ClientRequestCommitted,
 		&i.RuntimeReleasedLaunchID,
+		&i.ImportSource,
+		&i.RoleAgent,
+		&i.MovedTo,
+		&i.MoveConversationPlaced,
+		&i.MoveStarted,
+		&i.BotID,
+		&i.BotRepoID,
+		&i.ParentSessionID,
+		&i.OwnerID,
+		&i.OwnerName,
 	)
 	return i, err
 }
@@ -435,7 +497,7 @@ const getSessionByAutomationRunID = `-- name: GetSessionByAutomationRunID :one
 SELECT id, project_id, num, issue_id, kind, harness,
     activity_state, activity_last_at, is_terminated, branch, workspace_path,
     runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
-    created_at, updated_at, revision, display_name, first_signal_at, preview_url,
+    created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
     preview_revision, cleanup_generation, runtime_launch_id,
     workspace_repo_path, terminate_on_pr_merge, diff_base_sha, diff_base_ref,
     reviewer_harness, reviewer_agent_config, is_pinned, pinned_at,
@@ -450,7 +512,8 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id
+    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -475,6 +538,7 @@ type GetSessionByAutomationRunIDRow struct {
 	UpdatedAt                        time.Time
 	Revision                         int64
 	DisplayName                      string
+	DisplayNameExplicit              bool
 	FirstSignalAt                    sql.NullTime
 	PreviewURL                       string
 	PreviewRevision                  int64
@@ -533,6 +597,16 @@ type GetSessionByAutomationRunIDRow struct {
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
+	ImportSource                     string
+	RoleAgent                        string
+	MovedTo                          string
+	MoveConversationPlaced           int64
+	MoveStarted                      string
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -559,6 +633,7 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.UpdatedAt,
 		&i.Revision,
 		&i.DisplayName,
+		&i.DisplayNameExplicit,
 		&i.FirstSignalAt,
 		&i.PreviewURL,
 		&i.PreviewRevision,
@@ -617,8 +692,29 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.ClientRequestHash,
 		&i.ClientRequestCommitted,
 		&i.RuntimeReleasedLaunchID,
+		&i.ImportSource,
+		&i.RoleAgent,
+		&i.MovedTo,
+		&i.MoveConversationPlaced,
+		&i.MoveStarted,
+		&i.BotID,
+		&i.BotRepoID,
+		&i.ParentSessionID,
+		&i.OwnerID,
+		&i.OwnerName,
 	)
 	return i, err
+}
+
+const getSessionNumFloor = `-- name: GetSessionNumFloor :one
+SELECT max_num FROM session_num_floors WHERE id_prefix = ?1
+`
+
+func (q *Queries) GetSessionNumFloor(ctx context.Context, idPrefix string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getSessionNumFloor, idPrefix)
+	var max_num int64
+	err := row.Scan(&max_num)
+	return max_num, err
 }
 
 const insertSession = `-- name: InsertSession :exec
@@ -637,7 +733,8 @@ INSERT INTO sessions (
     requested_output,
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
-    client_request_id, client_request_hash
+    client_request_id, client_request_hash, import_source, display_name_explicit, role_agent,
+    bot_id, bot_repo_id, parent_session_id
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -645,7 +742,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 `
 
@@ -713,6 +810,12 @@ type InsertSessionParams struct {
 	AutomationLaunchCompleted        bool
 	ClientRequestID                  string
 	ClientRequestHash                string
+	ImportSource                     string
+	DisplayNameExplicit              bool
+	RoleAgent                        string
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
 }
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
@@ -780,6 +883,12 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.AutomationLaunchCompleted,
 		arg.ClientRequestID,
 		arg.ClientRequestHash,
+		arg.ImportSource,
+		arg.DisplayNameExplicit,
+		arg.RoleAgent,
+		arg.BotID,
+		arg.BotRepoID,
+		arg.ParentSessionID,
 	)
 	return err
 }
@@ -788,7 +897,7 @@ const listAllSessions = `-- name: ListAllSessions :many
 SELECT id, project_id, num, issue_id, kind, harness,
     activity_state, activity_last_at, is_terminated, branch, workspace_path,
     runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
-    created_at, updated_at, revision, display_name, first_signal_at, preview_url,
+    created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
     preview_revision, cleanup_generation, runtime_launch_id,
     workspace_repo_path, terminate_on_pr_merge, diff_base_sha, diff_base_ref,
     reviewer_harness, reviewer_agent_config, is_pinned, pinned_at,
@@ -803,7 +912,8 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id
+    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
 FROM sessions WHERE (?1 <> 0 OR attached_to_session_id = '') ORDER BY project_id, num
 `
 
@@ -828,6 +938,7 @@ type ListAllSessionsRow struct {
 	UpdatedAt                        time.Time
 	Revision                         int64
 	DisplayName                      string
+	DisplayNameExplicit              bool
 	FirstSignalAt                    sql.NullTime
 	PreviewURL                       string
 	PreviewRevision                  int64
@@ -886,6 +997,16 @@ type ListAllSessionsRow struct {
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
+	ImportSource                     string
+	RoleAgent                        string
+	MovedTo                          string
+	MoveConversationPlaced           int64
+	MoveStarted                      string
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
 }
 
 func (q *Queries) ListAllSessions(ctx context.Context, includeAttached interface{}) ([]ListAllSessionsRow, error) {
@@ -918,6 +1039,7 @@ func (q *Queries) ListAllSessions(ctx context.Context, includeAttached interface
 			&i.UpdatedAt,
 			&i.Revision,
 			&i.DisplayName,
+			&i.DisplayNameExplicit,
 			&i.FirstSignalAt,
 			&i.PreviewURL,
 			&i.PreviewRevision,
@@ -976,6 +1098,16 @@ func (q *Queries) ListAllSessions(ctx context.Context, includeAttached interface
 			&i.ClientRequestHash,
 			&i.ClientRequestCommitted,
 			&i.RuntimeReleasedLaunchID,
+			&i.ImportSource,
+			&i.RoleAgent,
+			&i.MovedTo,
+			&i.MoveConversationPlaced,
+			&i.MoveStarted,
+			&i.BotID,
+			&i.BotRepoID,
+			&i.ParentSessionID,
+			&i.OwnerID,
+			&i.OwnerName,
 		); err != nil {
 			return nil, err
 		}
@@ -1079,11 +1211,113 @@ func (q *Queries) ListLiveCrewRoleSessionIDs(ctx context.Context) ([]domain.Sess
 	return items, nil
 }
 
-const listSessionsByProject = `-- name: ListSessionsByProject :many
+const listPreviewSessions = `-- name: ListPreviewSessions :many
+SELECT id, workspace_path, preview_url, preview_revision
+FROM sessions
+WHERE is_terminated = 0 AND kind = 'worker'
+ORDER BY id
+`
+
+type ListPreviewSessionsRow struct {
+	ID              domain.SessionID
+	WorkspacePath   string
+	PreviewURL      string
+	PreviewRevision int64
+}
+
+// Live workers with only the columns the preview poller reads.
+func (q *Queries) ListPreviewSessions(ctx context.Context) ([]ListPreviewSessionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPreviewSessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPreviewSessionsRow{}
+	for rows.Next() {
+		var i ListPreviewSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspacePath,
+			&i.PreviewURL,
+			&i.PreviewRevision,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReleasedArchivedSessions = `-- name: ListReleasedArchivedSessions :many
+SELECT s.id, s.terminated_at, s.updated_at FROM sessions s
+WHERE s.is_terminated = 1 AND s.is_task_preparation = 0
+    AND (s.workspace_path = '' OR EXISTS (
+        SELECT 1 FROM session_cleanup_facts f
+        WHERE f.session_id = s.id AND f.session_generation = s.cleanup_generation
+            AND f.workspace_disposition IN ('removed', 'not_applicable')
+    ))
+    AND s.id NOT IN (
+        SELECT t.handled_by_session_id FROM conversation_turns t
+        JOIN conversations c ON c.id = t.conversation_id
+        LEFT JOIN review r ON r.id = c.review_id
+        WHERE (c.session_id IS NULL OR c.session_id <> t.handled_by_session_id)
+            AND (r.session_id IS NULL OR r.session_id <> t.handled_by_session_id)
+    )
+    AND s.id NOT IN (
+        SELECT c.current_session_id FROM conversations c
+        LEFT JOIN review r ON r.id = c.review_id
+        WHERE c.current_session_id IS NOT NULL
+            AND (c.session_id IS NULL OR c.session_id <> c.current_session_id)
+            AND (r.session_id IS NULL OR r.session_id <> c.current_session_id)
+    )
+ORDER BY s.id
+`
+
+type ListReleasedArchivedSessionsRow struct {
+	ID           domain.SessionID
+	TerminatedAt sql.NullTime
+	UpdatedAt    time.Time
+}
+
+// Archived sessions retention may delete: the worktree is released for the
+// current generation, or there never was one. A row archived before
+// terminated_at existed counts from its last update. Sessions in another
+// session's conversation history are left out, as DeleteTerminatedSession
+// refuses them, so retention does not retry them on every pass.
+func (q *Queries) ListReleasedArchivedSessions(ctx context.Context) ([]ListReleasedArchivedSessionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReleasedArchivedSessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReleasedArchivedSessionsRow{}
+	for rows.Next() {
+		var i ListReleasedArchivedSessionsRow
+		if err := rows.Scan(&i.ID, &i.TerminatedAt, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionsByBot = `-- name: ListSessionsByBot :many
 SELECT id, project_id, num, issue_id, kind, harness,
     activity_state, activity_last_at, is_terminated, branch, workspace_path,
     runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
-    created_at, updated_at, revision, display_name, first_signal_at, preview_url,
+    created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
     preview_revision, cleanup_generation, runtime_launch_id,
     workspace_repo_path, terminate_on_pr_merge, diff_base_sha, diff_base_ref,
     reviewer_harness, reviewer_agent_config, is_pinned, pinned_at,
@@ -1098,11 +1332,14 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id
-FROM sessions WHERE project_id IS ? AND attached_to_session_id = '' ORDER BY num
+    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
+FROM sessions
+WHERE bot_id = ?1 AND is_task_preparation = 0
+ORDER BY created_at, id
 `
 
-type ListSessionsByProjectRow struct {
+type ListSessionsByBotRow struct {
 	ID                               domain.SessionID
 	ProjectID                        *domain.ProjectID
 	Num                              int64
@@ -1123,6 +1360,7 @@ type ListSessionsByProjectRow struct {
 	UpdatedAt                        time.Time
 	Revision                         int64
 	DisplayName                      string
+	DisplayNameExplicit              bool
 	FirstSignalAt                    sql.NullTime
 	PreviewURL                       string
 	PreviewRevision                  int64
@@ -1181,17 +1419,29 @@ type ListSessionsByProjectRow struct {
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
+	ImportSource                     string
+	RoleAgent                        string
+	MovedTo                          string
+	MoveConversationPlaced           int64
+	MoveStarted                      string
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
 }
 
-func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
-	rows, err := q.db.QueryContext(ctx, listSessionsByProject, projectID)
+// Every session one bot started, including its home session, oldest first.
+// Hidden task-preparation rows are never a bot's.
+func (q *Queries) ListSessionsByBot(ctx context.Context, botID *domain.BotID) ([]ListSessionsByBotRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsByBot, botID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSessionsByProjectRow{}
+	items := []ListSessionsByBotRow{}
 	for rows.Next() {
-		var i ListSessionsByProjectRow
+		var i ListSessionsByBotRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ProjectID,
@@ -1213,6 +1463,7 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.UpdatedAt,
 			&i.Revision,
 			&i.DisplayName,
+			&i.DisplayNameExplicit,
 			&i.FirstSignalAt,
 			&i.PreviewURL,
 			&i.PreviewRevision,
@@ -1271,6 +1522,245 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.ClientRequestHash,
 			&i.ClientRequestCommitted,
 			&i.RuntimeReleasedLaunchID,
+			&i.ImportSource,
+			&i.RoleAgent,
+			&i.MovedTo,
+			&i.MoveConversationPlaced,
+			&i.MoveStarted,
+			&i.BotID,
+			&i.BotRepoID,
+			&i.ParentSessionID,
+			&i.OwnerID,
+			&i.OwnerName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionsByProject = `-- name: ListSessionsByProject :many
+SELECT id, project_id, num, issue_id, kind, harness,
+    activity_state, activity_last_at, is_terminated, branch, workspace_path,
+    runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
+    created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
+    preview_revision, cleanup_generation, runtime_launch_id,
+    workspace_repo_path, terminate_on_pr_merge, diff_base_sha, diff_base_ref,
+    reviewer_harness, reviewer_agent_config, is_pinned, pinned_at,
+    session_mode, provider_conversation_id, controller_generation, browser_capability_verifier,
+    artifact_dir, session_output_type,
+    latest_user_prompt, latest_user_prompt_at, latest_interaction_at, latest_assistant_update, latest_assistant_update_at,
+    conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
+    conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
+    native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
+    requested_output,
+    provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
+    claude_activity_facts, codex_activity_facts,
+    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
+    client_request_id, client_request_hash, client_request_committed,
+    runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
+FROM sessions WHERE project_id IS ? AND attached_to_session_id = '' ORDER BY num
+`
+
+type ListSessionsByProjectRow struct {
+	ID                               domain.SessionID
+	ProjectID                        *domain.ProjectID
+	Num                              int64
+	IssueID                          domain.IssueID
+	Kind                             domain.SessionKind
+	Harness                          domain.AgentHarness
+	ActivityState                    domain.ActivityState
+	ActivityLastAt                   time.Time
+	IsTerminated                     bool
+	Branch                           string
+	WorkspacePath                    string
+	RuntimeHandleID                  string
+	AgentSessionID                   string
+	AgentSessionIDLaunchID           string
+	NativeIdentityObservedAt         sql.NullTime
+	Prompt                           string
+	CreatedAt                        time.Time
+	UpdatedAt                        time.Time
+	Revision                         int64
+	DisplayName                      string
+	DisplayNameExplicit              bool
+	FirstSignalAt                    sql.NullTime
+	PreviewURL                       string
+	PreviewRevision                  int64
+	CleanupGeneration                int64
+	RuntimeLaunchID                  string
+	WorkspaceRepoPath                string
+	TerminateOnPRMerge               bool
+	DiffBaseSha                      string
+	DiffBaseRef                      string
+	ReviewerHarness                  domain.ReviewerHarness
+	ReviewerAgentConfig              string
+	IsPinned                         bool
+	PinnedAt                         sql.NullTime
+	SessionMode                      domain.SessionMode
+	ProviderConversationID           string
+	ControllerGeneration             string
+	BrowserCapabilityVerifier        string
+	ArtifactDir                      string
+	SessionOutputType                string
+	LatestUserPrompt                 string
+	LatestUserPromptAt               sql.NullTime
+	LatestInteractionAt              sql.NullTime
+	LatestAssistantUpdate            string
+	LatestAssistantUpdateAt          sql.NullTime
+	ConversationCheckpointState      domain.ConversationCheckpointState
+	ConversationCheckpointGeneration string
+	ConversationCheckpointNativeID   string
+	ConversationCheckpointUnsettled  bool
+	ConversationCheckpointTurnID     string
+	NativeCheckpointEvidence         string
+	NativeTranscriptPath             string
+	AutoInjectReview                 bool
+	AutoInjectCI                     bool
+	AutoReviewEnabled                bool
+	Model                            string
+	Effort                           string
+	SessionPermissions               string
+	RequestedOutput                  string
+	ProvisionState                   domain.SessionProvisionState
+	ProvisionError                   string
+	ProvisionSteps                   string
+	BranchState                      string
+	BranchNaming                     bool
+	TemporaryBranch                  string
+	IsTaskPreparation                bool
+	AutomationRunID                  *domain.AutomationRunID
+	AutomationLaunchCompleted        bool
+	ClaudeActivityFacts              string
+	CodexActivityFacts               string
+	HibernatedAt                     sql.NullTime
+	StaleBinarySince                 sql.NullTime
+	StaleBinaryVersion               string
+	StaleBinaryLaunch                string
+	StaleBinarySwitchFailedAt        sql.NullTime
+	ClientRequestID                  string
+	ClientRequestHash                string
+	ClientRequestCommitted           bool
+	RuntimeReleasedLaunchID          string
+	ImportSource                     string
+	RoleAgent                        string
+	MovedTo                          string
+	MoveConversationPlaced           int64
+	MoveStarted                      string
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
+}
+
+func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsByProject, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSessionsByProjectRow{}
+	for rows.Next() {
+		var i ListSessionsByProjectRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Num,
+			&i.IssueID,
+			&i.Kind,
+			&i.Harness,
+			&i.ActivityState,
+			&i.ActivityLastAt,
+			&i.IsTerminated,
+			&i.Branch,
+			&i.WorkspacePath,
+			&i.RuntimeHandleID,
+			&i.AgentSessionID,
+			&i.AgentSessionIDLaunchID,
+			&i.NativeIdentityObservedAt,
+			&i.Prompt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Revision,
+			&i.DisplayName,
+			&i.DisplayNameExplicit,
+			&i.FirstSignalAt,
+			&i.PreviewURL,
+			&i.PreviewRevision,
+			&i.CleanupGeneration,
+			&i.RuntimeLaunchID,
+			&i.WorkspaceRepoPath,
+			&i.TerminateOnPRMerge,
+			&i.DiffBaseSha,
+			&i.DiffBaseRef,
+			&i.ReviewerHarness,
+			&i.ReviewerAgentConfig,
+			&i.IsPinned,
+			&i.PinnedAt,
+			&i.SessionMode,
+			&i.ProviderConversationID,
+			&i.ControllerGeneration,
+			&i.BrowserCapabilityVerifier,
+			&i.ArtifactDir,
+			&i.SessionOutputType,
+			&i.LatestUserPrompt,
+			&i.LatestUserPromptAt,
+			&i.LatestInteractionAt,
+			&i.LatestAssistantUpdate,
+			&i.LatestAssistantUpdateAt,
+			&i.ConversationCheckpointState,
+			&i.ConversationCheckpointGeneration,
+			&i.ConversationCheckpointNativeID,
+			&i.ConversationCheckpointUnsettled,
+			&i.ConversationCheckpointTurnID,
+			&i.NativeCheckpointEvidence,
+			&i.NativeTranscriptPath,
+			&i.AutoInjectReview,
+			&i.AutoInjectCI,
+			&i.AutoReviewEnabled,
+			&i.Model,
+			&i.Effort,
+			&i.SessionPermissions,
+			&i.RequestedOutput,
+			&i.ProvisionState,
+			&i.ProvisionError,
+			&i.ProvisionSteps,
+			&i.BranchState,
+			&i.BranchNaming,
+			&i.TemporaryBranch,
+			&i.IsTaskPreparation,
+			&i.AutomationRunID,
+			&i.AutomationLaunchCompleted,
+			&i.ClaudeActivityFacts,
+			&i.CodexActivityFacts,
+			&i.HibernatedAt,
+			&i.StaleBinarySince,
+			&i.StaleBinaryVersion,
+			&i.StaleBinaryLaunch,
+			&i.StaleBinarySwitchFailedAt,
+			&i.ClientRequestID,
+			&i.ClientRequestHash,
+			&i.ClientRequestCommitted,
+			&i.RuntimeReleasedLaunchID,
+			&i.ImportSource,
+			&i.RoleAgent,
+			&i.MovedTo,
+			&i.MoveConversationPlaced,
+			&i.MoveStarted,
+			&i.BotID,
+			&i.BotRepoID,
+			&i.ParentSessionID,
+			&i.OwnerID,
+			&i.OwnerName,
 		); err != nil {
 			return nil, err
 		}
@@ -1349,6 +1839,7 @@ WHERE session_mode = 'chat' AND is_terminated = 0 AND is_task_preparation = 0
     AND trim(provider_conversation_id) <> ''
     AND stale_binary_since IS NOT NULL AND stale_binary_switch_failed_at IS NULL
     AND stale_binary_launch = controller_generation
+    AND NOT EXISTS (SELECT 1 FROM session_version_moves m WHERE m.session_id = sessions.id)
 `
 
 // Idle Chat sessions whose current launch still runs a replaced release.
@@ -1385,6 +1876,7 @@ WHERE session_mode = 'tui' AND is_terminated = 0 AND is_task_preparation = 0
     AND trim(agent_session_id) <> '' AND trim(runtime_handle_id) <> ''
     AND stale_binary_since IS NOT NULL AND stale_binary_switch_failed_at IS NULL
     AND stale_binary_launch = runtime_launch_id
+    AND NOT EXISTS (SELECT 1 FROM session_version_moves m WHERE m.session_id = sessions.id)
 `
 
 // Idle terminal sessions whose current launch still runs a replaced release
@@ -1441,6 +1933,35 @@ func (q *Queries) MarkHarnessSessionsStale(ctx context.Context, arg MarkHarnessS
 	return result.RowsAffected()
 }
 
+const markSessionMoved = `-- name: MarkSessionMoved :execrows
+UPDATE sessions SET moved_to = ?, move_started = '', updated_at = ?
+WHERE id = ? AND moved_to = '' AND move_started = ?
+    AND (is_terminated = 1 OR activity_state = 'exited')
+`
+
+type MarkSessionMovedParams struct {
+	MovedTo     string
+	UpdatedAt   time.Time
+	ID          domain.SessionID
+	MoveStarted string
+}
+
+// Records the AO Cloud session a session moved to while move_started still
+// names that move and the agent is stopped. A session resumed here since the
+// move pushed it (which clears move_started) is not marked.
+func (q *Queries) MarkSessionMoved(ctx context.Context, arg MarkSessionMovedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markSessionMoved,
+		arg.MovedTo,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.MoveStarted,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const nextSessionNum = `-- name: NextSessionNum :one
 SELECT COALESCE(MAX(num), 0) + 1 AS next FROM sessions WHERE project_id = ?
 `
@@ -1470,47 +1991,51 @@ UPDATE sessions SET
     harness = ?3,
     auto_review_enabled = ?4,
     display_name = ?5,
-    activity_state = ?6,
-    activity_last_at = ?7,
+    display_name_explicit = ?6,
+    activity_state = ?7,
+    activity_last_at = ?8,
     is_terminated = 0,
-    session_mode = ?8,
-    model = ?9,
-    effort = ?10,
-    session_permissions = ?11,
-    requested_output = ?12,
-    created_at = ?13,
-    updated_at = ?14,
-    auto_inject_review = ?15,
-    auto_inject_ci = ?16,
-    provision_state = ?17,
+    session_mode = ?9,
+    model = ?10,
+    effort = ?11,
+    session_permissions = ?12,
+    requested_output = ?13,
+    created_at = ?14,
+    updated_at = ?15,
+    auto_inject_review = ?16,
+    auto_inject_ci = ?17,
+    terminate_on_pr_merge = ?18,
+    provision_state = ?19,
     provision_error = '',
-    client_request_id = ?18,
-    client_request_hash = ?19,
+    client_request_id = ?20,
+    client_request_hash = ?21,
     is_task_preparation = 0
-WHERE id = ?20 AND is_task_preparation = 1
+WHERE id = ?22 AND is_task_preparation = 1
 `
 
 type PromoteTaskPreparationParams struct {
-	IssueID            domain.IssueID
-	Kind               domain.SessionKind
-	Harness            domain.AgentHarness
-	AutoReviewEnabled  bool
-	DisplayName        string
-	ActivityState      domain.ActivityState
-	ActivityLastAt     time.Time
-	SessionMode        domain.SessionMode
-	Model              string
-	Effort             string
-	SessionPermissions string
-	RequestedOutput    string
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	AutoInjectReview   bool
-	AutoInjectCI       bool
-	ProvisionState     domain.SessionProvisionState
-	ClientRequestID    string
-	ClientRequestHash  string
-	ID                 domain.SessionID
+	IssueID             domain.IssueID
+	Kind                domain.SessionKind
+	Harness             domain.AgentHarness
+	AutoReviewEnabled   bool
+	DisplayName         string
+	DisplayNameExplicit bool
+	ActivityState       domain.ActivityState
+	ActivityLastAt      time.Time
+	SessionMode         domain.SessionMode
+	Model               string
+	Effort              string
+	SessionPermissions  string
+	RequestedOutput     string
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	AutoInjectReview    bool
+	AutoInjectCI        bool
+	TerminateOnPRMerge  bool
+	ProvisionState      domain.SessionProvisionState
+	ClientRequestID     string
+	ClientRequestHash   string
+	ID                  domain.SessionID
 }
 
 // Claim the hidden row without touching branch/workspace facts that may be
@@ -1522,6 +2047,7 @@ func (q *Queries) PromoteTaskPreparation(ctx context.Context, arg PromoteTaskPre
 		arg.Harness,
 		arg.AutoReviewEnabled,
 		arg.DisplayName,
+		arg.DisplayNameExplicit,
 		arg.ActivityState,
 		arg.ActivityLastAt,
 		arg.SessionMode,
@@ -1533,6 +2059,7 @@ func (q *Queries) PromoteTaskPreparation(ctx context.Context, arg PromoteTaskPre
 		arg.UpdatedAt,
 		arg.AutoInjectReview,
 		arg.AutoInjectCI,
+		arg.TerminateOnPRMerge,
 		arg.ProvisionState,
 		arg.ClientRequestID,
 		arg.ClientRequestHash,
@@ -1606,7 +2133,7 @@ func (q *Queries) RecordSessionLatestUserPrompt(ctx context.Context, arg RecordS
 }
 
 const renameSession = `-- name: RenameSession :execrows
-UPDATE sessions SET display_name = ?, updated_at = ? WHERE id = ?
+UPDATE sessions SET display_name = ?, display_name_explicit = 1, updated_at = ? WHERE id = ?
 `
 
 type RenameSessionParams struct {
@@ -1900,6 +2427,65 @@ func (q *Queries) SetSessionHibernated(ctx context.Context, arg SetSessionHibern
 	return result.RowsAffected()
 }
 
+const setSessionMoveConversationPlaced = `-- name: SetSessionMoveConversationPlaced :execrows
+UPDATE sessions SET move_conversation_placed = 1, updated_at = ? WHERE id = ?
+`
+
+type SetSessionMoveConversationPlacedParams struct {
+	UpdatedAt time.Time
+	ID        domain.SessionID
+}
+
+func (q *Queries) SetSessionMoveConversationPlaced(ctx context.Context, arg SetSessionMoveConversationPlacedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSessionMoveConversationPlaced, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setSessionMoveStarted = `-- name: SetSessionMoveStarted :execrows
+UPDATE sessions SET move_started = ?, updated_at = ? WHERE id = ?
+`
+
+type SetSessionMoveStartedParams struct {
+	MoveStarted string
+	UpdatedAt   time.Time
+	ID          domain.SessionID
+}
+
+func (q *Queries) SetSessionMoveStarted(ctx context.Context, arg SetSessionMoveStartedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSessionMoveStarted, arg.MoveStarted, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setSessionOwner = `-- name: SetSessionOwner :execrows
+UPDATE sessions SET owner_id = ?, owner_name = ?, updated_at = ? WHERE id = ? AND is_task_preparation = 0
+`
+
+type SetSessionOwnerParams struct {
+	OwnerID   string
+	OwnerName string
+	UpdatedAt time.Time
+	ID        domain.SessionID
+}
+
+func (q *Queries) SetSessionOwner(ctx context.Context, arg SetSessionOwnerParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSessionOwner,
+		arg.OwnerID,
+		arg.OwnerName,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setSessionPinned = `-- name: SetSessionPinned :execrows
 UPDATE sessions SET is_pinned = ?, pinned_at = ?, updated_at = ? WHERE id = ?
 `
@@ -2059,6 +2645,27 @@ func (q *Queries) SetSessionReviewerConfig(ctx context.Context, arg SetSessionRe
 		arg.UpdatedAt,
 		arg.ID,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setSessionRoleAgent = `-- name: SetSessionRoleAgent :execrows
+UPDATE sessions
+SET role_agent = ?1
+WHERE id = ?2
+`
+
+type SetSessionRoleAgentParams struct {
+	RoleAgent string
+	ID        domain.SessionID
+}
+
+// Generic session updates leave role_agent alone: only a spawn (insert) and a
+// switch to another agent record which agent the project named at the time.
+func (q *Queries) SetSessionRoleAgent(ctx context.Context, arg SetSessionRoleAgentParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSessionRoleAgent, arg.RoleAgent, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -2386,6 +2993,25 @@ type UpdateSessionArtifactOutputParams struct {
 // names them.
 func (q *Queries) UpdateSessionArtifactOutput(ctx context.Context, arg UpdateSessionArtifactOutputParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateSessionArtifactOutput, arg.ArtifactDir, arg.SessionOutputType, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateSessionEffort = `-- name: UpdateSessionEffort :execrows
+UPDATE sessions
+SET effort = ?1
+WHERE id = ?2
+`
+
+type UpdateSessionEffortParams struct {
+	Effort string
+	ID     domain.SessionID
+}
+
+func (q *Queries) UpdateSessionEffort(ctx context.Context, arg UpdateSessionEffortParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateSessionEffort, arg.Effort, arg.ID)
 	if err != nil {
 		return 0, err
 	}

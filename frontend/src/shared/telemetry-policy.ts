@@ -1,4 +1,6 @@
-export const AGENT_SWITCH_FAILURE_PRODUCTION_ENABLED = false;
+export type RendererException = { type: string; frames: Array<{ function: string; filename?: string; lineno?: number; colno?: number; debug_id?: string }> };
+
+export const AGENT_SWITCH_FAILURE_PRODUCTION_ENABLED = true;
 
 /**
  * Fork policy: every analytics, error-reporting and crash-reporting surface is
@@ -13,7 +15,6 @@ export type TelemetryPolicyDiskRecord = {
 	schema_version: 3;
 	events_enabled: boolean;
 	consent_generation: string;
-	consent_production_enabled: boolean;
 	updated_at: string;
 };
 
@@ -22,7 +23,6 @@ export type TelemetryPolicySnapshot = {
 	consentGeneration: string;
 	updatedAt: string;
 	acknowledged: boolean;
-	consentRenewalRequired: boolean;
 };
 
 export type TelemetryPolicyApplyState = "applied" | "cleanup_pending" | "cleanup_failed";
@@ -40,6 +40,7 @@ export type RendererTelemetryCapture = {
 	message: string;
 	level?: "fatal" | "error" | "warning" | "info";
 	tags?: Record<string, string>;
+	exception?: RendererException & { causes?: RendererException[] };
 };
 
 export type RendererTelemetryCaptureInput = Omit<RendererTelemetryCapture, "consentGeneration">;
@@ -69,15 +70,20 @@ export function parseTelemetryPolicyDiskRecord(raw: string): TelemetryPolicyPars
 	}
 	if (!value || typeof value !== "object" || Array.isArray(value)) return { ok: false, reason: "invalid_record" };
 	const record = value as Record<string, unknown>;
-	const expectedKeys = record.schema_version === 1 ? RECORD_KEYS_V1 : record.schema_version === 2 || record.schema_version === 3 ? RECORD_KEYS_V2 : null;
 	const keys = Object.keys(record).sort();
+	// A v3 record written before the upstream b0c87f4 sync still carries consent_production_enabled.
+	const hasLegacyConsentKey = keys.includes("consent_production_enabled");
+	const expectedKeys = record.schema_version === 1 ? RECORD_KEYS_V1
+		: record.schema_version === 2 ? RECORD_KEYS_V2
+		: record.schema_version === 3 ? (hasLegacyConsentKey ? RECORD_KEYS_V2 : RECORD_KEYS_V1)
+		: null;
 	if (!expectedKeys || keys.length !== expectedKeys.length || keys.some((key, index) => key !== expectedKeys[index])) {
 		return { ok: false, reason: "invalid_record" };
 	}
 	if (typeof record.events_enabled !== "boolean") {
 		return { ok: false, reason: "invalid_record" };
 	}
-	if (record.schema_version !== 1 && typeof record.consent_production_enabled !== "boolean") {
+	if (hasLegacyConsentKey && typeof record.consent_production_enabled !== "boolean") {
 		return { ok: false, reason: "invalid_record" };
 	}
 	if (typeof record.consent_generation !== "string" || !GENERATION.test(record.consent_generation)) {
@@ -91,7 +97,6 @@ export function parseTelemetryPolicyDiskRecord(raw: string): TelemetryPolicyPars
 		// Only a v3 record can carry an explicit opt-in; see TELEMETRY_DEFAULT_ENABLED.
 		events_enabled: record.schema_version === 3 ? record.events_enabled : TELEMETRY_DEFAULT_ENABLED,
 		consent_generation: record.consent_generation,
-		consent_production_enabled: record.schema_version !== 1 ? record.consent_production_enabled as boolean : false,
 		updated_at: record.updated_at,
 	} };
 }
@@ -101,10 +106,9 @@ function isCanonicalTimestamp(value: string): boolean {
 	return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
 }
 
-export function telemetryPolicySnapshot(record: TelemetryPolicyDiskRecord, acknowledged: boolean, productionEnabled: boolean): TelemetryPolicySnapshot {
+export function telemetryPolicySnapshot(record: TelemetryPolicyDiskRecord, acknowledged: boolean): TelemetryPolicySnapshot {
 	return {
-		eventsEnabled: record.events_enabled && (!productionEnabled || record.consent_production_enabled),
-		consentRenewalRequired: record.events_enabled && productionEnabled && !record.consent_production_enabled,
+		eventsEnabled: record.events_enabled,
 		consentGeneration: record.consent_generation,
 		updatedAt: record.updated_at,
 		acknowledged,
