@@ -85,6 +85,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 // The fork pipeline section has its own tests; here it would only add requests.
 vi.mock("./SessionPipelineSection", () => ({ SessionPipelineSection: () => null }));
+vi.mock("./SessionUsageSection", () => ({ SessionUsageSection: () => null }));
 vi.mock("../lib/preview-mode", () => ({
   usesPreviewWorkspaceData: false,
 }));
