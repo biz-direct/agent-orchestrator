@@ -1,3 +1,4 @@
+import { PIPELINE_CHOICE_DEFAULT, PIPELINE_CHOICE_NORMAL } from "./chat/PipelinePicker";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -114,8 +115,6 @@ type CreateTaskInput = {
 };
 
 /** Pipeline choices that are not workflow ids. */
-const PIPELINE_CHOICE_DEFAULT = "__default__";
-const PIPELINE_CHOICE_NORMAL = "__normal_worker__";
 
 const CHAT_PREFLIGHT_CODES = new Set([
 	"SESSION_MODE_UNSUPPORTED",
