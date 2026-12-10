@@ -40,6 +40,15 @@ type fakeHost struct {
 	agentSignedOut  bool
 	revoked         bool
 	identity        string
+	// githubFails and readinessFails make those checks answer 500.
+	githubFails    bool
+	readinessFails bool
+	// agentAuth, when set, replaces the installed agent's authentication state.
+	agentAuth string
+	// reportsStall, when set, holds every report listing until it is closed;
+	// reportsAsked receives a value as each listing starts waiting.
+	reportsStall chan struct{}
+	reportsAsked chan struct{}
 }
 
 // set changes the fake host's state under its lock.
@@ -89,6 +98,10 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 	mux.HandleFunc("GET /api/v1/github/status", authed(func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.githubFails {
+			write(w, http.StatusInternalServerError, map[string]any{"code": "INTERNAL", "message": "boom"})
+			return
+		}
 		// Signed in through the gh CLI: no stored token, but a login.
 		if f.githubSignedOut {
 			write(w, http.StatusOK, map[string]any{"connected": false})
@@ -99,9 +112,16 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 	mux.HandleFunc("POST /api/v1/agents/readiness/ensure", authed(func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.readinessFails {
+			write(w, http.StatusInternalServerError, map[string]any{"code": "INTERNAL", "message": "boom"})
+			return
+		}
 		claude := "authorized"
 		if f.agentSignedOut {
 			claude = "unauthorized"
+		}
+		if f.agentAuth != "" {
+			claude = f.agentAuth
 		}
 		write(w, http.StatusOK, map[string]any{"agents": []map[string]any{
 			{"id": "claude-code", "installation": map[string]any{"state": "installed"}, "authentication": map[string]any{"state": claude}},
@@ -185,6 +205,16 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		write(w, http.StatusOK, map[string]any{"ok": true})
 	}))
 	mux.HandleFunc("GET /api/v1/reports", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		stall, asked := f.reportsStall, f.reportsAsked
+		f.mu.Unlock()
+		if stall != nil {
+			select {
+			case asked <- struct{}{}:
+			default:
+			}
+			<-stall
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if r.URL.Query().Get("projectId") != "remote-proj" {
