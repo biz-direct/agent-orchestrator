@@ -8,10 +8,12 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -19,12 +21,20 @@ import (
 // RemoteProjectsDir is where a worker host clones projects it runs workers for.
 const RemoteProjectsDir = "~/ao-projects"
 
-// relayInterval is how often worker hosts are polled for new reports.
-const relayInterval = 10 * time.Second
+// Variables so tests can shorten them.
+var (
+	// relayInterval is how often worker hosts are polled for new reports.
+	relayInterval = 10 * time.Second
+	// healthInterval is how often each worker host's health is checked.
+	healthInterval = 30 * time.Second
+)
 
 var (
 	hostNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	tokenPattern    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// reservedHostNames are placement keywords: "local" is this computer and
+	// "default" follows the global setting.
+	reservedHostNames = map[string]bool{"local": true, "default": true}
 )
 
 // LocalProject is what a worker host needs to know about a local project.
@@ -47,8 +57,10 @@ type Orchestrators interface {
 
 // Deps configures a Service.
 type Deps struct {
-	// StatePath is the owner-only JSON file holding hosts and credentials.
-	StatePath string
+	Registry Registry
+	// CredentialsPath is the owner-only file holding each host's scoped
+	// credential.
+	CredentialsPath string
 	// LocalHostID identifies this daemon to a worker host at pairing.
 	LocalHostID   string
 	Projects      Projects
@@ -58,15 +70,20 @@ type Deps struct {
 	Log           *slog.Logger
 }
 
-// Service pairs worker hosts and runs worker sessions on them.
+// Service pairs worker hosts, tracks their health and runs worker sessions on
+// them.
 type Service struct {
-	store         *store
+	registry      Registry
+	credentials   *credentials
 	localHostID   string
 	projects      Projects
 	orchestrators Orchestrators
 	http          *http.Client
 	now           func() time.Time
 	log           *slog.Logger
+	// pairMu serializes pairing, settings changes and removal, which read a
+	// host and then write it.
+	pairMu sync.Mutex
 }
 
 // New constructs a Service.
@@ -83,37 +100,66 @@ func New(d Deps) *Service {
 		d.Log = slog.Default()
 	}
 	return &Service{
-		store: newStore(d.StatePath), localHostID: d.LocalHostID, projects: d.Projects,
-		orchestrators: d.Orchestrators, http: d.HTTP, now: d.Now, log: d.Log,
+		registry: d.Registry, credentials: &credentials{path: d.CredentialsPath}, localHostID: d.LocalHostID,
+		projects: d.Projects, orchestrators: d.Orchestrators, http: d.HTTP, now: d.Now, log: d.Log,
 	}
 }
 
-// HostView is a paired host without its credential.
+// HostView is a paired host with its settings and last known health, without
+// its credential.
 type HostView struct {
-	Name    string    `json:"name"`
-	URL     string    `json:"url"`
-	HostID  string    `json:"hostId"`
-	AddedAt time.Time `json:"addedAt"`
+	Name              string                 `json:"name"`
+	URL               string                 `json:"url"`
+	HostID            string                 `json:"hostId"`
+	AddedAt           time.Time              `json:"addedAt"`
+	State             domain.WorkerHostState `json:"state"`
+	StateReason       string                 `json:"stateReason,omitempty"`
+	LiveWorkers       int                    `json:"liveWorkers"`
+	CheckedAt         *time.Time             `json:"checkedAt,omitempty"`
+	WorkerLimit       int                    `json:"workerLimit"`
+	RetentionDays     int                    `json:"retentionDays"`
+	IdleNoticeMinutes int                    `json:"idleNoticeMinutes"`
 }
 
-func viewOf(h Host) HostView {
-	return HostView{Name: h.Name, URL: h.URL, HostID: h.HostID, AddedAt: h.AddedAt}
+func viewOf(h domain.WorkerHost) HostView {
+	state := h.Health.State
+	if state == "" {
+		state = domain.WorkerHostStateUnknown
+	}
+	return HostView{
+		Name: h.Name, URL: h.URL, HostID: h.HostID, AddedAt: h.AddedAt,
+		State: state, StateReason: h.Health.Reason, LiveWorkers: h.Health.LiveWorkers, CheckedAt: h.Health.CheckedAt,
+		WorkerLimit: h.Settings.WorkerLimit, RetentionDays: h.Settings.RetentionDays, IdleNoticeMinutes: h.Settings.IdleNoticeMinutes,
+	}
 }
 
-// PairInput is one pairing request: the host's address and the connection
+// PairInput is one pairing request: the host's LAN address and the connection
 // password its `ao remote-host status` prints.
 type PairInput struct {
 	Name     string
 	URL      string
 	Password string
+	// WorkerLimit, when set, is the host's worker limit; otherwise a new host
+	// gets the default and a paired one keeps its own.
+	WorkerLimit *int
+}
+
+type identityResponse struct {
+	HostID     string `json:"hostId"`
+	APIVersion int    `json:"apiVersion"`
 }
 
 // Pair verifies the host, exchanges the connection password for a scoped
-// credential, and saves the host. The password itself is not stored.
+// credential, saves the host and checks its health. The password itself is
+// not stored. A host holds one scoped credential, so pairing it again (from
+// here or from another computer) replaces the earlier one.
 func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 	name := strings.TrimSpace(in.Name)
 	if !hostNamePattern.MatchString(name) {
 		return HostView{}, apierr.Invalid("WORKER_HOST_NAME_INVALID", "Name must be 1-32 lowercase letters, digits or hyphens, starting with a letter or digit", nil)
+	}
+	if reservedHostNames[name] {
+		return HostView{}, apierr.Invalid("WORKER_HOST_NAME_INVALID", "\""+name+"\" is reserved for placement; choose another name", nil)
 	}
 	base, err := normalizeHostURL(in.URL)
 	if err != nil {
@@ -122,11 +168,11 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 	if in.Password == "" {
 		return HostView{}, apierr.Invalid("WORKER_HOST_PASSWORD_REQUIRED", "The host's connection password is required", nil)
 	}
-
-	var identity struct {
-		HostID     string `json:"hostId"`
-		APIVersion int    `json:"apiVersion"`
+	if in.WorkerLimit != nil && (*in.WorkerLimit < 1 || *in.WorkerLimit > domain.MaxWorkerHostWorkerLimit) {
+		return HostView{}, apierr.Invalid("WORKER_HOST_SETTINGS_INVALID", fmt.Sprintf("workerLimit must be between 1 and %d", domain.MaxWorkerHostWorkerLimit), map[string]any{"field": "workerLimit"})
 	}
+
+	var identity identityResponse
 	probe := &client{http: s.http, base: base, timeout: requestTimeout}
 	if err := probe.do(ctx, http.MethodGet, "/api/v1/identity", nil, nil, &identity); err != nil {
 		return HostView{}, apierr.Unavailable("WORKER_HOST_UNREACHABLE", "Could not reach an AO daemon at that address: "+err.Error())
@@ -135,7 +181,26 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 		return HostView{}, apierr.Conflict("WORKER_HOST_INCOMPATIBLE", "The host runs an incompatible AO version", nil)
 	}
 	if identity.HostID == s.localHostID {
-		return HostView{}, apierr.Invalid("WORKER_HOST_IS_LOCAL", "That address is this computer", nil)
+		return HostView{}, apierr.Invalid("WORKER_HOST_IS_LOCAL", "That address is this computer's own AO daemon; a server must be another machine", nil)
+	}
+
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	existing, exists, err := s.registry.GetWorkerHost(ctx, name)
+	if err != nil {
+		return HostView{}, err
+	}
+	if exists && existing.HostID != identity.HostID {
+		return HostView{}, apierr.Conflict("WORKER_HOST_NAME_TAKEN", "Another host is already saved under that name", nil)
+	}
+	hosts, err := s.registry.ListWorkerHosts(ctx)
+	if err != nil {
+		return HostView{}, err
+	}
+	for _, other := range hosts {
+		if other.HostID == identity.HostID && other.Name != name {
+			return HostView{}, apierr.Conflict("WORKER_HOST_ALREADY_PAIRED", "That server is already saved as "+other.Name, map[string]any{"name": other.Name})
+		}
 	}
 
 	var issued struct {
@@ -155,83 +220,169 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 		return HostView{}, apierr.Unavailable("WORKER_HOST_PAIRING_FAILED", "The host returned an invalid credential")
 	}
 
-	host := Host{Name: name, URL: base, HostID: identity.HostID, Token: issued.Token, AddedAt: s.now().UTC()}
-	err = s.store.update(func(st *state) error {
-		for i, existing := range st.Hosts {
-			if existing.Name == name {
-				if existing.HostID != host.HostID {
-					return apierr.Conflict("WORKER_HOST_NAME_TAKEN", "Another host is already saved under that name", nil)
-				}
-				host.AddedAt = existing.AddedAt
-				st.Hosts[i] = host
-				return nil
+	if err := s.credentials.put(name, issued.Token); err != nil {
+		return HostView{}, err
+	}
+	host := existing
+	if exists {
+		if err := s.registry.UpdateWorkerHostAddress(ctx, name, base); err != nil {
+			return HostView{}, err
+		}
+		host.URL = base
+		if in.WorkerLimit != nil && *in.WorkerLimit != host.Settings.WorkerLimit {
+			host.Settings.WorkerLimit = *in.WorkerLimit
+			if err := s.registry.UpdateWorkerHostSettings(ctx, name, host.Settings); err != nil {
+				return HostView{}, err
 			}
 		}
-		st.Hosts = append(st.Hosts, host)
-		return nil
-	})
+	} else {
+		host = domain.WorkerHost{
+			Name: name, URL: base, HostID: identity.HostID, AddedAt: s.now().UTC(),
+			Settings: domain.DefaultWorkerHostSettings(),
+		}
+		if in.WorkerLimit != nil {
+			host.Settings.WorkerLimit = *in.WorkerLimit
+		}
+		if err := s.registry.InsertWorkerHost(ctx, host); err != nil {
+			if removeErr := s.credentials.remove(name); removeErr != nil {
+				s.log.Warn("worker hosts: drop credential of unsaved host", "host", name, "error", removeErr)
+			}
+			return HostView{}, err
+		}
+	}
+	host.Health = s.checkHealth(ctx, host)
+	if err := s.registry.RecordWorkerHostHealth(ctx, name, host.Health); err != nil {
+		return HostView{}, err
+	}
+	return viewOf(host), nil
+}
+
+// normalizeHostURL accepts a LAN address with or without a scheme
+// (192.168.1.20:3011 or http://192.168.1.20:3011) and returns scheme://host.
+func normalizeHostURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw != "" && !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
+		return "", apierr.Invalid("WORKER_HOST_URL_INVALID", "Address must be a LAN address and port such as 192.168.1.20:3011 or http://192.168.1.20:3011", nil)
+	}
+	return parsed.Scheme + "://" + parsed.Host, nil
+}
+
+// List returns the paired hosts with their settings and last known health.
+func (s *Service) List(ctx context.Context) ([]HostView, error) {
+	hosts, err := s.registry.ListWorkerHosts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]HostView, len(hosts))
+	for i, h := range hosts {
+		views[i] = viewOf(h)
+	}
+	return views, nil
+}
+
+// Get returns one paired host.
+func (s *Service) Get(ctx context.Context, name string) (HostView, error) {
+	host, err := s.host(ctx, name)
 	if err != nil {
 		return HostView{}, err
 	}
 	return viewOf(host), nil
 }
 
-func normalizeHostURL(raw string) (string, error) {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
-		return "", apierr.Invalid("WORKER_HOST_URL_INVALID", "Address must be an http or https URL such as http://192.168.1.20:3011", nil)
-	}
-	return parsed.Scheme + "://" + parsed.Host, nil
-}
-
-// List returns the paired hosts.
-func (s *Service) List(_ context.Context) ([]HostView, error) {
-	st, err := s.store.read()
+func (s *Service) host(ctx context.Context, name string) (domain.WorkerHost, error) {
+	host, ok, err := s.registry.GetWorkerHost(ctx, name)
 	if err != nil {
-		return nil, err
+		return domain.WorkerHost{}, err
 	}
-	views := make([]HostView, len(st.Hosts))
-	for i, h := range st.Hosts {
-		views[i] = viewOf(h)
-	}
-	return views, nil
-}
-
-// Remove forgets a host and what this daemon recorded about it. Sessions on
-// the host keep running; it does not contact the host.
-func (s *Service) Remove(_ context.Context, name string) error {
-	return s.store.update(func(st *state) error {
-		if _, ok := st.host(name); !ok {
-			return apierr.NotFound("WORKER_HOST_NOT_FOUND", "Unknown worker host")
-		}
-		st.Hosts = filter(st.Hosts, func(h Host) bool { return h.Name != name })
-		st.Projects = filter(st.Projects, func(p ProjectLink) bool { return p.Host != name })
-		st.Sessions = filter(st.Sessions, func(r RemoteSession) bool { return r.Host != name })
-		delete(st.RelayedReports, name)
-		return nil
-	})
-}
-
-func filter[T any](items []T, keep func(T) bool) []T {
-	out := items[:0:0]
-	for _, item := range items {
-		if keep(item) {
-			out = append(out, item)
-		}
-	}
-	return out
-}
-
-func (s *Service) clientFor(name string) (*client, Host, error) {
-	st, err := s.store.read()
-	if err != nil {
-		return nil, Host{}, err
-	}
-	host, ok := st.host(name)
 	if !ok {
-		return nil, Host{}, apierr.NotFound("WORKER_HOST_NOT_FOUND", "Unknown worker host")
+		return domain.WorkerHost{}, apierr.NotFound("WORKER_HOST_NOT_FOUND", "Unknown worker host")
 	}
-	return &client{http: s.http, base: host.URL, bearer: host.Token, hostID: host.HostID, timeout: requestTimeout}, host, nil
+	return host, nil
+}
+
+// SettingsChange changes some of a host's settings; nil leaves one as it is.
+type SettingsChange struct {
+	WorkerLimit       *int
+	RetentionDays     *int
+	IdleNoticeMinutes *int
+}
+
+// UpdateSettings changes a host's worker limit, retention period or
+// idle-notice period.
+func (s *Service) UpdateSettings(ctx context.Context, name string, change SettingsChange) (HostView, error) {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	host, err := s.host(ctx, name)
+	if err != nil {
+		return HostView{}, err
+	}
+	settings := host.Settings
+	apply := func(value *int, field string, maxValue int, target *int) error {
+		if value == nil {
+			return nil
+		}
+		if *value < 1 || *value > maxValue {
+			return apierr.Invalid("WORKER_HOST_SETTINGS_INVALID", fmt.Sprintf("%s must be between 1 and %d", field, maxValue), map[string]any{"field": field})
+		}
+		*target = *value
+		return nil
+	}
+	if err := apply(change.WorkerLimit, "workerLimit", domain.MaxWorkerHostWorkerLimit, &settings.WorkerLimit); err != nil {
+		return HostView{}, err
+	}
+	if err := apply(change.RetentionDays, "retentionDays", domain.MaxWorkerHostRetentionDays, &settings.RetentionDays); err != nil {
+		return HostView{}, err
+	}
+	if err := apply(change.IdleNoticeMinutes, "idleNoticeMinutes", domain.MaxWorkerHostIdleNoticeMinutes, &settings.IdleNoticeMinutes); err != nil {
+		return HostView{}, err
+	}
+	if settings != host.Settings {
+		if err := s.registry.UpdateWorkerHostSettings(ctx, name, settings); err != nil {
+			return HostView{}, err
+		}
+		host.Settings = settings
+	}
+	return viewOf(host), nil
+}
+
+// Remove forgets a host, what this daemon recorded about it, and its
+// credential. Sessions on the host keep running; it does not contact the host.
+func (s *Service) Remove(ctx context.Context, name string) error {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	removed, err := s.registry.DeleteWorkerHost(ctx, name)
+	if err != nil {
+		return err
+	}
+	if !removed {
+		return apierr.NotFound("WORKER_HOST_NOT_FOUND", "Unknown worker host")
+	}
+	return s.credentials.remove(name)
+}
+
+// clientFor returns an authenticated client for a host, pinned to its
+// identity.
+func (s *Service) clientFor(ctx context.Context, name string) (*client, domain.WorkerHost, error) {
+	host, err := s.host(ctx, name)
+	if err != nil {
+		return nil, domain.WorkerHost{}, err
+	}
+	token, err := s.credentials.get(name)
+	if err != nil {
+		return nil, domain.WorkerHost{}, err
+	}
+	if token == "" {
+		return nil, domain.WorkerHost{}, apierr.Conflict("WORKER_HOST_CREDENTIAL_MISSING", "This computer has no credential for the server; pair it again", nil)
+	}
+	return s.authed(host, token), host, nil
+}
+
+func (s *Service) authed(host domain.WorkerHost, token string) *client {
+	return &client{http: s.http, base: host.URL, bearer: token, hostID: host.HostID, timeout: requestTimeout}
 }
 
 // SpawnInput describes a worker to start on a host for a local project.
@@ -274,7 +425,7 @@ func (r remoteSession) view(host string) SessionView {
 // project's origin repository there. The worker branches from what origin
 // has: commits that exist only on this computer are not visible to it.
 func (s *Service) Spawn(ctx context.Context, in SpawnInput) (SessionView, error) {
-	c, host, err := s.clientFor(in.Host)
+	c, host, err := s.clientFor(ctx, in.Host)
 	if err != nil {
 		return SessionView{}, err
 	}
@@ -308,14 +459,11 @@ func (s *Service) Spawn(ctx context.Context, in SpawnInput) (SessionView, error)
 	if spawned.Session.ID == "" {
 		return SessionView{}, apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The host did not return a session")
 	}
-	record := RemoteSession{
+	record := domain.RemoteWorker{
 		Host: host.Name, SessionID: spawned.Session.ID, RemoteProjectID: remoteProjectID,
 		LocalProjectID: in.LocalProjectID, DisplayName: in.DisplayName, CreatedAt: s.now().UTC(),
 	}
-	if err := s.store.update(func(st *state) error {
-		st.Sessions = append(st.Sessions, record)
-		return nil
-	}); err != nil {
+	if err := s.registry.AddRemoteWorker(ctx, record); err != nil {
 		return SessionView{}, err
 	}
 	return spawned.Session.view(host.Name), nil
@@ -323,13 +471,15 @@ func (s *Service) Spawn(ctx context.Context, in SpawnInput) (SessionView, error)
 
 // ensureRemoteProject returns the host's project for a local project, cloning
 // the origin repository on the host the first time.
-func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host Host, localProjectID string) (string, error) {
-	st, err := s.store.read()
+func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host domain.WorkerHost, localProjectID string) (string, error) {
+	links, err := s.registry.ListWorkerHostProjects(ctx)
 	if err != nil {
 		return "", err
 	}
-	if link, ok := st.projectLink(host.Name, localProjectID); ok {
-		return link.RemoteProjectID, nil
+	for _, link := range links {
+		if link.Host == host.Name && link.LocalProjectID == localProjectID {
+			return link.RemoteProjectID, nil
+		}
 	}
 	local, err := s.projects.WorkerHostProject(ctx, localProjectID)
 	if err != nil {
@@ -358,13 +508,8 @@ func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host Host,
 	if remoteID == "" {
 		return "", apierr.Unavailable("WORKER_HOST_PROJECT_FAILED", "The host did not return a project")
 	}
-	link := ProjectLink{Host: host.Name, LocalProjectID: localProjectID, RemoteProjectID: remoteID}
-	if err := s.store.update(func(st *state) error {
-		if _, ok := st.projectLink(host.Name, localProjectID); !ok {
-			st.Projects = append(st.Projects, link)
-		}
-		return nil
-	}); err != nil {
+	link := domain.WorkerHostProject{Host: host.Name, LocalProjectID: localProjectID, RemoteProjectID: remoteID}
+	if err := s.registry.AddWorkerHostProject(ctx, link); err != nil {
 		return "", err
 	}
 	return remoteID, nil
@@ -453,11 +598,11 @@ func remoteFailure(code, message string, err error) error {
 // Sessions lists the workers this daemon started on the host, with the
 // host's current status for each.
 func (s *Service) Sessions(ctx context.Context, name string) ([]SessionView, error) {
-	c, host, err := s.clientFor(name)
+	c, host, err := s.clientFor(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	st, err := s.store.read()
+	owned, err := s.workersOn(ctx, host.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -469,23 +614,38 @@ func (s *Service) Sessions(ctx context.Context, name string) ([]SessionView, err
 	}
 	views := []SessionView{}
 	for _, session := range listed.Sessions {
-		if _, ok := st.session(host.Name, session.ID); ok {
+		if _, ok := owned[session.ID]; ok {
 			views = append(views, session.view(host.Name))
 		}
 	}
 	return views, nil
 }
 
-func (s *Service) ownedSession(name, sessionID string) (*client, error) {
-	c, host, err := s.clientFor(name)
+// workersOn returns the workers this daemon placed on a host, by session id.
+func (s *Service) workersOn(ctx context.Context, host string) (map[string]domain.RemoteWorker, error) {
+	workers, err := s.registry.ListRemoteWorkers(ctx)
 	if err != nil {
 		return nil, err
 	}
-	st, err := s.store.read()
+	owned := map[string]domain.RemoteWorker{}
+	for _, w := range workers {
+		if w.Host == host {
+			owned[w.SessionID] = w
+		}
+	}
+	return owned, nil
+}
+
+func (s *Service) ownedSession(ctx context.Context, name, sessionID string) (*client, error) {
+	c, host, err := s.clientFor(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := st.session(host.Name, sessionID); !ok {
+	owned, err := s.workersOn(ctx, host.Name)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := owned[sessionID]; !ok {
 		return nil, apierr.NotFound("WORKER_HOST_SESSION_NOT_FOUND", "This computer did not start that session on the host")
 	}
 	return c, nil
@@ -496,7 +656,7 @@ func (s *Service) Send(ctx context.Context, name, sessionID, message string) err
 	if strings.TrimSpace(message) == "" {
 		return apierr.Invalid("WORKER_HOST_MESSAGE_REQUIRED", "A message is required", nil)
 	}
-	c, err := s.ownedSession(name, sessionID)
+	c, err := s.ownedSession(ctx, name, sessionID)
 	if err != nil {
 		return err
 	}
@@ -509,7 +669,7 @@ func (s *Service) Send(ctx context.Context, name, sessionID, message string) err
 // Kill terminates a worker on the host: its agent stops and its worktree is
 // removed, while its branch is kept so it can be restored.
 func (s *Service) Kill(ctx context.Context, name, sessionID string) error {
-	c, err := s.ownedSession(name, sessionID)
+	c, err := s.ownedSession(ctx, name, sessionID)
 	if err != nil {
 		return err
 	}
@@ -521,7 +681,7 @@ func (s *Service) Kill(ctx context.Context, name, sessionID string) error {
 
 // Restore brings a terminated worker back on the host.
 func (s *Service) Restore(ctx context.Context, name, sessionID string) error {
-	c, err := s.ownedSession(name, sessionID)
+	c, err := s.ownedSession(ctx, name, sessionID)
 	if err != nil {
 		return err
 	}

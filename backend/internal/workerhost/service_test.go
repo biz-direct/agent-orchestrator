@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
 const (
@@ -34,6 +35,18 @@ type fakeHost struct {
 	// delay holds back the answers to the Setup calls (clone, spawn, restore)
 	// and to the session listing, to exercise the per-call timeouts.
 	delay time.Duration
+	// The host's health, all good by default.
+	githubSignedOut bool
+	agentSignedOut  bool
+	revoked         bool
+	identity        string
+}
+
+// set changes the fake host's state under its lock.
+func (f *fakeHost) set(change func(*fakeHost)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(f)
 }
 
 // wait holds a response back by the configured delay.
@@ -49,7 +62,10 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 	mux := http.NewServeMux()
 	authed := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("Authorization") != "Bearer "+testToken {
+			f.mu.Lock()
+			revoked := f.revoked
+			f.mu.Unlock()
+			if revoked || r.Header.Get("Authorization") != "Bearer "+testToken {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
@@ -62,8 +78,36 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		_ = json.NewEncoder(w).Encode(body)
 	}
 	mux.HandleFunc("GET /api/v1/identity", func(w http.ResponseWriter, _ *http.Request) {
-		write(w, http.StatusOK, map[string]any{"hostId": testHostID, "apiVersion": 1})
+		f.mu.Lock()
+		id := f.identity
+		f.mu.Unlock()
+		if id == "" {
+			id = testHostID
+		}
+		write(w, http.StatusOK, map[string]any{"hostId": id, "apiVersion": 1})
 	})
+	mux.HandleFunc("GET /api/v1/github/status", authed(func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		// Signed in through the gh CLI: no stored token, but a login.
+		if f.githubSignedOut {
+			write(w, http.StatusOK, map[string]any{"connected": false})
+			return
+		}
+		write(w, http.StatusOK, map[string]any{"connected": false, "login": "octo"})
+	}))
+	mux.HandleFunc("POST /api/v1/agents/readiness/ensure", authed(func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		claude := "authorized"
+		if f.agentSignedOut {
+			claude = "unauthorized"
+		}
+		write(w, http.StatusOK, map[string]any{"agents": []map[string]any{
+			{"id": "claude-code", "installation": map[string]any{"state": "installed"}, "authentication": map[string]any{"state": claude}},
+			{"id": "codex", "installation": map[string]any{"state": "not_installed"}, "authentication": map[string]any{"state": "unknown"}},
+		}})
+	}))
 	mux.HandleFunc("POST /api/v1/remote-host/account-token", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+testPassword || r.Header.Get("X-AO-Account-ID") != "controller:h_local" {
 			write(w, http.StatusForbidden, map[string]any{"code": "REMOTE_HOST_ACCOUNT_TOKEN", "message": "connection password required"})
@@ -174,15 +218,25 @@ func (o *fakeOrchestrators) DeliverToOrchestrator(_ context.Context, projectID, 
 	return true, nil
 }
 
+// newTestService returns a service on a fresh database, paired with nothing,
+// and a fake worker host. The last value is the data directory.
 func newTestService(t *testing.T, repo string) (*Service, *fakeHost, *fakeOrchestrators, string, string) {
 	t.Helper()
 	host := &fakeHost{}
 	server := httptest.NewServer(host.handler(t))
 	t.Cleanup(server.Close)
 	orchestrators := &fakeOrchestrators{available: true}
-	statePath := filepath.Join(t.TempDir(), "worker-hosts.json")
-	svc := New(Deps{StatePath: statePath, LocalHostID: "h_local", Projects: fakeProjects{repo: repo}, Orchestrators: orchestrators, HTTP: server.Client()})
-	return svc, host, orchestrators, server.URL, statePath
+	dataDir := t.TempDir()
+	registry, err := sqlite.Open(dataDir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+	svc := New(Deps{
+		Registry: registry, CredentialsPath: filepath.Join(dataDir, "worker-host-credentials.json"), LocalHostID: "h_local",
+		Projects: fakeProjects{repo: repo}, Orchestrators: orchestrators, HTTP: server.Client(),
+	})
+	return svc, host, orchestrators, server.URL, dataDir
 }
 
 func apiCode(err error) string {
@@ -194,7 +248,7 @@ func apiCode(err error) string {
 }
 
 func TestPairStoresScopedTokenNotPassword(t *testing.T) {
-	svc, _, _, url, statePath := newTestService(t, "https://github.com/acme/app.git")
+	svc, _, _, url, dataDir := newTestService(t, "https://github.com/acme/app.git")
 	view, err := svc.Pair(context.Background(), PairInput{Name: "vm", URL: url + "/", Password: testPassword})
 	if err != nil {
 		t.Fatalf("Pair: %v", err)
@@ -202,19 +256,36 @@ func TestPairStoresScopedTokenNotPassword(t *testing.T) {
 	if view.Name != "vm" || view.HostID != testHostID || view.URL != url {
 		t.Fatalf("unexpected view: %+v", view)
 	}
-	raw, err := os.ReadFile(statePath)
+	credentialsPath := filepath.Join(dataDir, "worker-host-credentials.json")
+	raw, err := os.ReadFile(credentialsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(raw), testToken) || strings.Contains(string(raw), testPassword) {
-		t.Fatalf("state must hold the scoped token and never the password: %s", raw)
+		t.Fatalf("credentials must hold the scoped token and never the password: %s", raw)
 	}
-	info, err := os.Stat(statePath)
+	info, err := os.Stat(credentialsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("state file mode = %v, want 0600", info.Mode().Perm())
+		t.Fatalf("credentials file mode = %v, want 0600", info.Mode().Perm())
+	}
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Name() == "worker-host-credentials.json" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dataDir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), testToken) || strings.Contains(string(data), testPassword) {
+			t.Fatalf("%s holds the credential or password", entry.Name())
+		}
 	}
 	hosts, err := svc.List(context.Background())
 	if err != nil || len(hosts) != 1 {
@@ -230,6 +301,7 @@ func TestPairRejectsBadInput(t *testing.T) {
 		code string
 	}{
 		{"bad name", PairInput{Name: "Bad Name", URL: url, Password: testPassword}, "WORKER_HOST_NAME_INVALID"},
+		{"reserved name", PairInput{Name: "local", URL: url, Password: testPassword}, "WORKER_HOST_NAME_INVALID"},
 		{"bad url", PairInput{Name: "vm", URL: "ftp://x", Password: testPassword}, "WORKER_HOST_URL_INVALID"},
 		{"no password", PairInput{Name: "vm", URL: url}, "WORKER_HOST_PASSWORD_REQUIRED"},
 		{"wrong password", PairInput{Name: "vm", URL: url, Password: "nope"}, "WORKER_HOST_PASSWORD_REJECTED"},
@@ -378,11 +450,11 @@ func TestRelayNeverRedeliversPastManyReports(t *testing.T) {
 	host.reports = reports[total-3:]
 	host.mu.Unlock()
 	svc.RelayOnce(ctx)
-	st, err := svc.store.read()
+	ids, err := svc.registry.ListRelayedWorkerHostReports(ctx, "vm")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(st.RelayedReports["vm"]); got != 3 {
+	if got := len(ids); got != 3 {
 		t.Fatalf("relayed memory holds %d ids, want the 3 the host still lists", got)
 	}
 	if len(orchestrators.delivered) != total {

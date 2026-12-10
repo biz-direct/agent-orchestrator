@@ -17,6 +17,9 @@ import (
 type WorkerHostService interface {
 	Pair(context.Context, workerhost.PairInput) (workerhost.HostView, error)
 	List(context.Context) ([]workerhost.HostView, error)
+	Get(context.Context, string) (workerhost.HostView, error)
+	UpdateSettings(context.Context, string, workerhost.SettingsChange) (workerhost.HostView, error)
+	Check(context.Context, string) (workerhost.HostView, error)
 	Remove(context.Context, string) error
 	Spawn(context.Context, workerhost.SpawnInput) (workerhost.SessionView, error)
 	Sessions(context.Context, string) ([]workerhost.SessionView, error)
@@ -36,12 +39,28 @@ type WorkerHostSessionParam struct {
 	SessionID string `path:"sessionId" description:"Session id on the worker host."`
 }
 
-// WorkerHostView is a paired worker host. Its credential is never returned.
+// WorkerHostView is a paired worker host with its settings and last known
+// state. Its credential is never returned.
 type WorkerHostView struct {
-	Name    string    `json:"name"`
-	URL     string    `json:"url"`
-	HostID  string    `json:"hostId"`
-	AddedAt time.Time `json:"addedAt"`
+	Name              string     `json:"name"`
+	URL               string     `json:"url" description:"LAN address the host's authenticated listener answers on."`
+	HostID            string     `json:"hostId" description:"Identity the host proved at pairing; every call is pinned to it."`
+	AddedAt           time.Time  `json:"addedAt"`
+	State             string     `json:"state" enum:"unknown,connected,unreachable,needs_sign_in" description:"Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host."`
+	StateReason       string     `json:"stateReason,omitempty" description:"Why the host is not connected, in words for the user."`
+	LiveWorkers       int        `json:"liveWorkers" description:"Live worker sessions on the host, whoever started them."`
+	CheckedAt         *time.Time `json:"checkedAt,omitempty" description:"When the state was last checked."`
+	WorkerLimit       int        `json:"workerLimit" description:"Most live workers the host may run."`
+	RetentionDays     int        `json:"retentionDays" description:"Days a destroyed worker's conversation and branch are kept on the host."`
+	IdleNoticeMinutes int        `json:"idleNoticeMinutes" description:"Minutes a worker with no PR may stay idle before the orchestrator is told."`
+}
+
+// UpdateWorkerHostRequest changes some of a worker host's settings. An
+// omitted field keeps its value.
+type UpdateWorkerHostRequest struct {
+	WorkerLimit       *int `json:"workerLimit,omitempty" minimum:"1" maximum:"64"`
+	RetentionDays     *int `json:"retentionDays,omitempty" minimum:"1" maximum:"3650"`
+	IdleNoticeMinutes *int `json:"idleNoticeMinutes,omitempty" minimum:"1" maximum:"10080"`
 }
 
 // ListWorkerHostsResponse lists the paired worker hosts.
@@ -54,8 +73,11 @@ type ListWorkerHostsResponse struct {
 // exchanged for a scoped credential and not stored.
 type PairWorkerHostRequest struct {
 	Name     string `json:"name" minLength:"1" maxLength:"32"`
-	URL      string `json:"url" minLength:"1" maxLength:"2048"`
+	URL      string `json:"url" minLength:"1" maxLength:"2048" description:"The host's LAN address and port, such as 192.168.1.20:3011 or http://192.168.1.20:3011."`
 	Password string `json:"password" minLength:"1" maxLength:"256"`
+	// WorkerLimit is the host's worker limit; omitted, a new host gets 3 and a
+	// paired one keeps its own.
+	WorkerLimit *int `json:"workerLimit,omitempty" minimum:"1" maximum:"64"`
 }
 
 // WorkerHostResponse wraps one paired worker host.
@@ -115,6 +137,9 @@ type WorkerHostsController struct{ Svc WorkerHostService }
 func (c *WorkerHostsController) Register(r chi.Router) {
 	r.Get("/worker-hosts", c.list)
 	r.Post("/worker-hosts", c.pair)
+	r.Get("/worker-hosts/{name}", c.get)
+	r.Patch("/worker-hosts/{name}", c.update)
+	r.Post("/worker-hosts/{name}/check", c.check)
 	r.Delete("/worker-hosts/{name}", c.remove)
 	r.Get("/worker-hosts/{name}/sessions", c.sessions)
 	r.Post("/worker-hosts/{name}/sessions", c.spawn)
@@ -142,7 +167,11 @@ func decodeWorkerHostBody(w http.ResponseWriter, r *http.Request, into any) bool
 }
 
 func workerHostView(h workerhost.HostView) WorkerHostView {
-	return WorkerHostView{Name: h.Name, URL: h.URL, HostID: h.HostID, AddedAt: h.AddedAt}
+	return WorkerHostView{
+		Name: h.Name, URL: h.URL, HostID: h.HostID, AddedAt: h.AddedAt,
+		State: string(h.State), StateReason: h.StateReason, LiveWorkers: h.LiveWorkers, CheckedAt: h.CheckedAt,
+		WorkerLimit: h.WorkerLimit, RetentionDays: h.RetentionDays, IdleNoticeMinutes: h.IdleNoticeMinutes,
+	}
 }
 
 func workerHostSessionView(s workerhost.SessionView) WorkerHostSessionView {
@@ -173,12 +202,54 @@ func (c *WorkerHostsController) pair(w http.ResponseWriter, r *http.Request) {
 	if !decodeWorkerHostBody(w, r, &req) {
 		return
 	}
-	host, err := c.Svc.Pair(r.Context(), workerhost.PairInput{Name: req.Name, URL: req.URL, Password: req.Password})
+	host, err := c.Svc.Pair(r.Context(), workerhost.PairInput{Name: req.Name, URL: req.URL, Password: req.Password, WorkerLimit: req.WorkerLimit})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusCreated, WorkerHostResponse{Host: workerHostView(host)})
+}
+
+func (c *WorkerHostsController) get(w http.ResponseWriter, r *http.Request) {
+	if c.unavailable(w, r, "GET", "/api/v1/worker-hosts/{name}") {
+		return
+	}
+	host, err := c.Svc.Get(r.Context(), chi.URLParam(r, "name"))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, WorkerHostResponse{Host: workerHostView(host)})
+}
+
+func (c *WorkerHostsController) update(w http.ResponseWriter, r *http.Request) {
+	if c.unavailable(w, r, "PATCH", "/api/v1/worker-hosts/{name}") {
+		return
+	}
+	var req UpdateWorkerHostRequest
+	if !decodeWorkerHostBody(w, r, &req) {
+		return
+	}
+	host, err := c.Svc.UpdateSettings(r.Context(), chi.URLParam(r, "name"), workerhost.SettingsChange{
+		WorkerLimit: req.WorkerLimit, RetentionDays: req.RetentionDays, IdleNoticeMinutes: req.IdleNoticeMinutes,
+	})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, WorkerHostResponse{Host: workerHostView(host)})
+}
+
+func (c *WorkerHostsController) check(w http.ResponseWriter, r *http.Request) {
+	if c.unavailable(w, r, "POST", "/api/v1/worker-hosts/{name}/check") {
+		return
+	}
+	host, err := c.Svc.Check(r.Context(), chi.URLParam(r, "name"))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, WorkerHostResponse{Host: workerHostView(host)})
 }
 
 func (c *WorkerHostsController) remove(w http.ResponseWriter, r *http.Request) {

@@ -1374,6 +1374,40 @@ type UsageTierRepair struct {
 	UsageSourceID int64
 }
 
+type WorkerHost struct {
+	Name              string
+	URL               string
+	HostID            string
+	WorkerLimit       int64
+	RetentionDays     int64
+	IdleNoticeMinutes int64
+	State             string
+	StateReason       string
+	LiveWorkers       int64
+	CheckedAt         sql.NullTime
+	AddedAt           time.Time
+}
+
+type WorkerHostProject struct {
+	HostName        string
+	LocalProjectID  string
+	RemoteProjectID string
+}
+
+type WorkerHostRelayedReport struct {
+	HostName string
+	ReportID string
+}
+
+type WorkerHostSession struct {
+	HostName        string
+	SessionID       string
+	RemoteProjectID string
+	LocalProjectID  string
+	DisplayName     string
+	CreatedAt       time.Time
+}
+
 type WorkspaceRepo struct {
 	ProjectID     domain.ProjectID
 	Name          string

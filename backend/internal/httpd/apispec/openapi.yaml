@@ -23490,7 +23490,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: List paired worker hosts
+      summary: List paired worker hosts with their settings and last known state
       tags:
       - worker-hosts
     post:
@@ -23586,6 +23586,164 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Forget a worker host without contacting it
+      tags:
+      - worker-hosts
+    get:
+      operationId: getWorkerHost
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a worker host's settings and last known state
+      tags:
+      - worker-hosts
+    patch:
+      operationId: updateWorkerHost
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateWorkerHostRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Change a worker host's worker limit, retention period or idle-notice
+        period
+      tags:
+      - worker-hosts
+  /api/v1/worker-hosts/{name}/check:
+    post:
+      operationId: checkWorkerHost
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Check a worker host's state now
       tags:
       - worker-hosts
   /api/v1/worker-hosts/{name}/sessions:
@@ -34524,9 +34682,17 @@ components:
           minLength: 1
           type: string
         url:
+          description: The host's LAN address and port, such as 192.168.1.20:3011
+            or http://192.168.1.20:3011.
           maxLength: 2048
           minLength: 1
           type: string
+        workerLimit:
+          maximum: 64
+          minimum: 1
+          type:
+          - "null"
+          - integer
       required:
       - name
       - url
@@ -40667,6 +40833,27 @@ components:
       required:
       - enabled
       type: object
+    UpdateWorkerHostRequest:
+      properties:
+        idleNoticeMinutes:
+          maximum: 10080
+          minimum: 1
+          type:
+          - "null"
+          - integer
+        retentionDays:
+          maximum: 3650
+          minimum: 1
+          type:
+          - "null"
+          - integer
+        workerLimit:
+          maximum: 64
+          minimum: 1
+          type:
+          - "null"
+          - integer
+      type: object
     UpdateWorkspaceFileRequest:
       properties:
         content:
@@ -41160,17 +41347,57 @@ components:
         addedAt:
           format: date-time
           type: string
+        checkedAt:
+          description: When the state was last checked.
+          format: date-time
+          type:
+          - "null"
+          - string
         hostId:
+          description: Identity the host proved at pairing; every call is pinned to
+            it.
           type: string
+        idleNoticeMinutes:
+          description: Minutes a worker with no PR may stay idle before the orchestrator
+            is told.
+          type: integer
+        liveWorkers:
+          description: Live worker sessions on the host, whoever started them.
+          type: integer
         name:
           type: string
-        url:
+        retentionDays:
+          description: Days a destroyed worker's conversation and branch are kept
+            on the host.
+          type: integer
+        state:
+          description: Last observed state. needs_sign_in means GitHub or a coding
+            agent is not signed in on the host.
+          enum:
+          - unknown
+          - connected
+          - unreachable
+          - needs_sign_in
           type: string
+        stateReason:
+          description: Why the host is not connected, in words for the user.
+          type: string
+        url:
+          description: LAN address the host's authenticated listener answers on.
+          type: string
+        workerLimit:
+          description: Most live workers the host may run.
+          type: integer
       required:
       - name
       - url
       - hostId
       - addedAt
+      - state
+      - liveWorkers
+      - workerLimit
+      - retentionDays
+      - idleNoticeMinutes
       type: object
     WorkspaceBranchResponse:
       properties:

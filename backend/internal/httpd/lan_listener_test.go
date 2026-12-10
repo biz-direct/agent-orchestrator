@@ -356,6 +356,8 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/agents/codex/accounts/login-operations/op-1/verify",
 		"/api/v1/worker-hosts",
 		"/api/v1/worker-hosts/vm/sessions",
+		"/api/v1/worker-hosts/vm",
+		"/api/v1/worker-hosts/vm/check",
 	}
 	for _, path := range blocked {
 		req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), nil)
