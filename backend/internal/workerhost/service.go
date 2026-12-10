@@ -413,7 +413,11 @@ func sameRepo(a, b string) bool {
 	return na != "" && na == nb
 }
 
-// repoKey reduces an origin URL to "host/path" in lower case.
+// defaultGitPorts maps each Git URL scheme to its default port.
+var defaultGitPorts = map[string]string{"https": "443", "http": "80", "ssh": "22", "git": "9418"}
+
+// repoKey reduces an origin URL to "host/path" in lower case, keeping a
+// non-default port as "host:port/path".
 func repoKey(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -422,6 +426,12 @@ func repoKey(raw string) string {
 	var host, path string
 	if parsed, err := url.Parse(raw); err == nil && parsed.Scheme != "" && parsed.Host != "" {
 		host, path = parsed.Hostname(), parsed.Path
+		// Only a scheme's default port is dropped, so ssh://host:22 and
+		// https://host:443 still match git@host:, while two services on the
+		// same host name with explicit ports stay distinct.
+		if port := parsed.Port(); port != "" && port != defaultGitPorts[strings.ToLower(parsed.Scheme)] {
+			host += ":" + port
+		}
 	} else if at := strings.Index(raw, "@"); at >= 0 && strings.Contains(raw[at:], ":") && !strings.Contains(raw, "://") {
 		// scp-style: user@host:owner/repo
 		host, path, _ = strings.Cut(raw[at+1:], ":")
