@@ -250,6 +250,36 @@ The steps above move a whole project to the host. `ao worker-host` instead keeps
 the orchestrator on this computer and runs only worker sessions on the host. It
 is CLI-only and needs no AO Cloud account.
 
+### Install or update a server
+
+Every fork release carries the Linux x64 worker host package
+(`ao-host-linux-x64.tar.gz`) and its `.sha256`, for the same version as the Mac
+app. On the server (Linux x64 with glibc as new as Ubuntu 22.04, systemd user
+services, `git`, `curl` and `python3`), as the user who will own the sessions,
+run one command, naming the version your Mac runs:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- --version <version>
+```
+
+- It downloads the package from that release of
+  `github.com/biz-direct/agent-orchestrator`, checks its SHA-256 and refuses a
+  mismatch or a release without a checksum, then installs it with
+  `scripts/setup-self-hosted.sh` from the same release tag. Nothing is built on
+  the server. Without `--version` it installs the latest release.
+- On a new server it installs AO under `~/.ao/host`, the
+  `ao-self-hosted.service` user service and remote access.
+- On a server that already runs AO from that installer, the same command
+  updates it in place: the service restarts on the new release (and goes back
+  to the old one if the daemon does not come up), and running sessions are kept.
+  If that version is already installed it does nothing; `--force` reinstalls.
+- Arguments after `--` go to `setup-self-hosted.sh`.
+- For a package you built yourself (`scripts/build-host-package.sh` on a
+  Linux x64 machine), use `scripts/setup-self-hosted.sh --bundle <package>`
+  (add `--upgrade` on an installed server).
+
+### Pair and use a server
+
 On the host, enable remote access and read the address and password with
 `ao remote-host status`. Then, on this computer:
 
