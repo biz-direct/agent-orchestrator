@@ -4310,6 +4310,7 @@
 	"inspector.usage.processedTokens": "처리된 토큰",
 	"inspector.usage.processedTokensAria": "처리된 토큰 {{count}}개",
 	"inspector.usage.processedTokensUnavailable": "처리된 토큰을 사용할 수 없음",
+	"inspector.usage.incomplete": "Some usage could not be read or priced, so these figures may be low.",
 	"inspector.workers": "워커",
 	"inspector.workersEmpty": "아직 생성된 워커가 없습니다.",
 	"inspector.workersLoading": "워커를 불러오는 중…",
