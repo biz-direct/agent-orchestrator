@@ -83,6 +83,19 @@ out="$(run "$old" --version 9.9.9 --force)" || fail "--force: $out"
 [[ -s "$calls" ]] || fail "--force did not reinstall"
 pass "an up-to-date server is left alone unless --force"
 
+# 3b. The same version installed without the worker host service (install.sh,
+#     or setup-self-hosted.sh --install-only) still gets the initial setup.
+bare="$root/bare"
+mkdir -p "$bare/.ao/host/releases/20260101000000-1/resources/daemon"
+printf '#!/bin/sh\necho "9.9.9 (test)"\n' > "$bare/.ao/host/releases/20260101000000-1/resources/daemon/ao"
+chmod +x "$bare/.ao/host/releases/20260101000000-1/resources/daemon/ao"
+ln -s "$bare/.ao/host/releases/20260101000000-1" "$bare/.ao/host/current"
+: > "$calls"
+out="$(run "$bare" --version 9.9.9)" || { printf '%s\n' "$out"; fail "same version without a service"; }
+line="$(cat "$calls")"
+[[ "$line" == "--bundle "*" | $want" && "$line" != *--upgrade* ]] || fail "same version without a service called setup as: ${line:-nothing}"
+pass "the same version without the service still runs the initial setup"
+
 # 4. A checksum mismatch is refused and nothing is installed.
 : > "$calls"
 if out="$(run "$fresh" --version 9.9.8)"; then fail "a checksum mismatch was accepted"; fi

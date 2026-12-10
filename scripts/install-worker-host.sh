@@ -84,11 +84,16 @@ else
 	version="${tag#v}"
 fi
 
+# A worker host set up by setup-self-hosted.sh: a release, its runner and its
+# user service. `ao` alone (from install.sh or --install-only) is not one yet.
+service="$HOME/.config/systemd/user/ao-self-hosted.service"
+host_set_up=false
+[[ -L "$host_root/current" && -x "$host_root/run-daemon.sh" && -f "$service" ]] && host_set_up=true
 installed=""
 if [[ -x "$host_root/current/resources/daemon/ao" ]]; then
 	installed="$("$host_root/current/resources/daemon/ao" version 2>/dev/null | awk 'NR == 1 {print $1}')" || installed=""
 fi
-if [[ "$installed" == "$version" ]] && ! "$force"; then
+if "$host_set_up" && [[ "$installed" == "$version" ]] && ! "$force"; then
 	say "AO $version is already installed; nothing to do (--force reinstalls it)"
 	return 0
 fi
@@ -111,8 +116,7 @@ else
 fi
 
 args=(--bundle "$stage/$asset")
-service="$HOME/.config/systemd/user/ao-self-hosted.service"
-if [[ -L "$host_root/current" && -x "$host_root/run-daemon.sh" && -f "$service" ]]; then
+if "$host_set_up"; then
 	say "Updating AO ${installed:-(unknown version)} to $version; the service restarts and sessions are kept"
 	args+=(--upgrade)
 else
