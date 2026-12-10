@@ -641,6 +641,8 @@ the report. Re-running skips rows that already exist.
 | `ao crew add/roles/remove`          | `POST/GET /api/v1/sessions/{id}/crew/roles`, `DELETE .../roles/{role}` |
 | `ao crew status`, `ao crew baton give/take` | `GET/PUT /api/v1/sessions/{id}/crew/baton` (moving is human-only) |
 | `ao spawn --pipeline/--no-pipeline` | `POST /api/v1/sessions` (`pipeline` selection) |
+| `ao spawn --local/--worker-host <name>` | `POST /api/v1/sessions` (`workerHost`: `local` or a server name, overriding placement). With a server registered, a project worker that will produce code goes where the project's placement says (or the global default); orchestrators, standalone, artifact, pipeline, attachment and `--claim-pr` spawns stay on this Mac. The response's `placement` says where and why; the CLI prints it unless no server is registered |
+| `ao worker-host placement [set <local\|server\|default> [--project <id>]]` | `GET /api/v1/worker-placement`, `PUT /api/v1/worker-placement/default`, `PUT /api/v1/worker-placement/projects/{id}`; `GET /api/v1/worker-placement/resolve` previews a placement. Loopback only |
 | `ao pipeline pause/resume/cancel`   | `POST /api/v1/sessions/{id}/pipeline/control`  |
 | `ao pipeline authorize-repairs`     | `POST /api/v1/sessions/{id}/pipeline/control` (user only) |
 | `ao spawn`                          | Targeted launch ensure, then `POST /api/v1/sessions` |

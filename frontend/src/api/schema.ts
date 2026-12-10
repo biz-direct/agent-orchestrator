@@ -7767,6 +7767,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/worker-placement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read where development work runs, globally and per project */
+        get: operations["getWorkerPlacement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-placement/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set where development work runs for projects without a choice of their own */
+        put: operations["setDefaultWorkerPlacement"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-placement/projects/{projectId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set where a project's development work runs */
+        put: operations["setProjectWorkerPlacement"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-placement/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Say where a session would run without starting it */
+        get: operations["resolveWorkerPlacement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -12424,6 +12492,11 @@ export interface components {
             resolveError?: string;
             sessionPrefix: string;
         };
+        ProjectWorkerPlacement: {
+            projectId: string;
+            /** @description "local" for this computer, or a server name. */
+            runsOn: string;
+        };
         PromoteQueuedTurnResponse: {
             activityId: string;
             providerTurnId: string;
@@ -13636,6 +13709,10 @@ export interface components {
         SetUseTailscaleRequest: {
             enabled: null | boolean;
         };
+        SetWorkerPlacementRequest: {
+            /** @description "local" for this computer, a server name, or for a project "default" to follow the global choice. */
+            runsOn: string;
+        };
         SettingsResponse: {
             /** @description A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts). */
             accountHandoff: boolean;
@@ -13879,6 +13956,17 @@ export interface components {
         SpawnOrchestratorResponse: {
             orchestrator: components["schemas"]["OrchestratorResponse"];
         };
+        SpawnPlacement: {
+            /**
+             * @description The input that decided: an explicit override, no server registered, a session kind or requested output that stays on this computer, a pipeline or attachments, the project's choice, or the global choice.
+             * @enum {string}
+             */
+            reason: "override" | "no_hosts" | "session_kind" | "standalone" | "requested_output" | "pipeline" | "attachments" | "project" | "global";
+            /** @description "local" for this computer, or the server's name. */
+            runsOn: string;
+            /** @description The server the session runs on; absent on this computer. */
+            workerHost?: string;
+        };
         SpawnSessionRequest: {
             accountId?: string;
             /** @enum {string} */
@@ -13911,9 +13999,11 @@ export interface components {
             terminateOnPrMerge?: null | boolean;
             /** @enum {string} */
             trackerProvider?: "github" | "gitlab";
+            workerHost?: string;
         };
         SpawnSessionResponse: {
             pipeline?: components["schemas"]["PipelineIntentView"];
+            placement?: components["schemas"]["SpawnPlacement"];
             promptBytes: number;
             session: components["schemas"]["ControllersSessionView"];
             systemPromptBytes: number;
@@ -14567,6 +14657,11 @@ export interface components {
             url: string;
             /** @description Most live workers the host may run. */
             workerLimit: number;
+        };
+        WorkerPlacementView: {
+            /** @description "local" for this computer, or a server name. Projects without a choice of their own use it. */
+            default: string;
+            projects: components["schemas"]["ProjectWorkerPlacement"][];
         };
         WorkspaceBranchResponse: {
             checkedOut: boolean;
@@ -44676,6 +44771,232 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getWorkerPlacement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerPlacementView"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setDefaultWorkerPlacement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetWorkerPlacementRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerPlacementView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setProjectWorkerPlacement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Local project id. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetWorkerPlacementRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerPlacementView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    resolveWorkerPlacement: {
+        parameters: {
+            query?: {
+                /** @description Project of the session; omitted for a standalone session. */
+                projectId?: string;
+                /** @description Session kind; omitted is worker. */
+                kind?: "worker" | "orchestrator";
+                /** @description Requested deliverable; omitted is code and a PR. */
+                requestedOutput?: "artifact" | "onboarding";
+                /** @description Override: "local" or a server name. */
+                workerHost?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpawnPlacement"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

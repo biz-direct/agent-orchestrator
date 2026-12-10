@@ -24063,6 +24063,194 @@ paths:
       summary: Send a message to a worker session on a worker host
       tags:
       - worker-hosts
+  /api/v1/worker-placement:
+    get:
+      operationId: getWorkerPlacement
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerPlacementView'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read where development work runs, globally and per project
+      tags:
+      - worker-hosts
+  /api/v1/worker-placement/default:
+    put:
+      operationId: setDefaultWorkerPlacement
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetWorkerPlacementRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerPlacementView'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Set where development work runs for projects without a choice of their
+        own
+      tags:
+      - worker-hosts
+  /api/v1/worker-placement/projects/{projectId}:
+    put:
+      operationId: setProjectWorkerPlacement
+      parameters:
+      - description: Local project id.
+        in: path
+        name: projectId
+        required: true
+        schema:
+          description: Local project id.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetWorkerPlacementRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerPlacementView'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Set where a project's development work runs
+      tags:
+      - worker-hosts
+  /api/v1/worker-placement/resolve:
+    get:
+      operationId: resolveWorkerPlacement
+      parameters:
+      - description: Project of the session; omitted for a standalone session.
+        in: query
+        name: projectId
+        schema:
+          description: Project of the session; omitted for a standalone session.
+          type: string
+      - description: Session kind; omitted is worker.
+        in: query
+        name: kind
+        schema:
+          description: Session kind; omitted is worker.
+          enum:
+          - worker
+          - orchestrator
+          type: string
+      - description: Requested deliverable; omitted is code and a PR.
+        in: query
+        name: requestedOutput
+        schema:
+          description: Requested deliverable; omitted is code and a PR.
+          enum:
+          - artifact
+          - onboarding
+          type: string
+      - description: 'Override: "local" or a server name.'
+        in: query
+        name: workerHost
+        schema:
+          description: 'Override: "local" or a server name.'
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpawnPlacement'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Say where a session would run without starting it
+      tags:
+      - worker-hosts
 components:
   schemas:
     APIError:
@@ -36010,6 +36198,17 @@ components:
       - sessionPrefix
       - folderMissing
       type: object
+    ProjectWorkerPlacement:
+      properties:
+        projectId:
+          type: string
+        runsOn:
+          description: '"local" for this computer, or a server name.'
+          type: string
+      required:
+      - projectId
+      - runsOn
+      type: object
     PromoteQueuedTurnResponse:
       properties:
         activityId:
@@ -39023,6 +39222,17 @@ components:
       required:
       - enabled
       type: object
+    SetWorkerPlacementRequest:
+      properties:
+        runsOn:
+          description: '"local" for this computer, a server name, or for a project
+            "default" to follow the global choice.'
+          maxLength: 32
+          minLength: 1
+          type: string
+      required:
+      - runsOn
+      type: object
     SettingsResponse:
       properties:
         accountHandoff:
@@ -39621,6 +39831,33 @@ components:
       required:
       - orchestrator
       type: object
+    SpawnPlacement:
+      properties:
+        reason:
+          description: 'The input that decided: an explicit override, no server registered,
+            a session kind or requested output that stays on this computer, a pipeline
+            or attachments, the project''s choice, or the global choice.'
+          enum:
+          - override
+          - no_hosts
+          - session_kind
+          - standalone
+          - requested_output
+          - pipeline
+          - attachments
+          - project
+          - global
+          type: string
+        runsOn:
+          description: '"local" for this computer, or the server''s name.'
+          type: string
+        workerHost:
+          description: The server the session runs on; absent on this computer.
+          type: string
+      required:
+      - runsOn
+      - reason
+      type: object
     SpawnSessionRequest:
       properties:
         accountId:
@@ -39749,11 +39986,16 @@ components:
           - github
           - gitlab
           type: string
+        workerHost:
+          maxLength: 32
+          type: string
       type: object
     SpawnSessionResponse:
       properties:
         pipeline:
           $ref: '#/components/schemas/PipelineIntentView'
+        placement:
+          $ref: '#/components/schemas/SpawnPlacement'
         promptBytes:
           type: integer
         session:
@@ -41398,6 +41640,20 @@ components:
       - workerLimit
       - retentionDays
       - idleNoticeMinutes
+      type: object
+    WorkerPlacementView:
+      properties:
+        default:
+          description: '"local" for this computer, or a server name. Projects without
+            a choice of their own use it.'
+          type: string
+        projects:
+          items:
+            $ref: '#/components/schemas/ProjectWorkerPlacement'
+          type: array
+      required:
+      - default
+      - projects
       type: object
     WorkspaceBranchResponse:
       properties:

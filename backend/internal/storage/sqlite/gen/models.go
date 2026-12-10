@@ -1388,6 +1388,11 @@ type WorkerHost struct {
 	AddedAt           time.Time
 }
 
+type WorkerHostPlacement struct {
+	ProjectID string
+	HostName  sql.NullString
+}
+
 type WorkerHostProject struct {
 	HostName        string
 	LocalProjectID  string

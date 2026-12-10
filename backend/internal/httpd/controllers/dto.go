@@ -801,6 +801,9 @@ type SpawnSessionRequest struct {
 	// to learn whether the start succeeded. Ignored for standalone and TUI
 	// sessions, which always start before the response.
 	Async bool `json:"async,omitempty"`
+	// WorkerHost is where the session runs: omitted lets placement decide,
+	// "local" keeps it on this computer, a server name runs it on that server.
+	WorkerHost string `json:"workerHost,omitempty" maxLength:"32"`
 }
 
 // AttachmentInput is one file attached to a spawn, delegate, stage, or send
@@ -841,6 +844,9 @@ type SpawnSessionResponse struct {
 	// Pipeline is the workflow that will start on this task once it is ready,
 	// or the reason it will not. Absent for an ordinary worker.
 	Pipeline *pipelineruns.IntentView `json:"pipeline,omitempty"`
+	// Placement says where the session runs and why. Absent when this daemon
+	// does not place sessions.
+	Placement *SpawnPlacement `json:"placement,omitempty"`
 }
 
 // StageSessionAttachmentsRequest attaches files to a session that is already

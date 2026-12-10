@@ -46,6 +46,8 @@ type spawnOptions struct {
 	trackerProvider string
 	pipeline        string
 	noPipeline      bool
+	workerHost      string
+	local           bool
 	// removedRepo catches the removed --repo flag, so using it is a clear
 	// usage error rather than an unknown flag.
 	removedRepo []string
@@ -85,6 +87,9 @@ type spawnRequest struct {
 	// Pipeline is the explicit workflow or normal-worker choice; omitted, the
 	// project's default workflow (if any) applies.
 	Pipeline *spawnPipelineSelection `json:"pipeline,omitempty"`
+	// WorkerHost overrides placement: "local" or a server name. Omitted lets
+	// the daemon place the session.
+	WorkerHost string `json:"workerHost,omitempty"`
 }
 
 type spawnedSession struct {
@@ -108,6 +113,7 @@ type spawnResult struct {
 		State        string `json:"state"`
 		Detail       string `json:"detail"`
 	} `json:"pipeline,omitempty"`
+	Placement *spawnPlacementView `json:"placement,omitempty"`
 }
 
 func newSpawnCommand(ctx *commandContext) *cobra.Command {
@@ -179,6 +185,10 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if (opts.pipeline != "" || opts.noPipeline) && (opts.standalone || opts.kind == "orchestrator") {
 				return usageError{fmt.Errorf("--pipeline and --no-pipeline apply to project worker tasks only")}
 			}
+			workerHost, err := spawnWorkerHost(opts)
+			if err != nil {
+				return err
+			}
 
 			tp := strings.TrimSpace(opts.trackerProvider)
 			if tp == "" {
@@ -190,7 +200,6 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			opts.trackerProvider = tp
 
 			var project projectDetails
-			var err error
 			if !opts.standalone && !botWorker {
 				project, err = ctx.resolveSpawnProject(cmd.Context(), opts.project)
 				if err != nil {
@@ -251,6 +260,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				DisplayName:         name,
 				DisplayNameExplicit: true,
 				Async:               !opts.standalone && !botWorker,
+				WorkerHost:          workerHost,
 			}
 			switch {
 			case strings.TrimSpace(opts.pipeline) != "":
@@ -318,6 +328,11 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if _, err := fmt.Fprintf(out, "spawned session %s %q (%s)%s%s\n", res.Session.ID, displayName, res.Session.Status, claimLabel, promptSize); err != nil {
 				return err
 			}
+			if line := placementLine(res.Placement); line != "" {
+				if _, err := fmt.Fprintln(out, line); err != nil {
+					return err
+				}
+			}
 			if p := res.Pipeline; p != nil {
 				label := fmt.Sprintf("pipeline %s (%s): %s", p.WorkflowID, p.Source, p.State)
 				if p.NormalWorker {
@@ -366,6 +381,8 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.claimPR, "claim-pr", "", "Claim PR ownership metadata only for the spawned session; does not check out the PR branch")
 	f.StringVar(&opts.pipeline, "pipeline", "", "Run this repository workflow on the new task (see `ao pipeline ls`); overrides the project default for this task")
 	f.BoolVar(&opts.noPipeline, "no-pipeline", false, "Run this task as an ordinary worker even when the project has a default workflow")
+	f.StringVar(&opts.workerHost, "worker-host", "", "Run this session on the named server, or \"local\" for this Mac, instead of where placement would put it (see `ao worker-host placement`)")
+	f.BoolVar(&opts.local, "local", false, "Run this session on this Mac whatever the placement settings say (same as --worker-host local)")
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")
@@ -643,4 +660,24 @@ func checkBotSpawn(opts *spawnOptions) error {
 	}
 	opts.kind = "worker"
 	return nil
+}
+
+// spawnWorkerHost turns the placement flags into the request's workerHost. A
+// PR claim is made on this Mac, so a claiming spawn stays here unless told
+// otherwise, and cannot be sent to a server.
+func spawnWorkerHost(opts spawnOptions) (string, error) {
+	host := strings.TrimSpace(opts.workerHost)
+	if opts.local {
+		if host != "" && host != "local" {
+			return "", usageError{fmt.Errorf("--local and --worker-host cannot be used together")}
+		}
+		host = "local"
+	}
+	if strings.TrimSpace(opts.claimPR) != "" {
+		if host != "" && host != "local" {
+			return "", usageError{fmt.Errorf("--claim-pr is not supported for sessions on a server")}
+		}
+		host = "local"
+	}
+	return host, nil
 }

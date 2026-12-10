@@ -46,6 +46,7 @@ import (
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
 )
 
@@ -241,6 +242,8 @@ type SessionsController struct {
 	// Snapshots prepares artifacts for a client publishing them elsewhere;
 	// nil leaves the artifact-snapshots routes unimplemented.
 	Snapshots *artifactsnapshot.Store
+	// Placement decides where a spawn runs; nil keeps every spawn here.
+	Placement WorkerPlacementService
 	HostID    string
 }
 
@@ -452,6 +455,22 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput \"onboarding\" is only for a standalone worker", nil)
 		return
 	}
+	var placement *SpawnPlacement
+	if c.Placement != nil {
+		placed, err := c.Placement.Place(r.Context(), workerhost.PlacementInput{
+			Override: in.WorkerHost, ProjectID: in.ProjectID, Kind: in.Kind, RequestedOutput: in.RequestedOutput,
+			Pipeline: in.Pipeline, HasAttachments: len(in.Attachments) > 0,
+		})
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		placement, in.WorkerHost = spawnPlacement(placed), placed.Host
+	}
+	if host := strings.TrimSpace(in.WorkerHost); host != "" && host != workerhost.RunsOnLocal {
+		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "not_implemented", "WORKER_HOST_SPAWN_UNAVAILABLE", "This build cannot start sessions on a server", nil)
+		return
+	}
 	attachments, attachErr := decodeSpawnAttachments(in.Attachments)
 	if attachErr != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", attachErr.code, attachErr.message, nil)
@@ -471,7 +490,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	resp := SpawnSessionResponse{Session: sessionView(r, c.HostID, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes}
+	resp := SpawnSessionResponse{Session: sessionView(r, c.HostID, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes, Placement: placement}
 	if c.Pipelines != nil && in.Kind == domain.KindWorker && sess.ProjectID != "" {
 		requester := domain.PipelineRequestedByUser
 		if in.ParentSessionID != "" {

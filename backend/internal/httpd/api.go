@@ -90,6 +90,8 @@ type APIDeps struct {
 	Connectors     controllers.ConnectorService
 	// WorkerHosts runs worker sessions on paired worker hosts. Nil answers 501.
 	WorkerHosts controllers.WorkerHostService
+	// WorkerPlacement decides where spawns run. Nil keeps every spawn here.
+	WorkerPlacement controllers.WorkerPlacementService
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
@@ -235,6 +237,7 @@ type API struct {
 	botFolders    *controllers.BotFoldersController
 	connectors    *controllers.ConnectorsController
 	workerHosts   *controllers.WorkerHostsController
+	placement     *controllers.WorkerPlacementController
 	conversations *controllers.ConversationsController
 	settings      *controllers.SettingsController
 	prompts       *controllers.PromptsController
@@ -298,6 +301,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			TerminalReplies:          deps.TerminalReplies,
 			DataDir:                  cfg.DataDir,
 			Usage:                    deps.UsageHooks,
+			Placement:                deps.WorkerPlacement,
 			Attachments:              attachmentstore.New(cfg.DataDir),
 			PreviewServer:            deps.PreviewServer,
 			Capabilities:             deps.SessionCapabilities,
@@ -325,6 +329,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		fs:            &controllers.FSController{Svc: deps.Directories},
 		shellTerms:    &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
 		workerHosts:   &controllers.WorkerHostsController{Svc: deps.WorkerHosts},
+		placement:     &controllers.WorkerPlacementController{Svc: deps.WorkerPlacement},
 		bots:          &controllers.BotsController{Svc: deps.Bots},
 		botFolders:    &controllers.BotFoldersController{Svc: deps.BotFolders},
 		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors},
@@ -553,6 +558,7 @@ func (a *API) Register(root chi.Router) {
 			a.botFolders.Register(r)
 			a.connectors.Register(r)
 			a.workerHosts.Register(r)
+			a.placement.Register(r)
 			a.conversations.Register(r)
 			a.settings.Register(r)
 			a.prompts.Register(r)
