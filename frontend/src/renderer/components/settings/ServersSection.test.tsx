@@ -127,7 +127,7 @@ describe("ServersSection", () => {
 	});
 
 	it.each([
-		["WORKER_HOST_PASSWORD_REJECTED", "Connection password", "The server rejected this password. Check it with ao remote-host status on the server."],
+		["WORKER_HOST_PASSWORD_REJECTED", "Connection password", "The server rejected this password. Check it with ao remote --show-password on the server."],
 		["WORKER_HOST_UNREACHABLE", "Address", "No AO server answered at this address. Check the address and that AO is running there."],
 		["WORKER_HOST_IS_LOCAL", "Address", "This address is this computer. A server must be another machine."],
 	])("shows %s next to the %s field", async (code, field, message) => {
