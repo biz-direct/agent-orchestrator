@@ -4428,6 +4428,7 @@
 	"inspector.usage.processedTokens": "Jetons traités",
 	"inspector.usage.processedTokensAria": "{{count}} jetons traités",
 	"inspector.usage.processedTokensUnavailable": "Jetons traités indisponibles",
+	"inspector.usage.incomplete": "Some usage could not be read or priced, so these figures may be low.",
 	"inspector.workers": "Workers",
 	"inspector.workersEmpty": "Aucun worker lancé pour l'instant.",
 	"inspector.workersLoading": "Chargement des workers…",
