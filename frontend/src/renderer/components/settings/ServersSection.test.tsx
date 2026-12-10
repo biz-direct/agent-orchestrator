@@ -1,0 +1,198 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiClient } from "../../lib/api-client";
+import { aoBridge } from "../../lib/bridge";
+import { TooltipProvider } from "../ui/tooltip";
+import { ServersSection, type WorkerHost } from "./ServersSection";
+
+function renderSection() {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return render(
+		<QueryClientProvider client={client}>
+			<TooltipProvider>
+				<ServersSection />
+			</TooltipProvider>
+		</QueryClientProvider>,
+	);
+}
+
+function host(overrides: Partial<WorkerHost> = {}): WorkerHost {
+	return {
+		name: "build-box",
+		url: "http://192.168.68.90:3011",
+		hostId: "host-1",
+		addedAt: "2026-12-10T10:00:00Z",
+		state: "connected",
+		liveWorkers: 1,
+		workerLimit: 3,
+		retentionDays: 30,
+		idleNoticeMinutes: 120,
+		...overrides,
+	};
+}
+
+function listing(hosts: WorkerHost[]) {
+	return vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { hosts } } as never);
+}
+
+function apiError(code: string, message: string, details?: Record<string, unknown>) {
+	return { error: { code, message, error: message, ...(details ? { details } : {}) } } as never;
+}
+
+async function openAddForm() {
+	fireEvent.click(await screen.findByRole("button", { name: "Add server" }));
+	const dialog = await screen.findByRole("dialog");
+	const form = within(dialog);
+	fireEvent.change(form.getByLabelText("Name"), { target: { value: "build-box" } });
+	fireEvent.change(form.getByLabelText("Address"), { target: { value: "192.168.68.90:3011" } });
+	fireEvent.change(form.getByLabelText("Connection password"), { target: { value: "secret" } });
+	return form;
+}
+
+describe("ServersSection", () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	it("shows an empty list when no server is added", async () => {
+		const get = listing([]);
+		renderSection();
+		expect(await screen.findByText("No servers. Workers run on this computer.")).toBeInTheDocument();
+		expect(screen.queryAllByTestId("server-row")).toHaveLength(0);
+		// Only the local daemon is asked: no AO Cloud call.
+		expect(get.mock.calls.map((call) => (call as unknown[])[0])).toEqual(["/api/v1/worker-hosts"]);
+	});
+
+	it("lists each server with its address, state and slots in use", async () => {
+		listing([host({ liveWorkers: 2, workerLimit: 4 })]);
+		renderSection();
+		const row = await screen.findByTestId("server-row");
+		expect(within(row).getByText("build-box")).toBeInTheDocument();
+		expect(within(row).getByText("http://192.168.68.90:3011")).toBeInTheDocument();
+		expect(within(row).getByTestId("server-state")).toHaveTextContent("Connected");
+		expect(within(row).getByTestId("server-slots")).toHaveTextContent("2 of 4 workers");
+		expect(within(row).queryByTestId("server-detail")).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["connected", "Connected"],
+		["unreachable", "Unreachable"],
+		["needs_sign_in", "Needs sign-in"],
+		["needs_update", "Needs update"],
+		["unknown", "Checking"],
+	] as const)("labels the %s state", async (state, label) => {
+		listing([host({ state })]);
+		renderSection();
+		const row = await screen.findByTestId("server-row");
+		expect(row).toHaveAttribute("data-state", state);
+		expect(within(row).getByTestId("server-state")).toHaveTextContent(label);
+	});
+
+	it("names the missing sign-in", async () => {
+		listing([host({ state: "needs_sign_in", stateReason: "Sign in to GitHub on the server" })]);
+		renderSection();
+		expect(await screen.findByTestId("server-detail")).toHaveTextContent("Sign in to GitHub on the server");
+	});
+
+	it("says why a server is unreachable", async () => {
+		listing([host({ state: "unreachable", stateReason: "Could not reach the server at http://192.168.68.90:3011" })]);
+		renderSection();
+		expect(await screen.findByTestId("server-detail")).toHaveTextContent("Could not reach the server at http://192.168.68.90:3011");
+	});
+
+	it("shows the update command ready to copy", async () => {
+		const command = "curl -fsSL https://example.test/install.sh | bash -s -- --release v0.3.0";
+		listing([host({ state: "needs_update", stateReason: "The server runs an older AO; update it", updateCommand: command, protocolVersion: 0 })]);
+		const write = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		renderSection();
+		expect(await screen.findByTestId("server-detail")).toHaveTextContent("The server runs an older AO; update it");
+		expect(screen.getByRole("textbox", { name: "Update command for build-box" })).toHaveValue(command);
+		fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
+		await waitFor(() => expect(write).toHaveBeenCalledWith(command));
+	});
+
+	it("adds a server with its worker limit and warns about taking it over", async () => {
+		const get = listing([]);
+		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: { host: host() } } as never);
+		renderSection();
+		const form = await openAddForm();
+		expect(form.getByText("Pairing takes this server over from any other computer it was paired with.")).toBeInTheDocument();
+		fireEvent.change(form.getByLabelText("Worker limit"), { target: { value: "2" } });
+		get.mockResolvedValue({ data: { hosts: [host({ workerLimit: 2 })] } } as never);
+		fireEvent.click(form.getByRole("button", { name: "Add server" }));
+		await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/worker-hosts", {
+			body: { name: "build-box", url: "192.168.68.90:3011", password: "secret", workerLimit: 2 },
+		}));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(await screen.findByTestId("server-slots")).toHaveTextContent("1 of 2 workers");
+	});
+
+	it.each([
+		["WORKER_HOST_PASSWORD_REJECTED", "Connection password", "The server rejected this password. Check it with ao remote-host status on the server."],
+		["WORKER_HOST_UNREACHABLE", "Address", "No AO server answered at this address. Check the address and that AO is running there."],
+		["WORKER_HOST_IS_LOCAL", "Address", "This address is this computer. A server must be another machine."],
+	])("shows %s next to the %s field", async (code, field, message) => {
+		listing([]);
+		vi.spyOn(apiClient, "POST").mockResolvedValue(apiError(code, "daemon wording"));
+		renderSection();
+		const form = await openAddForm();
+		fireEvent.click(form.getByRole("button", { name: "Add server" }));
+		const alert = await form.findByRole("alert");
+		expect(alert).toHaveTextContent(message);
+		const input = form.getByLabelText(field);
+		expect(input).toHaveAttribute("aria-invalid", "true");
+		expect(input.getAttribute("aria-describedby")).toContain(alert.id);
+		// The dialog stays open with what was typed.
+		expect(form.getByLabelText("Name")).toHaveValue("build-box");
+	});
+
+	it("shows other pairing failures in the daemon's words", async () => {
+		listing([]);
+		vi.spyOn(apiClient, "POST").mockResolvedValue(apiError("WORKER_HOST_ALREADY_PAIRED", "That server is already saved as lab"));
+		renderSection();
+		const form = await openAddForm();
+		fireEvent.click(form.getByRole("button", { name: "Add server" }));
+		expect(await form.findByRole("alert")).toHaveTextContent("That server is already saved as lab");
+	});
+
+	it("refuses a worker limit out of range before asking the daemon", async () => {
+		listing([]);
+		const post = vi.spyOn(apiClient, "POST");
+		renderSection();
+		const form = await openAddForm();
+		fireEvent.change(form.getByLabelText("Worker limit"), { target: { value: "0" } });
+		fireEvent.click(form.getByRole("button", { name: "Add server" }));
+		expect(await form.findByRole("alert")).toHaveTextContent("Enter a whole number from 1 to 64.");
+		expect(post).not.toHaveBeenCalled();
+	});
+
+	it("edits the worker limit, retention and idle-notice periods", async () => {
+		const get = listing([host()]);
+		const patch = vi.spyOn(apiClient, "PATCH").mockResolvedValue({ data: { host: host({ workerLimit: 2 }) } } as never);
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Edit build-box" }));
+		const form = within(await screen.findByRole("dialog"));
+		expect(form.getByLabelText("Worker limit")).toHaveValue(3);
+		fireEvent.change(form.getByLabelText("Worker limit"), { target: { value: "2" } });
+		fireEvent.change(form.getByLabelText("Keep ended workers (days)"), { target: { value: "14" } });
+		fireEvent.change(form.getByLabelText("Idle notice (minutes)"), { target: { value: "60" } });
+		get.mockResolvedValue({ data: { hosts: [host({ workerLimit: 2 })] } } as never);
+		fireEvent.click(form.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/worker-hosts/{name}", {
+			params: { path: { name: "build-box" } },
+			body: { workerLimit: 2, retentionDays: 14, idleNoticeMinutes: 60 },
+		}));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(await screen.findByTestId("server-slots")).toHaveTextContent("1 of 2 workers");
+	});
+
+	it("puts a refused setting next to its field", async () => {
+		listing([host()]);
+		vi.spyOn(apiClient, "PATCH").mockResolvedValue(apiError("WORKER_HOST_SETTINGS_INVALID", "retentionDays must be between 1 and 3650", { field: "retentionDays" }));
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Edit build-box" }));
+		const form = within(await screen.findByRole("dialog"));
+		fireEvent.click(form.getByRole("button", { name: "Save" }));
+		expect(await form.findByRole("alert")).toHaveTextContent("retentionDays must be between 1 and 3650");
+		expect(form.getByLabelText("Keep ended workers (days)")).toHaveAttribute("aria-invalid", "true");
+	});
+});
