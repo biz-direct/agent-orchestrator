@@ -130,7 +130,10 @@ func (s *Service) RelayOnce(ctx context.Context) {
 				return nil
 			}
 			worker, isOwned := owned[host.Name][report.SessionID]
-			if !isOwned || relayed[host.Name][report.ID] {
+			// Two local projects can share one host project (separate clones of
+			// the same origin), so each link's listing holds both projects'
+			// workers: a report goes only to the project its worker was spawned for.
+			if !isOwned || worker.LocalProjectID != link.LocalProjectID || relayed[host.Name][report.ID] {
 				return nil
 			}
 			// A failed delivery or record is logged and blocks this project's

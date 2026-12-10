@@ -181,7 +181,8 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.spawned = append(f.spawned, body)
-		write(w, http.StatusCreated, map[string]any{"session": map[string]any{"id": "remote-proj-1", "projectId": body["projectId"], "displayName": body["displayName"], "status": "working"}})
+		id := fmt.Sprintf("remote-proj-%d", len(f.spawned))
+		write(w, http.StatusCreated, map[string]any{"session": map[string]any{"id": id, "projectId": body["projectId"], "displayName": body["displayName"], "status": "working"}})
 	}))
 	mux.HandleFunc("GET /api/v1/sessions", authed(func(w http.ResponseWriter, _ *http.Request) {
 		f.wait()
@@ -358,7 +359,7 @@ func TestSpawnClonesOnceThenForwardsSessionCalls(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Spawn %d: %v", i, err)
 		}
-		if view.ID != "remote-proj-1" || view.Host != "vm" || view.ProjectID != "remote-proj" {
+		if view.ID != fmt.Sprintf("remote-proj-%d", i+1) || view.Host != "vm" || view.ProjectID != "remote-proj" {
 			t.Fatalf("unexpected session: %+v", view)
 		}
 	}
@@ -489,6 +490,46 @@ func TestRelayNeverRedeliversPastManyReports(t *testing.T) {
 	}
 	if len(orchestrators.delivered) != total {
 		t.Fatalf("pruning re-delivered %d reports", len(orchestrators.delivered)-total)
+	}
+}
+
+// Regression: two local projects can be clones of the same origin and so
+// share one host project, whose report listing then holds both projects'
+// workers. Each report must reach the project its worker was spawned for.
+func TestRelayRoutesReportsByWorkersLocalProject(t *testing.T) {
+	ctx := context.Background()
+	svc, host, orchestrators, url, _ := newTestService(t, "https://github.com/acme/app")
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app-b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(host.projects) != 1 {
+		t.Fatalf("both local projects must share one host project: %+v", host.projects)
+	}
+	host.mu.Lock()
+	host.reports = []remoteReport{
+		{ID: "rpt_b", SessionID: b.ID, State: "done", Note: "from b"},
+		{ID: "rpt_a", SessionID: a.ID, State: "done", Note: "from a"},
+	}
+	host.mu.Unlock()
+
+	svc.RelayOnce(ctx)
+	svc.RelayOnce(ctx)
+	if len(orchestrators.delivered) != 2 {
+		t.Fatalf("each report must be delivered exactly once: %v", orchestrators.delivered)
+	}
+	for _, got := range orchestrators.delivered {
+		project, message, _ := strings.Cut(got, "|")
+		if want := "from " + strings.TrimPrefix(project, "app-"); !strings.Contains(message, want) {
+			t.Fatalf("project %s got %q, want the report %q", project, message, want)
+		}
 	}
 }
 
@@ -624,6 +665,12 @@ func TestSameRepo(t *testing.T) {
 		{"https://github.com/acme/app", "https://github.com/acme/other", false},
 		{"https://github.com/acme/app", "https://gitlab.com/acme/app", false},
 		{"git@github.com:acme/app.git", "git@github.com:other/app.git", false},
+		{"https://github.com:443/acme/app", "git@github.com:acme/app", true},
+		// Two services on one host name, told apart only by their ports.
+		{"https://git.internal:3000/team/app.git", "https://git.internal:4000/team/app.git", false},
+		{"https://git.internal:3000/team/app", "https://git.internal/team/app", false},
+		{"ssh://git@git.internal:2222/team/app", "git@git.internal:team/app", false},
+		{"https://git.internal:3000/team/app", "https://git.internal:3000/team/app.git", true},
 		{"", "", false},
 	} {
 		if got := sameRepo(tc.a, tc.b); got != tc.want {
