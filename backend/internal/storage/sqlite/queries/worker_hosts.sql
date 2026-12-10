@@ -23,7 +23,8 @@ UPDATE worker_hosts
 SET state = sqlc.arg(state),
     state_reason = sqlc.arg(state_reason),
     live_workers = sqlc.arg(live_workers),
-    checked_at = sqlc.arg(checked_at)
+    checked_at = sqlc.arg(checked_at),
+    protocol_version = sqlc.arg(protocol_version)
 WHERE name = sqlc.arg(name);
 
 -- name: DeleteWorkerHost :execrows

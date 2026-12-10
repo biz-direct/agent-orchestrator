@@ -62,7 +62,10 @@ type Deps struct {
 	// credential.
 	CredentialsPath string
 	// LocalHostID identifies this daemon to a worker host at pairing.
-	LocalHostID   string
+	LocalHostID string
+	// Version is this daemon's release, named in the command that updates a
+	// host that needs an update. Empty for a development build.
+	Version       string
 	Projects      Projects
 	Orchestrators Orchestrators
 	HTTP          *http.Client
@@ -76,6 +79,7 @@ type Service struct {
 	registry      Registry
 	credentials   *credentials
 	localHostID   string
+	version       string
 	projects      Projects
 	orchestrators Orchestrators
 	http          *http.Client
@@ -101,7 +105,7 @@ func New(d Deps) *Service {
 	}
 	return &Service{
 		registry: d.Registry, credentials: &credentials{path: d.CredentialsPath}, localHostID: d.LocalHostID,
-		projects: d.Projects, orchestrators: d.Orchestrators, http: d.HTTP, now: d.Now, log: d.Log,
+		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, http: d.HTTP, now: d.Now, log: d.Log,
 	}
 }
 
@@ -119,6 +123,21 @@ type HostView struct {
 	WorkerLimit       int                    `json:"workerLimit"`
 	RetentionDays     int                    `json:"retentionDays"`
 	IdleNoticeMinutes int                    `json:"idleNoticeMinutes"`
+	// ProtocolVersion is the worker-host protocol the host last announced; 0
+	// for a release from before protocol versions.
+	ProtocolVersion int `json:"protocolVersion"`
+	// UpdateCommand, set only when the host needs an update, is the command to
+	// run on the host to install this computer's release.
+	UpdateCommand string `json:"updateCommand,omitempty"`
+}
+
+// view is viewOf with the command that updates a host that needs it.
+func (s *Service) view(h domain.WorkerHost) HostView {
+	v := viewOf(h)
+	if v.State == domain.WorkerHostStateNeedsUpdate {
+		v.UpdateCommand = UpdateCommand(s.version)
+	}
+	return v
 }
 
 func viewOf(h domain.WorkerHost) HostView {
@@ -130,6 +149,7 @@ func viewOf(h domain.WorkerHost) HostView {
 		Name: h.Name, URL: h.URL, HostID: h.HostID, AddedAt: h.AddedAt,
 		State: state, StateReason: h.Health.Reason, LiveWorkers: h.Health.LiveWorkers, CheckedAt: h.Health.CheckedAt,
 		WorkerLimit: h.Settings.WorkerLimit, RetentionDays: h.Settings.RetentionDays, IdleNoticeMinutes: h.Settings.IdleNoticeMinutes,
+		ProtocolVersion: h.Health.ProtocolVersion,
 	}
 }
 
@@ -147,6 +167,9 @@ type PairInput struct {
 type identityResponse struct {
 	HostID     string `json:"hostId"`
 	APIVersion int    `json:"apiVersion"`
+	// WorkerHostProtocol is absent (0) on a release from before protocol
+	// versions; see ProtocolSupported.
+	WorkerHostProtocol int `json:"workerHostProtocol"`
 }
 
 // Pair verifies the host, exchanges the connection password for a scoped
@@ -254,7 +277,7 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 	if err := s.registry.RecordWorkerHostHealth(ctx, name, host.Health); err != nil {
 		return HostView{}, err
 	}
-	return viewOf(host), nil
+	return s.view(host), nil
 }
 
 // normalizeHostURL accepts a LAN address with or without a scheme
@@ -279,7 +302,7 @@ func (s *Service) List(ctx context.Context) ([]HostView, error) {
 	}
 	views := make([]HostView, len(hosts))
 	for i, h := range hosts {
-		views[i] = viewOf(h)
+		views[i] = s.view(h)
 	}
 	return views, nil
 }
@@ -290,7 +313,7 @@ func (s *Service) Get(ctx context.Context, name string) (HostView, error) {
 	if err != nil {
 		return HostView{}, err
 	}
-	return viewOf(host), nil
+	return s.view(host), nil
 }
 
 func (s *Service) host(ctx context.Context, name string) (domain.WorkerHost, error) {
@@ -346,7 +369,7 @@ func (s *Service) UpdateSettings(ctx context.Context, name string, change Settin
 		}
 		host.Settings = settings
 	}
-	return viewOf(host), nil
+	return s.view(host), nil
 }
 
 // Remove forgets a host, what this daemon recorded about it, and its
@@ -431,6 +454,9 @@ func (s *Service) Spawn(ctx context.Context, in SpawnInput) (SessionView, error)
 	}
 	if strings.TrimSpace(in.LocalProjectID) == "" {
 		return SessionView{}, apierr.Invalid("WORKER_HOST_PROJECT_REQUIRED", "A project is required", nil)
+	}
+	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
+		return SessionView{}, err
 	}
 	remoteProjectID, err := s.ensureRemoteProject(ctx, c, host, in.LocalProjectID)
 	if err != nil {
@@ -683,6 +709,10 @@ func (s *Service) Kill(ctx context.Context, name, sessionID string) error {
 func (s *Service) Restore(ctx context.Context, name, sessionID string) error {
 	c, err := s.ownedSession(ctx, name, sessionID)
 	if err != nil {
+		return err
+	}
+	// A revival is a new worker: it needs a host this computer can drive.
+	if err := s.requireProtocol(ctx, c, name); err != nil {
 		return err
 	}
 	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), nil, struct{}{}, nil); err != nil {

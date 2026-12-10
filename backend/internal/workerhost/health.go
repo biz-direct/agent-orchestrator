@@ -44,7 +44,7 @@ func (s *Service) Check(ctx context.Context, name string) (HostView, error) {
 	if err := s.registry.RecordWorkerHostHealth(ctx, host.Name, host.Health); err != nil {
 		return HostView{}, err
 	}
-	return viewOf(host), nil
+	return s.view(host), nil
 }
 
 func (s *Service) recordHealth(ctx context.Context, host domain.WorkerHost, health domain.WorkerHostHealth) {
@@ -57,8 +57,9 @@ func (s *Service) recordHealth(ctx context.Context, host domain.WorkerHost, heal
 }
 
 // checkHealth asks the host who it is, whether it still accepts this
-// computer's credential, how many live workers it runs, and whether GitHub
-// and a coding agent are signed in on it.
+// computer's credential, how many live workers it runs, whether it speaks a
+// supported worker-host protocol, and whether GitHub and a coding agent are
+// signed in on it.
 func (s *Service) checkHealth(ctx context.Context, host domain.WorkerHost) domain.WorkerHostHealth {
 	checkedAt := s.now().UTC()
 	health := domain.WorkerHostHealth{State: domain.WorkerHostStateUnreachable, LiveWorkers: host.Health.LiveWorkers, CheckedAt: &checkedAt}
@@ -95,6 +96,15 @@ func (s *Service) checkHealth(ctx context.Context, host domain.WorkerHost) domai
 		return health
 	}
 	health.LiveWorkers = len(workers.Sessions)
+
+	// A host on a protocol this computer does not speak takes no new workers;
+	// that comes before any missing sign-in, which it cannot act on anyway.
+	health.ProtocolVersion = identity.WorkerHostProtocol
+	if !ProtocolSupported(identity.WorkerHostProtocol) {
+		health.State = domain.WorkerHostStateNeedsUpdate
+		health.Reason = needsUpdateReason(identity.WorkerHostProtocol)
+		return health
+	}
 
 	var missing []string
 	// connected means a stored token; login is also resolved from the gh CLI.

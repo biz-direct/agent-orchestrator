@@ -40,6 +40,11 @@ type fakeHost struct {
 	agentSignedOut  bool
 	revoked         bool
 	identity        string
+	// protocol, when set, is the worker-host protocol the identity probe
+	// announces in place of ProtocolVersion; legacy omits it, as a release
+	// from before protocol versions does.
+	protocol *int
+	legacy   bool
 }
 
 // set changes the fake host's state under its lock.
@@ -79,12 +84,20 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 	}
 	mux.HandleFunc("GET /api/v1/identity", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
-		id := f.identity
+		id, protocol, legacy := f.identity, f.protocol, f.legacy
 		f.mu.Unlock()
 		if id == "" {
 			id = testHostID
 		}
-		write(w, http.StatusOK, map[string]any{"hostId": id, "apiVersion": 1})
+		identity := map[string]any{"hostId": id, "apiVersion": 1}
+		switch {
+		case legacy:
+		case protocol != nil:
+			identity["workerHostProtocol"] = *protocol
+		default:
+			identity["workerHostProtocol"] = ProtocolVersion
+		}
+		write(w, http.StatusOK, identity)
 	})
 	mux.HandleFunc("GET /api/v1/github/status", authed(func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()

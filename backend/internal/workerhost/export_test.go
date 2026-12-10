@@ -36,4 +36,8 @@ func (f *FakeHost) SetGitHubSignedOut(v bool) {
 func (f *FakeHost) SetAgentSignedOut(v bool) { f.host.set(func(h *fakeHost) { h.agentSignedOut = v }) }
 func (f *FakeHost) SetRevoked(v bool)        { f.host.set(func(h *fakeHost) { h.revoked = v }) }
 func (f *FakeHost) SetIdentity(id string)    { f.host.set(func(h *fakeHost) { h.identity = id }) }
-func (f *FakeHost) Stop()                    { f.server.Close() }
+func (f *FakeHost) SetProtocol(v int) {
+	f.host.set(func(h *fakeHost) { h.protocol, h.legacy = &v, false })
+}
+func (f *FakeHost) SetLegacy() { f.host.set(func(h *fakeHost) { h.protocol, h.legacy = nil, true }) }
+func (f *FakeHost) Stop()      { f.server.Close() }

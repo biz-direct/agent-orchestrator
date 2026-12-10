@@ -6,13 +6,15 @@ import "time"
 type WorkerHostState string
 
 // Worker host states: unknown until first checked, then connected,
-// unreachable, or needs sign-in when GitHub or a coding agent is not signed in
-// on the host.
+// unreachable, needs sign-in when GitHub or a coding agent is not signed in
+// on the host, or needs update when the host speaks a worker-host protocol
+// this controller does not support.
 const (
 	WorkerHostStateUnknown     WorkerHostState = "unknown"
 	WorkerHostStateConnected   WorkerHostState = "connected"
 	WorkerHostStateUnreachable WorkerHostState = "unreachable"
 	WorkerHostStateNeedsSignIn WorkerHostState = "needs_sign_in"
+	WorkerHostStateNeedsUpdate WorkerHostState = "needs_update"
 )
 
 // Worker host setting defaults and bounds.
@@ -47,6 +49,9 @@ type WorkerHostHealth struct {
 	Reason      string
 	LiveWorkers int
 	CheckedAt   *time.Time
+	// ProtocolVersion is the worker-host protocol the host last announced;
+	// 0 when it announced none (a release from before protocol versions).
+	ProtocolVersion int
 }
 
 // WorkerHost is another machine's daemon paired with this one to run workers.

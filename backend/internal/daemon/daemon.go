@@ -1562,7 +1562,7 @@ func Run(buildVersion string) (retErr error) {
 		Reviews:            reviewSvc,
 		Notifications:      notifier,
 		Reports:            reportSvc,
-		WorkerHosts:        startWorkerHosts(ctx, cfg.DataDir, store, hostIdentity.HostID, projectSvc, sessionSvc, log),
+		WorkerHosts:        startWorkerHosts(ctx, cfg.DataDir, store, hostIdentity.HostID, cfg.Telemetry.AppVersion, projectSvc, sessionSvc, log),
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
 		Webhook:            webhooks,

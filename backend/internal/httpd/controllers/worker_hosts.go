@@ -46,13 +46,15 @@ type WorkerHostView struct {
 	URL               string     `json:"url" description:"LAN address the host's authenticated listener answers on."`
 	HostID            string     `json:"hostId" description:"Identity the host proved at pairing; every call is pinned to it."`
 	AddedAt           time.Time  `json:"addedAt"`
-	State             string     `json:"state" enum:"unknown,connected,unreachable,needs_sign_in" description:"Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host."`
+	State             string     `json:"state" enum:"unknown,connected,unreachable,needs_sign_in,needs_update" description:"Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated."`
 	StateReason       string     `json:"stateReason,omitempty" description:"Why the host is not connected, in words for the user."`
 	LiveWorkers       int        `json:"liveWorkers" description:"Live worker sessions on the host, whoever started them."`
 	CheckedAt         *time.Time `json:"checkedAt,omitempty" description:"When the state was last checked."`
 	WorkerLimit       int        `json:"workerLimit" description:"Most live workers the host may run."`
 	RetentionDays     int        `json:"retentionDays" description:"Days a destroyed worker's conversation and branch are kept on the host."`
 	IdleNoticeMinutes int        `json:"idleNoticeMinutes" description:"Minutes a worker with no PR may stay idle before the orchestrator is told."`
+	ProtocolVersion   int        `json:"protocolVersion" description:"Worker-host protocol the host last announced; 0 for a release from before protocol versions."`
+	UpdateCommand     string     `json:"updateCommand,omitempty" description:"Only when state is needs_update: the command to run on the host to install this computer's release."`
 }
 
 // UpdateWorkerHostRequest changes some of a worker host's settings. An
@@ -171,6 +173,7 @@ func workerHostView(h workerhost.HostView) WorkerHostView {
 		Name: h.Name, URL: h.URL, HostID: h.HostID, AddedAt: h.AddedAt,
 		State: string(h.State), StateReason: h.StateReason, LiveWorkers: h.LiveWorkers, CheckedAt: h.CheckedAt,
 		WorkerLimit: h.WorkerLimit, RetentionDays: h.RetentionDays, IdleNoticeMinutes: h.IdleNoticeMinutes,
+		ProtocolVersion: h.ProtocolVersion, UpdateCommand: h.UpdateCommand,
 	}
 }
 

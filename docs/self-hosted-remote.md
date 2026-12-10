@@ -277,8 +277,8 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   own daemon is refused.
 - Each host has a state, checked about every 30 seconds: **connected**,
   **unreachable** (no answer, a different machine at that address, or the host
-  no longer accepts this computer's credential), or **needs sign-in** (GitHub or
-  a coding agent is not signed in on the host). `ls` also shows how many live
+  no longer accepts this computer's credential), **needs update** (see below),
+  or **needs sign-in** (GitHub or a coding agent is not signed in on the host). `ls` also shows how many live
   worker sessions the host runs, whoever started them.
 - Each host keeps a worker limit (default 3), a retention period (default 30
   days) and an idle-notice period (default 2 hours). Later releases enforce them.

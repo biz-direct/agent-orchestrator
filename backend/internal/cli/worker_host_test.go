@@ -138,3 +138,42 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerHostCLIShowsNeedsUpdate(t *testing.T) {
+	cfg := setConfigEnv(t)
+	const update = "curl -fsSL https://example.test/install-worker-host.sh | bash -s -- --version 0.3.0"
+	host := `{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote","state":"needs_update","stateReason":"The server runs a release from before worker-host protocol versions","liveWorkers":1,"workerLimit":3,"retentionDays":30,"idleNoticeMinutes":120,"protocolVersion":0,"updateCommand":"` + update + `"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/projects/app":
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"app","name":"app","kind":"single_repo","path":"/tmp/app"}}`)
+		case "GET /api/v1/worker-hosts":
+			_, _ = io.WriteString(w, `{"hosts":[`+host+`]}`)
+		case "GET /api/v1/worker-hosts/vm":
+			_, _ = io.WriteString(w, `{"host":`+host+`}`)
+		case "POST /api/v1/worker-hosts/vm/sessions":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"conflict","code":"WORKER_HOST_NEEDS_UPDATE","message":"Server vm needs an update before it can take new workers. On the server, run: `+update+`"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	for _, args := range [][]string{{"worker-host", "ls"}, {"worker-host", "show", "vm"}} {
+		out, _, err := executeCLI(t, deps, args...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if !strings.Contains(out, "needs update") || !strings.Contains(out, update) {
+			t.Fatalf("%v output %q must name the state and give the update command", args, out)
+		}
+	}
+	_, _, err := executeCLI(t, deps, "worker-host", "spawn", "vm", "--project", "app", "--name", "task")
+	if err == nil || ExitCode(err) != 1 || !strings.Contains(err.Error(), "needs an update") || !strings.Contains(err.Error(), update) {
+		t.Fatalf("spawn on a host that needs an update: err = %v, exit = %d", err, ExitCode(err))
+	}
+}
