@@ -195,6 +195,8 @@ var relaunchSteps = map[string]struct{}{
 // error code stays out of Sentry until it is deliberately added to this list.
 // Each is a fixed string in AO's source, never text from a request or an error.
 var safeErrorCodes = map[string]struct{}{
+	// Fork: remote worker hosts.
+	"WORKER_HOST_MIRROR_UNAVAILABLE": {},
 	// Fork: pipelines and crews.
 	"CREW_BATON_LOAD_FAILED":                    {},
 	"CREW_BATON_MOVE_FAILED":                    {},

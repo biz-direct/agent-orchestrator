@@ -76,5 +76,6 @@ func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.R
 		log.Warn("worker hosts: import spike state", "error", err)
 	}
 	go svc.Run(ctx)
+	go svc.RunMirror(ctx)
 	return svc
 }

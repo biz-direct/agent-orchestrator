@@ -23,6 +23,7 @@ import (
 const maxDisplayNameLen = 100
 
 type spawnOptions struct {
+	workerHost      string
 	project         string
 	standalone      bool
 	harness         string
@@ -81,20 +82,22 @@ type spawnRequest struct {
 	// Async publishes a Chat session as starting, with its prompt queued, before
 	// the worktree and agent are up, as the desktop's new task does. The CLI
 	// then waits for the start to settle so failures still reach the caller.
-	Async bool `json:"async,omitempty"`
+	Async      bool   `json:"async,omitempty"`
+	WorkerHost string `json:"workerHost,omitempty"`
 	// Pipeline is the explicit workflow or normal-worker choice; omitted, the
 	// project's default workflow (if any) applies.
 	Pipeline *spawnPipelineSelection `json:"pipeline,omitempty"`
 }
 
 type spawnedSession struct {
-	ID             string `json:"id"`
-	URL            string `json:"url,omitempty"`
-	Status         string `json:"status"`
-	DisplayName    string `json:"displayName"`
-	ProvisionState string `json:"provisionState,omitempty"`
-	ProvisionError string `json:"provisionError,omitempty"`
-	IsTerminated   bool   `json:"isTerminated,omitempty"`
+	ID             string                `json:"id"`
+	URL            string                `json:"url,omitempty"`
+	Status         string                `json:"status"`
+	DisplayName    string                `json:"displayName"`
+	ProvisionState string                `json:"provisionState,omitempty"`
+	ProvisionError string                `json:"provisionError,omitempty"`
+	IsTerminated   bool                  `json:"isTerminated,omitempty"`
+	WorkerHost     *sessionWorkerHostDTO `json:"workerHost,omitempty"`
 }
 
 type spawnResult struct {
@@ -122,6 +125,11 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if opts.standalone && strings.TrimSpace(opts.project) != "" {
 				return usageError{fmt.Errorf("--standalone and --project cannot be used together")}
+			}
+			opts.workerHost = strings.TrimSpace(opts.workerHost)
+			remote := opts.workerHost != "" && opts.workerHost != "local"
+			if remote && (opts.standalone || opts.kind == "orchestrator" || opts.claimPR != "" || opts.output != "" || opts.account != "") {
+				return usageError{fmt.Errorf("--worker-host starts a project worker; it cannot be combined with --standalone, --kind orchestrator, --claim-pr, --output or --account")}
 			}
 			if opts.noTakeover && opts.claimPR == "" {
 				return usageError{fmt.Errorf("--no-takeover requires --claim-pr")}
@@ -215,7 +223,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				}
 			}
 
-			if !opts.skipAgentCheck && opts.harness != "" {
+			if !opts.skipAgentCheck && opts.harness != "" && !remote {
 				if err := ctx.preflightSpawnAgentAuth(cmd.Context(), cmd, opts.harness); err != nil {
 					return err
 				}
@@ -251,6 +259,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				DisplayName:         name,
 				DisplayNameExplicit: true,
 				Async:               !opts.standalone && !botWorker,
+				WorkerHost:          opts.workerHost,
 			}
 			switch {
 			case strings.TrimSpace(opts.pipeline) != "":
@@ -315,7 +324,11 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					BranchChanged bool   `json:"branchChanged,omitempty"`
 				}{res, claimed, claim.BranchChanged})
 			}
-			if _, err := fmt.Fprintf(out, "spawned session %s %q (%s)%s%s\n", res.Session.ID, displayName, res.Session.Status, claimLabel, promptSize); err != nil {
+			placement := ""
+			if res.Session.WorkerHost != nil {
+				placement = " on " + res.Session.WorkerHost.Name
+			}
+			if _, err := fmt.Fprintf(out, "spawned session %s %q (%s)%s%s%s\n", res.Session.ID, displayName, res.Session.Status, placement, claimLabel, promptSize); err != nil {
 				return err
 			}
 			if p := res.Pipeline; p != nil {
@@ -357,6 +370,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.prompt, "prompt", "", "Initial prompt for the agent")
 	f.StringVar(&opts.model, "model", "", "Agent model override for this session only (e.g. sonnet, gpt-5.6-sol); overrides project/role config without changing it")
 	f.StringVar(&opts.output, "output", "", "Deliverable for the session: artifact asks the agent to write a file in its artifact directory instead of opening a PR (default: ordinary task)")
+	f.StringVar(&opts.workerHost, "worker-host", "", "Run the worker on this paired server (see ao worker-host ls) instead of this computer; it branches from the project's origin")
 	f.StringVar(&opts.account, "account", "", "Claude Code, Codex or Antigravity (agy) account id to start on, from ao account ls; empty uses the agent's default account")
 	f.StringVar(&opts.effort, "effort", "", "Reasoning effort override for this session only (e.g. low, medium, high); empty defers to the agent/model default")
 	f.StringVar(&opts.permission, "permission", "", "Permission mode for this session only: default, accept-edits, auto, or bypass-permissions; a same-project parent cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none")

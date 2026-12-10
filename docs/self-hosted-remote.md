@@ -264,11 +264,11 @@ ao worker-host ls                     # state, live workers / limit, and why
 ao worker-host show vm
 ao worker-host check vm               # check the state now
 ao worker-host set vm --worker-limit 2 --retention-days 30 --idle-notice 2h
-ao worker-host spawn vm --project <project-id> --name "task" --prompt "..."
-ao worker-host sessions vm
-ao worker-host send vm <session> --message "..."
-ao worker-host kill vm <session>      # the branch is kept on the host
-ao worker-host restore vm <session>
+ao spawn --worker-host vm --project <project-id> --name "task" --prompt "..."
+ao session ls                         # remote workers show their server in HOST
+ao send --session <session> --message "..."
+ao session kill <session>             # the branch is kept on the host
+ao session restore <session>
 ao worker-host rm vm                  # forgets the host; its sessions keep running
 ```
 
@@ -290,6 +290,12 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   this one and this computer then sees it as unreachable. Hosts paired with the
   earlier `worker-hosts.json` are carried over on the first start; pair one
   again at its LAN address if it was reached through an SSH tunnel.
+- A remote worker is an ordinary session: `ao send`, `ao session ls`,
+  `ao session kill` and `ao session restore` work on its id, which is unique
+  across this computer and every host (the host's project is named
+  `<host>-<project-id>`). Only workers this computer started on a host can be
+  reached through it. While a host cannot be reached, its workers are listed as
+  unreachable with their last known status.
 - The first spawn for a project clones its `origin` repository on the host under
   `~/ao-projects`. The host needs its own Git credentials and a signed-in agent.
   A remote worker branches from `origin`: commits that exist only on this

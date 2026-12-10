@@ -72,27 +72,34 @@ type sessionRenameRequest struct {
 	DisplayName string `json:"displayName"`
 }
 
+// sessionWorkerHostDTO names the worker host a remote worker runs on.
+type sessionWorkerHostDTO struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
 type sessionDTO struct {
-	ID            string               `json:"id"`
-	ProjectID     string               `json:"projectId"`
-	URL           string               `json:"url,omitempty"`
-	IssueID       string               `json:"issueId,omitempty"`
-	Kind          string               `json:"kind"`
-	Harness       string               `json:"harness,omitempty"`
-	Model         string               `json:"model,omitempty"`
-	ModelPending  bool                 `json:"modelPending,omitempty"`
-	Effort        string               `json:"effort,omitempty"`
-	DisplayName   string               `json:"displayName,omitempty"`
-	Activity      sessionActivity      `json:"activity"`
-	IsTerminated  bool                 `json:"isTerminated"`
-	CreatedAt     time.Time            `json:"createdAt"`
-	UpdatedAt     time.Time            `json:"updatedAt"`
-	Status        string               `json:"status"`
-	Branch        string               `json:"branch,omitempty"`
-	BranchState   *branchStateDTO      `json:"branchState,omitempty"`
-	PRs           []sessionPRDTO       `json:"prs"`
-	Mode          string               `json:"mode,omitempty"`
-	ArtifactFiles []sessionArtifactDTO `json:"artifactFiles,omitempty"`
+	WorkerHost    *sessionWorkerHostDTO `json:"workerHost,omitempty"`
+	ID            string                `json:"id"`
+	ProjectID     string                `json:"projectId"`
+	URL           string                `json:"url,omitempty"`
+	IssueID       string                `json:"issueId,omitempty"`
+	Kind          string                `json:"kind"`
+	Harness       string                `json:"harness,omitempty"`
+	Model         string                `json:"model,omitempty"`
+	ModelPending  bool                  `json:"modelPending,omitempty"`
+	Effort        string                `json:"effort,omitempty"`
+	DisplayName   string                `json:"displayName,omitempty"`
+	Activity      sessionActivity       `json:"activity"`
+	IsTerminated  bool                  `json:"isTerminated"`
+	CreatedAt     time.Time             `json:"createdAt"`
+	UpdatedAt     time.Time             `json:"updatedAt"`
+	Status        string                `json:"status"`
+	Branch        string                `json:"branch,omitempty"`
+	BranchState   *branchStateDTO       `json:"branchState,omitempty"`
+	PRs           []sessionPRDTO        `json:"prs"`
+	Mode          string                `json:"mode,omitempty"`
+	ArtifactFiles []sessionArtifactDTO  `json:"artifactFiles,omitempty"`
 	// WorkspaceCleanup is the recorded teardown outcome of a terminated
 	// session's workspace, empty when none has been recorded.
 	WorkspaceCleanup string `json:"workspaceCleanup,omitempty"`
@@ -265,6 +272,8 @@ type sessionListEntry struct {
 	ProvisionState string `json:"provisionState,omitempty"`
 	ProvisionError string `json:"provisionError,omitempty"`
 	LastTurnError  string `json:"lastTurnError,omitempty"`
+	// WorkerHost is the server a remote worker runs on; absent for a local session.
+	WorkerHost *sessionWorkerHostDTO `json:"workerHost,omitempty"`
 }
 
 type sessionListPR struct {
@@ -1395,6 +1404,7 @@ func sessionListEntries(sessions []sessionDTO, summaries map[string][]sessionPRS
 			Branch:         sess.Branch,
 			PRs:            listPRsForSession(sess, summaries[sess.ID]),
 			IsTerminated:   sess.IsTerminated,
+			WorkerHost:     sess.WorkerHost,
 			LastActivityAt: last,
 			CreatedAt:      sess.CreatedAt,
 			UpdatedAt:      sess.UpdatedAt,
@@ -1465,6 +1475,7 @@ func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[s
 		}
 	} else {
 		table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		remote := slices.ContainsFunc(sessions, func(sess sessionDTO) bool { return sess.WorkerHost != nil })
 		currentProject := ""
 		for _, sess := range sessions {
 			if sess.ProjectID != currentProject {
@@ -1477,12 +1488,20 @@ func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[s
 				if _, err := fmt.Fprintf(table, "%s:\n", currentProject); err != nil {
 					return err
 				}
-				if _, err := fmt.Fprintln(table, "  SESSION\tROLE\tBRANCH\tPR\tCI\tREVIEW\tTHREADS\tACTIVITY\tAGE"); err != nil {
+				header := "  SESSION\tROLE\tBRANCH\tPR\tCI\tREVIEW\tTHREADS\tACTIVITY\tAGE"
+				if remote {
+					header = "  SESSION\tHOST\tROLE\tBRANCH\tPR\tCI\tREVIEW\tTHREADS\tACTIVITY\tAGE"
+				}
+				if _, err := fmt.Fprintln(table, header); err != nil {
 					return err
 				}
 			}
 			pr, ci, review, threads := sessionPRColumns(sess, summaries[sess.ID])
-			if _, err := fmt.Fprintf(table, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", sess.ID, sessionRole(sess), emptyDash(sess.Branch), pr, ci, review, threads, sessionActivityLabel(sess), sessionAge(now, sess.Activity.LastActivityAt)); err != nil {
+			id := sess.ID
+			if remote {
+				id += "\t" + sessionHostLabel(sess)
+			}
+			if _, err := fmt.Fprintf(table, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", id, sessionRole(sess), emptyDash(sess.Branch), pr, ci, review, threads, sessionActivityLabel(sess), sessionAge(now, sess.Activity.LastActivityAt)); err != nil {
 				return err
 			}
 		}
@@ -1555,6 +1574,9 @@ func emptyDash(value string) string {
 // started reports an idle activity state, which would read as a session
 // waiting for input.
 func sessionActivityLabel(sess sessionDTO) string {
+	if sess.WorkerHost != nil && sess.WorkerHost.State == "unreachable" {
+		return "unreachable"
+	}
 	if sess.ProvisionState == "failed" {
 		return "start failed"
 	}
@@ -1759,4 +1781,13 @@ func confirmTyped(cmd *cobra.Command, prompt string) (bool, error) {
 		return false, err
 	}
 	return strings.EqualFold(strings.TrimSpace(line), "yes"), nil
+}
+
+// sessionHostLabel is the list's HOST cell: the server a remote worker runs
+// on, or "local".
+func sessionHostLabel(sess sessionDTO) string {
+	if sess.WorkerHost == nil {
+		return "local"
+	}
+	return sess.WorkerHost.Name
 }

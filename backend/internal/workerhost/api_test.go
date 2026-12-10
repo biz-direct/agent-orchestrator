@@ -308,9 +308,8 @@ func TestSpikePairedHostsAreCarriedOver(t *testing.T) {
 	if checked.Host.State != "connected" {
 		t.Fatalf("the carried-over credential must still work: %+v", checked.Host)
 	}
-	sessions := api.call(http.MethodGet, "/worker-hosts/vm/sessions", nil)
-	if sessions.Status != http.StatusOK || !strings.Contains(api.bodies[len(api.bodies)-1], "remote-proj-1") {
-		t.Fatalf("carried-over workers must still be listed: %s", api.bodies[len(api.bodies)-1])
+	if owned, err := api.svc.OwnsSession(context.Background(), "remote-proj-1"); err != nil || !owned {
+		t.Fatalf("carried-over workers must still be this daemon's: %v, %v", owned, err)
 	}
 	if err := api.svc.ImportSpikeState(context.Background(), spikeFile); err != nil {
 		t.Fatalf("a second import with no file must do nothing: %v", err)

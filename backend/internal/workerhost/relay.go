@@ -186,6 +186,6 @@ func formatReport(session domain.RemoteWorker, report remoteReport) string {
 	for _, output := range report.Outputs {
 		fmt.Fprintf(&b, "\nOutput (%s): %s", output.Kind, output.Reference)
 	}
-	fmt.Fprintf(&b, "\nReply with: ao worker-host send %s %s --message \"...\"", session.Host, session.SessionID)
+	fmt.Fprintf(&b, "\nReply with: ao send --session %s --message \"...\"", session.SessionID)
 	return b.String()
 }

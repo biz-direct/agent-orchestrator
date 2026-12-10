@@ -1,0 +1,187 @@
+package controllers
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
+)
+
+// LocalWorkerHost is the spawn route's workerHost value that keeps a session
+// on this computer.
+const LocalWorkerHost = "local"
+
+// RemoteSessionRouter serves the sessions this daemon placed on worker hosts.
+// The session routes ask it first; an id it does not own is a local session.
+type RemoteSessionRouter interface {
+	OwnsSession(ctx context.Context, sessionID string) (bool, error)
+	GetRemoteSession(ctx context.Context, sessionID string) (workerhost.RemoteSession, error)
+	ListRemoteSessions(ctx context.Context, filter workerhost.RemoteListFilter) ([]workerhost.RemoteSession, error)
+	SendRemoteSession(ctx context.Context, sessionID string, in workerhost.SendInput) error
+	KillRemoteSession(ctx context.Context, sessionID string) error
+	RestoreRemoteSession(ctx context.Context, sessionID string, in workerhost.RestoreInput) (workerhost.RemoteSession, string, error)
+	SpawnRemoteSession(ctx context.Context, in workerhost.SpawnInput) (workerhost.RemoteSession, error)
+}
+
+// SessionWorkerHost names the worker host a remote worker runs on and what
+// this computer last knew about that host.
+type SessionWorkerHost struct {
+	Name  string                 `json:"name" description:"Name this computer saved the worker host under."`
+	State domain.WorkerHostState `json:"state" enum:"unknown,connected,unreachable,needs_sign_in,needs_update" description:"The host's last known state. While it is unreachable the session's status is its last known one."`
+}
+
+// remoteSessionID reports whether the request's session belongs to a worker
+// host. It writes the error and reports handled when the index cannot be read.
+func (c *SessionsController) remoteSessionID(w http.ResponseWriter, r *http.Request) (remote, handled bool) {
+	if c.Remote == nil {
+		return false, false
+	}
+	owned, err := c.Remote.OwnsSession(r.Context(), string(sessionID(r)))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return false, true
+	}
+	return owned, false
+}
+
+func (c *SessionsController) remoteSessionView(rs workerhost.RemoteSession) SessionView {
+	var view SessionView
+	_ = json.Unmarshal(rs.Session, &view)
+	view.ID = domain.SessionID(rs.ID)
+	view.ProjectID = domain.ProjectID(rs.LocalProjectID)
+	view.URL = sessionLinkURL(c.HostID, view.ProjectID, view.ID)
+	view.PreviewURL = ""
+	view.ArtifactFiles = nil
+	if view.PRs == nil {
+		view.PRs = []SessionPRFacts{}
+	}
+	view.WorkerHost = &SessionWorkerHost{Name: rs.Host, State: rs.HostState}
+	return view
+}
+
+func (c *SessionsController) getRemote(w http.ResponseWriter, r *http.Request) {
+	rs, err := c.Remote.GetRemoteSession(r.Context(), string(sessionID(r)))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: c.remoteSessionView(rs)})
+}
+
+// remoteListFilter maps the list query to the remote workers it can match.
+// Filters a remote worker cannot satisfy match none.
+func remoteListFilter(filter sessionsvc.ListFilter) (workerhost.RemoteListFilter, bool) {
+	if filter.Cursor != "" || filter.OrchestratorOnly || filter.BotID != "" || filter.ParentSessionID != "" || filter.PRState != "" {
+		return workerhost.RemoteListFilter{}, false
+	}
+	return workerhost.RemoteListFilter{LocalProjectID: string(filter.ProjectID), Active: filter.Active, Kind: filter.Kind}, true
+}
+
+// appendRemoteSessions adds the matching remote workers to the first page of
+// a session listing. A listing that cannot read them still lists local ones.
+func (c *SessionsController) appendRemoteSessions(r *http.Request, filter sessionsvc.ListFilter, resp *ListSessionsResponse) {
+	if c.Remote == nil {
+		return
+	}
+	remoteFilter, ok := remoteListFilter(filter)
+	if !ok {
+		return
+	}
+	remote, err := c.Remote.ListRemoteSessions(r.Context(), remoteFilter)
+	if err != nil {
+		return
+	}
+	for _, rs := range remote {
+		resp.Sessions = append(resp.Sessions, c.remoteSessionView(rs))
+	}
+}
+
+func (c *SessionsController) sendRemote(w http.ResponseWriter, r *http.Request, in SendSessionMessageRequest, message, sender string) {
+	var attachment json.RawMessage
+	if in.Attachment != nil {
+		attachment, _ = json.Marshal(in.Attachment)
+	}
+	if in.SenderSessionID != "" && sender == "" {
+		sender = in.SenderSessionID
+	}
+	err := c.Remote.SendRemoteSession(r.Context(), string(sessionID(r)), workerhost.SendInput{
+		Message: message, SenderName: sender, UserAuthored: in.UserAuthored, Attachment: attachment,
+	})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message}
+	if rs, getErr := c.Remote.GetRemoteSession(r.Context(), string(sessionID(r))); getErr == nil {
+		response.URL = sessionLinkURL(c.HostID, domain.ProjectID(rs.LocalProjectID), sessionID(r))
+	}
+	envelope.WriteJSON(w, http.StatusOK, response)
+}
+
+func (c *SessionsController) killRemote(w http.ResponseWriter, r *http.Request) {
+	if err := c.Remote.KillRemoteSession(r.Context(), string(sessionID(r))); err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: true})
+}
+
+func (c *SessionsController) restoreRemote(w http.ResponseWriter, r *http.Request, picks sessionsvc.RestoreSettings) {
+	rs, mode, err := c.Remote.RestoreRemoteSession(r.Context(), string(sessionID(r)), workerhost.RestoreInput{Model: picks.Model, Effort: picks.Effort})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, RestoreSessionResponse{OK: true, SessionID: sessionID(r), RestoreMode: sessionsvc.RestoreModeView(mode), Session: c.remoteSessionView(rs)})
+}
+
+// remoteSpawnHost returns the worker host a spawn request names, or "" when
+// the session runs on this computer.
+func remoteSpawnHost(in SpawnSessionRequest) string {
+	host := strings.TrimSpace(in.WorkerHost)
+	if host == LocalWorkerHost {
+		return ""
+	}
+	return host
+}
+
+func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request, in SpawnSessionRequest, host string) {
+	if c.Remote == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_UNAVAILABLE", "This daemon cannot run sessions on a server", nil)
+		return
+	}
+	var unsupported string
+	switch {
+	case in.Kind != domain.KindWorker:
+		unsupported = "only workers can run on a server"
+	case len(in.Attachments) > 0:
+		unsupported = "attachments cannot be sent to a worker on a server yet"
+	case in.Pipeline != nil:
+		unsupported = "a pipeline cannot run on a server"
+	case in.RequestedOutput != "":
+		unsupported = "a session that produces an artifact or onboarding stays on this computer"
+	case in.AccountID != "":
+		unsupported = "an agent account on this computer cannot be used on a server"
+	}
+	if unsupported != "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_SPAWN_UNSUPPORTED", "Cannot start this session on "+host+": "+unsupported, nil)
+		return
+	}
+	rs, err := c.Remote.SpawnRemoteSession(r.Context(), workerhost.SpawnInput{
+		Host: host, LocalProjectID: string(in.ProjectID), ClientRequestID: in.ClientRequestID,
+		DisplayName: strings.TrimSpace(in.DisplayName), Prompt: in.Prompt, Harness: string(in.Harness),
+		Model: strings.TrimSpace(in.Model), Effort: strings.TrimSpace(in.Effort), Mode: string(in.Mode),
+		Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), IssueID: string(in.IssueID),
+		ApprovalMode: string(in.ApprovalMode),
+	})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: c.remoteSessionView(rs)})
+}
