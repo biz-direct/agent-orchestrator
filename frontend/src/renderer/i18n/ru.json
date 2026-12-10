@@ -4515,6 +4515,7 @@
 	"inspector.usage.processedTokens": "Обработано токенов",
 	"inspector.usage.processedTokensAria": "Обработано токенов: {{count}}",
 	"inspector.usage.processedTokensUnavailable": "Количество обработанных токенов недоступно",
+	"inspector.usage.incomplete": "Some usage could not be read or priced, so these figures may be low.",
 	"artifacts.title": "Артефакты",
 	"artifacts.recent": "Недавние",
 	"artifacts.openInSession": "Открыть в сессии",

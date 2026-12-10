@@ -1,0 +1,139 @@
+package workerhost
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+func checkState(t *testing.T, svc *Service, want domain.WorkerHostState, reasonPart string) {
+	t.Helper()
+	view, err := svc.Check(context.Background(), "vm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.State != want || !strings.Contains(view.StateReason, reasonPart) {
+		t.Fatalf("state = %q (%q), want %q containing %q", view.State, view.StateReason, want, reasonPart)
+	}
+}
+
+// A failed sign-in check proves nothing, so it never promotes a host to
+// connected: the last observation stands until a check succeeds.
+func TestHealthKeepsLastObservationWhenSignInCheckFails(t *testing.T) {
+	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app")
+	if _, err := svc.Pair(context.Background(), PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	checkState(t, svc, domain.WorkerHostStateConnected, "")
+
+	host.set(func(h *fakeHost) { h.githubFails = true })
+	checkState(t, svc, domain.WorkerHostStateConnected, "")
+
+	host.set(func(h *fakeHost) { h.githubFails = false; h.agentSignedOut = true })
+	checkState(t, svc, domain.WorkerHostStateNeedsSignIn, "Sign in to a coding agent on the server")
+
+	// The agent check now fails, GitHub is fine: still needs sign-in.
+	host.set(func(h *fakeHost) { h.readinessFails = true })
+	checkState(t, svc, domain.WorkerHostStateNeedsSignIn, "Sign in to a coding agent on the server")
+	// An inconclusive agent snapshot behaves the same.
+	host.set(func(h *fakeHost) { h.readinessFails = false; h.agentAuth = "unknown" })
+	checkState(t, svc, domain.WorkerHostStateNeedsSignIn, "Sign in to a coding agent on the server")
+	// Both checks failing too.
+	host.set(func(h *fakeHost) { h.githubFails = true; h.readinessFails = true })
+	checkState(t, svc, domain.WorkerHostStateNeedsSignIn, "Sign in to a coding agent on the server")
+
+	// A definite signed-out answer still wins over a failed check.
+	host.set(func(h *fakeHost) {
+		h.readinessFails = false
+		h.agentAuth = ""
+		h.agentSignedOut = false
+		h.githubFails = false
+		h.githubSignedOut = true
+	})
+	checkState(t, svc, domain.WorkerHostStateNeedsSignIn, "Sign in to GitHub on the server")
+
+	host.set(func(h *fakeHost) { h.githubSignedOut = false })
+	checkState(t, svc, domain.WorkerHostStateConnected, "")
+}
+
+// With no earlier observation, an inconclusive check leaves the host unknown
+// and says which check could not be confirmed.
+func TestHealthUnknownWhenFirstSignInCheckIsInconclusive(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*fakeHost)
+		reason string
+	}{
+		{"github status fails", func(h *fakeHost) { h.githubFails = true }, "Could not confirm the sign-in to GitHub on the server"},
+		{"readiness fails", func(h *fakeHost) { h.readinessFails = true }, "Could not confirm the sign-in to a coding agent on the server"},
+		{"agent unknown", func(h *fakeHost) { h.agentAuth = "unknown" }, "Could not confirm the sign-in to a coding agent on the server"},
+		// configured means a credential on disk that nothing has verified.
+		{"only agent configured", func(h *fakeHost) { h.agentAuth = "configured" }, "Could not confirm the sign-in to a coding agent on the server"},
+		{"both fail", func(h *fakeHost) { h.githubFails = true; h.readinessFails = true }, "GitHub and a coding agent"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app")
+			host.set(tc.change)
+			view, err := svc.Pair(context.Background(), PairInput{Name: "vm", URL: url, Password: testPassword})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if view.State != domain.WorkerHostStateUnknown || !strings.Contains(view.StateReason, tc.reason) {
+				t.Fatalf("state = %q (%q), want unknown containing %q", view.State, view.StateReason, tc.reason)
+			}
+		})
+	}
+}
+
+// A slow report listing must not hold the health checks back.
+func TestHealthUpdatesWhileReportRelayStalls(t *testing.T) {
+	oldRelay, oldHealth := relayInterval, healthInterval
+	relayInterval, healthInterval = 20*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { relayInterval, healthInterval = oldRelay, oldHealth })
+
+	ctx := context.Background()
+	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app")
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", DisplayName: "task"}); err != nil {
+		t.Fatal(err)
+	}
+	stall, asked := make(chan struct{}), make(chan struct{}, 1)
+	host.set(func(h *fakeHost) { h.reportsStall = stall; h.reportsAsked = asked })
+
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { svc.Run(runCtx); close(done) }()
+	t.Cleanup(func() {
+		cancel()
+		close(stall)
+		<-done
+	})
+
+	select {
+	case <-asked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the relay never asked for reports")
+	}
+	// The relay is now stuck on the listing; health must still move.
+	host.set(func(h *fakeHost) { h.agentSignedOut = true })
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got, _, err := svc.registry.GetWorkerHost(ctx, "vm")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Health.State == domain.WorkerHostStateNeedsSignIn {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("health stayed %q while the relay was stalled", got.Health.State)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

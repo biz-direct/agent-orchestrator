@@ -4351,6 +4351,7 @@
 	"inspector.usage.processedTokens": "Verarbeitete Token",
 	"inspector.usage.processedTokensAria": "{{count}} verarbeitete Token",
 	"inspector.usage.processedTokensUnavailable": "Verarbeitete Token nicht verfügbar",
+	"inspector.usage.incomplete": "Some usage could not be read or priced, so these figures may be low.",
 	"inspector.workers": "Worker",
 	"inspector.workersEmpty": "Noch keine Worker gestartet.",
 	"inspector.workersLoading": "Worker werden geladen…",

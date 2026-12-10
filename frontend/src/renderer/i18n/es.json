@@ -4469,6 +4469,7 @@
 	"inspector.usage.processedTokens": "Tokens procesados",
 	"inspector.usage.processedTokensAria": "{{count}} tokens procesados",
 	"inspector.usage.processedTokensUnavailable": "Tokens procesados no disponibles",
+	"inspector.usage.incomplete": "Some usage could not be read or priced, so these figures may be low.",
 	"inspector.workers": "Workers",
 	"inspector.workersEmpty": "Aún no se han creado workers.",
 	"inspector.workersLoading": "Cargando workers…",

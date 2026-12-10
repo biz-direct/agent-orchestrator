@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -26,19 +27,34 @@ type remoteReport struct {
 // Run checks every paired host's health and relays worker reports until ctx
 // ends.
 func (s *Service) Run(ctx context.Context) {
-	s.CheckAll(ctx)
-	relay := time.NewTicker(relayInterval)
-	defer relay.Stop()
-	health := time.NewTicker(healthInterval)
-	defer health.Stop()
+	// Health and relay run apart, so a stalled report listing cannot hold the
+	// health checks back, nor a slow sign-in check the reports. Each loop runs
+	// its passes one at a time.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		s.CheckAll(ctx)
+		every(ctx, healthInterval, s.CheckAll)
+	}()
+	go func() {
+		defer wg.Done()
+		every(ctx, relayInterval, s.RelayOnce)
+	}()
+	wg.Wait()
+}
+
+// every runs pass each interval until ctx ends. A pass that overruns the
+// interval delays the next one instead of overlapping it.
+func every(ctx context.Context, interval time.Duration, pass func(context.Context)) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-relay.C:
-			s.RelayOnce(ctx)
-		case <-health.C:
-			s.CheckAll(ctx)
+		case <-ticker.C:
+			pass(ctx)
 		}
 	}
 }
@@ -114,7 +130,10 @@ func (s *Service) RelayOnce(ctx context.Context) {
 				return nil
 			}
 			worker, isOwned := owned[host.Name][report.SessionID]
-			if !isOwned || relayed[host.Name][report.ID] {
+			// Two local projects can share one host project (separate clones of
+			// the same origin), so each link's listing holds both projects'
+			// workers: a report goes only to the project its worker was spawned for.
+			if !isOwned || worker.LocalProjectID != link.LocalProjectID || relayed[host.Name][report.ID] {
 				return nil
 			}
 			// A failed delivery or record is logged and blocks this project's

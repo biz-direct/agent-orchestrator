@@ -4342,6 +4342,7 @@
 	"inspector.usage.processedTokens": "Tokens processed",
 	"inspector.usage.processedTokensAria": "{{count}} tokens processed",
 	"inspector.usage.processedTokensUnavailable": "Processed tokens unavailable",
+	"inspector.usage.incomplete": "Some usage could not be read or priced, so these figures may be low.",
 	"artifacts.title": "Artifacts",
 	"artifacts.recent": "Recent",
 	"artifacts.openInSession": "Open in session",

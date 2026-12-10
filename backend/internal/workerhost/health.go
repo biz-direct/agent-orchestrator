@@ -96,31 +96,74 @@ func (s *Service) checkHealth(ctx context.Context, host domain.WorkerHost) domai
 	}
 	health.LiveWorkers = len(workers.Sessions)
 
-	var missing []string
-	// connected means a stored token; login is also resolved from the gh CLI.
+	var missing, unconfirmed []string
+	for _, check := range []struct {
+		name   string
+		result signInResult
+	}{
+		{"GitHub", s.githubSignIn(ctx, c)},
+		{"a coding agent", s.agentSignIn(ctx, c)},
+	} {
+		switch check.result {
+		case signedOut:
+			missing = append(missing, check.name)
+		case signInUnconfirmed:
+			unconfirmed = append(unconfirmed, check.name)
+		}
+	}
+	switch {
+	case len(missing) > 0:
+		health.State = domain.WorkerHostStateNeedsSignIn
+		health.Reason = "Sign in to " + strings.Join(missing, " and ") + " on the server"
+	case len(unconfirmed) > 0:
+		// A failed or inconclusive check proves nothing: keep the last sign-in
+		// observation rather than promote the host to connected.
+		if host.Health.State == domain.WorkerHostStateConnected || host.Health.State == domain.WorkerHostStateNeedsSignIn {
+			health.State = host.Health.State
+			health.Reason = host.Health.Reason
+		} else {
+			health.State = domain.WorkerHostStateUnknown
+			health.Reason = "Could not confirm the sign-in to " + strings.Join(unconfirmed, " and ") + " on the server"
+		}
+	default:
+		health.State = domain.WorkerHostStateConnected
+		health.Reason = ""
+	}
+	return health
+}
+
+// signInResult is what a sign-in check observed on the host.
+type signInResult int
+
+const (
+	// signInUnconfirmed means the check failed or the host could not tell.
+	signInUnconfirmed signInResult = iota
+	signedIn
+	signedOut
+)
+
+// githubSignIn checks GitHub on the host. connected means a stored token;
+// login is also resolved from the gh CLI.
+func (s *Service) githubSignIn(ctx context.Context, c *client) signInResult {
 	var github struct {
 		Connected bool   `json:"connected"`
 		Login     string `json:"login"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/api/v1/github/status", nil, nil, &github); err == nil && !github.Connected && github.Login == "" {
-		missing = append(missing, "GitHub")
+	if err := c.do(ctx, http.MethodGet, "/api/v1/github/status", nil, nil, &github); err != nil {
+		s.log.Debug("worker hosts: github status", "host", c.base, "error", err)
+		return signInUnconfirmed
 	}
-	if signedIn, known := s.agentSignedIn(ctx, c); known && !signedIn {
-		missing = append(missing, "a coding agent")
+	if github.Connected || github.Login != "" {
+		return signedIn
 	}
-	if len(missing) > 0 {
-		health.State = domain.WorkerHostStateNeedsSignIn
-		health.Reason = "Sign in to " + strings.Join(missing, " and ") + " on the server"
-		return health
-	}
-	health.State = domain.WorkerHostStateConnected
-	health.Reason = ""
-	return health
+	return signedOut
 }
 
-// agentSignedIn reports whether a coding agent installed on the host is
-// signed in, and false for known when the host could not tell.
-func (s *Service) agentSignedIn(ctx context.Context, c *client) (signedIn, known bool) {
+// agentSignIn checks the coding agents on the host with the same rules as
+// domain.EffectiveAgentReadiness: one ready agent is enough, an agent whose
+// readiness is unknown (including a configured but unverified credential)
+// leaves the answer open, and otherwise none is signed in.
+func (s *Service) agentSignIn(ctx context.Context, c *client) signInResult {
 	slow := *c
 	slow.timeout = readinessTimeout
 	var readiness struct {
@@ -135,25 +178,17 @@ func (s *Service) agentSignedIn(ctx context.Context, c *client) (signedIn, known
 	}
 	body := map[string]any{"purpose": string(domain.AgentReadinessPurposeDisplay)}
 	if err := slow.do(ctx, http.MethodPost, "/api/v1/agents/readiness/ensure", nil, body, &readiness); err != nil {
-		s.log.Debug("worker hosts: agent readiness", "error", err)
-		return false, false
+		s.log.Debug("worker hosts: agent readiness", "host", c.base, "error", err)
+		return signInUnconfirmed
 	}
-	known = true
+	result := signedOut
 	for _, agent := range readiness.Agents {
-		switch domain.AgentInstallationState(agent.Installation.State) {
-		case domain.AgentInstallationInstalled:
-		case domain.AgentInstallationUnknown:
-			known = false
-			continue
-		default:
-			continue
-		}
-		switch domain.AgentAuthenticationState(agent.Authentication.State) {
-		case domain.AgentAuthenticationAuthorized, domain.AgentAuthenticationConfigured, domain.AgentAuthenticationNotApplicable:
-			return true, true
-		case domain.AgentAuthenticationUnknown:
-			known = false
+		switch domain.EffectiveAgentReadiness(domain.AgentInstallationState(agent.Installation.State), domain.AgentAuthenticationState(agent.Authentication.State)) {
+		case domain.AgentReadinessReady:
+			return signedIn
+		case domain.AgentReadinessUnknown:
+			result = signInUnconfirmed
 		}
 	}
-	return false, known
+	return result
 }
