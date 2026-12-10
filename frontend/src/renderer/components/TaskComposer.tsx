@@ -240,6 +240,11 @@ export type LaunchReplay = {
 	accountId?: string;
 	fastMode?: boolean;
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
+	/**
+	 * Fork: the pipeline picked for the send. null is the project default (no
+	 * pipeline in the request); absent is a launch saved before this field.
+	 */
+	pipeline?: components["schemas"]["PipelineSelection"] | null;
 };
 
 /**
@@ -1411,7 +1416,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}),
 				attachments: attachmentPayloads.length > 0 ? attachmentPayloads : undefined,
 				taskPreparation: submittedPreparation || undefined,
-				pipeline: startableWorkflows.length > 0 ? pipelineSelection : undefined,
+				// A replay repeats the pipeline saved with the send, whatever the picker
+				// shows now: the daemon fingerprints it under the same request id.
+				pipeline: replay && replay.pipeline !== undefined
+					? replay.pipeline ?? undefined
+					: startableWorkflows.length > 0 ? pipelineSelection : undefined,
 			};
 			const { taskPreparation: _, attachments: _attachments, ...requestPayload } = request;
 			const payload = JSON.stringify({ ...requestPayload, attachmentIds: attachments.map((attachment) => attachment.id) });
@@ -1687,6 +1696,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			accountId,
 			fastMode: requestedFast,
 			autoCompactWindow: requestedAutoCompact,
+			pipeline: startableWorkflows.length > 0 ? pipelineSelection ?? null : null,
 		}),
 		account: accountProvider && !isCloudProject ? {
 			provider: accountProvider,

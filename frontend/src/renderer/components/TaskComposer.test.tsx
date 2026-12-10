@@ -425,6 +425,19 @@ describe("TaskComposer", () => {
 		await act(async () => { await launch.launch("Patch it", { clientRequestId: "req-a" }); });
 		expect(delegated().at(-1)).toMatchObject({ pipeline: { mode: "workflow", workflowId: "hotfix" } });
 
+		// A retry repeats the pipeline saved with the send, not the picker's current one.
+		const picked = launch.launchSnapshot();
+		expect(picked.pipeline).toEqual({ mode: "workflow", workflowId: "hotfix" });
+		act(() => launch.pipeline.setChoice("__default__"));
+		const projectDefault = launch.launchSnapshot();
+		expect(projectDefault.pipeline).toBeNull();
+		await act(async () => { await launch.launch("Patch it", { clientRequestId: "req-a", replay: JSON.parse(JSON.stringify(picked)) }); });
+		expect(delegated().at(-1)).toMatchObject({ pipeline: { mode: "workflow", workflowId: "hotfix" } });
+		act(() => launch.pipeline.setChoice("__normal_worker__"));
+		await act(async () => { await launch.launch("Default it", { clientRequestId: "req-d", replay: JSON.parse(JSON.stringify(projectDefault)) }); });
+		expect(delegated().at(-1)).not.toHaveProperty("pipeline");
+		act(() => launch.pipeline.setChoice("hotfix"));
+
 		// Same mounted hook, another project that has no "hotfix" workflow.
 		rerender(<Wrap queryClient={queryClient}><Page projectId="project-b" /></Wrap>);
 		expect(launch.pipeline.choice).toBe("__default__");
