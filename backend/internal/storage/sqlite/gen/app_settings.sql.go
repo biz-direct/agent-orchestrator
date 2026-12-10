@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, global_orchestrator_rules, harness_defaults, version_refresh, global_worker_rules, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, global_orchestrator_rules, harness_defaults, version_refresh, global_worker_rules, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, suggest_next_message FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -39,6 +39,7 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.SkillSharing,
 		&i.BotsExperience,
 		&i.Canvas,
+		&i.SuggestNextMessage,
 	)
 	return i, err
 }
@@ -240,6 +241,20 @@ type SetSkillSharingParams struct {
 
 func (q *Queries) SetSkillSharing(ctx context.Context, arg SetSkillSharingParams) error {
 	_, err := q.db.ExecContext(ctx, setSkillSharing, arg.SkillSharing, arg.UpdatedAt)
+	return err
+}
+
+const setSuggestNextMessage = `-- name: SetSuggestNextMessage :exec
+UPDATE app_settings SET suggest_next_message = ?, updated_at = ? WHERE id = 1
+`
+
+type SetSuggestNextMessageParams struct {
+	SuggestNextMessage bool
+	UpdatedAt          time.Time
+}
+
+func (q *Queries) SetSuggestNextMessage(ctx context.Context, arg SetSuggestNextMessageParams) error {
+	_, err := q.db.ExecContext(ctx, setSuggestNextMessage, arg.SuggestNextMessage, arg.UpdatedAt)
 	return err
 }
 

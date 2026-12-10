@@ -45,6 +45,8 @@ export interface Settings {
 	commitAttribution?: boolean;
 	/** Every agent gets the user's skills it does not load itself. */
 	skillSharing?: boolean;
+	/** Fork setting: a next message is suggested after a turn settles. Off by default. */
+	suggestNextMessage?: boolean;
 	/** Developer mode: the design canvas. New chat sessions get its tools and the app shows the Canvas tab. */
 	canvas?: boolean;
 	/** The app shows bots. Off hides every bot surface; the daemon gates nothing on it. */
@@ -98,6 +100,8 @@ export function settingsQueryOptions(hostId?: string) {
 				commitAttribution: data?.commitAttribution ?? false,
 				// Absent on a daemon that predates the setting, which hides the row.
 				skillSharing: data?.skillSharing,
+				// Absent on a daemon that predates the setting, which hides the row and keeps suggestions off.
+				suggestNextMessage: data?.suggestNextMessage,
 				// Absent on a daemon that predates the setting, which hides the row.
 				canvas: data?.canvas,
 				// A daemon that predates bots has none to show.
@@ -330,6 +334,28 @@ export function useUpdateSkillSharing() {
 	const mutation = useMutation({
 		mutationFn: async (enabled: boolean) => {
 			const { data, error } = await apiClient.PATCH("/api/v1/settings/skill-sharing", {
+				body: { enabled },
+			});
+			if (error) throw error;
+			return data;
+		},
+		// The daemon is the source of truth: refetch instead of assuming the write.
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+	});
+
+	return {
+		update: (enabled: boolean) => mutation.mutate(enabled),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+/** Switches the fork's next-message suggestions. Off stops both AO's model call and Claude Code's own suggestion. */
+export function useUpdateSuggestNextMessage() {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (enabled: boolean) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/suggest-next-message", {
 				body: { enabled },
 			});
 			if (error) throw error;

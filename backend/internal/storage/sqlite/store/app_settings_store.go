@@ -41,6 +41,8 @@ type AppSettings struct {
 	CommitAttribution bool
 	// SkillSharing gives every agent the user's skills it does not load itself.
 	SkillSharing bool
+	// SuggestNextMessage is the fork switch for next-message suggestions; off by default.
+	SuggestNextMessage bool
 	// Canvas is the design canvas (Developer mode): new chat sessions get the
 	// canvas tools.
 	Canvas bool
@@ -74,6 +76,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		ComputerUse:             row.ComputerUse,
 		CommitAttribution:       row.CommitAttribution,
 		SkillSharing:            row.SkillSharing,
+		SuggestNextMessage:      row.SuggestNextMessage,
 		Canvas:                  row.Canvas,
 		BotsExperience:          row.BotsExperience,
 		SessionRetentionDays:    int(row.SessionRetentionDays),
@@ -172,6 +175,19 @@ func (s *Store) SetSkillSharing(ctx context.Context, enabled bool, now time.Time
 		UpdatedAt:    now,
 	}); err != nil {
 		return errors.Errorf("set skill sharing: %w", err)
+	}
+	return nil
+}
+
+// SetSuggestNextMessage persists whether next-message suggestions are generated.
+func (s *Store) SetSuggestNextMessage(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetSuggestNextMessage(ctx, gen.SetSuggestNextMessageParams{
+		SuggestNextMessage: enabled,
+		UpdatedAt:          now,
+	}); err != nil {
+		return errors.Errorf("set suggest next message: %w", err)
 	}
 	return nil
 }

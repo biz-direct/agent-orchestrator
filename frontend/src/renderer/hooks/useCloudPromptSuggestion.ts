@@ -1,3 +1,4 @@
+import { useSettings } from "./useSettings";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { useCloudCp } from "./useCloudCp";
 import { promptSuggestionBusy, promptSuggestionStale, usePromptSuggestion } from "./useConversationPromptSuggestion";
@@ -36,9 +37,12 @@ export function useCloudPromptSuggestion(
 	// The session's agent answers only once its workspace is ready; a worker
 	// still preparing it is not asked (useCloudWorkspaceReady).
 	const workspaceReady = useCloudWorkspaceReady(session);
+	// Fork setting, off by default. A daemon enforces it for its own sessions; a
+	// Cloud session has no daemon to ask, so the app does.
+	const suggestionsOn = useSettings().settings?.suggestNextMessage === true;
 	return usePromptSuggestion(
 		snapshot,
-		enabled && ready && Boolean(orgId) && workspaceReady && session.isTerminated !== true,
+		suggestionsOn && enabled && ready && Boolean(orgId) && workspaceReady && session.isTerminated !== true,
 		`cloud:${baseUrl}:${orgId ?? ""}`,
 		async ({ sessionId, turnId, snapshot: current, signal }) => {
 			try {

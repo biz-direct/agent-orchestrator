@@ -199,6 +199,7 @@ type AppSetting struct {
 	SkillSharing            bool
 	BotsExperience          bool
 	Canvas                  bool
+	SuggestNextMessage      bool
 }
 
 type Automation struct {

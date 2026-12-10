@@ -250,6 +250,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateComputerUseRequest":                  "UpdateComputerUseRequest",
 	"ControllersUpdateCommitAttributionRequest":            "UpdateCommitAttributionRequest",
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
+	"ControllersUpdateSuggestNextMessageRequest":           "UpdateSuggestNextMessageRequest",
 	"ControllersUpdateCanvasRequest":                       "UpdateCanvasRequest",
 	"ControllersUpdateBotsExperienceRequest":               "UpdateBotsExperienceRequest",
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
@@ -2237,6 +2238,17 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPatch, path: "/api/v1/settings/skill-sharing", id: "updateSkillSharing", tag: "settings",
 			summary: "Turn sharing the user's skills with every agent on or off",
 			reqBody: controllers.UpdateSkillSharingRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/suggest-next-message", id: "updateSuggestNextMessage", tag: "settings",
+			summary: "Turn next-message suggestions on or off",
+			reqBody: controllers.UpdateSuggestNextMessageRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},

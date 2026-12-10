@@ -33,6 +33,7 @@ type Store interface {
 	SetComputerUse(ctx context.Context, enabled bool, now time.Time) error
 	SetCommitAttribution(ctx context.Context, enabled bool, now time.Time) error
 	SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error
+	SetSuggestNextMessage(ctx context.Context, enabled bool, now time.Time) error
 	SetCanvas(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
@@ -62,6 +63,8 @@ type Snapshot struct {
 	// SkillSharing gives every agent the user's skills it does not load itself
 	// (Settings, General). Off by default.
 	SkillSharing bool
+	// SuggestNextMessage is the fork switch for next-message suggestions; off by default.
+	SuggestNextMessage bool
 	// Canvas is the design canvas (Settings, General, in Developer mode): new
 	// chat sessions get the canvas tools and the app shows the Canvas tab. Off
 	// by default.
@@ -270,6 +273,23 @@ func (s *Service) SkillSharingEnabled(ctx context.Context) bool {
 // follow at once; the folders an agent loaded follow at its next resume.
 func (s *Service) SetSkillSharing(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetSkillSharing(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// SuggestNextMessageEnabled reports the fork's "Suggest next message" setting.
+// While off, neither AO's own model call nor Claude Code's built-in suggestion
+// runs. A read failure counts as off.
+func (s *Service) SuggestNextMessageEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.SuggestNextMessage
+}
+
+// SetSuggestNextMessage switches next-message suggestions. A running Claude Code
+// chat follows for the built-in suggestion at its next start.
+func (s *Service) SetSuggestNextMessage(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetSuggestNextMessage(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

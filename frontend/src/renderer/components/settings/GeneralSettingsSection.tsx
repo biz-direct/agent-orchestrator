@@ -31,7 +31,7 @@ import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machi
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { BotsExperienceRow } from "./BotsExperienceRow";
-import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateSuggestNextMessage, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -171,6 +171,32 @@ function SkillSharingRow() {
 			<Switch
 				aria-label={t("settings.skillSharing.label")}
 				checked={settings.skillSharing}
+				disabled={saving}
+				onCheckedChange={update}
+			/>
+		</SettingsRow>
+	);
+}
+
+/** Fork setting, off by default: while off no next-message suggestion is generated. */
+function SuggestNextMessageRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateSuggestNextMessage();
+	if (settings?.suggestNextMessage === undefined) return null;
+	return (
+		<SettingsRow
+			className="rounded-none"
+			label={t("settings.suggestNextMessage.label")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.suggestNextMessage.saveFailed") : t("settings.suggestNextMessage.description")}
+				</span>
+			}
+		>
+			<Switch
+				aria-label={t("settings.suggestNextMessage.label")}
+				checked={settings.suggestNextMessage}
 				disabled={saving}
 				onCheckedChange={update}
 			/>
@@ -533,6 +559,7 @@ export function GeneralSettingsSection({
 				</SettingsRow>
 				<VersionRefreshRow />
 				<SkillSharingRow />
+				<SuggestNextMessageRow />
 				<SessionRetentionRow />
 				<TerminalShellRows />
 				<SettingsRow label={t("settings.terminalCopyOnSelect")}>

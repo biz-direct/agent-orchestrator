@@ -292,7 +292,8 @@ func newPagedSuggestionHarness(t *testing.T, read chatsvc.SnapshotPageReaderFunc
 	h.svc = chatsvc.New(chatsvc.Options{
 		Store: st, Sessions: st, Reader: fullSnapshotReader(st), PageReader: read,
 		Drivers: fakeRegistry{driver: fakeDriver{conv: conv}}, Now: h.now,
-		NewID: func() string { return fmt.Sprintf("suggestion-%d", counter.Add(1)) },
+		NewID:                     func() string { return fmt.Sprintf("suggestion-%d", counter.Add(1)) },
+		SuggestNextMessageEnabled: func(context.Context) bool { return true },
 	})
 	var err error
 	h.ctrl, err = h.svc.Start(context.Background(), chatsvc.StartConfig{

@@ -22,6 +22,7 @@ type SettingsService interface {
 	SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (settingssvc.Snapshot, error)
 	SetChatHibernationEnabled(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSkillSharing(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+	SetSuggestNextMessage(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetCanvas(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetVersionRefresh(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetComputerUse(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
@@ -49,6 +50,7 @@ func (c *SettingsController) Register(r chi.Router) {
 	r.Patch("/settings/global-worker-rules", c.setGlobalWorkerRules)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
 	r.Patch("/settings/skill-sharing", c.setSkillSharing)
+	r.Patch("/settings/suggest-next-message", c.setSuggestNextMessage)
 	r.Patch("/settings/canvas", c.setCanvas)
 	r.Patch("/settings/bots-experience", c.setBotsExperience)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
@@ -194,6 +196,28 @@ func (c *SettingsController) setSkillSharing(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	snapshot, err := c.Svc.SetSkillSharing(r.Context(), *req.Enabled)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func (c *SettingsController) setSuggestNextMessage(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/suggest-next-message")
+		return
+	}
+	var req UpdateSuggestNextMessageRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"SUGGEST_NEXT_MESSAGE_INVALID", "enabled must be true or false", nil)
+		return
+	}
+	snapshot, err := c.Svc.SetSuggestNextMessage(r.Context(), *req.Enabled)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -369,6 +393,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		ComputerUse:             snapshot.ComputerUse,
 		CommitAttribution:       snapshot.CommitAttribution,
 		SkillSharing:            snapshot.SkillSharing,
+		SuggestNextMessage:      snapshot.SuggestNextMessage,
 		Canvas:                  snapshot.Canvas,
 		BotsExperience:          snapshot.BotsExperience,
 		SessionRetentionDays:    snapshot.SessionRetentionDays,

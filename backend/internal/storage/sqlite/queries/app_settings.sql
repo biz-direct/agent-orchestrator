@@ -25,6 +25,9 @@ UPDATE app_settings SET commit_attribution = ?, updated_at = ? WHERE id = 1;
 -- name: SetSkillSharing :exec
 UPDATE app_settings SET skill_sharing = ?, updated_at = ? WHERE id = 1;
 
+-- name: SetSuggestNextMessage :exec
+UPDATE app_settings SET suggest_next_message = ?, updated_at = ? WHERE id = 1;
+
 -- name: SetCanvas :exec
 UPDATE app_settings SET canvas = ?, updated_at = ? WHERE id = 1;
 

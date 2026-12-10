@@ -38,6 +38,9 @@ type sessionCreatorReader interface {
 // not, and cannot be paused, so sessions an orchestrator or automation drives
 // keep the transcript path.
 func (s *Service) providerWritesSuggestions(ctx context.Context, cfg StartConfig) bool {
+	if !s.suggestNextMessageEnabled(ctx) {
+		return false
+	}
 	if cfg.Harness != domain.HarnessClaudeCode || cfg.Kind != domain.KindWorker || cfg.ReadOnly ||
 		conversationOwner(cfg).Kind != domain.ConversationOwnerSession {
 		return false
@@ -73,6 +76,9 @@ func (s *Service) SetPromptSuggestionRunner(run func(context.Context, domain.Ses
 
 // PromptSuggestion generates an optional next human message outside the user's conversation.
 func (s *Service) PromptSuggestion(ctx context.Context, id domain.SessionID, turnID string) (string, error) {
+	if !s.suggestNextMessageEnabled(ctx) {
+		return "", nil
+	}
 	snapshot, err := s.promptSuggestionSnapshot(ctx, id, turnID)
 	if err != nil {
 		return "", err

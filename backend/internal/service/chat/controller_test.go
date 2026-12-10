@@ -3329,6 +3329,8 @@ func newHarnessInWorkspace(
 		Renders:             h.renders,
 		DataDir:             h.rendersDir,
 		SkillSharingEnabled: func(context.Context) bool { return !h.skillSharingOff.Load() },
+		// The fork ships suggestions off; the suggestion tests run with the setting on.
+		SuggestNextMessageEnabled: func(context.Context) bool { return true },
 		ReconcileOutputType: func(_ context.Context, id domain.SessionID) error {
 			h.reconciled = append(h.reconciled, id)
 			return h.reconcileErr

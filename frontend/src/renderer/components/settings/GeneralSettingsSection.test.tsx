@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 
-const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSkillSharingMock, skillSharingError } = vi.hoisted(() => ({
+const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSkillSharingMock, updateSuggestNextMessageMock, skillSharingError } = vi.hoisted(() => ({
 	updateSkillSharingMock: vi.fn(),
+	updateSuggestNextMessageMock: vi.fn(),
 	skillSharingError: { current: undefined as string | undefined },
 	settingsMock: vi.fn(),
 	updateRetentionMock: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateVersionRefresh: () => idle,
 	useUpdateSessionRetention: () => ({ update: updateRetentionMock, saving: false, error: undefined }),
 	useUpdateSkillSharing: () => ({ update: updateSkillSharingMock, saving: false, error: skillSharingError.current }),
+	useUpdateSuggestNextMessage: () => ({ update: updateSuggestNextMessageMock, saving: false, error: undefined }),
 	useUpdateCommitAttribution: () => ({ update: updateCommitAttributionMock, saving: false, error: undefined }),
 	useUpdateCanvas: () => ({ update: vi.fn(), saving: false, error: undefined }),
 }));
@@ -163,5 +165,25 @@ describe("Share skills between agents switch", () => {
 		expect(screen.getByRole("switch", { name })).toBeChecked();
 		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't save. Try again.");
 		skillSharingError.current = undefined;
+	});
+});
+
+describe("Suggest next message switch (fork)", () => {
+	const name = "Suggest next message";
+
+	it("is hidden on a daemon that predates the setting", () => {
+		settingsMock.mockReturnValue(settings({}));
+		renderSection();
+		expect(screen.queryByRole("switch", { name })).not.toBeInTheDocument();
+	});
+
+	it("is off by default and saves a change to it", async () => {
+		updateSuggestNextMessageMock.mockReset();
+		settingsMock.mockReturnValue(settings({ suggestNextMessage: false }));
+		renderSection();
+		const toggle = screen.getByRole("switch", { name });
+		expect(toggle).not.toBeChecked();
+		await userEvent.click(toggle);
+		expect(updateSuggestNextMessageMock).toHaveBeenCalledWith(true);
 	});
 });

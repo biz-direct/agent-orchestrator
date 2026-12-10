@@ -12,6 +12,9 @@ const { suggestChatPrompt } = vi.hoisted(() => ({ suggestChatPrompt: vi.fn() }))
 vi.mock("./useCloudCp", () => ({
 	useCloudCp: () => ({ client: { suggestChatPrompt }, ready: true, baseUrl: "https://cp.test", userId: "user-1" }),
 }));
+// The fork ships suggestions off; these tests run with the setting on unless they turn it off.
+const suggestNextMessage = vi.hoisted(() => ({ value: true as boolean | undefined }));
+vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { suggestNextMessage: suggestNextMessage.value } }) }));
 import { promptSuggestionMessages, useCloudPromptSuggestion } from "./useCloudPromptSuggestion";
 
 function message(id: string, role: "user" | "assistant", text: string, sequence: number): ConversationItem {
@@ -52,6 +55,18 @@ describe("promptSuggestionMessages", () => {
 });
 
 describe("useCloudPromptSuggestion", () => {
+	it.each([false, undefined])("asks nothing while the fork's Suggest next message setting is %s", async (value) => {
+		suggestNextMessage.value = value;
+		try {
+			const { result } = renderHook(() => useCloudPromptSuggestion(session, settled, true), { wrapper });
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(suggestChatPrompt).not.toHaveBeenCalled();
+			expect(result.current).toBeUndefined();
+		} finally {
+			suggestNextMessage.value = true;
+		}
+	});
+
 	it("asks the control plane with the settled turn and recent transcript", async () => {
 		const { result } = renderHook(() => useCloudPromptSuggestion(session, settled, true), { wrapper });
 		await waitFor(() => expect(result.current?.text).toBe("Add a regression test."));

@@ -10,7 +10,7 @@ import (
 )
 
 func TestProviderWritesSuggestionsOnlyForClaudeWorkersAPersonStarted(t *testing.T) {
-	s := &Service{}
+	s := &Service{suggestNextMessage: func(context.Context) bool { return true }}
 	user := StartConfig{SessionID: "s", Harness: domain.HarnessClaudeCode, Kind: domain.KindWorker, CreatedBy: domain.SessionCreatedByUser}
 	if !s.providerWritesSuggestions(context.Background(), user) {
 		t.Fatal("a Claude worker a person started should use Claude Code's suggestion")
