@@ -298,6 +298,13 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   seconds, as a message to the project's newest live orchestrator on this
   computer. They wait while the project has no orchestrator or the host is
   unreachable.
+- A host announces a worker-host protocol version, which changes only when
+  the contract between this computer and its hosts changes, not with every
+  release. A host on a version this computer does not support, or on a release
+  from before protocol versions, is marked "needs update": new workers and
+  restores there are refused with `WORKER_HOST_NEEDS_UPDATE` and the command to
+  run on the host, while workers already running there can still be listed,
+  messaged and killed.
 - Remote workers do not appear in the desktop app, are not destroyed
   automatically, and are only placed on a host when named explicitly.
 - The `/api/v1/worker-hosts` routes are served on this computer's loopback
