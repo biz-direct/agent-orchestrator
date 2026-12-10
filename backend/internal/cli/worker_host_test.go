@@ -13,11 +13,11 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 	cfg := setConfigEnv(t)
 	type call struct {
 		route string
-		body  map[string]string
+		body  map[string]any
 	}
 	var calls []call
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body := map[string]string{}
+		body := map[string]any{}
 		raw, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(raw, &body)
 		// Only worker-host routes count: every command also pings CLI telemetry.
@@ -30,9 +30,11 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"app","name":"app","kind":"single_repo","path":"/tmp/app"}}`)
 		case "POST /api/v1/worker-hosts":
 			w.WriteHeader(http.StatusCreated)
-			_, _ = io.WriteString(w, `{"host":{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote"}}`)
+			_, _ = io.WriteString(w, `{"host":{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote","state":"needs_sign_in","stateReason":"Sign in to GitHub on the server","liveWorkers":2,"workerLimit":3,"retentionDays":30,"idleNoticeMinutes":120}}`)
 		case "GET /api/v1/worker-hosts":
-			_, _ = io.WriteString(w, `{"hosts":[{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote"}]}`)
+			_, _ = io.WriteString(w, `{"hosts":[{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote","state":"needs_sign_in","stateReason":"Sign in to GitHub on the server","liveWorkers":2,"workerLimit":3,"retentionDays":30,"idleNoticeMinutes":120}]}`)
+		case "GET /api/v1/worker-hosts/vm", "POST /api/v1/worker-hosts/vm/check", "PATCH /api/v1/worker-hosts/vm":
+			_, _ = io.WriteString(w, `{"host":{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote","state":"needs_sign_in","stateReason":"Sign in to GitHub on the server","liveWorkers":2,"workerLimit":3,"retentionDays":30,"idleNoticeMinutes":120}}`)
 		case "DELETE /api/v1/worker-hosts/vm":
 			w.WriteHeader(http.StatusNoContent)
 		case "POST /api/v1/worker-hosts/vm/sessions":
@@ -61,18 +63,22 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 		env   map[string]string
 		args  []string
 		route string
-		body  map[string]string
+		body  map[string]any
 		want  string
 	}{
-		{"add", map[string]string{workerHostPasswordEnv: "pairpass"}, []string{"worker-host", "add", "vm", "--url", "http://10.0.0.5:3011"},
-			"POST /api/v1/worker-hosts", map[string]string{"name": "vm", "url": "http://10.0.0.5:3011", "password": "pairpass"}, "Paired worker host vm"},
-		{"ls", nil, []string{"worker-host", "ls"}, "GET /api/v1/worker-hosts", nil, "http://10.0.0.5:3011"},
+		{"add", map[string]string{workerHostPasswordEnv: "pairpass"}, []string{"worker-host", "add", "vm", "--url", "10.0.0.5:3011", "--worker-limit", "2"},
+			"POST /api/v1/worker-hosts", map[string]any{"name": "vm", "url": "10.0.0.5:3011", "password": "pairpass", "workerLimit": float64(2)}, "needs sign-in"},
+		{"ls", nil, []string{"worker-host", "ls"}, "GET /api/v1/worker-hosts", nil, "needs sign-in  2/3"},
+		{"show", nil, []string{"worker-host", "show", "vm"}, "GET /api/v1/worker-hosts/vm", nil, "Sign in to GitHub on the server"},
+		{"check", nil, []string{"worker-host", "check", "vm"}, "POST /api/v1/worker-hosts/vm/check", nil, "Live workers:  2 of 3"},
+		{"set", nil, []string{"worker-host", "set", "vm", "--worker-limit", "5", "--idle-notice", "90m"},
+			"PATCH /api/v1/worker-hosts/vm", map[string]any{"workerLimit": float64(5), "idleNoticeMinutes": float64(90)}, "Idle notice:"},
 		{"rm", nil, []string{"worker-host", "rm", "vm"}, "DELETE /api/v1/worker-hosts/vm", nil, "Removed worker host vm"},
 		{"spawn", nil, []string{"worker-host", "spawn", "vm", "--project", "app", "--name", "task", "--prompt", "do it", "--harness", "claude-code"},
-			"POST /api/v1/worker-hosts/vm/sessions", map[string]string{"projectId": "app", "displayName": "task", "prompt": "do it", "harness": "claude-code"}, "Spawned app-1 on vm"},
+			"POST /api/v1/worker-hosts/vm/sessions", map[string]any{"projectId": "app", "displayName": "task", "prompt": "do it", "harness": "claude-code"}, "Spawned app-1 on vm"},
 		{"sessions", nil, []string{"worker-host", "sessions", "vm"}, "GET /api/v1/worker-hosts/vm/sessions", nil, "ao/app-1/root"},
 		{"send", nil, []string{"worker-host", "send", "vm", "app-1", "--message", "hello"},
-			"POST /api/v1/worker-hosts/vm/sessions/app-1/send", map[string]string{"message": "hello"}, "Sent to app-1 on vm"},
+			"POST /api/v1/worker-hosts/vm/sessions/app-1/send", map[string]any{"message": "hello"}, "Sent to app-1 on vm"},
 		{"kill", nil, []string{"worker-host", "kill", "vm", "app-1"}, "POST /api/v1/worker-hosts/vm/sessions/app-1/kill", nil, "Terminated app-1 on vm"},
 		{"restore", nil, []string{"worker-host", "restore", "vm", "app-1"}, "POST /api/v1/worker-hosts/vm/sessions/app-1/restore", nil, "Restored app-1 on vm"},
 	} {
@@ -116,6 +122,8 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 		{"spawn without name", []string{"worker-host", "spawn", "vm", "--project", "app"}},
 		{"send without message", []string{"worker-host", "send", "vm", "app-1"}},
 		{"kill without session", []string{"worker-host", "kill", "vm"}},
+		{"set without a setting", []string{"worker-host", "set", "vm"}},
+		{"set with a partial minute", []string{"worker-host", "set", "vm", "--idle-notice", "90s"}},
 	} {
 		t.Run(tc.name+" is a usage error", func(t *testing.T) {
 			t.Setenv(workerHostPasswordEnv, "")

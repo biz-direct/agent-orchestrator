@@ -12,8 +12,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
-// workerHostsFile holds paired worker hosts and their credentials.
-const workerHostsFile = "worker-hosts.json"
+const (
+	// workerHostCredentialsFile holds each worker host's scoped credential.
+	workerHostCredentialsFile = "worker-host-credentials.json"
+	// spikeWorkerHostsFile is where the CLI-only spike kept worker hosts.
+	spikeWorkerHostsFile = "worker-hosts.json"
+)
 
 // workerHostProjects resolves a local project for the worker-host service.
 type workerHostProjects struct{ projects *projectsvc.Service }
@@ -57,15 +61,20 @@ func (o workerHostOrchestrators) DeliverToOrchestrator(ctx context.Context, proj
 	return true, nil
 }
 
-// startWorkerHosts builds the worker-host service and starts its report relay.
-func startWorkerHosts(ctx context.Context, dataDir, localHostID string, projects *projectsvc.Service, sessions *sessionsvc.Service, log *slog.Logger) *workerhost.Service {
+// startWorkerHosts builds the worker-host service, carries over hosts paired
+// with the spike, and starts the health checks and report relay.
+func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.Registry, localHostID string, projects *projectsvc.Service, sessions *sessionsvc.Service, log *slog.Logger) *workerhost.Service {
 	svc := workerhost.New(workerhost.Deps{
-		StatePath:     filepath.Join(dataDir, workerHostsFile),
-		LocalHostID:   localHostID,
-		Projects:      workerHostProjects{projects: projects},
-		Orchestrators: workerHostOrchestrators{sessions: sessions},
-		Log:           log,
+		Registry:        registry,
+		CredentialsPath: filepath.Join(dataDir, workerHostCredentialsFile),
+		LocalHostID:     localHostID,
+		Projects:        workerHostProjects{projects: projects},
+		Orchestrators:   workerHostOrchestrators{sessions: sessions},
+		Log:             log,
 	})
+	if err := svc.ImportSpikeState(ctx, filepath.Join(dataDir, spikeWorkerHostsFile)); err != nil {
+		log.Warn("worker hosts: import spike state", "error", err)
+	}
 	go svc.Run(ctx)
 	return svc
 }

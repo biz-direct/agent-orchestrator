@@ -874,6 +874,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersWorkerHostView":                 "WorkerHostView",
 	"ControllersListWorkerHostsResponse":        "ListWorkerHostsResponse",
 	"ControllersPairWorkerHostRequest":          "PairWorkerHostRequest",
+	"ControllersUpdateWorkerHostRequest":        "UpdateWorkerHostRequest",
 	"ControllersWorkerHostResponse":             "WorkerHostResponse",
 	"ControllersSpawnWorkerHostSessionRequest":  "SpawnWorkerHostSessionRequest",
 	"ControllersWorkerHostSessionView":          "WorkerHostSessionView",
@@ -1430,7 +1431,7 @@ func workerHostOperations() []operation {
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/worker-hosts", id: "listWorkerHosts", tag: "worker-hosts",
-			summary: "List paired worker hosts",
+			summary: "List paired worker hosts with their settings and last known state",
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListWorkerHostsResponse{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
@@ -1443,6 +1444,30 @@ func workerHostOperations() []operation {
 			reqBody: controllers.PairWorkerHostRequest{},
 			resps: append(with(respUnit{http.StatusCreated, controllers.WorkerHostResponse{}}),
 				respUnit{http.StatusForbidden, envelope.APIError{}}),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/worker-hosts/{name}", id: "getWorkerHost", tag: "worker-hosts",
+			summary:    "Read a worker host's settings and last known state",
+			pathParams: []any{controllers.WorkerHostNameParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.WorkerHostResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/worker-hosts/{name}", id: "updateWorkerHost", tag: "worker-hosts",
+			summary:    "Change a worker host's worker limit, retention period or idle-notice period",
+			pathParams: []any{controllers.WorkerHostNameParam{}},
+			reqBody:    controllers.UpdateWorkerHostRequest{},
+			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostResponse{}}),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/check", id: "checkWorkerHost", tag: "worker-hosts",
+			summary:    "Check a worker host's state now",
+			pathParams: []any{controllers.WorkerHostNameParam{}},
+			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostResponse{}}),
 		},
 		{
 			method: http.MethodDelete, path: "/api/v1/worker-hosts/{name}", id: "removeWorkerHost", tag: "worker-hosts",
