@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -295,6 +296,55 @@ func TestRelayDeliversEachOwnedReportOnce(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("delivered report %q is missing %q", got, want)
 		}
+	}
+}
+
+// Regression: the host lists every report a project ever had, so the relay's
+// memory must never forget one the host still returns, however many there are.
+func TestRelayNeverRedeliversPastManyReports(t *testing.T) {
+	ctx := context.Background()
+	svc, host, orchestrators, url, _ := newTestService(t, "https://github.com/acme/app")
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	const total = 2500 // above the old 2000-id cap
+	reports := make([]remoteReport, 0, total)
+	for i := 0; i < total; i++ {
+		reports = append(reports, remoteReport{ID: fmt.Sprintf("rpt_%04d", i), SessionID: "remote-proj-1", State: "checkpoint"})
+	}
+	host.mu.Lock()
+	host.reports = reports
+	host.mu.Unlock()
+	orchestrators.available = true
+
+	svc.RelayOnce(ctx)
+	if len(orchestrators.delivered) != total {
+		t.Fatalf("first pass delivered %d reports, want %d", len(orchestrators.delivered), total)
+	}
+	svc.RelayOnce(ctx)
+	svc.RelayOnce(ctx)
+	if len(orchestrators.delivered) != total {
+		t.Fatalf("later passes re-delivered %d old reports", len(orchestrators.delivered)-total)
+	}
+
+	// Memory follows the host's listing: reports the host no longer lists are
+	// forgotten, so it stays bounded.
+	host.mu.Lock()
+	host.reports = reports[total-3:]
+	host.mu.Unlock()
+	svc.RelayOnce(ctx)
+	st, err := svc.store.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(st.RelayedReports["vm"]); got != 3 {
+		t.Fatalf("relayed memory holds %d ids, want the 3 the host still lists", got)
+	}
+	if len(orchestrators.delivered) != total {
+		t.Fatalf("pruning re-delivered %d reports", len(orchestrators.delivered)-total)
 	}
 }
 

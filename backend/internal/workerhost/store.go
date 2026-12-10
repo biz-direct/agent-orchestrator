@@ -44,12 +44,10 @@ type state struct {
 	Projects []ProjectLink   `json:"projects"`
 	Sessions []RemoteSession `json:"sessions"`
 	// RelayedReports holds, per host name, the remote report ids already
-	// delivered to a local orchestrator.
+	// delivered to a local orchestrator. Each relay pass prunes it to the ids
+	// the host still lists, which keeps it bounded.
 	RelayedReports map[string][]string `json:"relayedReports,omitempty"`
 }
-
-// maxRelayedReports bounds the per-host delivered-report memory.
-const maxRelayedReports = 2000
 
 // store persists worker-host state in one owner-only JSON file.
 type store struct {
@@ -159,7 +157,4 @@ func (st *state) markRelayed(host, reportID string) {
 		st.RelayedReports = map[string][]string{}
 	}
 	st.RelayedReports[host] = append(st.RelayedReports[host], reportID)
-	if extra := len(st.RelayedReports[host]) - maxRelayedReports; extra > 0 {
-		st.RelayedReports[host] = st.RelayedReports[host][extra:]
-	}
 }
