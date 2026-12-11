@@ -89,6 +89,8 @@ type Service struct {
 	// pairMu serializes pairing, settings changes and removal, which read a
 	// host and then write it.
 	pairMu sync.Mutex
+	// slots enforces each host's worker limit across concurrent spawns.
+	slots slots
 
 	mirrorOnce sync.Once
 	mirror     *mirror

@@ -440,6 +440,12 @@ func TestDeriveKanbanPresentationBuilding(t *testing.T) {
 		{"blocked worker is blocked", sessionAt(contract.ActivityBlocked), contract.DisplayBlocked},
 		{"a worker waiting on input needs input", sessionAt(contract.ActivityWaitingInput), contract.DisplayNeedsInput},
 		{"exited worker has exited", sessionAt(contract.ActivityExited), contract.DisplayExited},
+		{"a parked worker is parked", contract.KanbanSessionFacts{SessionFacts: contract.SessionFacts{Activity: contract.ActivityExited, Parked: true}}, contract.DisplayParked},
+		{
+			name:    "a parked worker whose wake failed needs attention",
+			session: contract.KanbanSessionFacts{SessionFacts: contract.SessionFacts{Activity: contract.ActivityExited, Parked: true, WakeFailed: true}},
+			want:    contract.DisplayWakeFailed,
+		},
 		{
 			name:    "a silent worker past the grace period has no signal",
 			session: contract.KanbanSessionFacts{SessionFacts: silent},

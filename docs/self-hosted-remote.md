@@ -311,7 +311,14 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   or **needs sign-in** (GitHub or a coding agent is not signed in on the host). `ls` also shows how many live
   worker sessions the host runs, whoever started them.
 - Each host keeps a worker limit (default 3), a retention period (default 30
-  days) and an idle-notice period (default 2 hours). Later releases enforce them.
+  days) and an idle-notice period (default 2 hours). The worker limit is
+  enforced: every live worker session on the host counts, whoever started it.
+  When the host is full, a new worker or a restore there is refused with
+  `WORKER_HOST_FULL`, naming each worker holding a slot with its age, idle time
+  and whether it has a PR; it is never started on this computer instead. Two
+  spawns racing for the last slot start one worker. Lowering the limit below
+  the live count stops nothing; it only refuses new workers until enough end.
+  The retention and idle-notice periods are enforced in later releases.
 - Hosts live in the AO database. The password is exchanged for a scoped
   credential kept in `worker-host-credentials.json` in the AO data directory
   with owner-only access; it is never in the database, an API response or a log

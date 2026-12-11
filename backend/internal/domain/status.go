@@ -20,6 +20,8 @@ const (
 	StatusMerged     SessionStatus = "merged"
 	StatusNeedsInput SessionStatus = "needs_input"
 	StatusExited     SessionStatus = "exited"
+	// StatusParked is a worker AO stopped on purpose; it wakes by itself.
+	StatusParked     SessionStatus = "parked"
 	StatusIdle       SessionStatus = "idle"
 	StatusTerminated SessionStatus = "terminated"
 	// StatusNoSignal marks a live session whose agent has never delivered a

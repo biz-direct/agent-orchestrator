@@ -37,6 +37,8 @@ func toContractSessionFacts(rec domain.SessionRecord, signalCapable bool) contra
 		HasSignal:      !rec.FirstSignalAt.IsZero(),
 		SignalExpected: signalCapable && rec.Mode != domain.SessionModeChat,
 		IsTerminated:   rec.IsTerminated,
+		Parked:         rec.Parked != nil,
+		WakeFailed:     rec.Parked != nil && rec.Parked.WakeFailedAt != nil,
 	}
 }
 

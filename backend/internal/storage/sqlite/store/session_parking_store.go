@@ -1,0 +1,116 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+)
+
+// GetSessionParking returns the session's parked fact, if it has one.
+func (s *Store) GetSessionParking(ctx context.Context, id domain.SessionID) (domain.SessionParking, bool, error) {
+	row, err := s.qr.GetSessionParking(ctx, string(id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.SessionParking{}, false, nil
+	}
+	if err != nil {
+		return domain.SessionParking{}, false, errors.Errorf("get session parking %s: %w", id, err)
+	}
+	return parkingFromRow(row), true, nil
+}
+
+// ListSessionParkings returns every stored parked fact by session.
+func (s *Store) ListSessionParkings(ctx context.Context) (map[domain.SessionID]domain.SessionParking, error) {
+	rows, err := s.qr.ListSessionParkings(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list session parkings: %w", err)
+	}
+	out := make(map[domain.SessionID]domain.SessionParking, len(rows))
+	for _, row := range rows {
+		out[domain.SessionID(row.SessionID)] = parkingFromRow(row)
+	}
+	return out, nil
+}
+
+// ParkSession records that the session's launch was parked. It reports false
+// when that launch is already parked.
+func (s *Store) ParkSession(ctx context.Context, id domain.SessionID, parking domain.SessionParking) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.InsertSessionParking(ctx, gen.InsertSessionParkingParams{
+		SessionID: string(id),
+		ParkedAt:  parking.ParkedAt,
+		Reason:    string(parking.Reason),
+		Note:      parking.Note,
+		Launch:    parking.Launch,
+	})
+	if err != nil {
+		return false, errors.Errorf("park session %s: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
+// SetSessionParkingWakeFailed marks a failed wake on the parked fact and
+// moves it to the launch the session is on now, so it stays parked.
+func (s *Store) SetSessionParkingWakeFailed(ctx context.Context, id domain.SessionID, at time.Time, reason, launch string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.qw.SetSessionParkingWakeFailed(ctx, gen.SetSessionParkingWakeFailedParams{
+		FailedAt:  sql.NullTime{Time: at, Valid: true},
+		WakeError: reason,
+		Launch:    launch,
+		SessionID: string(id),
+	})
+	if err != nil {
+		return errors.Errorf("record failed wake of %s: %w", id, err)
+	}
+	return nil
+}
+
+// SetSessionParkingPendingMessages replaces the messages kept for the next wake.
+func (s *Store) SetSessionParkingPendingMessages(ctx context.Context, id domain.SessionID, messages []string) error {
+	if messages == nil {
+		messages = []string{}
+	}
+	encoded, err := json.Marshal(messages)
+	if err != nil {
+		return errors.Errorf("encode pending messages of %s: %w", id, err)
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if _, err := s.qw.SetSessionParkingPendingMessages(ctx, gen.SetSessionParkingPendingMessagesParams{
+		PendingMessages: string(encoded),
+		SessionID:       string(id),
+	}); err != nil {
+		return errors.Errorf("keep pending messages of %s: %w", id, err)
+	}
+	return nil
+}
+
+// ClearSessionParking removes the session's parked fact.
+func (s *Store) ClearSessionParking(ctx context.Context, id domain.SessionID) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if _, err := s.qw.DeleteSessionParking(ctx, string(id)); err != nil {
+		return errors.Errorf("clear parking of %s: %w", id, err)
+	}
+	return nil
+}
+
+func parkingFromRow(row gen.SessionParking) domain.SessionParking {
+	var pending []string
+	_ = json.Unmarshal([]byte(row.PendingMessages), &pending)
+	return domain.SessionParking{
+		ParkedAt:        row.ParkedAt,
+		Reason:          domain.ParkReason(row.Reason),
+		Note:            row.Note,
+		Launch:          row.Launch,
+		WakeFailedAt:    nullTimeToTimePtr(row.WakeFailedAt),
+		WakeError:       row.WakeError,
+		PendingMessages: pending,
+	}
+}

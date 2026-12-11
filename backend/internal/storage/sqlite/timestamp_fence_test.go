@@ -137,8 +137,9 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// usage_bindings_cdc_update fires only on state or last_error_code changes,
 	// which repair never writes.
 	// Fork: the pipeline_*_cdc triggers only insert session_updated rows into
-	// change_log, which repair removes in the same transaction.
-	const reviewed = "5ca5f29cf2406855903f4474e866eacaf703feb7a44d5153e5ebd426af3b44ad"
+	// change_log, which repair removes in the same transaction. The
+	// session_parking_cdc_* triggers do the same.
+	const reviewed = "8de848de8124001490cdfe2aec89f4dc09fbcb1c5662debf97c999c31013fd4d"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

@@ -409,6 +409,62 @@ ao session resume-agent mer-3
 
 ---
 
+### ao session park
+
+Park an idle worker: stop its agent to free memory while keeping its worktree, terminal and conversation. A parked worker shows as `parked` in `ao session ls`, `ao session get` and `ao session top` (status `parked` and a `parked` object with `parkedAt`, `reason` and `note` in `--json`), and `ao session top` lists it with no memory.
+
+`ao send` to a parked worker wakes it on its exact conversation, waits until it is ready for input, then delivers the message. The message starts with a one-line notice saying when and why the worker was parked, its note, and that processes it had started (dev servers, background shells) are no longer running.
+
+Parking is refused with `SESSION_NOT_PARKABLE` and the worker is left untouched when it is starting, taking a turn, waiting for approval or input, running a terminal command, or its conversation cannot be resumed natively; the error's `reason` is `starting`, `working`, `approval`, `command` or `resume`. Only worker sessions can be parked.
+
+If the exact resume fails on wake, the worker stays parked with a wake failure (`parked (wake failed)`, with `wakeFailedAt` and `wakeError` in `--json`), `ao send` fails with `SESSION_WAKE_FAILED`, and the message is kept: the next successful wake delivers it. AO never starts a fresh conversation in its place. An agent stopped with `exit-agent`, or one that crashed, is not parked: `ao send` to it still fails with `AGENT_EXITED`.
+
+**Syntax:**
+```
+ao session park <id> [flags]
+```
+
+**Flags:**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--json` | Output as JSON | - |
+| `--note string` | Why the worker is parked; it reads this when it wakes | - |
+| `-p, --project string` | Project id to scope the lookup | - |
+
+**Examples:**
+
+```bash
+# Park a worker that is waiting on review
+ao session park mer-3 --note "waiting on review of PR #110"
+```
+
+---
+
+### ao session wake
+
+Wake a parked worker on its exact conversation without sending it a message. Messages kept from a failed wake are delivered now. `ao session resume-agent` on a parked worker wakes it the same way. Waking a worker that is not parked fails with `SESSION_NOT_PARKED`.
+
+**Syntax:**
+```
+ao session wake <id> [flags]
+```
+
+**Flags:**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--json` | Output as JSON | - |
+| `-p, --project string` | Project id to scope the lookup | - |
+
+**Examples:**
+
+```bash
+ao session wake mer-3
+```
+
+---
+
 ### ao session switch
 
 Change a session's agent, model, effort, or permission mode in place. The

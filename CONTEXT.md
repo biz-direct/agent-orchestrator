@@ -47,6 +47,15 @@ details, no decisions (those live in `docs/adr/`).
   password attempts from a source are throttled (per-source, not global, so a
   hostile device cannot lock out the real phone). Resets on a successful auth.
 
+## Sessions
+
+- **Parked** — a worker whose agent AO stopped on purpose, keeping everything
+  needed to resume its exact conversation (worktree, terminal and the agent's
+  own conversation), and which wakes by itself when something needs it, such
+  as a message. It records when and why it was parked, with an optional note.
+  A parked worker is not **exited**: an agent that crashed or was stopped with
+  `exit-agent` stays stopped until someone resumes it.
+
 ## Worker hosts
 
 - **Worker Host** — another machine's AO daemon paired with this one to run

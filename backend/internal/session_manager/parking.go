@@ -1,0 +1,398 @@
+package sessionmanager
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// parkWakeReadyLimit bounds how long a woken terminal may take to accept input.
+var parkWakeReadyLimit = time.Minute
+
+var (
+	// ErrParkingUnsupported reports a store that cannot keep parked facts.
+	ErrParkingUnsupported = errors.New("parking is not supported by this build")
+	// ErrNotParkable reports a session kind AO never parks.
+	ErrNotParkable = errors.New("only worker sessions can be parked")
+	// ErrAlreadyParked reports a session that is parked already.
+	ErrAlreadyParked = errors.New("session is already parked")
+	// ErrNotParked reports a wake of a session that is not parked.
+	ErrNotParked = errors.New("session is not parked")
+	// ErrWakeFailed reports a parked session whose exact conversation could
+	// not be resumed. It stays parked and any message is kept for a retry.
+	ErrWakeFailed = errors.New("could not resume the parked session's conversation")
+)
+
+// ParkRefusedError says why a session may not be stopped and resumed now.
+type ParkRefusedError struct {
+	Reason domain.SessionWaitReason
+}
+
+func (e *ParkRefusedError) Error() string {
+	return "session cannot be parked now: " + string(e.Reason)
+}
+
+type parkingStore interface {
+	GetSessionParking(context.Context, domain.SessionID) (domain.SessionParking, bool, error)
+	ParkSession(context.Context, domain.SessionID, domain.SessionParking) (bool, error)
+	SetSessionParkingWakeFailed(ctx context.Context, id domain.SessionID, at time.Time, reason, launch string) error
+	SetSessionParkingPendingMessages(context.Context, domain.SessionID, []string) error
+	ClearSessionParking(context.Context, domain.SessionID) error
+}
+
+// parkLocks serializes park, wake and wake-on-send for one session.
+type parkLocks struct {
+	mu    sync.Mutex
+	locks map[domain.SessionID]*sync.Mutex
+}
+
+func (p *parkLocks) lock(id domain.SessionID) func() {
+	p.mu.Lock()
+	if p.locks == nil {
+		p.locks = make(map[domain.SessionID]*sync.Mutex)
+	}
+	l := p.locks[id]
+	if l == nil {
+		l = &sync.Mutex{}
+		p.locks[id] = l
+	}
+	p.mu.Unlock()
+	l.Lock()
+	return l.Unlock
+}
+
+func (m *Manager) parkingStore() (parkingStore, bool) {
+	ps, ok := m.store.(parkingStore)
+	return ps, ok
+}
+
+// currentParking returns rec's parked fact when it still applies to rec.
+func (m *Manager) currentParking(ctx context.Context, rec domain.SessionRecord) (domain.SessionParking, bool, error) {
+	ps, ok := m.parkingStore()
+	if !ok {
+		return domain.SessionParking{}, false, nil
+	}
+	fact, found, err := ps.GetSessionParking(ctx, rec.ID)
+	if err != nil || !found || !fact.AppliesTo(rec) {
+		return domain.SessionParking{}, false, err
+	}
+	return fact, true, nil
+}
+
+// Park stops a worker's agent on purpose, keeping its worktree, terminal and
+// native conversation, and records it as parked. A session that may not be
+// stopped and resumed now is refused with the wait reason and left untouched.
+func (m *Manager) Park(ctx context.Context, id domain.SessionID, reason domain.ParkReason, note string) (domain.SessionRecord, error) {
+	ps, ok := m.parkingStore()
+	if !ok {
+		return domain.SessionRecord{}, ErrParkingUnsupported
+	}
+	defer m.parks.lock(id)()
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, err)
+	}
+	if rec.IsTerminated {
+		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, ErrTerminated)
+	}
+	if rec.Kind != domain.KindWorker {
+		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, ErrNotParkable)
+	}
+	if _, parked, err := m.currentParking(ctx, rec); err != nil {
+		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, err)
+	} else if parked {
+		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, ErrAlreadyParked)
+	}
+	if rec.Activity.State == domain.ActivityExited {
+		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, ErrAgentExited)
+	}
+	if rec.HibernatedAt == nil {
+		if wait, busy := m.stopResumeBlocker(ctx, rec); busy {
+			return domain.SessionRecord{}, &ParkRefusedError{Reason: wait}
+		}
+		if err := m.stopForPark(ctx, rec); err != nil {
+			return domain.SessionRecord{}, err
+		}
+	}
+	stopped, err := m.getRecord(ctx, id)
+	if err != nil {
+		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, err)
+	}
+	parking := domain.SessionParking{
+		ParkedAt: m.clock().UTC(),
+		Reason:   reason,
+		Note:     strings.TrimSpace(note),
+		Launch:   domain.ParkingLaunch(stopped),
+	}
+	if _, err := ps.ParkSession(ctx, id, parking); err != nil {
+		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, err)
+	}
+	return stopped, nil
+}
+
+// stopForPark stops rec's agent the way a harness update stops it: Chat
+// through the hibernation stop, a terminal as ExitAgent stops it, with its
+// input held until the wake.
+func (m *Manager) stopForPark(ctx context.Context, rec domain.SessionRecord) error {
+	if err := m.beginAgentOperation(ctx, rec.ID, agentOperationExit); err != nil {
+		if errors.Is(err, errAgentOperationInProgress) {
+			err = ErrOperationInProgress
+		}
+		return errors.Errorf("park %s: %w", rec.ID, err)
+	}
+	defer m.endAgentOperation(rec.ID, agentOperationExit)
+	if active, err := m.hasActiveInterfaceTransition(ctx, rec.ID); err != nil || active {
+		return errors.Errorf("park %s: %w", rec.ID, errors.Join(err, ErrInterfaceTransitionInProgress))
+	}
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		hibernator, ok := m.chat.(ChatUpdateHibernator)
+		if !ok {
+			return errors.Errorf("park %s: %w", rec.ID, ErrInterfaceHandoffUnsupported)
+		}
+		stopped, err := hibernator.HibernateChatForUpdate(ctx, rec.ID)
+		if err != nil {
+			return errors.Errorf("park %s: %w", rec.ID, err)
+		}
+		if !stopped {
+			return &ParkRefusedError{Reason: domain.SessionWaitWorking}
+		}
+		return nil
+	}
+	lastInputAt, releaseInput := m.beginTerminalInputDrain(rec)
+	current, err := m.getRecord(ctx, rec.ID)
+	if err == nil {
+		if current.Metadata.RuntimeLaunchID != rec.Metadata.RuntimeLaunchID || !m.terminalIdleForRestart(ctx, current, lastInputAt) {
+			err = &ParkRefusedError{Reason: domain.SessionWaitWorking}
+		} else if wait, busy := m.stopResumeBlocker(ctx, current); busy {
+			err = &ParkRefusedError{Reason: wait}
+		}
+	}
+	if err == nil {
+		err = m.releaseTerminalRuntime(ctx, current)
+	}
+	if err == nil {
+		err = m.stopSourceControllerConclusive(current)
+	}
+	if err != nil {
+		if releaseInput != nil {
+			releaseInput()
+		}
+		var refused *ParkRefusedError
+		if errors.As(err, &refused) {
+			return err
+		}
+		return errors.Errorf("park %s: %w", rec.ID, err)
+	}
+	if releaseInput != nil {
+		m.updateStops.hold(rec.ID, releaseInput)
+	}
+	if err := m.recordAgentExited(ctx, current); err != nil {
+		return errors.Errorf("park %s: record exit: %w", rec.ID, err)
+	}
+	return nil
+}
+
+// IsParked reports whether the session is parked now.
+func (m *Manager) IsParked(ctx context.Context, id domain.SessionID) (bool, error) {
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	_, parked, err := m.currentParking(ctx, rec)
+	return parked, err
+}
+
+// Wake resumes a parked worker on its exact conversation without sending it
+// a message. Messages kept from a failed wake are delivered now.
+func (m *Manager) Wake(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	defer m.parks.lock(id)()
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return domain.SessionRecord{}, errors.Errorf("wake %s: %w", id, err)
+	}
+	fact, parked, err := m.currentParking(ctx, rec)
+	if err != nil {
+		return domain.SessionRecord{}, errors.Errorf("wake %s: %w", id, err)
+	}
+	if !parked {
+		return domain.SessionRecord{}, errors.Errorf("wake %s: %w", id, ErrNotParked)
+	}
+	if err := m.wakeParked(ctx, rec, fact, nil); err != nil {
+		return domain.SessionRecord{}, err
+	}
+	return m.getRecord(ctx, id)
+}
+
+// parkedDelivery is the message whose delivery wakes a parked session.
+type parkedDelivery struct {
+	text            string
+	clientMessageID string
+	options         ports.MessageDeliveryOptions
+}
+
+// wakeForDelivery wakes a parked session and delivers d to it. It reports
+// false, with nothing done, when the session is not parked.
+func (m *Manager) wakeForDelivery(ctx context.Context, id domain.SessionID, d parkedDelivery) (bool, error) {
+	ps, ok := m.parkingStore()
+	if !ok {
+		return false, nil
+	}
+	if _, found, err := ps.GetSessionParking(ctx, id); err != nil || !found {
+		return false, err
+	}
+	defer m.parks.lock(id)()
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	fact, parked, err := m.currentParking(ctx, rec)
+	if err != nil || !parked {
+		return false, err
+	}
+	return true, m.wakeParked(ctx, rec, fact, &d)
+}
+
+// wakeParked resumes rec natively, waits until it accepts input and delivers
+// the messages kept from a failed wake and then d, the first one prefixed
+// with the resume notice. The parked fact is cleared only once all of them
+// are delivered. Any failure keeps the session parked, marks the wake failed
+// and keeps every message not yet delivered for the next wake; AO never
+// starts a fresh conversation.
+func (m *Manager) wakeParked(ctx context.Context, rec domain.SessionRecord, fact domain.SessionParking, d *parkedDelivery) error {
+	ps, _ := m.parkingStore()
+	undelivered := func(kept []string) []string {
+		out := append([]string(nil), kept...)
+		if d != nil {
+			out = append(out, d.text)
+		}
+		return out
+	}
+	if err := m.resumeParked(ctx, rec); err != nil {
+		return m.failWake(ctx, ps, rec, err, undelivered(fact.PendingMessages))
+	}
+	if err := m.waitForWakeInput(ctx, rec.ID); err != nil {
+		return m.failWake(ctx, ps, rec, errors.Errorf("wait for input: %w", err), undelivered(fact.PendingMessages))
+	}
+	notice := ParkResumeNotice(fact)
+	withNotice := func(text string) string {
+		if notice == "" {
+			return text
+		}
+		return notice + "\n\n" + text
+	}
+	// A message written to the pane is delivered even when the request gives
+	// up while its submission is being confirmed, so delivery ignores the
+	// caller's cancellation. A write whose submission could not be confirmed
+	// counts as delivered too: keeping it would send it twice on the next
+	// wake.
+	deliverCtx := context.WithoutCancel(ctx)
+	for i, text := range fact.PendingMessages {
+		err := m.sendWithConfirmationStop(deliverCtx, rec.ID, withNotice(text), "", ports.MessageDeliveryOptions{InteractionAt: m.clock()}, nil)
+		if errors.Is(err, ErrDeliveryUnconfirmed) {
+			m.logger.Warn("kept message written to a woken session but its submission was not confirmed", "sessionID", rec.ID)
+		} else if err != nil {
+			return m.failWake(ctx, ps, rec, errors.Errorf("deliver kept message: %w", err), undelivered(fact.PendingMessages[i:]))
+		}
+		notice = ""
+	}
+	var unconfirmed error
+	if d != nil {
+		err := m.sendWithConfirmationStop(deliverCtx, rec.ID, withNotice(d.text), d.clientMessageID, d.options, nil)
+		if errors.Is(err, ErrDeliveryUnconfirmed) {
+			unconfirmed = err
+		} else if err != nil {
+			return m.failWake(ctx, ps, rec, errors.Errorf("deliver message: %w", err), undelivered(nil))
+		}
+	}
+	if err := ps.ClearSessionParking(context.WithoutCancel(ctx), rec.ID); err != nil {
+		m.logger.Warn("woke a parked session but could not clear its parked fact", "sessionID", rec.ID, "error", err)
+	}
+	// Like any send, an unconfirmed waking message is reported to its caller.
+	return unconfirmed
+}
+
+// failWake keeps rec parked after a wake failed: it marks the failure
+// against the launch running now, which shows the session as needing
+// attention, and keeps pending for the next wake.
+func (m *Manager) failWake(ctx context.Context, ps parkingStore, rec domain.SessionRecord, cause error, pending []string) error {
+	writeCtx := context.WithoutCancel(ctx)
+	current, readErr := m.getRecord(writeCtx, rec.ID)
+	if readErr != nil {
+		current = rec
+	}
+	markErr := errors.Join(
+		ps.SetSessionParkingWakeFailed(writeCtx, rec.ID, m.clock().UTC(), cause.Error(), domain.ParkingLaunch(current)),
+		ps.SetSessionParkingPendingMessages(writeCtx, rec.ID, pending),
+	)
+	m.logger.Warn("could not wake a parked session; it stays parked", "sessionID", rec.ID, "error", cause)
+	return errors.Errorf("wake %s: %w: %w", rec.ID, ErrWakeFailed, errors.Join(cause, markErr))
+}
+
+// resumeParked starts rec's agent again on its exact conversation. An agent
+// that is already running, after a wake that failed only once it had
+// started, is left as it is.
+func (m *Manager) resumeParked(ctx context.Context, rec domain.SessionRecord) error {
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		if m.chat == nil {
+			return ErrIncompleteHandle
+		}
+		if err := m.WakeHibernatedChat(ctx, rec.ID); err != nil {
+			return err
+		}
+		return m.chat.DrainChatQueue(ctx, rec.ID)
+	}
+	defer m.updateStops.release(rec.ID)
+	if rec.Activity.State != domain.ActivityExited {
+		return nil
+	}
+	_, err := m.resumeAgentWithMode(ctx, rec.ID, true, nil)
+	return err
+}
+
+// waitForWakeInput waits until a woken terminal accepts input: the session
+// guard refuses a new launch until the agent's first hook has reported.
+func (m *Manager) waitForWakeInput(ctx context.Context, id domain.SessionID) error {
+	ctx, cancel := context.WithTimeout(ctx, parkWakeReadyLimit)
+	defer cancel()
+	ticker := time.NewTicker(messageDeliveryReadyPoll)
+	defer ticker.Stop()
+	for {
+		rec, err := m.getRecord(ctx, id)
+		if err != nil {
+			return err
+		}
+		switch {
+		case rec.IsTerminated:
+			return ErrTerminated
+		case rec.Activity.State == domain.ActivityExited:
+			return ErrAgentExited
+		case domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI,
+			!rec.FirstSignalAt.IsZero(),
+			!m.harnessStartupSignalGatesInput(rec.Harness):
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+// ParkResumeNotice is the one line that precedes the first message a parked
+// worker receives after it wakes.
+func ParkResumeNotice(fact domain.SessionParking) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "[AO] You were parked at %s (reason: %s", fact.ParkedAt.UTC().Format("2006-01-02 15:04 UTC"), fact.Reason)
+	if note := strings.Join(strings.Fields(fact.Note), " "); note != "" {
+		fmt.Fprintf(&b, "; note: %s", note)
+	}
+	b.WriteString(") and have just been resumed. Processes you had started, such as dev servers and background shells, are no longer running.")
+	return b.String()
+}
