@@ -50,6 +50,13 @@ type Projects interface {
 	WorkerHostProject(ctx context.Context, projectID string) (LocalProject, error)
 }
 
+// RepoIdentities resolves a github.com origin to GitHub's id for its
+// repository, which survives renames and transfers, or 0 when it cannot. A
+// Projects that also implements it lets a moved origin keep its host project.
+type RepoIdentities interface {
+	GitHubRepoID(ctx context.Context, origin string) int64
+}
+
 // Orchestrators delivers a message to the local project's live orchestrator.
 // It reports false, with no error, when the project has none right now.
 type Orchestrators interface {
