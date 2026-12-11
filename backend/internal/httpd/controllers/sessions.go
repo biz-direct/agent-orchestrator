@@ -2586,7 +2586,7 @@ func (c *SessionsController) exitAgent(w http.ResponseWriter, r *http.Request) {
 
 // sessionParker is the optional parking capability of the sessions service.
 type sessionParker interface {
-	Park(ctx context.Context, id domain.SessionID, note string) (domain.Session, error)
+	Park(ctx context.Context, id domain.SessionID, note string, wakeAt *time.Time) (domain.Session, error)
 	Wake(ctx context.Context, id domain.SessionID) (domain.Session, error)
 }
 
@@ -2613,7 +2613,7 @@ func (c *SessionsController) park(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "PARK_NOTE_TOO_LONG", "The note is longer than 4096 bytes", nil)
 		return
 	}
-	session, err := parker.Park(r.Context(), sessionID(r), in.Note)
+	session, err := parker.Park(r.Context(), sessionID(r), in.Note, in.WakeAt)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

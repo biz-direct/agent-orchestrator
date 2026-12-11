@@ -24,7 +24,7 @@ func (q *Queries) DeleteSessionParking(ctx context.Context, sessionID string) (i
 }
 
 const getSessionParking = `-- name: GetSessionParking :one
-SELECT session_id, parked_at, reason, note, launch, wake_failed_at, wake_error, pending_messages FROM session_parking WHERE session_id = ?1
+SELECT session_id, parked_at, reason, note, launch, wake_failed_at, wake_error, pending_messages, wake_at FROM session_parking WHERE session_id = ?1
 `
 
 func (q *Queries) GetSessionParking(ctx context.Context, sessionID string) (SessionParking, error) {
@@ -39,18 +39,20 @@ func (q *Queries) GetSessionParking(ctx context.Context, sessionID string) (Sess
 		&i.WakeFailedAt,
 		&i.WakeError,
 		&i.PendingMessages,
+		&i.WakeAt,
 	)
 	return i, err
 }
 
 const insertSessionParking = `-- name: InsertSessionParking :execrows
-INSERT INTO session_parking (session_id, parked_at, reason, note, launch)
-VALUES (?1, ?2, ?3, ?4, ?5)
+INSERT INTO session_parking (session_id, parked_at, reason, note, launch, wake_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6)
 ON CONFLICT (session_id) DO UPDATE SET
     parked_at = excluded.parked_at,
     reason = excluded.reason,
     note = excluded.note,
     launch = excluded.launch,
+    wake_at = excluded.wake_at,
     wake_failed_at = NULL,
     wake_error = '',
     pending_messages = '[]'
@@ -63,6 +65,7 @@ type InsertSessionParkingParams struct {
 	Reason    string
 	Note      string
 	Launch    string
+	WakeAt    sql.NullTime
 }
 
 // A session holds at most one parked fact; an existing one is replaced only
@@ -74,6 +77,7 @@ func (q *Queries) InsertSessionParking(ctx context.Context, arg InsertSessionPar
 		arg.Reason,
 		arg.Note,
 		arg.Launch,
+		arg.WakeAt,
 	)
 	if err != nil {
 		return 0, err
@@ -82,7 +86,7 @@ func (q *Queries) InsertSessionParking(ctx context.Context, arg InsertSessionPar
 }
 
 const listSessionParkings = `-- name: ListSessionParkings :many
-SELECT session_id, parked_at, reason, note, launch, wake_failed_at, wake_error, pending_messages FROM session_parking ORDER BY session_id
+SELECT session_id, parked_at, reason, note, launch, wake_failed_at, wake_error, pending_messages, wake_at FROM session_parking ORDER BY session_id
 `
 
 func (q *Queries) ListSessionParkings(ctx context.Context) ([]SessionParking, error) {
@@ -103,6 +107,7 @@ func (q *Queries) ListSessionParkings(ctx context.Context) ([]SessionParking, er
 			&i.WakeFailedAt,
 			&i.WakeError,
 			&i.PendingMessages,
+			&i.WakeAt,
 		); err != nil {
 			return nil, err
 		}
@@ -130,6 +135,26 @@ type SetSessionParkingPendingMessagesParams struct {
 
 func (q *Queries) SetSessionParkingPendingMessages(ctx context.Context, arg SetSessionParkingPendingMessagesParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setSessionParkingPendingMessages, arg.PendingMessages, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setSessionParkingWakeAt = `-- name: SetSessionParkingWakeAt :execrows
+UPDATE session_parking
+SET wake_at = ?1, note = ?2
+WHERE session_id = ?3
+`
+
+type SetSessionParkingWakeAtParams struct {
+	WakeAt    sql.NullTime
+	Note      string
+	SessionID string
+}
+
+func (q *Queries) SetSessionParkingWakeAt(ctx context.Context, arg SetSessionParkingWakeAtParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSessionParkingWakeAt, arg.WakeAt, arg.Note, arg.SessionID)
 	if err != nil {
 		return 0, err
 	}

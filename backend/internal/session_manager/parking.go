@@ -1,8 +1,10 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +29,8 @@ var (
 	// ErrWakeFailed reports a parked session whose exact conversation could
 	// not be resumed. It stays parked and any message is kept for a retry.
 	ErrWakeFailed = errors.New("could not resume the parked session's conversation")
+	// ErrWakeAtNotFuture reports a wake time that is not in the future.
+	ErrWakeAtNotFuture = errors.New("the wake time must be in the future")
 )
 
 // ParkRefusedError says why a session may not be stopped and resumed now.
@@ -43,6 +47,8 @@ type parkingStore interface {
 	ParkSession(context.Context, domain.SessionID, domain.SessionParking) (bool, error)
 	SetSessionParkingWakeFailed(ctx context.Context, id domain.SessionID, at time.Time, reason, launch string) error
 	SetSessionParkingPendingMessages(context.Context, domain.SessionID, []string) error
+	SetSessionParkingWakeAt(ctx context.Context, id domain.SessionID, wakeAt *time.Time, note string) error
+	ListSessionParkings(context.Context) (map[domain.SessionID]domain.SessionParking, error)
 	ClearSessionParking(context.Context, domain.SessionID) error
 }
 
@@ -89,6 +95,22 @@ func (m *Manager) currentParking(ctx context.Context, rec domain.SessionRecord) 
 // native conversation, and records it as parked. A session that may not be
 // stopped and resumed now is refused with the wait reason and left untouched.
 func (m *Manager) Park(ctx context.Context, id domain.SessionID, reason domain.ParkReason, note string) (domain.SessionRecord, error) {
+	return m.park(ctx, id, reason, note, nil)
+}
+
+// ParkUntil parks a worker like Park and has the wake sweep wake it at
+// wakeAt and deliver note as its first message. A worker that is parked
+// already keeps its parked fact and gets the new wake time, and the new note
+// when one is given.
+func (m *Manager) ParkUntil(ctx context.Context, id domain.SessionID, reason domain.ParkReason, note string, wakeAt time.Time) (domain.SessionRecord, error) {
+	if !wakeAt.After(m.clock()) {
+		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, ErrWakeAtNotFuture)
+	}
+	wakeAt = wakeAt.UTC()
+	return m.park(ctx, id, reason, note, &wakeAt)
+}
+
+func (m *Manager) park(ctx context.Context, id domain.SessionID, reason domain.ParkReason, note string, wakeAt *time.Time) (domain.SessionRecord, error) {
 	ps, ok := m.parkingStore()
 	if !ok {
 		return domain.SessionRecord{}, ErrParkingUnsupported
@@ -104,10 +126,18 @@ func (m *Manager) Park(ctx context.Context, id domain.SessionID, reason domain.P
 	if rec.Kind != domain.KindWorker {
 		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, ErrNotParkable)
 	}
-	if _, parked, err := m.currentParking(ctx, rec); err != nil {
+	if fact, parked, err := m.currentParking(ctx, rec); err != nil {
 		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, err)
-	} else if parked {
+	} else if parked && wakeAt == nil {
 		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, ErrAlreadyParked)
+	} else if parked {
+		if note = strings.TrimSpace(note); note == "" {
+			note = fact.Note
+		}
+		if err := ps.SetSessionParkingWakeAt(ctx, id, wakeAt, note); err != nil {
+			return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, err)
+		}
+		return rec, nil
 	}
 	if rec.Activity.State == domain.ActivityExited {
 		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, ErrAgentExited)
@@ -129,6 +159,7 @@ func (m *Manager) Park(ctx context.Context, id domain.SessionID, reason domain.P
 		Reason:   reason,
 		Note:     strings.TrimSpace(note),
 		Launch:   domain.ParkingLaunch(stopped),
+		WakeAt:   wakeAt,
 	}
 	if _, err := ps.ParkSession(ctx, id, parking); err != nil {
 		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, err)
@@ -227,6 +258,74 @@ func (m *Manager) Wake(ctx context.Context, id domain.SessionID) (domain.Session
 		return domain.SessionRecord{}, err
 	}
 	return m.getRecord(ctx, id)
+}
+
+// WakeDueParked wakes every parked session whose wake time has come, oldest
+// wake time first, and delivers its note. It wakes those that came due while
+// the daemon was stopped as soon as it runs.
+func (m *Manager) WakeDueParked(ctx context.Context) error {
+	ps, ok := m.parkingStore()
+	if !ok {
+		return nil
+	}
+	all, err := ps.ListSessionParkings(ctx)
+	if err != nil {
+		return err
+	}
+	now := m.clock()
+	due := make([]domain.SessionID, 0, len(all))
+	for id, fact := range all {
+		if fact.WakeAt != nil && !fact.WakeAt.After(now) {
+			due = append(due, id)
+		}
+	}
+	slices.SortFunc(due, func(a, b domain.SessionID) int {
+		return cmp.Or(all[a].WakeAt.Compare(*all[b].WakeAt), cmp.Compare(a, b))
+	})
+	var errs []error
+	for _, id := range due {
+		if ctx.Err() != nil {
+			break
+		}
+		if err := m.wakeDue(ctx, ps, id, now); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// scheduledWakeMessage is delivered by a scheduled wake of a worker parked
+// without a note.
+const scheduledWakeMessage = "Your scheduled wake time has come."
+
+// wakeDue wakes id if its wake time is still due once it holds the session's
+// park lock. A wake that fails keeps the note for the next wake and clears
+// the wake time, so the sweep does not retry it on every pass.
+func (m *Manager) wakeDue(ctx context.Context, ps parkingStore, id domain.SessionID, now time.Time) error {
+	defer m.parks.lock(id)()
+	fact, found, err := ps.GetSessionParking(ctx, id)
+	if err != nil || !found || fact.WakeAt == nil || fact.WakeAt.After(now) {
+		return err
+	}
+	rec, err := m.getRecord(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return errors.Errorf("scheduled wake %s: %w", id, err)
+	}
+	if !fact.AppliesTo(rec) {
+		return ps.SetSessionParkingWakeAt(ctx, id, nil, fact.Note)
+	}
+	text := cmp.Or(strings.TrimSpace(fact.Note), scheduledWakeMessage)
+	notice := fact
+	notice.Note = ""
+	wakeErr := m.wakeParked(ctx, rec, notice, &parkedDelivery{text: text, options: ports.MessageDeliveryOptions{InteractionAt: m.clock()}})
+	if wakeErr != nil && !errors.Is(wakeErr, ErrDeliveryUnconfirmed) {
+		clearErr := ps.SetSessionParkingWakeAt(context.WithoutCancel(ctx), id, nil, fact.Note)
+		return errors.Join(wakeErr, clearErr)
+	}
+	return nil
 }
 
 // parkedDelivery is the message whose delivery wakes a parked session.

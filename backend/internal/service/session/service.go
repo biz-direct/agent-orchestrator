@@ -2270,6 +2270,8 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("SESSION_NOT_PARKABLE", "Only worker sessions can be parked", map[string]any{"reason": "kind"})
 	case errors.Is(err, sessionmanager.ErrAlreadyParked):
 		return apierr.Conflict("SESSION_ALREADY_PARKED", "The session is already parked", nil)
+	case errors.Is(err, sessionmanager.ErrWakeAtNotFuture):
+		return apierr.Invalid("WAKE_AT_NOT_FUTURE", "The wake time must be in the future", nil)
 	case errors.Is(err, sessionmanager.ErrNotParked):
 		return apierr.Conflict("SESSION_NOT_PARKED", "The session is not parked", nil)
 	case errors.Is(err, sessionmanager.ErrWakeFailed):

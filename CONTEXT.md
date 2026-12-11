@@ -52,7 +52,8 @@ details, no decisions (those live in `docs/adr/`).
 - **Parked** — a worker whose agent AO stopped on purpose, keeping everything
   needed to resume its exact conversation (worktree, terminal and the agent's
   own conversation), and which wakes by itself when something needs it, such
-  as a message. It records when and why it was parked, with an optional note.
+  as a message, or at its **wake time**, when AO delivers its note. It records
+  when and why it was parked, with an optional note and wake time.
   A parked worker is not **exited**: an agent that crashed or was stopped with
   `exit-agent` stays stopped until someone resumes it.
 
