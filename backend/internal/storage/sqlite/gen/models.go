@@ -200,6 +200,8 @@ type AppSetting struct {
 	BotsExperience          bool
 	Canvas                  bool
 	SuggestNextMessage      bool
+	AutoPark                bool
+	AutoParkIdleMinutes     int64
 }
 
 type Automation struct {
@@ -522,6 +524,10 @@ type CrewBatonEvent struct {
 	Actor          string
 	Reason         string
 	CreatedAt      time.Time
+}
+
+type DelegatedSession struct {
+	SessionID string
 }
 
 type DeletedSessionAccountUsage struct {

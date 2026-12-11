@@ -78,7 +78,11 @@ type Snapshot struct {
 	// default, keeps it.
 	SessionRetentionDays int
 	AccountHandoff       bool
-	UpdatedAt            time.Time
+	// AutoPark parks idle workers after AutoParkIdleMinutes and finished ones
+	// shortly after they report done (Settings, General). On by default.
+	AutoPark            bool
+	AutoParkIdleMinutes int
+	UpdatedAt           time.Time
 }
 
 // Offering reports which AO offerings this daemon exposes to clients. It is
@@ -328,6 +332,34 @@ func (s *Service) SetBotsExperience(ctx context.Context, enabled bool) (Snapshot
 		return Snapshot{}, ErrBotsExperienceUnsupported
 	}
 	if err := store.SetBotsExperience(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// AutoParkStore persists automatic parking. It is separate from Store so
+// stores that predate parking need not implement it.
+type AutoParkStore interface {
+	SetAutoPark(ctx context.Context, enabled bool, idleMinutes int, now time.Time) error
+}
+
+// ErrAutoParkUnsupported reports a store that cannot save automatic parking.
+var ErrAutoParkUnsupported = errors.New("automatic parking setting is not supported by this store")
+
+// maxAutoParkIdleMinutes bounds the idle period to one day.
+const maxAutoParkIdleMinutes = 24 * 60
+
+// SetAutoPark switches automatic parking and sets how long a worker stays
+// idle before it is parked.
+func (s *Service) SetAutoPark(ctx context.Context, enabled bool, idleMinutes int) (Snapshot, error) {
+	store, ok := s.store.(AutoParkStore)
+	if !ok {
+		return Snapshot{}, ErrAutoParkUnsupported
+	}
+	if idleMinutes < 1 || idleMinutes > maxAutoParkIdleMinutes {
+		return Snapshot{}, apierr.Invalid("AUTO_PARK_INVALID", fmt.Sprintf("idleMinutes must be between 1 and %d", maxAutoParkIdleMinutes), nil)
+	}
+	if err := store.SetAutoPark(ctx, enabled, idleMinutes, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

@@ -133,6 +133,9 @@ const chatHibernateSweepTick = 30 * time.Second
 // parkWakeSweepTick paces the sweep that wakes parked workers at their wake time.
 const parkWakeSweepTick = 15 * time.Second
 
+// autoParkSweepTick paces the automatic parking of idle and finished workers.
+const autoParkSweepTick = 30 * time.Second
+
 // workspaceCleanupSweepTick paces the terminated-session cleanup reconcile.
 // Its work is retry and bookkeeping, not anything a user waits on.
 const workspaceCleanupSweepTick = 10 * time.Minute
@@ -1859,6 +1862,35 @@ func Run(buildVersion string) (retErr error) {
 				}
 			}
 		}()
+		if parker, ok := sessMgr.(interface {
+			AutoParkWorkers(context.Context, sessionmanager.AutoParkPolicy) error
+		}); ok {
+			go func() {
+				defer sentryobs.RecoverBackground()
+				select {
+				case <-done:
+				case <-ctx.Done():
+					return
+				}
+				ticker := time.NewTicker(autoParkSweepTick)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+					}
+					settings, err := settingsSvc.Get(ctx)
+					if err != nil {
+						continue
+					}
+					policy := sessionmanager.AutoParkPolicy{Enabled: settings.AutoPark, Idle: time.Duration(settings.AutoParkIdleMinutes) * time.Minute}
+					if err := parker.AutoParkWorkers(ctx, policy); err != nil && ctx.Err() == nil {
+						log.Warn("automatic parking failed", "err", err)
+					}
+				}
+			}()
+		}
 		go func() {
 			defer sentryobs.RecoverBackground()
 			// The first pass runs once boot restore is done, so a wake that came

@@ -7046,6 +7046,23 @@ export interface paths {
         patch: operations["updateAccountHandoff"];
         trace?: never;
     };
+    "/api/v1/settings/auto-park": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Turn automatic parking of idle and finished workers on or off and set the idle period */
+        patch: operations["updateAutoPark"];
+        trace?: never;
+    };
     "/api/v1/settings/bots-experience": {
         parameters: {
             query?: never;
@@ -8617,6 +8634,10 @@ export interface components {
         AttributionConfig: {
             disableCommitTrailer?: boolean;
             disablePRFooter?: boolean;
+        };
+        AutoParkConfig: {
+            disabled?: boolean;
+            idleMinutes?: number;
         };
         AutoSpawnPause: {
             effort?: string;
@@ -12443,6 +12464,7 @@ export interface components {
             attribution?: components["schemas"]["AttributionConfig"];
             autoInjectCI?: null | boolean;
             autoInjectReview?: null | boolean;
+            autoPark?: components["schemas"]["AutoParkConfig"];
             autoReview?: boolean;
             browserTemporary?: boolean;
             canonicalRepoURL?: string;
@@ -13397,7 +13419,7 @@ export interface components {
             /** Format: date-time */
             parkedAt: string;
             /** @enum {string} */
-            reason: "manual";
+            reason: "manual" | "idle" | "done";
             /** Format: date-time */
             wakeAt?: null | string;
             wakeError?: string;
@@ -13736,6 +13758,10 @@ export interface components {
         SettingsResponse: {
             /** @description A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts). */
             accountHandoff: boolean;
+            /** @description Workers idle for autoParkIdleMinutes, or finished for two minutes after reporting done, are parked: their agent stops and resumes on its conversation when a message, a PR nudge or Wake arrives. Orchestrators and pinned workers are never parked. On by default. */
+            autoPark: boolean;
+            /** @description Minutes a worker stays idle before it is parked automatically. 15 by default. */
+            autoParkIdleMinutes: number;
             /** @description The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off. */
             botsExperience: boolean;
             /** @description Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab. */
@@ -14335,6 +14361,11 @@ export interface components {
             expectedFileFingerprint: string;
             /** @description Artifact-directory-relative file path, as listed in the session's artifactFiles. */
             path: string;
+        };
+        UpdateAutoParkRequest: {
+            enabled: null | boolean;
+            /** @description Minutes a worker stays idle before it is parked. */
+            idleMinutes: null | number;
         };
         UpdateAutomationRequest: {
             continueSession?: null | boolean;
@@ -42051,6 +42082,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateAccountHandoffRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateAutoPark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAutoParkRequest"];
             };
         };
         responses: {

@@ -308,7 +308,7 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		RestoreMode string          `json:"restoreMode"`
 		Session     json.RawMessage `json:"session"`
 	}
-	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), nil, body, &restored); err != nil {
+	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), map[string]string{domain.WorkerPlacementHeader: "1"}, body, &restored); err != nil {
 		return RemoteSession{}, "", forwardFailure(err)
 	}
 	worker = s.recordSnapshot(ctx, worker, restored.Session)
@@ -441,7 +441,7 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	var spawned struct {
 		Session json.RawMessage `json:"session"`
 	}
-	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", nil, request, &spawned); err != nil {
+	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", map[string]string{domain.WorkerPlacementHeader: "1"}, request, &spawned); err != nil {
 		return RemoteSession{}, forwardFailure(err)
 	}
 	facts := factsOf(spawned.Session)

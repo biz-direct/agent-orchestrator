@@ -103,7 +103,7 @@ func (m *Manager) currentParking(ctx context.Context, rec domain.SessionRecord) 
 // native conversation, and records it as parked. A session that may not be
 // stopped and resumed now is refused with the wait reason and left untouched.
 func (m *Manager) Park(ctx context.Context, id domain.SessionID, reason domain.ParkReason, note string) (domain.SessionRecord, error) {
-	return m.park(ctx, id, reason, note, nil)
+	return m.park(ctx, id, reason, note, nil, nil)
 }
 
 // ParkUntil parks a worker like Park and has the wake sweep wake it at
@@ -115,10 +115,13 @@ func (m *Manager) ParkUntil(ctx context.Context, id domain.SessionID, reason dom
 		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, ErrWakeAtNotFuture)
 	}
 	wakeAt = wakeAt.UTC()
-	return m.park(ctx, id, reason, note, &wakeAt)
+	return m.park(ctx, id, reason, note, &wakeAt, nil)
 }
 
-func (m *Manager) park(ctx context.Context, id domain.SessionID, reason domain.ParkReason, note string, wakeAt *time.Time) (domain.SessionRecord, error) {
+// park is Park with an optional wake time, and admit, when set, asked under
+// the park lock whether the session as it reads now may still be parked;
+// false refuses with errParkNotAdmitted.
+func (m *Manager) park(ctx context.Context, id domain.SessionID, reason domain.ParkReason, note string, wakeAt *time.Time, admit func(domain.SessionRecord) bool) (domain.SessionRecord, error) {
 	ps, ok := m.parkingStore()
 	if !ok {
 		return domain.SessionRecord{}, ErrParkingUnsupported
@@ -127,6 +130,9 @@ func (m *Manager) park(ctx context.Context, id domain.SessionID, reason domain.P
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
 		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, err)
+	}
+	if admit != nil && !admit(rec) {
+		return domain.SessionRecord{}, errParkNotAdmitted
 	}
 	if rec.IsTerminated {
 		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, ErrTerminated)
@@ -481,8 +487,26 @@ func (m *Manager) wakeParked(ctx context.Context, rec domain.SessionRecord, fact
 	if err := ps.ClearSessionParking(context.WithoutCancel(ctx), rec.ID); err != nil {
 		m.logger.Warn("woke a parked session but could not clear its parked fact", "sessionID", rec.ID, "error", err)
 	}
+	m.recordWakeInteraction(context.WithoutCancel(ctx), rec.ID)
 	// Like any send, an unconfirmed waking message is reported to its caller.
 	return unconfirmed
+}
+
+type sessionInteractionRecorder interface {
+	RecordSessionInteraction(ctx context.Context, id domain.SessionID, sender string, at time.Time) error
+}
+
+// recordWakeInteraction counts a wake as direction, so automatic parking
+// restarts its timers: a woken worker that had reported done then follows
+// the idle rule instead of being parked again after the done grace.
+func (m *Manager) recordWakeInteraction(ctx context.Context, id domain.SessionID) {
+	recorder, ok := m.store.(sessionInteractionRecorder)
+	if !ok {
+		return
+	}
+	if err := recorder.RecordSessionInteraction(ctx, id, "", m.clock().UTC()); err != nil {
+		m.logger.Warn("woke a parked session but could not record the wake", "sessionID", id, "error", err)
+	}
 }
 
 // failWake keeps rec parked after a wake failed: it marks the failure

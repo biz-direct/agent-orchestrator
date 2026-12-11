@@ -349,6 +349,8 @@ var shippedMigrations = map[int64]string{
 	20261211041728866: "20261211041728866_fork_worker_host_placement.sql",
 	20261211162427184: "20261211162427184_fork_session_parking.sql",
 	20261211181022060: "20261211181022060_fork_session_parking_wake_at.sql",
+	20261211194351226: "20261211194351226_fork_auto_park.sql",
+	20261211223946382: "20261211223946382_fork_delegated_sessions.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

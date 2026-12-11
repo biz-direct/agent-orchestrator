@@ -132,3 +132,70 @@ func (c *commandContext) parkOrWakeSession(ctx context.Context, cmd *cobra.Comma
 	_, err := fmt.Fprintln(cmd.OutOrStdout(), line)
 	return err
 }
+
+// pinSessionResponse mirrors controllers.SessionResponse.
+type pinSessionResponse struct {
+	Session sessionDTO `json:"session"`
+}
+
+func newSessionPinCommand(ctx *commandContext) *cobra.Command {
+	return newSessionPinToggleCommand(ctx, true)
+}
+
+func newSessionUnpinCommand(ctx *commandContext) *cobra.Command {
+	return newSessionPinToggleCommand(ctx, false)
+}
+
+func newSessionPinToggleCommand(ctx *commandContext, pin bool) *cobra.Command {
+	var opts sessionOptions
+	cmd := &cobra.Command{
+		Use:   "pin <id>",
+		Short: "Pin a session: keep it at the top and never park it automatically",
+		Long: "Pin a session to the top of the list. A pinned worker is never parked automatically, " +
+			"however long it stays idle; `ao session park` still parks it by hand.",
+		Args: oneSessionIDArg,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := normalizeSessionID(args[0])
+			if err != nil {
+				return err
+			}
+			return ctx.pinSession(cmd.Context(), cmd, id, pin, opts)
+		},
+	}
+	if !pin {
+		cmd.Use = "unpin <id>"
+		cmd.Short = "Unpin a session so an idle worker can be parked automatically again"
+		cmd.Long = ""
+	}
+	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
+	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	return cmd
+}
+
+func (c *commandContext) pinSession(ctx context.Context, cmd *cobra.Command, id string, pin bool, opts sessionOptions) error {
+	if opts.project != "" {
+		if _, err := c.fetchScopedSession(ctx, id, opts.project); err != nil {
+			return err
+		}
+	}
+	path := "sessions/" + url.PathEscape(id) + "/pin"
+	var res pinSessionResponse
+	var err error
+	if pin {
+		err = c.postJSON(ctx, path, struct{}{}, &res)
+	} else {
+		err = c.deleteJSON(ctx, path, &res)
+	}
+	if err != nil {
+		return err
+	}
+	if opts.json {
+		return writeJSON(cmd.OutOrStdout(), res)
+	}
+	verb := "unpinned"
+	if pin {
+		verb = "pinned"
+	}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s session %s\n", verb, res.Session.ID)
+	return err
+}

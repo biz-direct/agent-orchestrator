@@ -398,3 +398,310 @@ func TestParkAndWakeAChatWorker(t *testing.T) {
 		t.Fatal("the parked fact outlived the wake")
 	}
 }
+
+// reportingStore adds a session's reports to the fake store.
+type reportingStore struct {
+	*fakeStore
+	reports   map[domain.SessionID][]domain.ReportRecord
+	delegated []domain.SessionID
+}
+
+func (s *reportingStore) ListDelegatedSessions(context.Context) ([]domain.SessionID, error) {
+	return s.delegated, nil
+}
+
+func (s *reportingStore) RecordSessionInteraction(_ context.Context, id domain.SessionID, _ string, at time.Time) error {
+	rec := s.sessions[id]
+	rec.Metadata.LatestInteractionAt = at
+	s.sessions[id] = rec
+	return nil
+}
+
+func (s *reportingStore) ListReportsBySession(_ context.Context, id domain.SessionID) ([]domain.ReportRecord, error) {
+	return s.reports[id], nil
+}
+
+// viewedChatLauncher reports whether a Chat is on screen.
+type viewedChatLauncher struct {
+	*parkingChatLauncher
+	viewed bool
+}
+
+func (l *viewedChatLauncher) HasChatView(domain.SessionID) bool { return l.viewed }
+
+var autoParkPolicy = AutoParkPolicy{Enabled: true, Idle: 15 * time.Minute}
+
+// newAutoParkManager is a terminal worker that went quiet at quietAt, on a
+// clock the test moves.
+func newAutoParkManager(t *testing.T) (*Manager, *reportingStore, *time.Time, *viewerGate) {
+	t.Helper()
+	m, st, _, _ := newParkingTerminalManager(t)
+	rs := &reportingStore{fakeStore: st, reports: map[domain.SessionID][]domain.ReportRecord{}}
+	m.store = rs
+	quietAt := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	rec := st.sessions["mer-1"]
+	rec.Activity.LastActivityAt = quietAt
+	st.sessions["mer-1"] = rec
+	now := quietAt
+	m.clock = func() time.Time { return now }
+	gate := &viewerGate{}
+	m.SetTerminalInputGate(gate)
+	return m, rs, &now, gate
+}
+
+func TestAutoParkParksAWorkerIdleForTheIdlePeriod(t *testing.T) {
+	m, st, now, _ := newAutoParkManager(t)
+	ctx := context.Background()
+
+	*now = now.Add(14 * time.Minute)
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if _, parked := st.parkings["mer-1"]; parked {
+		t.Fatal("parked a worker idle for less than the idle period")
+	}
+	*now = now.Add(time.Minute)
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if fact, parked := st.parkings["mer-1"]; !parked || fact.Reason != domain.ParkReasonIdle {
+		t.Fatalf("parked fact = %+v (found %t), want reason idle", fact, parked)
+	}
+}
+
+func TestAutoParkParksAWorkerThatReportedDoneAfterTheGrace(t *testing.T) {
+	m, st, now, _ := newAutoParkManager(t)
+	ctx := context.Background()
+	quietAt := *now
+	st.reports["mer-1"] = []domain.ReportRecord{
+		{State: domain.ReportCheckpoint, CreatedAt: quietAt.Add(-time.Hour)},
+		{State: domain.ReportDone, CreatedAt: quietAt},
+		{Message: "a note after done", CreatedAt: quietAt},
+	}
+
+	*now = quietAt.Add(AutoParkDoneGrace - time.Second)
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if _, parked := st.parkings["mer-1"]; parked {
+		t.Fatal("parked a finished worker inside the grace period")
+	}
+	*now = quietAt.Add(AutoParkDoneGrace)
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if fact, parked := st.parkings["mer-1"]; !parked || fact.Reason != domain.ParkReasonDone {
+		t.Fatalf("parked fact = %+v (found %t), want reason done", fact, parked)
+	}
+}
+
+func TestAutoParkTreatsAWorkerDirectedAfterDoneAsIdle(t *testing.T) {
+	m, st, now, _ := newAutoParkManager(t)
+	quietAt := *now
+	st.reports["mer-1"] = []domain.ReportRecord{{State: domain.ReportDone, CreatedAt: quietAt.Add(-time.Minute)}}
+	rec := st.sessions["mer-1"]
+	rec.Metadata.LatestInteractionAt = quietAt.Add(-30 * time.Second)
+	st.sessions["mer-1"] = rec
+
+	*now = quietAt.Add(AutoParkDoneGrace)
+	if err := m.AutoParkWorkers(context.Background(), autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if _, parked := st.parkings["mer-1"]; parked {
+		t.Fatal("parked a worker given new work after it reported done before the idle period")
+	}
+}
+
+func TestAutoParkSkipsWorkersItMustLeaveRunning(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(m *Manager, st *reportingStore, gate *viewerGate)
+		idle  AutoParkPolicy
+	}{
+		{name: "turned off", idle: AutoParkPolicy{Idle: 15 * time.Minute}},
+		{name: "terminal on screen", setup: func(_ *Manager, _ *reportingStore, gate *viewerGate) {
+			gate.onScreen = true
+		}},
+		{name: "no way to tell who watches", setup: func(m *Manager, _ *reportingStore, _ *viewerGate) {
+			m.SetTerminalInputGate(nil)
+		}},
+		{name: "running a command", setup: func(m *Manager, _ *reportingStore, _ *viewerGate) {
+			m.runtime = commandWorkloadRuntime{&fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}
+		}},
+		{name: "taking a turn", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
+			setActivity(st, domain.ActivityActive)
+		}},
+		{name: "waiting for approval", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
+			setActivity(st, domain.ActivityBlocked)
+		}},
+		{name: "waiting for input", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
+			setActivity(st, domain.ActivityWaitingInput)
+		}},
+		{name: "pinned", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
+			rec := st.sessions["mer-1"]
+			rec.IsPinned = true
+			st.sessions["mer-1"] = rec
+		}},
+		{name: "orchestrator", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
+			rec := st.sessions["mer-1"]
+			rec.Kind = domain.KindOrchestrator
+			st.sessions["mer-1"] = rec
+		}},
+		{name: "bot", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
+			rec := st.sessions["mer-1"]
+			rec.ProjectID, rec.BotID = "", "bot-1"
+			st.sessions["mer-1"] = rec
+		}},
+		{name: "placed here by another AO daemon", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
+			st.delegated = []domain.SessionID{"mer-1"}
+		}},
+		{name: "project turns it off", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
+			project := st.projects["mer"]
+			project.Config.AutoPark.Disabled = true
+			st.projects["mer"] = project
+		}},
+		{name: "project idle period not reached", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
+			project := st.projects["mer"]
+			project.Config.AutoPark.IdleMinutes = 60
+			st.projects["mer"] = project
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, now, gate := newAutoParkManager(t)
+			if tc.setup != nil {
+				tc.setup(m, st, gate)
+			}
+			policy := autoParkPolicy
+			if tc.idle.Idle != 0 {
+				policy = tc.idle
+			}
+			*now = now.Add(30 * time.Minute)
+			if err := m.AutoParkWorkers(context.Background(), policy); err != nil {
+				t.Fatal(err)
+			}
+			if fact, parked := st.parkings["mer-1"]; parked {
+				t.Fatalf("parked %+v", fact)
+			}
+			if st.sessions["mer-1"].Activity.State == domain.ActivityExited {
+				t.Fatal("stopped the agent")
+			}
+		})
+	}
+}
+
+func TestAutoParkLeavesARefusedWorkerAloneUntilTheRetry(t *testing.T) {
+	m, st, now, _ := newAutoParkManager(t)
+	ctx := context.Background()
+	rt := m.runtime
+	m.runtime = commandWorkloadRuntime{&fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}
+	*now = now.Add(30 * time.Minute)
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	m.runtime = rt
+	*now = now.Add(autoParkRetry - time.Second)
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if _, parked := st.parkings["mer-1"]; parked {
+		t.Fatal("retried a refused worker before the retry interval")
+	}
+	*now = now.Add(time.Second)
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if _, parked := st.parkings["mer-1"]; !parked {
+		t.Fatal("did not retry the worker once its command ended")
+	}
+}
+
+func TestAutoParkedWorkerWakesOnSendLikeAManualOne(t *testing.T) {
+	m, st, now, _ := newAutoParkManager(t)
+	ctx := context.Background()
+	*now = now.Add(15 * time.Minute)
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Send(ctx, "mer-1", "new task", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, still := st.parkings["mer-1"]; still {
+		t.Fatal("the parked fact outlived the wake")
+	}
+	if st.sessions["mer-1"].Metadata.RuntimeLaunchID != "launch-new" {
+		t.Fatal("send did not resume the automatically parked worker")
+	}
+}
+
+func TestAutoParkChatWorkerRespectsAnOpenView(t *testing.T) {
+	launcher := &recordingLauncher{live: true}
+	m, st, _ := newChatManager(t, nil)
+	chat := &viewedChatLauncher{parkingChatLauncher: &parkingChatLauncher{recordingLauncher: launcher, store: st}, viewed: true}
+	m.chat = chat
+	seedChatResumeSession(st, domain.ActivityIdle)
+	rec := st.sessions["mer-1"]
+	rec.Metadata.ControllerGeneration = "gen-1"
+	quietAt := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	rec.Activity.LastActivityAt = quietAt
+	st.sessions["mer-1"] = rec
+	m.clock = func() time.Time { return quietAt.Add(time.Hour) }
+	ctx := context.Background()
+
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if _, parked := st.parkings["mer-1"]; parked {
+		t.Fatal("parked a Chat worker someone has open")
+	}
+	chat.viewed = false
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if fact, parked := st.parkings["mer-1"]; !parked || fact.Reason != domain.ParkReasonIdle {
+		t.Fatalf("parked fact = %+v (found %t), want reason idle", fact, parked)
+	}
+}
+
+func setActivity(st *reportingStore, state domain.ActivityState) {
+	rec := st.sessions["mer-1"]
+	rec.Activity.State = state
+	st.sessions["mer-1"] = rec
+}
+
+func TestAutoParkGivesAWokenFinishedWorkerTheIdlePeriod(t *testing.T) {
+	m, st, now, _ := newAutoParkManager(t)
+	ctx := context.Background()
+	quietAt := *now
+	st.reports["mer-1"] = []domain.ReportRecord{{State: domain.ReportDone, CreatedAt: quietAt}}
+	*now = quietAt.Add(AutoParkDoneGrace)
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if fact := st.parkings["mer-1"]; fact.Reason != domain.ParkReasonDone {
+		t.Fatalf("parked fact = %+v, want reason done", fact)
+	}
+
+	woken := now.Add(time.Minute)
+	*now = woken
+	if _, err := m.Wake(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	rec := st.sessions["mer-1"]
+	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: woken}
+	st.sessions["mer-1"] = rec
+
+	*now = woken.Add(AutoParkDoneGrace)
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if fact, parked := st.parkings["mer-1"]; parked {
+		t.Fatalf("parked a woken finished worker again after the done grace: %+v", fact)
+	}
+	*now = woken.Add(autoParkPolicy.Idle)
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if fact, parked := st.parkings["mer-1"]; !parked || fact.Reason != domain.ParkReasonIdle {
+		t.Fatalf("parked fact = %+v (found %t), want reason idle after the idle period", fact, parked)
+	}
+}

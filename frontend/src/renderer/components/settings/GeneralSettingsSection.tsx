@@ -31,7 +31,7 @@ import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machi
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
 import { BotsExperienceRow } from "./BotsExperienceRow";
-import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateSuggestNextMessage, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateAutoPark, useUpdateCanvas, useUpdateSkillSharing, useUpdateSuggestNextMessage, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -236,6 +236,49 @@ function SessionRetentionRow() {
 				disabled={isLoading || saving}
 			/>
 		</SettingsRow>
+	);
+}
+
+const AUTO_PARK_IDLE_MINUTES = [5, 15, 30, 60, 120];
+
+/**
+ * Automatic parking of idle and finished workers, and how long a worker stays
+ * idle first. Daemon-owned: the daemon does the parking. Hidden on a daemon
+ * that predates it.
+ */
+function AutoParkRows() {
+	const { t } = useTranslation();
+	const { settings, isLoading } = useSettings();
+	const { update, saving, error } = useUpdateAutoPark();
+	const enabled = settings?.autoPark;
+	const minutes = settings?.autoParkIdleMinutes;
+	if (enabled === undefined || minutes === undefined) return null;
+	const choices = AUTO_PARK_IDLE_MINUTES.includes(minutes) ? AUTO_PARK_IDLE_MINUTES : [...AUTO_PARK_IDLE_MINUTES, minutes].sort((a, b) => a - b);
+	const options: SettingsOption<string>[] = choices.map((choice) => ({ value: String(choice), label: t("settings.autoPark.minutes", { minutes: choice }) }));
+	return (
+		<>
+			<SettingsRow
+				className="rounded-none"
+				label={t("settings.autoPark.label")}
+				description={error ? <span role="alert" className="text-error">{error}</span> : t("settings.autoPark.description")}
+			>
+				<Switch
+					aria-label={t("settings.autoPark.label")}
+					checked={enabled}
+					disabled={isLoading || saving}
+					onCheckedChange={(next) => update({ enabled: next, idleMinutes: minutes })}
+				/>
+			</SettingsRow>
+			<SettingsRow label={t("settings.autoPark.idleLabel")}>
+				<SettingsOptionMenu
+					aria-label={t("settings.autoPark.idleLabel")}
+					value={String(minutes)}
+					options={options}
+					onChange={(next) => update({ enabled, idleMinutes: Number(next) })}
+					disabled={isLoading || saving || !enabled}
+				/>
+			</SettingsRow>
+		</>
 	);
 }
 
@@ -561,6 +604,7 @@ export function GeneralSettingsSection({
 				<SkillSharingRow />
 				<SuggestNextMessageRow />
 				<SessionRetentionRow />
+				<AutoParkRows />
 				<TerminalShellRows />
 				<SettingsRow label={t("settings.terminalCopyOnSelect")}>
 					<Switch

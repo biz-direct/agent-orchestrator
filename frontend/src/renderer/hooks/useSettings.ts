@@ -54,6 +54,10 @@ export interface Settings {
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
+	/** Idle and finished workers are parked. Absent on a daemon that predates it. */
+	autoPark?: boolean;
+	/** Minutes a worker stays idle before it is parked. */
+	autoParkIdleMinutes?: number;
 }
 
 const settingsReadTimeoutMs = 10_000;
@@ -109,6 +113,9 @@ export function settingsQueryOptions(hostId?: string) {
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
+				// Absent on a daemon that predates automatic parking, which hides the rows.
+				autoPark: data?.autoPark,
+				autoParkIdleMinutes: data?.autoParkIdleMinutes,
 			};
 		},
 	};
@@ -281,6 +288,24 @@ export function useUpdateSessionRetention() {
 
 	return {
 		update: (days: number) => mutation.mutate(days),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+export function useUpdateAutoPark() {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (body: { enabled: boolean; idleMinutes: number }) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/auto-park", { body });
+			if (error) throw error;
+			return data;
+		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+	});
+
+	return {
+		update: (body: { enabled: boolean; idleMinutes: number }) => mutation.mutate(body),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

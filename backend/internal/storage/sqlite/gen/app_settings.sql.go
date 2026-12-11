@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, global_orchestrator_rules, harness_defaults, version_refresh, global_worker_rules, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, suggest_next_message FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, global_orchestrator_rules, harness_defaults, version_refresh, global_worker_rules, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, suggest_next_message, auto_park, auto_park_idle_minutes FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -40,6 +40,8 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.BotsExperience,
 		&i.Canvas,
 		&i.SuggestNextMessage,
+		&i.AutoPark,
+		&i.AutoParkIdleMinutes,
 	)
 	return i, err
 }
@@ -83,6 +85,21 @@ type SetAccountHandoffParams struct {
 
 func (q *Queries) SetAccountHandoff(ctx context.Context, arg SetAccountHandoffParams) error {
 	_, err := q.db.ExecContext(ctx, setAccountHandoff, arg.AccountHandoff, arg.UpdatedAt)
+	return err
+}
+
+const setAutoPark = `-- name: SetAutoPark :exec
+UPDATE app_settings SET auto_park = ?, auto_park_idle_minutes = ?, updated_at = ? WHERE id = 1
+`
+
+type SetAutoParkParams struct {
+	AutoPark            bool
+	AutoParkIdleMinutes int64
+	UpdatedAt           time.Time
+}
+
+func (q *Queries) SetAutoPark(ctx context.Context, arg SetAutoParkParams) error {
+	_, err := q.db.ExecContext(ctx, setAutoPark, arg.AutoPark, arg.AutoParkIdleMinutes, arg.UpdatedAt)
 	return err
 }
 

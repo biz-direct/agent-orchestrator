@@ -625,6 +625,7 @@ type Manager struct {
 	// updateStops holds input gates of terminals stopped for an update.
 	updateStops updateStops
 	parks       parkLocks
+	autoParks   autoParkBackoff
 	// versionRetries are sessions a version move could not start again.
 	versionRetries versionRetries
 	// versionMoves bounds the version moves restarting sessions at once.

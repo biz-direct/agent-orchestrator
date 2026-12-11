@@ -83,6 +83,10 @@ type ProjectConfig struct {
 	// drifting out of sync with a project-config list.
 	ContainerReap ContainerReapConfig `json:"containerReap,omitempty"`
 
+	// AutoPark tunes automatic parking of this project's workers. Empty
+	// follows the daemon's setting.
+	AutoPark AutoParkConfig `json:"autoPark,omitempty"`
+
 	// AutoReview controls whether new worker sessions spawned for this project
 	// have automatic PR review enabled by default. The default (false) leaves
 	// sessions with auto-review off; enabling it copies the setting into each
@@ -238,6 +242,14 @@ type ContainerReapConfig struct {
 	Disabled bool `json:"disabled,omitempty"`
 }
 
+// AutoParkConfig is the project-level override of automatic parking.
+type AutoParkConfig struct {
+	// Disabled keeps this project's workers from being parked automatically.
+	Disabled bool `json:"disabled,omitempty"`
+	// IdleMinutes replaces the daemon's idle period for this project; 0 keeps it.
+	IdleMinutes int `json:"idleMinutes,omitempty"`
+}
+
 // ReviewerConfig names one reviewer agent by harness. The harness is drawn from
 // the reviewer vocabulary (ReviewerHarness), which is distinct from the worker
 // AgentHarness set.
@@ -366,6 +378,9 @@ func (c ProjectConfig) Validate() error {
 	}
 	if err := validateNameComponent("sessionPrefix", c.SessionPrefix); err != nil {
 		return err
+	}
+	if c.AutoPark.IdleMinutes < 0 || c.AutoPark.IdleMinutes > 24*60 {
+		return errors.Errorf("autoPark.idleMinutes: must be between 0 and %d", 24*60)
 	}
 	seenEnv := make(map[string]bool, len(c.Env))
 	for key, value := range c.Env {

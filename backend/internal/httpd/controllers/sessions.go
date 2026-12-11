@@ -37,6 +37,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
@@ -496,6 +497,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
+	c.markDelegated(r, sess.ID)
 	resp := SpawnSessionResponse{Session: sessionView(r, c.HostID, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes, Placement: placement}
 	if c.Pipelines != nil && in.Kind == domain.KindWorker && sess.ProjectID != "" {
 		requester := domain.PipelineRequestedByUser
@@ -2520,6 +2522,7 @@ func (c *SessionsController) restore(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
+	c.markDelegated(r, sessionID(r))
 	envelope.WriteJSON(w, http.StatusOK, RestoreSessionResponse{OK: true, SessionID: sessionID(r), RestoreMode: out.Mode, Session: sessionView(r, c.HostID, out.Session)})
 }
 
@@ -4093,4 +4096,21 @@ func (c *SessionsController) listKeptArtifacts(w http.ResponseWriter, r *http.Re
 		})
 	}
 	envelope.WriteJSON(w, http.StatusOK, ListKeptArtifactsResponse{Sets: out})
+}
+
+// markDelegated records a session a controller placed on this host: it says
+// so with WorkerPlacementHeader, over the LAN listener with an account token.
+// The header alone decides, because a person's own `ao spawn --host` and
+// desktop remotes use the same token; those workers are parked as usual.
+func (c *SessionsController) markDelegated(r *http.Request, id domain.SessionID) {
+	marker, ok := c.Svc.(interface {
+		MarkDelegated(context.Context, domain.SessionID) error
+	})
+	if !ok || r.Header.Get(domain.WorkerPlacementHeader) != "1" || !requestscope.IsLAN(r.Context()) ||
+		requestscope.CredentialFrom(r.Context()).Kind != requestscope.CredentialAccount {
+		return
+	}
+	if err := marker.MarkDelegated(context.WithoutCancel(r.Context()), id); err != nil {
+		slog.Default().Warn("spawn: could not record a delegated session", "session_id", id, "err", err)
+	}
 }
