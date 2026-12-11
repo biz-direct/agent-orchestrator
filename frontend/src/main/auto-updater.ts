@@ -560,6 +560,7 @@ let pendingForeignInstall: { version?: string } | undefined;
 const PENDING_INSTALL_POLL_MS = 5000;
 let pendingInstallPoll: ReturnType<typeof setInterval> | undefined;
 let pendingInstallPollInFlight = false;
+let lastAssessmentKey: string | undefined;
 
 function shipItCacheDir(): string {
   return path.join(os.homedir(), "Library", "Caches", `${AO_BUNDLE_ID}.ShipIt`);
@@ -583,6 +584,7 @@ export function __setInstallProbesForTesting(probes: Partial<typeof installProbe
 
 export function __resetPendingInstallForTesting(): void {
   pendingForeignInstall = undefined;
+  lastAssessmentKey = undefined;
   stopPendingInstallPoll();
 }
 
@@ -665,20 +667,29 @@ export async function reconcileInstallAttempt(stateDir: string): Promise<Pending
   const shipItRunning = await installProbes.shipItRunning();
   const shipItRequestPresent = installProbes.shipItRequestPresent();
   const assessment = assessPendingInstall({ lock, runningVersion: app.getVersion(), shipItRunning, shipItRequestPresent });
-  recordUpdateDiagnostic("install-attempt-assessed", {
-    assessment: assessment.kind, lockVersion: lock?.version, lockFromVersion: lock?.fromVersion,
-    lockAgeMs: lock ? Date.now() - lock.startedAt : undefined, shipItRunning, shipItRequestPresent,
-  });
+  const assessmentKey = [assessment.kind, lock?.version, lock?.pid, shipItRunning, shipItRequestPresent].join(":");
+  if (assessmentKey !== lastAssessmentKey) {
+    lastAssessmentKey = assessmentKey;
+    recordUpdateDiagnostic("install-attempt-assessed", {
+      assessment: assessment.kind, lockVersion: lock?.version, lockFromVersion: lock?.fromVersion,
+      lockAgeMs: lock ? Date.now() - lock.startedAt : undefined, shipItRunning, shipItRequestPresent,
+    });
+  }
   if (assessment.kind !== "idle") recordShipItLogs(stateDir);
-  if (assessment.kind === "succeeded") {
+  if (assessment.kind !== "in-progress") {
     pendingForeignInstall = undefined;
+    stopPendingInstallPoll();
+  }
+  if (assessment.kind === "idle") {
+    if (wasPending) applyInstallOnQuitPolicy();
+  } else if (assessment.kind === "succeeded") {
     releaseInstallLock(stateDir);
+    if (wasPending) applyInstallOnQuitPolicy();
   } else if (assessment.kind === "in-progress") {
     pendingForeignInstall = { version: assessment.version ?? stagedVersion };
     applyInstallOnQuitPolicy();
     startPendingInstallPoll(stateDir);
   } else if (assessment.kind === "failed") {
-    pendingForeignInstall = undefined;
     let removed: string[] = [];
     try { removed = installProbes.clearStaging(); } catch (error) {
       recordUpdateDiagnostic("restage-cleanup-failed", {}, error);

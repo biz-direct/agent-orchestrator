@@ -5725,6 +5725,41 @@ describe("single-flight install guard (#134)", () => {
     }
   });
 
+  it("clears a lockless pending install once ShipIt finishes, then stops polling without filling the updater log", async () => {
+    vi.useFakeTimers();
+    const bundle = makeBundle();
+    const restore = stubProcess("darwin", bundle.execPath);
+    vi.spyOn(os, "homedir").mockReturnValue(bundle.root);
+    try {
+      let shipItRunning = true;
+      let requestPresent = true;
+      const probe = vi.fn(async () => shipItRunning);
+      const { module, autoUpdater, statusMessages } = await importAutoUpdater();
+      module.__setInstallProbesForTesting({ shipItRunning: probe, shipItRequestPresent: () => requestPresent, clearStaging: () => [] });
+      await module.startAutoUpdates(stateDir);
+      expect(module.getUpdateStatus().installPending).toEqual({});
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      shipItRunning = false;
+      requestPresent = false;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(module.getUpdateStatus().installPending).toBeUndefined();
+      expect(statusMessages().at(-1)?.payload).not.toHaveProperty("installPending");
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
+
+      const probesAfterClear = probe.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(probe.mock.calls.length).toBe(probesAfterClear);
+      const assessed = diagnostics().filter(record => record.event === "install-attempt-assessed");
+      expect(assessed.map(record => record.assessment)).toEqual(["in-progress", "idle"]);
+    } finally {
+      restore();
+      vi.restoreAllMocks();
+      rmSync(bundle.root, { recursive: true, force: true });
+    }
+  });
+
   it("does not quit or start an unconfirmed install when Quit arrives after the earlier ShipIt exited", async () => {
     const bundle = makeBundle();
     const restore = stubProcess("darwin", bundle.execPath);
