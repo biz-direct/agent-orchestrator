@@ -43,6 +43,8 @@ type LocalProject struct {
 	// Path and DefaultBranch let the pre-flight check find unpushed commits.
 	Path          string
 	DefaultBranch string
+	// Config is the project's settings, which a remote worker follows.
+	Config domain.ProjectConfig
 }
 
 // Projects resolves a local project by id.
@@ -69,9 +71,12 @@ type Deps struct {
 	Version       string
 	Projects      Projects
 	Orchestrators Orchestrators
-	HTTP          *http.Client
-	Now           func() time.Time
-	Log           *slog.Logger
+	// WorkerRules are this computer's global worker rules, copied to a host
+	// before each remote worker starts; nil copies none.
+	WorkerRules WorkerRules
+	HTTP        *http.Client
+	Now         func() time.Time
+	Log         *slog.Logger
 }
 
 // Service pairs worker hosts, tracks their health and runs worker sessions on
@@ -83,6 +88,7 @@ type Service struct {
 	version       string
 	projects      Projects
 	orchestrators Orchestrators
+	workerRules   WorkerRules
 	http          *http.Client
 	now           func() time.Time
 	log           *slog.Logger
@@ -111,7 +117,7 @@ func New(d Deps) *Service {
 	}
 	return &Service{
 		registry: d.Registry, credentials: &credentials{path: d.CredentialsPath}, localHostID: d.LocalHostID,
-		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, http: d.HTTP, now: d.Now, log: d.Log,
+		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, http: d.HTTP, now: d.Now, log: d.Log,
 	}
 }
 

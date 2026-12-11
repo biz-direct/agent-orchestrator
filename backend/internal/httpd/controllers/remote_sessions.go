@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
@@ -168,7 +169,12 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_UNAVAILABLE", "This daemon cannot run sessions on a server", nil)
 		return
 	}
-	if refuseRemoteSpawn(w, r, host, remoteSpawnUnsupported(in.Kind, len(in.Attachments) > 0 || referencesStagedAttachments(in.Prompt), in.Pipeline != nil, in.RequestedOutput, in.AccountID)) {
+	if refuseRemoteSpawn(w, r, host, remoteSpawnUnsupported(in.Kind, len(in.Attachments) > 0 || referencesStagedAttachments(in.Prompt), runsPipeline(in.Pipeline), in.RequestedOutput, in.AccountID)) {
+		return
+	}
+	approval, err := c.remoteSpawnApproval(r.Context(), in)
+	if err != nil {
+		envelope.WriteError(w, r, err)
 		return
 	}
 	rs, err := c.Remote.SpawnRemoteSession(r.Context(), workerhost.SpawnInput{
@@ -176,13 +182,37 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		DisplayName: strings.TrimSpace(in.DisplayName), Prompt: in.Prompt, Harness: string(in.Harness),
 		Model: strings.TrimSpace(in.Model), Effort: strings.TrimSpace(in.Effort), Mode: string(in.Mode),
 		Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), IssueID: string(in.IssueID),
-		ApprovalMode: string(in.ApprovalMode),
+		ApprovalMode: string(approval), TrackerProvider: string(in.TrackerProvider),
+		TerminateOnPRMerge: in.TerminateOnPRMerge, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
+		NormalWorker: in.Pipeline != nil,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: c.remoteSessionView(rs), Placement: placement})
+}
+
+// remoteSpawnApproval is the approval mode a remote worker starts with. The
+// parent session lives on this computer, so its inherited mode and ceiling are
+// applied here; the host never hears of the parent.
+func (c *SessionsController) remoteSpawnApproval(ctx context.Context, in SpawnSessionRequest) (domain.PermissionMode, error) {
+	resolver, ok := c.Svc.(interface {
+		RemoteSpawnPermission(ctx context.Context, cfg ports.SpawnConfig) (domain.PermissionMode, error)
+	})
+	if !ok || in.ParentSessionID == "" {
+		return in.ApprovalMode, nil
+	}
+	return resolver.RemoteSpawnPermission(ctx, ports.SpawnConfig{
+		ProjectID: in.ProjectID, ParentSessionID: in.ParentSessionID, Kind: in.Kind, Harness: in.Harness,
+		AgentConfig: ports.AgentConfig{Permissions: in.ApprovalMode},
+	})
+}
+
+// runsPipeline reports a selection that runs a workflow. The explicit
+// normal-worker choice (--no-pipeline) is an ordinary worker.
+func runsPipeline(sel *domain.PipelineSelection) bool {
+	return sel != nil && sel.Mode != domain.PipelineModeNormalWorker
 }
 
 // remoteSpawnUnsupported says why a session cannot start on a server, or ""
@@ -218,7 +248,7 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_UNAVAILABLE", "This daemon cannot run sessions on a server", nil)
 		return
 	}
-	if refuseRemoteSpawn(w, r, host, remoteSpawnUnsupported(domain.KindWorker, len(in.Attachments) > 0 || referencesStagedAttachments(in.Brief), in.Pipeline != nil, "", in.AccountID)) {
+	if refuseRemoteSpawn(w, r, host, remoteSpawnUnsupported(domain.KindWorker, len(in.Attachments) > 0 || referencesStagedAttachments(in.Brief), runsPipeline(in.Pipeline), "", in.AccountID)) {
 		return
 	}
 	effort := ""
@@ -230,7 +260,8 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		Prompt: domain.SanitizeControlChars(in.Brief), Harness: string(in.Agent),
 		Model: domain.SanitizeControlChars(strings.TrimSpace(in.Model)), Effort: effort, Mode: string(in.Mode),
 		Branch: domain.SanitizeControlChars(strings.TrimSpace(in.Branch)), BaseBranch: strings.TrimSpace(in.BaseBranch),
-		ApprovalMode: string(in.ApprovalMode),
+		ApprovalMode: string(in.ApprovalMode), FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
+		NormalWorker: in.Pipeline != nil,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
