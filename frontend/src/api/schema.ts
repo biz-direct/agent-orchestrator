@@ -14175,12 +14175,15 @@ export interface components {
             cpuPercent: number;
             /** Format: double */
             load1: number;
+            /** @enum {string} */
+            pressureLevel: "normal" | "warn" | "critical";
             /** Format: double */
             pressureRaw: number;
             /** @enum {string} */
             pressureSource: "psi" | "available_pct" | "memorystatus";
             /** Format: double */
             swapBytesPerSec: number;
+            swapMeasured: boolean;
             swapTotalBytes: number;
             swapUsedBytes: number;
             totalBytes: number;
