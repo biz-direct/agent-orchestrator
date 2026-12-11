@@ -200,6 +200,8 @@ type AppSetting struct {
 	BotsExperience          bool
 	Canvas                  bool
 	SuggestNextMessage      bool
+	AutoPark                bool
+	AutoParkIdleMinutes     int64
 }
 
 type Automation struct {

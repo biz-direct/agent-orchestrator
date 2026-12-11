@@ -253,6 +253,8 @@ sql:
             go_type: "bool"
           - column: "app_settings.suggest_next_message"
             go_type: "bool"
+          - column: "app_settings.auto_park"
+            go_type: "bool"
           - column: "app_settings.canvas"
             go_type: "bool"
           - column: "app_settings.limit_history"

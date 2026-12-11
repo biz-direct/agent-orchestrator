@@ -419,6 +419,8 @@ A parked worker still hears about its PR. When its PR's CI fails, it gets review
 
 Parking is refused with `SESSION_NOT_PARKABLE` and the worker is left untouched when it is starting, taking a turn, waiting for approval or input, running a terminal command, or its conversation cannot be resumed natively; the error's `reason` is `starting`, `working`, `approval`, `command` or `resume`. Only worker sessions can be parked.
 
+AO also parks workers by itself. A worker idle for the idle period (15 minutes by default) is parked with reason `idle`; one whose latest report is `ao report --done`, and that has been quiet for 2 minutes since, is parked with reason `done`. Automatic parking follows the same rule as `ao session park`, so it never parks a worker that is starting, taking a turn, waiting for approval or input, running a terminal command or a reported background job, or whose conversation cannot be resumed. It also skips a worker that is pinned (`ao session pin`) or whose terminal or Chat is open on screen, and it never parks orchestrator, reviewer or bot sessions. A worker parked automatically wakes for `ao send`, its PR nudges and `ao session wake` exactly as one parked by hand. Turn it off or change the idle period in Settings > General (`PATCH /api/v1/settings/auto-park`). A project can opt out or use its own idle period with `ao project set-config --config-json` and `"autoPark": {"disabled": true}` or `"autoPark": {"idleMinutes": 60}`.
+
 If the exact resume fails on wake, the worker stays parked with a wake failure (`parked (wake failed)`, with `wakeFailedAt` and `wakeError` in `--json`), `ao send` fails with `SESSION_WAKE_FAILED`, and the message is kept: the next successful wake delivers it. AO never starts a fresh conversation in its place. An agent stopped with `exit-agent`, or one that crashed, is not parked: `ao send` to it still fails with `AGENT_EXITED`.
 
 **Syntax:**
@@ -463,6 +465,55 @@ ao session wake <id> [flags]
 
 ```bash
 ao session wake mer-3
+```
+
+---
+
+### ao session pin
+
+Pin a session to the top of the session list. A pinned worker is never parked automatically, however long it stays idle; `ao session park` still parks it by hand. `isPinned` is `true` in `ao session get --json`, and the desktop shows the session pinned. The desktop's Pin action does the same.
+
+**Syntax:**
+```
+ao session pin <id> [flags]
+```
+
+**Flags:**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--json` | Output as JSON | - |
+| `-p, --project string` | Project id to scope the lookup | - |
+
+**Examples:**
+
+```bash
+# Keep a worker running a long investigation warm
+ao session pin mer-3
+```
+
+---
+
+### ao session unpin
+
+Unpin a session, so an idle worker can be parked automatically again.
+
+**Syntax:**
+```
+ao session unpin <id> [flags]
+```
+
+**Flags:**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--json` | Output as JSON | - |
+| `-p, --project string` | Project id to scope the lookup | - |
+
+**Examples:**
+
+```bash
+ao session unpin mer-3
 ```
 
 ---

@@ -8,14 +8,20 @@ import (
 // ParkReason says why AO parked a worker.
 type ParkReason string
 
-// ParkReasonManual is a worker parked by `ao session park` or the desktop.
-const ParkReasonManual ParkReason = "manual"
+const (
+	// ParkReasonManual is a worker parked by `ao session park` or the desktop.
+	ParkReasonManual ParkReason = "manual"
+	// ParkReasonIdle is a worker AO parked after it stayed idle.
+	ParkReasonIdle ParkReason = "idle"
+	// ParkReasonDone is a worker AO parked after it reported done.
+	ParkReasonDone ParkReason = "done"
+)
 
 // SessionParking is the durable fact that AO stopped a worker's agent on
 // purpose, keeping what it needs to resume the exact conversation.
 type SessionParking struct {
 	ParkedAt time.Time  `json:"parkedAt"`
-	Reason   ParkReason `json:"reason" enum:"manual"`
+	Reason   ParkReason `json:"reason" enum:"manual,idle,done"`
 	Note     string     `json:"note,omitempty"`
 	// Launch is the terminal runtime launch or Chat controller generation that
 	// was stopped. A session on a later launch is no longer parked.

@@ -118,6 +118,9 @@ type sessionDTO struct {
 	// Parked is set while AO has the worker parked: its agent is stopped on
 	// purpose and wakes on its exact conversation when something needs it.
 	Parked *sessionParkedDTO `json:"parked,omitempty"`
+	// IsPinned keeps the session at the top and a worker from being parked
+	// automatically.
+	IsPinned bool `json:"isPinned,omitempty"`
 }
 
 // sessionParkedDTO mirrors domain.SessionParking.
@@ -331,6 +334,8 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionResumeAgentCommand(ctx))
 	cmd.AddCommand(newSessionParkCommand(ctx))
 	cmd.AddCommand(newSessionWakeCommand(ctx))
+	cmd.AddCommand(newSessionPinCommand(ctx))
+	cmd.AddCommand(newSessionUnpinCommand(ctx))
 	cmd.AddCommand(newSessionRenameCommand(ctx))
 	cmd.AddCommand(newSessionCleanupCommand(ctx))
 	cmd.AddCommand(newSessionDeleteCommand(ctx))

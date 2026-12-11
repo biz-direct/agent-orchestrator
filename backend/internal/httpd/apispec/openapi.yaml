@@ -22041,6 +22041,44 @@ paths:
         and retries its prompt
       tags:
       - settings
+  /api/v1/settings/auto-park:
+    patch:
+      operationId: updateAutoPark
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAutoParkRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Turn automatic parking of idle and finished workers on or off and set
+        the idle period
+      tags:
+      - settings
   /api/v1/settings/bots-experience:
     patch:
       operationId: updateBotsExperience
@@ -25945,6 +25983,13 @@ components:
           type: boolean
         disablePRFooter:
           type: boolean
+      type: object
+    AutoParkConfig:
+      properties:
+        disabled:
+          type: boolean
+        idleMinutes:
+          type: integer
       type: object
     AutoSpawnPause:
       properties:
@@ -35899,6 +35944,8 @@ components:
           type:
           - "null"
           - boolean
+        autoPark:
+          $ref: '#/components/schemas/AutoParkConfig'
         autoReview:
           type: boolean
         browserTemporary:
@@ -38317,6 +38364,8 @@ components:
         reason:
           enum:
           - manual
+          - idle
+          - done
           type: string
         wakeError:
           type: string
@@ -39101,6 +39150,16 @@ components:
             another signed-in account of the same agent with room, and the prompt
             is retried there once (Settings, Agent accounts).
           type: boolean
+        autoPark:
+          description: 'Workers idle for autoParkIdleMinutes, or finished for two
+            minutes after reporting done, are parked: their agent stops and resumes
+            on its conversation when a message, a PR nudge or Wake arrives. Orchestrators
+            and pinned workers are never parked. On by default.'
+          type: boolean
+        autoParkIdleMinutes:
+          description: Minutes a worker stays idle before it is parked automatically.
+            15 by default.
+          type: integer
         botsExperience:
           description: 'The app shows bots: creating them, their chats and their sessions.
             Off by default. The bot API and CLI work either way, and bots are kept
@@ -39179,6 +39238,8 @@ components:
       - suggestNextMessage
       - canvas
       - botsExperience
+      - autoPark
+      - autoParkIdleMinutes
       - sessionRetentionDays
       - cloudEnabled
       - cloudControlPlaneUrl
@@ -40648,6 +40709,23 @@ components:
       - path
       - content
       - expectedFileFingerprint
+      type: object
+    UpdateAutoParkRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+        idleMinutes:
+          description: Minutes a worker stays idle before it is parked.
+          maximum: 1440
+          minimum: 1
+          type:
+          - "null"
+          - integer
+      required:
+      - enabled
+      - idleMinutes
       type: object
     UpdateAutomationRequest:
       properties:

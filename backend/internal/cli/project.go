@@ -110,6 +110,11 @@ type containerReapConfig struct {
 	Disabled bool `json:"disabled,omitempty"`
 }
 
+type autoParkConfig struct {
+	Disabled    bool `json:"disabled,omitempty"`
+	IdleMinutes int  `json:"idleMinutes,omitempty"`
+}
+
 type attributionConfig struct {
 	DisableCommitTrailer bool `json:"disableCommitTrailer,omitempty"`
 	DisablePRFooter      bool `json:"disablePRFooter,omitempty"`
@@ -121,6 +126,7 @@ type attributionConfig struct {
 // (TestProjectConfigMirrorsDomainJSONKeys guards this).
 type projectConfig struct {
 	ContainerReap         *containerReapConfig `json:"containerReap,omitempty"`
+	AutoPark              *autoParkConfig      `json:"autoPark,omitempty"`
 	CanonicalRepoURL      string               `json:"canonicalRepoURL,omitempty"`
 	DefaultBranch         string               `json:"defaultBranch,omitempty"`
 	SessionPrefix         string               `json:"sessionPrefix,omitempty"`

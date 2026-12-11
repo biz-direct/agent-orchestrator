@@ -93,6 +93,13 @@ func (m *Manager) currentParking(ctx context.Context, rec domain.SessionRecord) 
 // native conversation, and records it as parked. A session that may not be
 // stopped and resumed now is refused with the wait reason and left untouched.
 func (m *Manager) Park(ctx context.Context, id domain.SessionID, reason domain.ParkReason, note string) (domain.SessionRecord, error) {
+	return m.park(ctx, id, reason, note, nil)
+}
+
+// park is Park with admit, when set, asked under the park lock whether the
+// session as it reads now may still be parked; false refuses with
+// errParkNotAdmitted.
+func (m *Manager) park(ctx context.Context, id domain.SessionID, reason domain.ParkReason, note string, admit func(domain.SessionRecord) bool) (domain.SessionRecord, error) {
 	ps, ok := m.parkingStore()
 	if !ok {
 		return domain.SessionRecord{}, ErrParkingUnsupported
@@ -101,6 +108,9 @@ func (m *Manager) Park(ctx context.Context, id domain.SessionID, reason domain.P
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
 		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, err)
+	}
+	if admit != nil && !admit(rec) {
+		return domain.SessionRecord{}, errParkNotAdmitted
 	}
 	if rec.IsTerminated {
 		return domain.SessionRecord{}, errors.Errorf("park %s: %w", id, ErrTerminated)

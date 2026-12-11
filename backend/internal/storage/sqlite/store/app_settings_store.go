@@ -52,7 +52,11 @@ type AppSettings struct {
 	// daemon deletes it; 0 keeps it.
 	SessionRetentionDays int
 	AccountHandoff       bool
-	UpdatedAt            time.Time
+	// AutoPark parks idle and finished workers; AutoParkIdleMinutes is how
+	// long a worker stays idle before it is parked.
+	AutoPark            bool
+	AutoParkIdleMinutes int
+	UpdatedAt           time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -81,6 +85,8 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		BotsExperience:          row.BotsExperience,
 		SessionRetentionDays:    int(row.SessionRetentionDays),
 		AccountHandoff:          row.AccountHandoff,
+		AutoPark:                row.AutoPark,
+		AutoParkIdleMinutes:     int(row.AutoParkIdleMinutes),
 		UpdatedAt:               row.UpdatedAt,
 	}, nil
 }
@@ -237,6 +243,20 @@ func (s *Store) SetAccountHandoff(ctx context.Context, enabled bool, now time.Ti
 		UpdatedAt:      now,
 	}); err != nil {
 		return errors.Errorf("set account handoff: %w", err)
+	}
+	return nil
+}
+
+// SetAutoPark persists automatic parking and its idle period.
+func (s *Store) SetAutoPark(ctx context.Context, enabled bool, idleMinutes int, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetAutoPark(ctx, gen.SetAutoParkParams{
+		AutoPark:            enabled,
+		AutoParkIdleMinutes: int64(idleMinutes),
+		UpdatedAt:           now,
+	}); err != nil {
+		return errors.Errorf("set auto park: %w", err)
 	}
 	return nil
 }

@@ -5066,6 +5066,9 @@ type SettingsResponse struct {
 	Canvas bool `json:"canvas" description:"Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab."`
 	// BotsExperience shows the bot UI in the app.
 	BotsExperience bool `json:"botsExperience" description:"The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off."`
+	// AutoPark parks idle and finished workers.
+	AutoPark            bool `json:"autoPark" description:"Workers idle for autoParkIdleMinutes, or finished for two minutes after reporting done, are parked: their agent stops and resumes on its conversation when a message, a PR nudge or Wake arrives. Orchestrators and pinned workers are never parked. On by default."`
+	AutoParkIdleMinutes int  `json:"autoParkIdleMinutes" description:"Minutes a worker stays idle before it is parked automatically. 15 by default."`
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
 	// CloudEnabled reports whether the cloud offering is available: on for
@@ -5173,6 +5176,12 @@ type UpdateCommitAttributionRequest struct {
 // UpdateChatHibernationRequest flips the daemon-owned idle Chat gate.
 type UpdateChatHibernationRequest struct {
 	Enabled *bool `json:"enabled"`
+}
+
+// UpdateAutoParkRequest switches automatic parking and sets its idle period.
+type UpdateAutoParkRequest struct {
+	Enabled     *bool `json:"enabled"`
+	IdleMinutes *int  `json:"idleMinutes" description:"Minutes a worker stays idle before it is parked." minimum:"1" maximum:"1440"`
 }
 
 // UpdateBotsExperienceRequest switches the Bots Experience setting.

@@ -58,6 +58,7 @@ func (c *SettingsController) Register(r chi.Router) {
 	r.Patch("/settings/commit-attribution", c.setCommitAttribution)
 	r.Patch("/settings/session-retention", c.setSessionRetention)
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
+	r.Patch("/settings/auto-park", c.setAutoPark)
 	r.Patch("/settings/harness-defaults/{agent}", c.setHarnessDefault)
 }
 
@@ -247,6 +248,39 @@ func (c *SettingsController) setCanvas(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
 
+// AutoParkSettings switches automatic parking. It is separate from
+// SettingsService so services that predate parking need not implement it.
+type AutoParkSettings interface {
+	SetAutoPark(ctx context.Context, enabled bool, idleMinutes int) (settingssvc.Snapshot, error)
+}
+
+func (c *SettingsController) setAutoPark(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(AutoParkSettings)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/auto-park")
+		return
+	}
+	var req UpdateAutoParkRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.Enabled == nil || req.IdleMinutes == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"AUTO_PARK_INVALID", "enabled and idleMinutes are required", nil)
+		return
+	}
+	snapshot, err := svc.SetAutoPark(r.Context(), *req.Enabled, *req.IdleMinutes)
+	if errors.Is(err, settingssvc.ErrAutoParkUnsupported) {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/auto-park")
+		return
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
 // BotsExperienceSettings switches the Bots Experience setting. It is separate
 // from SettingsService so services that predate bots need not implement it.
 type BotsExperienceSettings interface {
@@ -399,6 +433,8 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		SessionRetentionDays:    snapshot.SessionRetentionDays,
 		CloudEnabled:            offering.CloudEnabled(),
 		AccountHandoff:          snapshot.AccountHandoff,
+		AutoPark:                snapshot.AutoPark,
+		AutoParkIdleMinutes:     snapshot.AutoParkIdleMinutes,
 		CloudControlPlaneURL:    offering.CloudControlPlaneURL,
 		TrackerIntakeEnabled:    offering.TrackerIntakeEnabled,
 	}

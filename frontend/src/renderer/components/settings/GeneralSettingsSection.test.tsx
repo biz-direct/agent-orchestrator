@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 
-const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSkillSharingMock, updateSuggestNextMessageMock, skillSharingError } = vi.hoisted(() => ({
+const { settingsMock, updateRetentionMock, updateAutoParkMock, updateCommitAttributionMock, updateSkillSharingMock, updateSuggestNextMessageMock, skillSharingError } = vi.hoisted(() => ({
+	updateAutoParkMock: vi.fn(),
 	updateSkillSharingMock: vi.fn(),
 	updateSuggestNextMessageMock: vi.fn(),
 	skillSharingError: { current: undefined as string | undefined },
@@ -20,6 +21,7 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateSessionInterface: () => idle,
 	useUpdateVersionRefresh: () => idle,
 	useUpdateSessionRetention: () => ({ update: updateRetentionMock, saving: false, error: undefined }),
+	useUpdateAutoPark: () => ({ update: updateAutoParkMock, saving: false, error: undefined }),
 	useUpdateSkillSharing: () => ({ update: updateSkillSharingMock, saving: false, error: skillSharingError.current }),
 	useUpdateSuggestNextMessage: () => ({ update: updateSuggestNextMessageMock, saving: false, error: undefined }),
 	useUpdateCommitAttribution: () => ({ update: updateCommitAttributionMock, saving: false, error: undefined }),
@@ -95,6 +97,50 @@ describe("archived session retention", () => {
 		renderSection();
 
 		expect(screen.queryByRole("button", { name: "Delete archived sessions" })).not.toBeInTheDocument();
+	});
+});
+
+describe("automatic parking", () => {
+	beforeEach(() => updateAutoParkMock.mockReset());
+
+	it("is hidden on a daemon that predates it", () => {
+		settingsMock.mockReturnValue(settings({}));
+		renderSection();
+
+		expect(screen.queryByRole("switch", { name: "Park idle workers" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Park idle workers after" })).not.toBeInTheDocument();
+	});
+
+	it("turns it off, keeping the idle period", async () => {
+		settingsMock.mockReturnValue(settings({ autoPark: true, autoParkIdleMinutes: 15 }));
+		renderSection();
+
+		const toggle = screen.getByRole("switch", { name: "Park idle workers" });
+		expect(toggle).toBeChecked();
+		await userEvent.click(toggle);
+
+		expect(updateAutoParkMock).toHaveBeenCalledWith({ enabled: false, idleMinutes: 15 });
+	});
+
+	it("saves the chosen idle period", async () => {
+		settingsMock.mockReturnValue(settings({ autoPark: true, autoParkIdleMinutes: 15 }));
+		renderSection();
+
+		const menu = screen.getByRole("button", { name: "Park idle workers after" });
+		expect(menu).toHaveTextContent("15 minutes");
+		await userEvent.click(menu);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "30 minutes" }));
+
+		expect(updateAutoParkMock).toHaveBeenCalledWith({ enabled: true, idleMinutes: 30 });
+	});
+
+	it("locks the idle period while it is off", () => {
+		settingsMock.mockReturnValue(settings({ autoPark: false, autoParkIdleMinutes: 45 }));
+		renderSection();
+
+		const menu = screen.getByRole("button", { name: "Park idle workers after" });
+		expect(menu).toHaveTextContent("45 minutes");
+		expect(menu).toBeDisabled();
 	});
 });
 
