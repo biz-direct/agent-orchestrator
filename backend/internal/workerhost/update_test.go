@@ -523,3 +523,36 @@ func TestUpdateAvailable(t *testing.T) {
 		t.Error("a development build offered an update")
 	}
 }
+
+// TestNeverCallsTheUpdateRouteOfAnOlderHost: a host without
+// workerHostUpdate:1 (0.3.2 and older) serves POST /api/v1/remote-host/update
+// to any paired client, but there it installs upstream's newest release over
+// this fork. No path through this computer may call it: not the update in any
+// outcome, forced or not, and not the health checks.
+func TestNeverCallsTheUpdateRouteOfAnOlderHost(t *testing.T) {
+	ctx := context.Background()
+	for name, host := range map[string]*updateHost{
+		"bootstrap succeeds":    {version: "0.3.2", supported: true, terminalOut: "AO_UPDATE_RESULT:0\r\n"},
+		"bootstrap fails":       {version: "0.3.2", supported: true, terminalOut: "Failed to connect to bus\r\nAO_UPDATE_RESULT:1\r\n"},
+		"not a service":         {version: "0.3.2", supported: false},
+		"already on the target": {version: "0.3.3", supported: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := updateService(t, "0.3.3", host)
+			for _, input := range []UpdateInput{{}, {Force: true}, {Version: "0.3.4", Force: true}} {
+				if _, err := svc.StartUpdate(ctx, "vm", input); err == nil {
+					awaitUpdate(t, svc)
+				}
+			}
+			if _, err := svc.Check(ctx, "vm"); err != nil {
+				t.Fatal(err)
+			}
+			svc.CheckAll(ctx)
+			host.set(func(h *updateHost) {
+				if len(h.started) != 0 {
+					t.Fatalf("POST /api/v1/remote-host/update was sent to an older host: %+v", h.started)
+				}
+			})
+		})
+	}
+}
