@@ -16,7 +16,7 @@ import { createRendererCloudCpClient } from "./useCloudCp";
 import { useTranslation } from "react-i18next";
 import { settingsQueryKey, type Settings } from "./useSettings";
 import type { CloudCpSession } from "../lib/cloud-cp";
-import { clientForHost } from "../lib/host-clients";
+import { clientForHost, lifecycleClientForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey, sessionUiKey } from "../lib/hosts";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 import { prepareUnpublish, sessionDeleteTargets, warnLinksStillLive } from "../lib/unpublish-artifacts";
@@ -75,7 +75,7 @@ async function archiveSession(queryClient: QueryClient, session: TerminateSessio
 		return deleted.artifactsDeleted === true;
 	}
 
-	const { data, error, response } = await (session.hostId ? clientForHost(session.hostId) : apiClient).POST("/api/v1/sessions/{sessionId}/kill", {
+	const { data, error, response } = await lifecycleClientForHost(session.hostId).POST("/api/v1/sessions/{sessionId}/kill", {
 		params: { path: { sessionId: session.id } },
 		body: session.deleteArtifacts ? { deleteArtifacts: true } : undefined,
 	});

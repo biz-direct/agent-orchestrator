@@ -181,8 +181,9 @@ import { useSessionSwitchStore } from "../stores/session-switch-store";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useHostConnection } from "../hooks/useHostConnection";
+import { useWorkerHostRoute } from "../hooks/useWorkerHostRoute";
 import { sessionReviewsQueryKey } from "../lib/session-reviews";
-import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
+import { HOST_UNREACHABLE_CODES, refKey, sessionUiKey } from "../lib/hosts";
 import { localFileDetailFromInspect, resolveSessionWorkspacePath, sessionLocalFileQueryKey, sessionWorkspaceFilesQueryOptions, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { isAbsoluteFileReference, matchWorkspaceFilePath, normalizeWorkspaceFileReference } from "../lib/workspace-file-path";
 import { isKnownTextFilePath, isUnpreviewableBinaryPath } from "../../shared/local-file";
@@ -474,7 +475,40 @@ type SessionViewProps = {
 	cloudOrgId?: string;
 	projectId?: string;
 	hostId?: string;
+	/**
+	 * Set when hostId is a remote worker's server (see SessionRouteView): the
+	 * worker as this computer's session list knows it. Its server is reached
+	 * through the local daemon, so features out of scope for remote workers
+	 * (the Browser preview) stay off, and its last known state stands in when
+	 * the server cannot be read.
+	 */
+	workerSession?: RemoteWorkerSession;
 };
+
+type RemoteWorkerSession = WorkspaceSession & { workerHost: NonNullable<WorkspaceSession["workerHost"]> };
+
+/**
+ * A session routed by this computer's own session routes. A remote worker
+ * shows its live conversation, terminal and branch views from its server,
+ * through the per-session host routing a remote host's session uses
+ * (useWorkerHostRoute). While that route is being found nothing is shown;
+ * when the worker's server is no longer paired, the local view keeps its
+ * RemoteWorkerPane.
+ */
+export function SessionRouteView(props: Omit<SessionViewProps, "hostId" | "workerSession">) {
+	const workspaces = useWorkspaceQuery({ includeCloud: false }).data;
+	const listed = workspaces
+		?.filter((workspace) => !props.projectId || workspace.id === props.projectId)
+		.flatMap((workspace) => workspace.sessions)
+		.find((candidate) => candidate.id === props.sessionId);
+	const workerSession = listed?.workerHost ? { ...listed, workerHost: listed.workerHost } : undefined;
+	const route = useWorkerHostRoute(workerSession);
+	if (workerSession && route.hostId) {
+		return <SessionView key={refKey({ host: route.hostId, id: props.sessionId })} hostId={route.hostId} sessionId={props.sessionId} workerSession={workerSession} />;
+	}
+	if (route.pending) return null;
+	return <SessionView {...props} />;
+}
 
 // The session detail screen: terminal + git rail, with shared tab-strip chrome
 // and session actions inside the center panel on every desktop platform.
@@ -723,7 +757,7 @@ type PendingFileClose =
 	| { kind: "close"; sessionId: string; path: string }
 	| { kind: "leave" | "quit"; sessionId: string; paths: readonly string[]; resolve: (proceed: boolean) => void };
 
-export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: SessionViewProps) {
+export function SessionView({ sessionId, cloudOrgId, projectId, hostId, workerSession }: SessionViewProps) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const uiSessionId = sessionUiKey(sessionId, hostId);
@@ -2245,16 +2279,17 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// A completed session's HTML artifact is static output the daemon keeps
 	// serving, so an artifact preview the user opened stays visible; every other
 	// preview of a terminated session is a stale DB fact and is still torn down.
-	const browserTerminated = sessionBrowserUnavailable(session, hostId);
+	// The Browser preview is out of scope for a remote worker.
+	const browserTerminated = Boolean(workerSession) || sessionBrowserUnavailable(session, hostId);
 	const browserView = useBrowserView({
 		sessionId: uiSessionId,
-		origin: hostId ? { hostId, sessionId, proxyBase: remoteBase ?? "" } : undefined,
+		origin: hostId && !workerSession ? { hostId, sessionId, proxyBase: remoteBase ?? "" } : undefined,
 		cloudAgentBrowser: session?.cloud && cloudCpReady ? { baseUrl: cloudCpBaseUrl, orgId: session.cloud.orgId, sessionId: session.id } : undefined,
 		active: browserSlotVisible,
 		poppedOut: browserPoppedOut,
 		terminated: browserTerminated,
 		sessionEnded: session?.isTerminated,
-		previewUrl,
+		previewUrl: workerSession ? undefined : previewUrl,
 		previewRevision,
 	});
 	const browserAnnotationQueue = useBrowserAnnotationQueue({
@@ -3818,6 +3853,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				(routeError instanceof CloudCpError && routeError.status === 403)
 			))
 		);
+		// A remote worker whose server cannot be read shows what this computer
+		// last heard from it, and keeps its message control; the live views
+		// return on their own once the server answers again.
+		if (workerSession && (hostUnreachable || remoteSessionQuery.isError)) {
+			return <RemoteWorkerPane session={workerSession} />;
+		}
 		return (
 			<div className="flex h-full min-h-0 flex-col bg-background" data-testid="session-missing">
 				<PageTopbar />
@@ -4345,7 +4386,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							onToggleBrowserPopOut={handleToggleBrowserPopOut}
 							onViewChange={transitionInspectorView}
 							view={inspectorView}
-							browserView={hostId || inspectorView === "browser" ? browserView : undefined}
+							browserView={!workerSession && (hostId || inspectorView === "browser") ? browserView : undefined}
 							session={session}
 							standaloneAgent={sessionWorkspace?.standaloneAgent === true}
 						/>

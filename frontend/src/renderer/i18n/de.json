@@ -2718,7 +2718,7 @@
 	"workerHost.needsSignIn": "{{host}} braucht eine Anmeldung",
 	"workerHost.needsUpdate": "{{host}} braucht ein Update",
 	"workerHost.pane.title": "Dieser Worker läuft auf {{host}}",
-	"workerHost.pane.description": "Gespräch und Terminal bleiben auf dem Server. Nachrichten von hier erreichen den Agenten dort.",
+	"workerHost.pane.description": "Live-Gespräch und Terminal lassen sich gerade nicht öffnen. Nachrichten von hier erreichen den Agenten auf dem Server trotzdem.",
 	"workerHost.pane.messageLabel": "Nachricht an den Worker",
 	"workerHost.pane.messagePlaceholder": "Bitte um eine Änderung oder nenne den nächsten Schritt",
 	"workerHost.pane.send": "Senden",

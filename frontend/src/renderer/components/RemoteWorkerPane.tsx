@@ -19,11 +19,12 @@ const isLinux = isLinuxPlatform();
 type SendState = { kind: "idle" } | { kind: "sending" } | { kind: "sent" } | { kind: "failed"; message: string };
 
 /**
- * The session surface of a remote worker. Its conversation and terminal live
- * on the server and are not streamed to this Mac yet, so in their place it
- * says where the worker runs and keeps the one control that reaches it: a
- * message, sent through the daemon's send route, which forwards it. The top
- * bar keeps the session's own actions (archive and the rest).
+ * A remote worker's surface when its live views cannot be shown: its server
+ * is unreachable, or no longer paired with this computer. A reachable worker
+ * shows its conversation and terminal from the server (SessionRouteView). This
+ * says where the worker runs, with the status it last reported, and keeps the
+ * one control that reaches it: a message, sent through this computer's daemon,
+ * which forwards it. The top bar keeps the session's own actions when given.
  */
 export function RemoteWorkerPane({
 	session,

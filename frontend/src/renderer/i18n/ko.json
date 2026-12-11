@@ -2718,7 +2718,7 @@
 	"workerHost.needsSignIn": "{{host}}에 로그인이 필요함",
 	"workerHost.needsUpdate": "{{host}}에 업데이트가 필요함",
 	"workerHost.pane.title": "이 워커는 {{host}}에서 실행됩니다",
-	"workerHost.pane.description": "대화와 터미널은 서버에 있습니다. 여기서 보낸 메시지는 그곳의 에이전트에게 전달됩니다.",
+	"workerHost.pane.description": "지금은 실시간 대화와 터미널을 열 수 없습니다. 여기서 보낸 메시지는 계속 서버의 에이전트에게 전달됩니다.",
 	"workerHost.pane.messageLabel": "워커에게 보낼 메시지",
 	"workerHost.pane.messagePlaceholder": "변경을 요청하거나 다음 단계를 알려 주세요",
 	"workerHost.pane.send": "보내기",

@@ -2702,7 +2702,7 @@
 	"workerHost.needsSignIn": "{{host}} 需要登录",
 	"workerHost.needsUpdate": "{{host}} 需要更新",
 	"workerHost.pane.title": "此 worker 在 {{host}} 上运行",
-	"workerHost.pane.description": "它的对话和终端保留在服务器上。从这里发送的消息会送达那里的代理。",
+	"workerHost.pane.description": "暂时无法打开它的实时对话和终端。从这里发送的消息仍会送达服务器上的代理。",
 	"workerHost.pane.messageLabel": "发给 worker 的消息",
 	"workerHost.pane.messagePlaceholder": "提出修改或说明下一步",
 	"workerHost.pane.send": "发送",

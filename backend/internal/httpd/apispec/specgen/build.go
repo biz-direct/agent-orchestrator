@@ -1425,7 +1425,7 @@ func workerHostOperations() []operation {
 		{http.StatusServiceUnavailable, envelope.APIError{}},
 	}
 	with := func(ok respUnit) []respUnit { return append([]respUnit{ok}, failures...) }
-	return []operation{
+	fixed := []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/worker-hosts", id: "listWorkerHosts", tag: "worker-hosts",
 			summary: "List paired worker hosts with their settings and last known state",
@@ -1479,6 +1479,33 @@ func workerHostOperations() []operation {
 			},
 		},
 	}
+	// The desktop's live view of a remote worker: any host path under /mux or
+	// /api/v1, forwarded with this computer's credential for the host.
+	live := []struct{ method, id, summary string }{
+		{http.MethodGet, "getWorkerHostLive", "Forward a read, an event stream or the terminal WebSocket (/mux) to a worker host for a remote worker's live view"},
+		{http.MethodPost, "postWorkerHostLive", "Forward a write (a message, a terminal action) to a worker host for a remote worker's live view"},
+		{http.MethodPut, "putWorkerHostLive", "Forward a PUT to a worker host for a remote worker's live view"},
+		{http.MethodPatch, "patchWorkerHostLive", "Forward a PATCH to a worker host for a remote worker's live view"},
+		{http.MethodDelete, "deleteWorkerHostLive", "Forward a DELETE to a worker host for a remote worker's live view"},
+	}
+	ops := make([]operation, 0, len(fixed)+len(live))
+	ops = append(ops, fixed...)
+	for _, op := range live {
+		ops = append(ops, operation{
+			method: op.method, path: "/api/v1/worker-hosts/{name}/live/*", id: op.id, tag: "worker-hosts",
+			summary:    op.summary + "; the host's credential stays in this daemon. UPSTREAM_UNAVAILABLE when the host does not answer",
+			pathParams: []any{controllers.WorkerHostNameParam{}},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		})
+	}
+	return ops
 }
 
 // systemOperations declares the startup requirements gate the desktop loading

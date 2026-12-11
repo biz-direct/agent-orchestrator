@@ -240,6 +240,7 @@ type API struct {
 	botFolders    *controllers.BotFoldersController
 	connectors    *controllers.ConnectorsController
 	workerHosts   *controllers.WorkerHostsController
+	workerLive    *workerHostLiveController
 	placement     *controllers.WorkerPlacementController
 	conversations *controllers.ConversationsController
 	settings      *controllers.SettingsController
@@ -276,6 +277,12 @@ func NewAPI(cfg config.Config, deps APIDeps) *API {
 
 // newAPIWithLogger carries the daemon logger to controllers that emit service
 // errors, so their logs use the same configured handler as the rest of HTTP.
+// workerHostLive is the worker-host service's live forwarding, when it has one.
+func workerHostLive(svc controllers.WorkerHostService) WorkerHostLive {
+	live, _ := svc.(WorkerHostLive)
+	return live
+}
+
 func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 	return &API{
 		cfg:  cfg,
@@ -333,6 +340,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		fs:            &controllers.FSController{Svc: deps.Directories},
 		shellTerms:    &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
 		workerHosts:   &controllers.WorkerHostsController{Svc: deps.WorkerHosts},
+		workerLive:    &workerHostLiveController{svc: workerHostLive(deps.WorkerHosts), allowed: exactAllowedOrigins(cfg.AllowedOrigins)},
 		placement:     &controllers.WorkerPlacementController{Svc: deps.WorkerPlacement},
 		bots:          &controllers.BotsController{Svc: deps.Bots},
 		botFolders:    &controllers.BotFoldersController{Svc: deps.BotFolders},
@@ -594,6 +602,7 @@ func (a *API) Register(root chi.Router) {
 		a.codexAccounts.RegisterStreams(r)
 		a.sessions.RegisterStreams(r)
 		a.events.Register(r)
+		a.workerLive.Register(r)
 	})
 	root.With(middleware.Timeout(timeout)).Group(a.automations.RegisterHook)
 }
