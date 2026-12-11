@@ -10,25 +10,58 @@ import (
 	"database/sql"
 )
 
-const getWorkerHostSessionByID = `-- name: GetWorkerHostSessionByID :one
-SELECT host_name, session_id, remote_project_id, local_project_id, display_name, created_at, snapshot, synced_at, gone FROM worker_host_sessions WHERE session_id = ?1
+const listWorkerHostSessionsByID = `-- name: ListWorkerHostSessionsByID :many
+SELECT host_name, session_id, remote_project_id, local_project_id, display_name, created_at, snapshot, synced_at, gone FROM worker_host_sessions WHERE session_id = ?1 ORDER BY host_name
 `
 
-func (q *Queries) GetWorkerHostSessionByID(ctx context.Context, sessionID string) (WorkerHostSession, error) {
-	row := q.db.QueryRowContext(ctx, getWorkerHostSessionByID, sessionID)
-	var i WorkerHostSession
-	err := row.Scan(
-		&i.HostName,
-		&i.SessionID,
-		&i.RemoteProjectID,
-		&i.LocalProjectID,
-		&i.DisplayName,
-		&i.CreatedAt,
-		&i.Snapshot,
-		&i.SyncedAt,
-		&i.Gone,
-	)
-	return i, err
+func (q *Queries) ListWorkerHostSessionsByID(ctx context.Context, sessionID string) ([]WorkerHostSession, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerHostSessionsByID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkerHostSession{}
+	for rows.Next() {
+		var i WorkerHostSession
+		if err := rows.Scan(
+			&i.HostName,
+			&i.SessionID,
+			&i.RemoteProjectID,
+			&i.LocalProjectID,
+			&i.DisplayName,
+			&i.CreatedAt,
+			&i.Snapshot,
+			&i.SyncedAt,
+			&i.Gone,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setWorkerHostProjectRemoteID = `-- name: SetWorkerHostProjectRemoteID :exec
+INSERT INTO worker_host_projects (host_name, local_project_id, remote_project_id)
+VALUES (?1, ?2, ?3)
+ON CONFLICT (host_name, local_project_id) DO UPDATE SET remote_project_id = excluded.remote_project_id
+`
+
+type SetWorkerHostProjectRemoteIDParams struct {
+	HostName        string
+	LocalProjectID  string
+	RemoteProjectID string
+}
+
+func (q *Queries) SetWorkerHostProjectRemoteID(ctx context.Context, arg SetWorkerHostProjectRemoteIDParams) error {
+	_, err := q.db.ExecContext(ctx, setWorkerHostProjectRemoteID, arg.HostName, arg.LocalProjectID, arg.RemoteProjectID)
+	return err
 }
 
 const updateWorkerHostSessionMirror = `-- name: UpdateWorkerHostSessionMirror :exec

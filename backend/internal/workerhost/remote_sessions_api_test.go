@@ -347,3 +347,42 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 	}
 	t.Fatalf("timed out waiting for %s", what)
 }
+
+// A worker recorded before host projects carried the host's name can share an
+// id with a session on this computer. The local session always wins.
+func TestAPINeverForwardsASessionThisComputerRuns(t *testing.T) {
+	fake := workerhost.StartFakeHost(t)
+	api := newSessionsAPI(t, fake)
+	api.pair(fake)
+	legacy := domain.RemoteWorker{Host: "vm", SessionID: "app-1", RemoteProjectID: "app", LocalProjectID: "app", CreatedAt: time.Now()}
+	if err := api.registry.AddRemoteWorker(context.Background(), legacy); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := api.call(http.MethodGet, "/sessions/app-1", nil); got.Status != http.StatusOK || got.Session.WorkerHost != nil {
+		t.Fatalf("get must answer with the local session: %+v", got)
+	}
+	if got := api.call(http.MethodPost, "/sessions/app-1/send", map[string]any{"message": "local"}); got.Status != http.StatusOK || len(api.local.sent) != 1 {
+		t.Fatalf("send must reach the local session: %+v %v", got, api.local.sent)
+	}
+	if len(fake.Sent()) != 0 || len(fake.Actions()) != 0 {
+		t.Fatalf("nothing may reach the host: %v %v", fake.Sent(), fake.Actions())
+	}
+	count := 0
+	for _, s := range api.call(http.MethodGet, "/sessions?active=false", nil).Sessions {
+		if s.ID == "app-1" {
+			count++
+		}
+	}
+	for _, s := range api.call(http.MethodGet, "/sessions", nil).Sessions {
+		if s.ID == "app-1" {
+			count++
+			if s.WorkerHost != nil {
+				t.Fatalf("the listing must show the local session: %+v", s)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("app-1 must be listed once: %d", count)
+	}
+}

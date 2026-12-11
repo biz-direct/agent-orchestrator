@@ -7,6 +7,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
 // MobileAPIVersion is the contract version the phone negotiates against. Bump
@@ -18,7 +19,7 @@ const MobileAPIVersion = 1
 // The phone races several endpoints, and a private address is not an identity:
 // 192.168.1.42 exists on most networks. The probe lets the phone confirm which
 // machine answered before it presents a credential. Everything it returns is
-// therefore non-secret by construction — an opaque host id and a version.
+// therefore non-secret by construction — an opaque host id and versions.
 type IdentityController struct {
 	HostID string
 }
@@ -34,7 +35,8 @@ func (c *IdentityController) identity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, IdentityResponse{
-		HostID:     c.HostID,
-		APIVersion: MobileAPIVersion,
+		HostID:             c.HostID,
+		APIVersion:         MobileAPIVersion,
+		WorkerHostProtocol: workerhost.ProtocolVersion,
 	})
 }

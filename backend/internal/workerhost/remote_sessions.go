@@ -24,6 +24,17 @@ type MirrorStore interface {
 	ListMirroredRemoteWorkers(ctx context.Context) ([]domain.MirroredRemoteWorker, error)
 	GetMirroredRemoteWorker(ctx context.Context, sessionID string) (domain.MirroredRemoteWorker, bool, error)
 	UpdateRemoteWorkerMirror(ctx context.Context, host, sessionID string, mirror domain.RemoteWorkerMirror) error
+	RelinkWorkerHostProject(ctx context.Context, link domain.WorkerHostProject) error
+}
+
+// lookupRemoteWorker finds the remote worker with a session id. An id that
+// more than one host's workers share names none of them and is refused.
+func lookupRemoteWorker(ctx context.Context, store MirrorStore, sessionID string) (domain.MirroredRemoteWorker, bool, error) {
+	worker, ok, err := store.GetMirroredRemoteWorker(ctx, sessionID)
+	if errors.Is(err, domain.ErrRemoteWorkerAmbiguous) {
+		return domain.MirroredRemoteWorker{}, false, apierr.Conflict("WORKER_HOST_SESSION_AMBIGUOUS", "More than one server has a worker "+sessionID+", so it cannot be reached by id", nil)
+	}
+	return worker, ok, err
 }
 
 func (s *Service) mirrorStore() (MirrorStore, error) {
@@ -84,7 +95,7 @@ func (s *Service) OwnsSession(ctx context.Context, sessionID string) (bool, erro
 	if err != nil {
 		return false, nil //nolint:nilerr // without an index no session is remote
 	}
-	_, ok, err := store.GetMirroredRemoteWorker(ctx, sessionID)
+	_, ok, err := lookupRemoteWorker(ctx, store, sessionID)
 	return ok, err
 }
 
@@ -94,7 +105,7 @@ func (s *Service) owned(ctx context.Context, sessionID string) (domain.MirroredR
 	if err != nil {
 		return domain.MirroredRemoteWorker{}, nil, domain.WorkerHost{}, err
 	}
-	worker, ok, err := store.GetMirroredRemoteWorker(ctx, sessionID)
+	worker, ok, err := lookupRemoteWorker(ctx, store, sessionID)
 	if err != nil {
 		return domain.MirroredRemoteWorker{}, nil, domain.WorkerHost{}, err
 	}
@@ -273,6 +284,9 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 	if err := refuseUnreachable(host); err != nil {
 		return RemoteSession{}, "", err
 	}
+	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
+		return RemoteSession{}, "", err
+	}
 	body := map[string]any{}
 	if in.Model != "" {
 		body["model"] = in.Model
@@ -364,6 +378,9 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	if err := refuseUnreachable(host); err != nil {
 		return RemoteSession{}, err
 	}
+	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
+		return RemoteSession{}, err
+	}
 	remoteProjectID, err := s.ensureRemoteProject(ctx, c, host, in.LocalProjectID)
 	if err != nil {
 		return RemoteSession{}, err
@@ -415,15 +432,23 @@ func RemoteProjectID(host, localProjectID string) string {
 }
 
 // ensureRemoteProject returns the host's project for a local project, cloning
-// the origin repository on the host the first time.
+// the origin repository on the host the first time. A link made before host
+// projects carried the host's name gives session ids that can collide with
+// local ones, so it is replaced by the named project; the workers already in
+// the old project keep their ids.
 func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host domain.WorkerHost, localProjectID string) (string, error) {
 	links, err := s.registry.ListWorkerHostProjects(ctx)
 	if err != nil {
 		return "", err
 	}
+	remoteID := RemoteProjectID(host.Name, localProjectID)
+	stale := false
 	for _, link := range links {
 		if link.Host == host.Name && link.LocalProjectID == localProjectID {
-			return link.RemoteProjectID, nil
+			if link.RemoteProjectID == remoteID {
+				return remoteID, nil
+			}
+			stale = true
 		}
 	}
 	local, err := s.projects.WorkerHostProject(ctx, localProjectID)
@@ -433,7 +458,6 @@ func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host domai
 	if strings.TrimSpace(local.Repo) == "" {
 		return "", apierr.Invalid("WORKER_HOST_PROJECT_HAS_NO_REMOTE", "The project has no origin repository, so a server cannot clone it", nil)
 	}
-	remoteID := RemoteProjectID(host.Name, localProjectID)
 	if _, err := s.projects.WorkerHostProject(ctx, remoteID); err == nil {
 		return "", apierr.Conflict("WORKER_HOST_PROJECT_ID_TAKEN", "A project on this computer is already called "+remoteID+", so workers on "+host.Name+" could not get ids of their own", nil)
 	}
@@ -476,6 +500,16 @@ func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host domai
 		return "", remoteFailure("WORKER_HOST_PROJECT_FAILED", "Could not read the server's project", err)
 	}
 	link := domain.WorkerHostProject{Host: host.Name, LocalProjectID: localProjectID, RemoteProjectID: remoteID}
+	if stale {
+		store, err := s.mirrorStore()
+		if err != nil {
+			return "", err
+		}
+		if err := store.RelinkWorkerHostProject(ctx, link); err != nil {
+			return "", err
+		}
+		return remoteID, nil
+	}
 	if err := s.registry.AddWorkerHostProject(ctx, link); err != nil {
 		return "", err
 	}

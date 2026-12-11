@@ -3692,10 +3692,12 @@ type EndpointsResponse struct {
 // IdentityResponse is the body of the unauthenticated GET /api/v1/identity
 // probe. It is deliberately minimal: the route is reachable without the
 // connection password, so it must carry nothing but an opaque host id and the
-// mobile contract version.
+// mobile contract version, plus the worker-host protocol version a controller
+// checks before it starts workers here (also non-secret).
 type IdentityResponse struct {
-	HostID     string `json:"hostId"`
-	APIVersion int    `json:"apiVersion"`
+	HostID             string `json:"hostId"`
+	APIVersion         int    `json:"apiVersion"`
+	WorkerHostProtocol int    `json:"workerHostProtocol"`
 }
 
 // RemoteHostUpdateResponse is the body of GET and POST /api/v1/remote-host/update.

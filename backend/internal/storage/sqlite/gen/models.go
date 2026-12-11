@@ -1386,6 +1386,7 @@ type WorkerHost struct {
 	LiveWorkers       int64
 	CheckedAt         sql.NullTime
 	AddedAt           time.Time
+	ProtocolVersion   int64
 }
 
 type WorkerHostPlacement struct {

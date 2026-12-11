@@ -3,7 +3,13 @@ package domain
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
+
+// ErrRemoteWorkerAmbiguous is returned for a session id that more than one
+// worker host's workers share, so it names no single remote worker.
+var ErrRemoteWorkerAmbiguous = errors.New("more than one worker host has a worker with this session id")
 
 // RemoteWorkerMirror is this daemon's copy of a remote worker as its worker
 // host last reported it. Snapshot is the host's own session view.

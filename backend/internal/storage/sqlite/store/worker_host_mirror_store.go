@@ -41,16 +41,36 @@ func (s *Store) ListMirroredRemoteWorkers(ctx context.Context) ([]domain.Mirrore
 }
 
 // GetMirroredRemoteWorker returns the remote worker with a session id, and
-// false when this daemon did not place that session on a worker host.
+// false when this daemon did not place that session on a worker host. Workers
+// recorded before host projects carried the host's name can share an id across
+// hosts; such an id names no single worker and is refused.
 func (s *Store) GetMirroredRemoteWorker(ctx context.Context, sessionID string) (domain.MirroredRemoteWorker, bool, error) {
-	row, err := s.qr.GetWorkerHostSessionByID(ctx, sessionID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.MirroredRemoteWorker{}, false, nil
-	}
+	rows, err := s.qr.ListWorkerHostSessionsByID(ctx, sessionID)
 	if err != nil {
 		return domain.MirroredRemoteWorker{}, false, errors.Errorf("get remote worker %s: %w", sessionID, err)
 	}
-	return mirroredRemoteWorkerFromRow(row), true, nil
+	switch len(rows) {
+	case 0:
+		return domain.MirroredRemoteWorker{}, false, nil
+	case 1:
+		return mirroredRemoteWorkerFromRow(rows[0]), true, nil
+	default:
+		return domain.MirroredRemoteWorker{}, false, domain.ErrRemoteWorkerAmbiguous
+	}
+}
+
+// RelinkWorkerHostProject points a local project at another project on a
+// worker host, replacing the link it had.
+func (s *Store) RelinkWorkerHostProject(ctx context.Context, link domain.WorkerHostProject) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	err := s.qw.SetWorkerHostProjectRemoteID(ctx, gen.SetWorkerHostProjectRemoteIDParams{
+		HostName: link.Host, LocalProjectID: link.LocalProjectID, RemoteProjectID: link.RemoteProjectID,
+	})
+	if err != nil {
+		return errors.Errorf("relink worker host project %s/%s: %w", link.Host, link.LocalProjectID, err)
+	}
+	return nil
 }
 
 // UpdateRemoteWorkerMirror records what a worker host last reported about a

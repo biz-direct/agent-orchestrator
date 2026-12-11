@@ -45,6 +45,7 @@ export const UI_SURFACES = [
 	"settings_coder",
 	"settings_compute",
 	"settings_remote_hosts",
+	"settings_servers",
 	"settings_mobile",
 	"settings_shortcuts",
 	"settings_diagnostics",
@@ -97,6 +98,8 @@ export function settingsSurface(section: string): UiSurface {
 			return "settings_compute";
 		case "remoteHosts":
 			return "settings_remote_hosts";
+		case "servers":
+			return "settings_servers";
 		case "mobile":
 			return "settings_mobile";
 		case "shortcuts":
