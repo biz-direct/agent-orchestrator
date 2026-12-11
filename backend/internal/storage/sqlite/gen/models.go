@@ -1163,6 +1163,7 @@ type SessionParking struct {
 	WakeFailedAt    sql.NullTime
 	WakeError       string
 	PendingMessages string
+	WakeAt          sql.NullTime
 }
 
 type SessionPipelineIntent struct {

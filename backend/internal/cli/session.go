@@ -130,6 +130,7 @@ type sessionParkedDTO struct {
 	Note         string     `json:"note,omitempty"`
 	WakeFailedAt *time.Time `json:"wakeFailedAt,omitempty"`
 	WakeError    string     `json:"wakeError,omitempty"`
+	WakeAt       *time.Time `json:"wakeAt,omitempty"`
 }
 
 // parkedLabel is the activity shown for a parked worker.
@@ -137,7 +138,19 @@ func parkedLabel(parked *sessionParkedDTO) string {
 	if parked.WakeFailedAt != nil {
 		return "parked (wake failed)"
 	}
+	if parked.WakeAt != nil {
+		return "parked until " + shortLocalTime(*parked.WakeAt, time.Now())
+	}
 	return "parked"
+}
+
+// shortLocalTime shows t in local time, with its date unless it is today.
+func shortLocalTime(t, now time.Time) string {
+	t, now = t.Local(), now.Local()
+	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
+		return t.Format("15:04")
+	}
+	return t.Format("Jan 2 15:04")
 }
 
 type sessionArtifactDTO struct {
@@ -1678,11 +1691,14 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 			startFailure = "unknown error"
 		}
 	}
-	activity, parkedSince, parkedNote, wakeFailure := sess.Activity.State, "", "", ""
+	activity, parkedSince, parkedNote, wakeAt, wakeFailure := sess.Activity.State, "", "", "", ""
 	if p := sess.Parked; p != nil {
 		activity = parkedLabel(p)
 		parkedSince = fmt.Sprintf("%s (%s)", p.ParkedAt.Format(time.RFC3339), p.Reason)
 		parkedNote = p.Note
+		if p.WakeAt != nil {
+			wakeAt = p.WakeAt.Local().Format(time.RFC3339)
+		}
 		if p.WakeFailedAt != nil {
 			wakeFailure = fmt.Sprintf("%s: %s", p.WakeFailedAt.Format(time.RFC3339), cmp.Or(p.WakeError, "unknown error"))
 		}
@@ -1696,6 +1712,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 		{"activity", activity},
 		{"parked", parkedSince},
 		{"parked note", parkedNote},
+		{"wakes at", wakeAt},
 		{"wake failed", wakeFailure},
 		{"start failed", startFailure},
 		{"last turn failed", readableTurnError(sess.LastTurnError)},

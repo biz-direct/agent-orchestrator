@@ -1462,7 +1462,8 @@ const maxParkNoteBytes = 4096
 
 // ParkSessionRequest is the body of POST /api/v1/sessions/{sessionId}/park.
 type ParkSessionRequest struct {
-	Note string `json:"note,omitempty" description:"Why the worker is parked; shown to it when it wakes. At most 4096 bytes."`
+	Note   string     `json:"note,omitempty" description:"Why the worker is parked; shown to it when it wakes. At most 4096 bytes."`
+	WakeAt *time.Time `json:"wakeAt,omitempty" description:"When AO wakes the worker and delivers the note as its first message. Must be in the future. Parking a worker that is parked already with a wake time sets it."`
 }
 
 // ParkSessionResponse is the body of POST /api/v1/sessions/{sessionId}/park.

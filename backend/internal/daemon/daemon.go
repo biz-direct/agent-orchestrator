@@ -130,6 +130,9 @@ const previewIdlePollInterval = 5 * time.Second
 
 const chatHibernateSweepTick = 30 * time.Second
 
+// parkWakeSweepTick paces the sweep that wakes parked workers at their wake time.
+const parkWakeSweepTick = 15 * time.Second
+
 // autoParkSweepTick paces the automatic parking of idle and finished workers.
 const autoParkSweepTick = 30 * time.Second
 
@@ -1888,6 +1891,28 @@ func Run(buildVersion string) (retErr error) {
 				}
 			}()
 		}
+		go func() {
+			defer sentryobs.RecoverBackground()
+			// The first pass runs once boot restore is done, so a wake that came
+			// due while the daemon was stopped fires on start.
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return
+			}
+			ticker := time.NewTicker(parkWakeSweepTick)
+			defer ticker.Stop()
+			for {
+				if err := sessMgr.WakeDueParked(ctx); err != nil && ctx.Err() == nil {
+					log.Warn("scheduled wake of a parked worker failed", "err", err)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
 		go func() {
 			defer sentryobs.RecoverBackground()
 			// Boot restore and reconciliation settle which terminated sessions

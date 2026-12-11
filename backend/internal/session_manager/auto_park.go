@@ -94,7 +94,7 @@ func (m *Manager) AutoParkWorkers(ctx context.Context, policy AutoParkPolicy) er
 		if !due {
 			continue
 		}
-		_, err := m.park(ctx, rec.ID, reason, "", func(current domain.SessionRecord) bool {
+		_, err := m.park(ctx, rec.ID, reason, "", nil, func(current domain.SessionRecord) bool {
 			again, stillDue := m.autoParkDue(ctx, current, idle)
 			return m.autoParkCandidate(current) && stillDue && again == reason
 		})
