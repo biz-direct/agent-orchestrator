@@ -33,7 +33,7 @@ func mirroredStatus(t *testing.T, svc *Service, id string) string {
 func TestSyncHostSkipsAWorkerThatFailsToRead(t *testing.T) {
 	ctx := context.Background()
 	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app")
-	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword, WorkerLimit: roomy()}); err != nil {
 		t.Fatal(err)
 	}
 	var ids []string

@@ -40,6 +40,10 @@ type fakeHost struct {
 	// delay holds back the answers to the Setup calls (clone, spawn, restore)
 	// and to the session listing, to exercise the per-call timeouts.
 	delay time.Duration
+	// listOnArrival lists a spawned session as soon as its request arrives,
+	// before the delay holds the answer back, as a real host writes the
+	// worker's row before it runs Setup.
+	listOnArrival bool
 	// The host's health, all good by default.
 	githubSignedOut bool
 	agentSignedOut  bool
@@ -212,9 +216,13 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 	mux.HandleFunc("POST /api/v1/sessions", authed(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		f.wait()
 		f.mu.Lock()
-		defer f.mu.Unlock()
+		early := f.listOnArrival
+		f.mu.Unlock()
+		if !early {
+			f.wait()
+		}
+		f.mu.Lock()
 		f.spawned = append(f.spawned, body)
 		session := map[string]any{
 			"id": fmt.Sprintf("%v-%d", body["projectId"], len(f.spawned)), "projectId": body["projectId"], "kind": "worker",
@@ -222,6 +230,12 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			"activity": map[string]any{"state": "active"}, "prs": []any{}, "url": "https://host.example/link",
 		}
 		f.sessions = append(f.sessions, session)
+		f.mu.Unlock()
+		if early {
+			f.wait()
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
 		write(w, http.StatusCreated, map[string]any{"session": session})
 	}))
 	mux.HandleFunc("GET /api/v1/sessions", authed(func(w http.ResponseWriter, _ *http.Request) {
@@ -468,7 +482,7 @@ func TestPairRejectsBadInput(t *testing.T) {
 func TestSpawnClonesOnceUnderAHostNamedProjectThenForwardsSessionCalls(t *testing.T) {
 	ctx := context.Background()
 	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
-	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword, WorkerLimit: roomy()}); err != nil {
 		t.Fatal(err)
 	}
 	for i, want := range []string{"vm-app-1", "vm-app-2"} {
@@ -628,7 +642,7 @@ func TestRelayNeverRedeliversPastManyReports(t *testing.T) {
 func TestRelayRoutesReportsByWorkersLocalProject(t *testing.T) {
 	ctx := context.Background()
 	svc, host, orchestrators, url, _ := newTestService(t, "https://github.com/acme/app")
-	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword, WorkerLimit: roomy()}); err != nil {
 		t.Fatal(err)
 	}
 	a, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app-a"})
@@ -690,7 +704,7 @@ func TestSpawnReusesTheHostNamedProject(t *testing.T) {
 		{"id": "app", "repo": "https://github.com/acme/app"},
 		{"id": "vm-app", "repo": "git@github.com:acme/app.git"},
 	}
-	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword, WorkerLimit: roomy()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
