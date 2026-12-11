@@ -11,6 +11,39 @@ func readJSON<T: Decodable>(_ type: T.Type, at url: URL) -> T? {
     return try? JSONDecoder().decode(type, from: data)
 }
 
+let shipItMirrorLimit = 64 * 1024
+
+final class ShipItLogMirror {
+    let source: URL
+    let destination: URL
+    var lastSignature: String?
+
+    init?(request: UpdateRequest, attempt: URL) {
+        guard let log = request.shipItLog, UpdateRequest.acceptableShipItLog(log) else { return nil }
+        source = URL(fileURLWithPath: log)
+        destination = attempt.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("logs").appendingPathComponent("shipit-last.log")
+    }
+
+    func copyIfChanged() {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: source.path),
+              let size = attributes[.size] as? NSNumber else { return }
+        let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let signature = "\(size)-\(modified)"
+        guard signature != lastSignature, let handle = try? FileHandle(forReadingFrom: source) else { return }
+        defer { try? handle.close() }
+        let length = min(size.intValue, shipItMirrorLimit)
+        try? handle.seek(toOffset: UInt64(size.intValue - length))
+        guard let data = try? handle.read(upToCount: length) else { return }
+        try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        let temporary = destination.appendingPathExtension("tmp")
+        guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]),
+              rename(temporary.path, destination.path) == 0 else { return }
+        lastSignature = signature
+    }
+}
+
 final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let attempt: URL
     let request: UpdateRequest
@@ -25,10 +58,12 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
     lazy var detail = NSTextField(wrappingLabelWithString: "")
     lazy var spinner = NSProgressIndicator()
     lazy var recovery = NSStackView()
+    let shipItLog: ShipItLogMirror?
 
     init(attempt: URL, request: UpdateRequest) {
         self.attempt = attempt
         self.request = request
+        self.shipItLog = ShipItLogMirror(request: request, attempt: attempt)
         // A copy started by detachForWindow() keeps the original's stall clock.
         let since = ProcessInfo.processInfo.environment[detachedSinceKey].flatMap(Double.init)
         self.state = UpdateProgressState(request: request, now: since ?? Date().timeIntervalSince1970 * 1000)
@@ -124,6 +159,7 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     func currentStage() -> UpdateStage {
+        shipItLog?.copyIfChanged()
         let completion = readJSON(UpdateCompletion.self, at: attempt.appendingPathComponent("complete.json"))
         let failure = readJSON(UpdateFailure.self, at: attempt.appendingPathComponent("error.json"))
         let now = Date().timeIntervalSince1970 * 1000

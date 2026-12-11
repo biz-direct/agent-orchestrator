@@ -9,6 +9,7 @@ type RestartRequest = {
 	appPath: string;
 	parentPID: number;
 	startedAt: number;
+	shipItLog?: string;
 };
 
 async function atomicJSON(file: string, value: unknown): Promise<void> {
@@ -23,6 +24,7 @@ export async function startMacUpdateProgress(options: {
 	resourcesPath: string;
 	appPath: string;
 	version: string;
+	shipItLog?: string;
 }): Promise<{ assertAlive(): void; fail(message: string): Promise<void> }> {
 	const root = path.join(options.stateDir, "update-restart");
 	await mkdir(root, { recursive: true, mode: 0o700 });
@@ -32,6 +34,7 @@ export async function startMacUpdateProgress(options: {
 		appPath: path.resolve(options.appPath),
 		parentPID: process.pid,
 		startedAt: Date.now(),
+		...(options.shipItLog ? { shipItLog: options.shipItLog } : {}),
 	};
 	await atomicJSON(path.join(attempt, "request.json"), request);
 	const executable = path.join(attempt, "ao-update-progress");

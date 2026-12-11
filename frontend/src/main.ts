@@ -7,7 +7,7 @@ import { SideCloseRecovery, type SideSnapshotCoverage } from "./main/side-close"
 import { SideCloseController } from "./main/side-close-controller";
 import { SideLaunchRecovery } from "./main/side-launch-recovery";
 import { launchTriageInTerminal } from "./main/triage-launch";
-import { initializeDesktopLog } from "./main/desktop-log";
+import { initializeDesktopLog, logDaemonOutput } from "./main/desktop-log";
 import { syncMacWindowButtons } from "./main/window-chrome";
 import { MAC_INTERFACE_V2_EDGE_EXTRA, MAC_TRAFFIC_LIGHT_ROW_HEIGHT, MAC_WINDOW_BUTTON_X, MAC_WINDOW_BUTTON_RADIUS } from "./shared/window-chrome";
 import { finishUpdateQuit } from "./main/update-quit";
@@ -3183,14 +3183,14 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		child.stdout?.on("data", (chunk: Buffer) => {
 			const text = chunk.toString("utf8");
 			appendDaemonOutput(text);
-			console.log(text.trimEnd());
+			logDaemonOutput(text, "stdout");
 			scanStdout(text);
 		});
 
 		child.stderr?.on("data", (chunk: Buffer) => {
 			const text = chunk.toString("utf8");
 			appendDaemonOutput(text);
-			console.error(text.trimEnd());
+			logDaemonOutput(text, "stderr");
 			scanStderr(text);
 		});
 	}

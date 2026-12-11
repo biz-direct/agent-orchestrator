@@ -44,10 +44,12 @@ export type SidebarUpdateAction =
 	| { kind: "downloading"; percent?: number }
 	| { kind: "download"; version?: string }
 	| { kind: "install"; version?: string }
+	| { kind: "quit-to-install"; version?: string }
 	| { kind: "failed"; phase: FailedPhase; recovery: UpdateRecovery }
 	| null;
 
 export function sidebarUpdateAction(status: UpdateStatus, failedPhase: FailedPhase | null = null): SidebarUpdateAction {
+	if (status.installPending) return { kind: "quit-to-install", version: status.installPending.version ?? status.version };
 	if (status.state === "downloading") {
 		// Absent until the first progress event of a requested download.
 		const percent = status.percent === undefined ? undefined : Math.min(100, Math.max(0, status.percent));
@@ -146,6 +148,10 @@ function ProgressRing({ percent, className }: { percent?: number; className?: st
 			/>
 		</svg>
 	);
+}
+
+function quitToInstall(): void {
+	void aoBridge.updates.install().catch(() => undefined);
 }
 
 function recover(recovery: UpdateRecovery, onRequestInstall: () => void): void {
@@ -254,6 +260,14 @@ export function SidebarUpdateRow({
 			label: version ? t("shell.restartInstallUpdateVersion", { version }) : t("shell.restartInstallUpdate"),
 			onClick: onRequestInstall,
 		};
+	} else if (action.kind === "quit-to-install") {
+		const version = displayVersion(action.version);
+		title = t("shell.updateQuitToInstall");
+		glyph = <UpdateActionLabel icon={<RotateCw aria-hidden="true" />} label={t("shell.updateQuit")} variant="primary" />;
+		press = {
+			label: version ? t("shell.quitInstallUpdateVersion", { version }) : t("shell.quitInstallUpdate"),
+			onClick: quitToInstall,
+		};
 	} else {
 		title = t("shell.updateFailed");
 		detail = action.phase === "install" ? t("shell.updateInstallFailed") : t("shell.updateDownloadFailed");
@@ -273,6 +287,7 @@ export function SidebarUpdateRow({
 		download: "sidebar-update-available",
 		downloading: "sidebar-update-downloading",
 		install: "sidebar-update-ready",
+		"quit-to-install": "sidebar-update-quit-to-install",
 		failed: "sidebar-update-failed",
 	}[action.kind];
 
@@ -366,6 +381,11 @@ export function SidebarUpdateRail({
 		label = version ? t("shell.restartInstallUpdateVersion", { version }) : t("shell.restartInstallUpdate");
 		tooltip = t("shell.updateReady");
 		onClick = onRequestInstall;
+	} else if (action.kind === "quit-to-install") {
+		const version = displayVersion(action.version);
+		label = version ? t("shell.quitInstallUpdateVersion", { version }) : t("shell.quitInstallUpdate");
+		tooltip = t("shell.updateQuitToInstall");
+		onClick = quitToInstall;
 	} else {
 		failed = true;
 		label = t("shell.retryUpdate");

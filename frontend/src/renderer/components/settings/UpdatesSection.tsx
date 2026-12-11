@@ -631,9 +631,15 @@ function UpdateActions({
 						// Opens the restart confirmation rather than installing outright:
 						// installing quits the app, which costs a turn on any chat session
 						// running a daemon-owned driver.
-						<Button ref={restartButtonRef} type="button" variant="primary" size="sm" className="min-w-30" onClick={requestUpdateInstall}>
-							{t("settings.updates.restartInstall")}
-						</Button>
+						status.installPending ? (
+							<Button type="button" variant="primary" size="sm" className="min-w-30" onClick={() => void aoBridge.updates.install().catch(() => undefined)}>
+								{t("shell.updateQuit")}
+							</Button>
+						) : (
+							<Button ref={restartButtonRef} type="button" variant="primary" size="sm" className="min-w-30" onClick={requestUpdateInstall}>
+								{t("settings.updates.restartInstall")}
+							</Button>
+						)
 					)}
 				</div>
 			</div>
@@ -692,7 +698,7 @@ function updateStatusCopy(
 		case "preparing":
 			return { label: t("settings.updates.preparing", { defaultValue: "Preparing update…" }), detail: targetDetail(status, t), tone: "default" };
 		case "downloaded":
-			return { label: t("settings.updates.downloaded"), detail: targetDetail(status, t), tone: "default" };
+			return { label: status.installPending ? t("shell.updateQuitToInstall") : t("settings.updates.downloaded"), detail: targetDetail(status, t), tone: "default" };
 		case "not-available":
 			return { label: t("settings.updates.latest"), detail: null, tone: "default" };
 		case "unsupported":
