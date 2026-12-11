@@ -110,3 +110,41 @@ func TestWorkerHostPlacementCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestSpawnSkipsTheLocalAgentCheckWhenPlacedOnAServer(t *testing.T) {
+	cfg := setConfigEnv(t)
+	placedOn := "vm"
+	spawns := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/demo":
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main"}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/worker-placement/resolve":
+			if placedOn == "" {
+				_, _ = io.WriteString(w, `{"runsOn":"local","reason":"global"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"runsOn":"vm","workerHost":"vm","reason":"global"}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, readinessAgentsJSON("codex", "not_installed", "unknown"))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+			spawns++
+			_, _ = io.WriteString(w, `{"session":{"id":"vm-demo-1","status":"working"},"placement":{"runsOn":"vm","workerHost":"vm","reason":"global"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	args := []string{"spawn", "--project", "demo", "--agent", "codex", "--name", "worker"}
+
+	if out, _, err := executeCLI(t, deps, args...); err != nil || spawns != 1 || !strings.Contains(out, "placed on server vm") {
+		t.Fatalf("a worker placed on a server must not need the agent here: err=%v out=%s", err, out)
+	}
+	placedOn = ""
+	if _, _, err := executeCLI(t, deps, args...); err == nil || !strings.Contains(err.Error(), "needs install") || spawns != 1 {
+		t.Fatalf("a local worker still needs the agent here: %v", err)
+	}
+}

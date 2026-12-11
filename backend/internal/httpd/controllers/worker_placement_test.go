@@ -35,7 +35,7 @@ func (f *fakeRemoteSpawner) SpawnRemoteSession(_ context.Context, in workerhost.
 type knownProjects struct{}
 
 func (knownProjects) ProjectPlacementInfo(_ context.Context, id domain.ProjectID) (workerhost.ProjectPlacementInfo, bool, error) {
-	return workerhost.ProjectPlacementInfo{}, id == "ao", nil
+	return workerhost.ProjectPlacementInfo{HasOrigin: true}, id == "ao", nil
 }
 
 func newPlacementServer(t *testing.T, hosts ...string) (*httptest.Server, *fakeSessionService, *fakeRemoteSpawner) {

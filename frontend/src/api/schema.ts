@@ -13894,10 +13894,10 @@ export interface components {
         };
         SpawnPlacement: {
             /**
-             * @description The input that decided: an explicit override, no server registered, a session kind or requested output that stays on this computer, a pipeline, attachments or an agent account on this computer, the project's choice, or the global choice.
+             * @description The input that decided: an explicit override, no server registered, a session kind or requested output that stays on this computer, a pipeline, attachments, an agent account on this computer, a project with no git origin or a multi-repo workspace, the project's choice, or the global choice.
              * @enum {string}
              */
-            reason: "override" | "no_hosts" | "session_kind" | "standalone" | "requested_output" | "pipeline" | "attachments" | "account" | "project" | "global";
+            reason: "override" | "no_hosts" | "session_kind" | "standalone" | "requested_output" | "pipeline" | "attachments" | "account" | "no_origin" | "workspace" | "project" | "global";
             /** @description "local" for this computer, or the server's name. */
             runsOn: string;
             /** @description The server the session runs on; absent on this computer. */

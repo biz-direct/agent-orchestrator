@@ -48,6 +48,8 @@ func placementLine(p *spawnPlacementView) string {
 		"pipeline":         "pipeline tasks stay on this Mac",
 		"attachments":      "sessions with attachments stay on this Mac",
 		"account":          "sessions on a chosen agent account stay on this Mac",
+		"no_origin":        "the project has no git origin a server can clone",
+		"workspace":        "multi-repo workspaces stay on this Mac",
 		"project":          "project setting",
 		"global":           "global setting",
 	}[p.Reason]

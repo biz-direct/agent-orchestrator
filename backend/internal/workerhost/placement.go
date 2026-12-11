@@ -29,6 +29,8 @@ const (
 	PlacementPipeline        PlacementReason = "pipeline"
 	PlacementAttachments     PlacementReason = "attachments"
 	PlacementAccount         PlacementReason = "account"
+	PlacementNoOrigin        PlacementReason = "no_origin"
+	PlacementWorkspace       PlacementReason = "workspace"
 	PlacementProject         PlacementReason = "project"
 	PlacementGlobal          PlacementReason = "global"
 )
@@ -63,6 +65,21 @@ type PlacementSettings struct {
 // ProjectPlacementInfo is what placement needs to know about a local project.
 type ProjectPlacementInfo struct {
 	DefaultWorkflow bool
+	// HasOrigin is a git project with an origin a server can clone.
+	HasOrigin bool
+	// Workspace is a multi-repo project; a server would clone only its root.
+	Workspace bool
+}
+
+// localOnly reports why a server can never run the project's workers.
+func (i ProjectPlacementInfo) localOnly() (PlacementReason, bool) {
+	switch {
+	case i.Workspace:
+		return PlacementWorkspace, true
+	case !i.HasOrigin:
+		return PlacementNoOrigin, true
+	}
+	return "", false
 }
 
 // PlacementProjects resolves a local project; ok is false when there is none.
@@ -133,9 +150,11 @@ func (p *Placer) SetProject(ctx context.Context, projectID domain.ProjectID, run
 	if id == "" {
 		return apierr.Invalid("WORKER_PLACEMENT_PROJECT_REQUIRED", "A project is required", nil)
 	}
-	if _, ok, err := p.projects.ProjectPlacementInfo(ctx, domain.ProjectID(id)); err != nil {
+	info, ok, err := p.projects.ProjectPlacementInfo(ctx, domain.ProjectID(id))
+	if err != nil {
 		return err
-	} else if !ok {
+	}
+	if !ok {
 		return apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
 	runsOn = strings.TrimSpace(runsOn)
@@ -145,6 +164,9 @@ func (p *Placer) SetProject(ctx context.Context, projectID domain.ProjectID, run
 	host, err := p.hostFor(ctx, runsOn)
 	if err != nil {
 		return err
+	}
+	if _, local := info.localOnly(); local && host != "" {
+		return apierr.Invalid("WORKER_PLACEMENT_PROJECT_LOCAL_ONLY", "A server cannot run this project's workers: it needs a single git repository with an origin", nil)
 	}
 	return p.store.SetWorkerHostPlacement(ctx, domain.WorkerHostPlacement{ProjectID: id, Host: host})
 }
@@ -187,9 +209,15 @@ func (p *Placer) Place(ctx context.Context, in PlacementInput) (Placement, error
 	if reason, local := staysLocal(in); local {
 		return Placement{Reason: reason}, nil
 	}
-	project, _, err := p.projects.ProjectPlacementInfo(ctx, in.ProjectID)
+	project, ok, err := p.projects.ProjectPlacementInfo(ctx, in.ProjectID)
 	if err != nil {
 		return Placement{}, err
+	}
+	if !ok {
+		return Placement{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project. Register it with `ao project add`")
+	}
+	if reason, local := project.localOnly(); local {
+		return Placement{Reason: reason}, nil
 	}
 	if project.DefaultWorkflow {
 		return Placement{Reason: PlacementPipeline}, nil

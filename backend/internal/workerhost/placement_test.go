@@ -21,7 +21,9 @@ func (p placementProjects) ProjectPlacementInfo(_ context.Context, id domain.Pro
 }
 
 var testProjects = placementProjects{
-	"own-server": {}, "follows-global": {}, "own-local": {}, "workflow": {DefaultWorkflow: true},
+	"own-server": {HasOrigin: true}, "follows-global": {HasOrigin: true}, "own-local": {HasOrigin: true},
+	"workflow":  {HasOrigin: true, DefaultWorkflow: true},
+	"no-origin": {}, "workspace": {HasOrigin: true, Workspace: true},
 }
 
 func newPlacer(t *testing.T, hosts ...string) (*workerhost.Placer, *sqlite.Store) {
@@ -82,6 +84,8 @@ func TestPlacementPrecedence(t *testing.T) {
 		{"project's server", workerhost.PlacementInput{ProjectID: "own-server", Kind: domain.KindWorker}, "big", workerhost.PlacementProject},
 		{"project's own local beats a server default", workerhost.PlacementInput{ProjectID: "own-local"}, "", workerhost.PlacementProject},
 		{"global default", workerhost.PlacementInput{ProjectID: "follows-global"}, "vm", workerhost.PlacementGlobal},
+		{"no origin ignores a server global default", workerhost.PlacementInput{ProjectID: "no-origin"}, "", workerhost.PlacementNoOrigin},
+		{"workspace ignores a server global default", workerhost.PlacementInput{ProjectID: "workspace"}, "", workerhost.PlacementWorkspace},
 	}
 	for _, tc := range cases {
 		got, err := placer.Place(ctx, tc.in)
@@ -95,6 +99,17 @@ func TestPlacementPrecedence(t *testing.T) {
 
 	if _, err := placer.Place(ctx, workerhost.PlacementInput{Override: "gone", ProjectID: "own-server"}); placementCode(err) != "WORKER_HOST_NOT_FOUND" {
 		t.Fatalf("unknown override host: %v", err)
+	}
+	if _, err := placer.Place(ctx, workerhost.PlacementInput{ProjectID: "nope"}); placementCode(err) != "PROJECT_NOT_FOUND" {
+		t.Fatalf("unknown project: %v", err)
+	}
+	for _, id := range []string{"no-origin", "workspace"} {
+		if err := st.SetWorkerHostPlacement(ctx, domain.WorkerHostPlacement{ProjectID: id, Host: "big"}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := placer.Place(ctx, workerhost.PlacementInput{ProjectID: domain.ProjectID(id)}); err != nil || got.Host != "" {
+			t.Fatalf("%s with its own server choice: %+v, %v", id, got, err)
+		}
 	}
 
 	if err := placer.SetProject(ctx, "own-local", "default"); err != nil {
@@ -148,6 +163,8 @@ func TestPlacementSettingsRefuseBadChoices(t *testing.T) {
 		"unknown project": placer.SetProject(ctx, "nope", "vm"),
 		"no project":      placer.SetProject(ctx, "", "vm"),
 		"project server":  placer.SetProject(ctx, "own-server", "gone"),
+		"no origin":       placer.SetProject(ctx, "no-origin", "vm"),
+		"workspace":       placer.SetProject(ctx, "workspace", "vm"),
 	} {
 		if err == nil {
 			t.Errorf("%s: accepted", name)

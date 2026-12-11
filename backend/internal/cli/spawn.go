@@ -230,7 +230,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 
 			if !opts.skipAgentCheck && opts.harness != "" && !remote {
 				if err := ctx.preflightSpawnAgentAuth(cmd.Context(), cmd, opts.harness); err != nil {
-					return err
+					if !errors.As(err, new(agentNotInstalledError)) || !ctx.placedOnServer(cmd.Context(), opts, workerHost, botWorker) {
+						return err
+					}
 				}
 			}
 			claimRef := ""
@@ -597,7 +599,7 @@ func (c *commandContext) preflightSpawnAgentAuth(ctx context.Context, cmd *cobra
 	}
 	snapshot := readiness.Agents[0]
 	if snapshot.Installation.State == "not_installed" {
-		return fmt.Errorf("agent %q needs install; install the agent CLI before spawning", agentID)
+		return agentNotInstalledError{agent: agentID}
 	}
 	if snapshot.Installation.State == "unknown" {
 		_, err = fmt.Fprintf(cmd.ErrOrStderr(), "warning: agent %q installation status is unknown; continuing and letting spawn validate runtime readiness\n", agentID)
@@ -685,4 +687,26 @@ func spawnWorkerHost(opts spawnOptions) (string, error) {
 		host = "local"
 	}
 	return host, nil
+}
+
+// placedOnServer reports whether the daemon would place this spawn on a
+// server, whose own agent the daemon checks, so a failed local agent check
+// does not stop it. Any doubt keeps the failure.
+func (c *commandContext) placedOnServer(ctx context.Context, opts spawnOptions, workerHost string, botWorker bool) bool {
+	if workerHost != "" || botWorker || opts.standalone || opts.project == "" || (opts.kind != "" && opts.kind != "worker") ||
+		opts.output != "" || opts.account != "" || opts.pipeline != "" || opts.noPipeline {
+		return false
+	}
+	var placed spawnPlacementView
+	if err := c.getJSON(ctx, "worker-placement/resolve?projectId="+url.QueryEscape(opts.project), &placed); err != nil {
+		return false
+	}
+	return placed.WorkerHost != ""
+}
+
+// agentNotInstalledError is a launch preflight that found no agent CLI here.
+type agentNotInstalledError struct{ agent string }
+
+func (e agentNotInstalledError) Error() string {
+	return fmt.Sprintf("agent %q needs install; install the agent CLI before spawning", e.agent)
 }

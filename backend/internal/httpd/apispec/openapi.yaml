@@ -39525,8 +39525,9 @@ components:
         reason:
           description: 'The input that decided: an explicit override, no server registered,
             a session kind or requested output that stays on this computer, a pipeline,
-            attachments or an agent account on this computer, the project''s choice,
-            or the global choice.'
+            attachments, an agent account on this computer, a project with no git
+            origin or a multi-repo workspace, the project''s choice, or the global
+            choice.'
           enum:
           - override
           - no_hosts
@@ -39536,6 +39537,8 @@ components:
           - pipeline
           - attachments
           - account
+          - no_origin
+          - workspace
           - project
           - global
           type: string

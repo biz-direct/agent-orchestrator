@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
@@ -18,7 +19,12 @@ func (p placementProjects) ProjectPlacementInfo(ctx context.Context, projectID d
 		return workerhost.ProjectPlacementInfo{}, ok, err
 	}
 	pipeline := project.Config.DefaultPipeline
-	return workerhost.ProjectPlacementInfo{DefaultWorkflow: pipeline != nil && pipeline.Mode == domain.PipelineModeWorkflow}, true, nil
+	kind := project.Kind.WithDefault()
+	return workerhost.ProjectPlacementInfo{
+		DefaultWorkflow: pipeline != nil && pipeline.Mode == domain.PipelineModeWorkflow,
+		HasOrigin:       kind != domain.ProjectKindScratch && strings.TrimSpace(project.RepoOriginURL) != "",
+		Workspace:       kind == domain.ProjectKindWorkspace,
+	}, true, nil
 }
 
 func newWorkerPlacement(st *store.Store) *workerhost.Placer {
