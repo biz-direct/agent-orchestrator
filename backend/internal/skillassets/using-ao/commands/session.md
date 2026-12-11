@@ -212,6 +212,57 @@ after it starts) cannot be waited on: read its transcript instead.
 
 ---
 
+### ao session top
+
+Show how loaded the machine is, then the memory each live session holds,
+largest first. Read it before spawning a batch of workers.
+
+**Syntax:**
+```
+ao session top [--project <id>] [--all] [--json]
+```
+
+The output starts with a host summary:
+
+```
+PRESSURE  warn (memorystatus 2)
+MEMORY    6.0 GB available of 32.0 GB
+LOAD      0.50 per core (5.00 over 10 cores)
+SWAP      2.0 MB/s (1.0 GB of 4.0 GB used)
+SESSIONS  2 live
+```
+
+- `PRESSURE` is the memory-pressure level the board's pressure light shows:
+  `normal`, `warn` or `critical`, with the reading behind it (`psi` on Linux,
+  `memorystatus` on macOS, `available_pct` where neither exists). Spawn fewer
+  workers under `warn`; free memory before spawning under `critical`.
+- `LOAD` is the one-minute load average per core. Above 1, work is queueing for
+  the CPU.
+- `SWAP` is how fast memory moved to or from swap since the daemon's previous
+  reading. Sustained non-zero means the machine is swapping.
+- `SESSIONS` counts the listed sessions whose processes are running.
+
+A reading the platform does not provide (load on Windows, or the swap rate
+before the daemon has an earlier reading) shows `unavailable`, never zero.
+The per-session table follows: state, resident memory, process count and idle
+time. `-` means the session's processes could not be measured.
+
+**Flags:**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--project` | Only sessions of this project | all projects |
+| `-a`, `--all` | Include orchestrator sessions | off |
+| `--json` | Print JSON | off |
+
+`--json` prints `{"data":[...],"meta":{"totalRssBytes","host"}}`. `host` has
+`pressureLevel`, `pressureSource`, `pressureRaw`, `availableBytes`,
+`totalBytes`, `cpuCount`, `load1`, `loadPerCore`, `swapBytesPerSec`,
+`swapUsedBytes`, `swapTotalBytes` and `liveSessions`. A reading that is
+unavailable is `null`.
+
+---
+
 ### ao session kill
 
 Terminate a session.

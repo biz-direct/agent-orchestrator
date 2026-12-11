@@ -206,6 +206,8 @@ func (r *MemoryReader) readSystemMemory(ctx context.Context) (domain.SystemMemor
 	}
 	if gap := now.Sub(lastAt).Seconds(); !lastAt.IsZero() && gap > 0 && sys.SwapPages >= last.SwapPages {
 		out.SwapBytesPerSec = float64(sys.SwapPages-last.SwapPages) * float64(sys.SwapPageBytes) / gap
+		// A reader that doesn't know its page size counts no swap traffic.
+		out.SwapMeasured = sys.SwapPageBytes > 0
 	}
 	switch {
 	case !lastAt.IsZero() && sys.CPUTotalTicks > last.CPUTotalTicks && sys.CPUBusyTicks >= last.CPUBusyTicks:

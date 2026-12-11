@@ -449,7 +449,11 @@ type SystemMemory struct {
 	// SwapBytesPerSec is how fast pages moved to or from swap since the
 	// previous sample. Sustained non-zero is the frozen-cursor signal.
 	SwapBytesPerSec float64
-	CPUCount        int
+	// SwapMeasured is false when there was no earlier sample to measure
+	// against, or the platform counts no swap traffic (Windows), so
+	// SwapBytesPerSec's zero means "unknown", not "not swapping".
+	SwapMeasured bool
+	CPUCount     int
 	// Load1 is the one-minute load average; divided by CPUCount, above one
 	// means work is queueing. -1 on a platform with no such concept
 	// (Windows); never otherwise negative.

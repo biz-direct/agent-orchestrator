@@ -43,7 +43,8 @@ func TestSessionTop_SortsByMemoryAndDashesUnsampled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("session top failed: %v\nstderr=%s", err, errOut)
 	}
-	lines := strings.Split(strings.TrimSpace(out), "\n")
+	_, list, _ := strings.Cut(out, "\n\n") // after the host summary
+	lines := strings.Split(strings.TrimSpace(list), "\n")
 	if len(lines) != 5 {
 		t.Fatalf("expected header, 3 rows and total, got:\n%s", out)
 	}
