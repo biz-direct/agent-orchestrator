@@ -46,7 +46,7 @@ import {
 	toSessionActivity,
 	toSessionStatus,
 	newestActiveOrchestrator,
-	attentionZone,
+	sessionAttentionZone,
 	workerSessions,
 	type WorkspaceSession,
 	type WorkspaceShare,
@@ -1594,7 +1594,7 @@ function selectTraySessions(workspaces: WorkspaceSummary[]): TraySessionEntry[] 
 	const entries: TraySessionEntry[] = [];
 	for (const workspace of workspaces) {
 		for (const session of workerSessions(workspace.sessions)) {
-			const zone = attentionZone(session);
+			const zone = sessionAttentionZone(session);
 			if ((zone === "merge" && session.status === "merged") || (zone !== "action" && zone !== "merge")) continue;
 			entries.push({
 				projectId: session.workspaceId,

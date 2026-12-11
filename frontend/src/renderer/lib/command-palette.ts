@@ -1,7 +1,7 @@
 import { sessionBranchPresentation } from "./session-branch";
 import type { TFunction } from "i18next";
 import {
-	attentionZone,
+	sessionAttentionZone,
 	attentionZoneOrder,
 	isOrchestratorSession,
 	openPRs,
@@ -423,7 +423,7 @@ function sessionCommand(
 		group,
 		title: session.title,
 		subtitle: workspacePlace(workspace, t),
-		zone: attentionZone(session),
+		zone: sessionAttentionZone(session),
 		status: getSessionStatusDotView(session),
 		agent: session.provider,
 		keywords: [workspace.name, sessionBranchPresentation(session).branch ?? "", session.issueId ?? ""],

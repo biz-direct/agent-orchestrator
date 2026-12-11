@@ -1,5 +1,5 @@
 import { deliverableArtifacts, type Deliverable } from "../../../../packages/shared/artifacts/deliverables";
-import { attentionZone as presentationAttentionZone } from "../lib/session-presentation";
+import { attentionZone as presentationAttentionZone, type AttentionZone } from "../lib/session-presentation";
 import {
 	AGENT_OPTIONS,
 	agentLabel,
@@ -681,8 +681,17 @@ export function sessionWakeFailed(session: Pick<WorkspaceSession, "parked" | "is
 	return sessionParked(session) && Boolean(session?.parked?.wakeFailedAt);
 }
 
+/**
+ * The attention zone of a session in hand. A parked worker keeps the
+ * `parked` status after a failed wake, so its zone comes from the parked
+ * fact: it needs action, while a plain parked worker stays in `working`.
+ */
+export function sessionAttentionZone(session: WorkspaceSession): AttentionZone {
+	return sessionWakeFailed(session) ? "action" : presentationAttentionZone(session);
+}
+
 export function sessionNeedsAttention(session: WorkspaceSession): boolean {
-	return presentationAttentionZone(session) === "action";
+	return sessionAttentionZone(session) === "action";
 }
 
 export { attentionZone, attentionZoneLabel, attentionZoneOrder } from "../lib/session-presentation";
