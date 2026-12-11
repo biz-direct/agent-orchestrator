@@ -34701,6 +34701,14 @@ components:
           description: Why the worker is parked; shown to it when it wakes. At most
             4096 bytes.
           type: string
+        wakeAt:
+          description: When AO wakes the worker and delivers the note as its first
+            message. Must be in the future. Parking a worker that is parked already
+            with a wake time sets it.
+          format: date-time
+          type:
+          - "null"
+          - string
       type: object
     ParkSessionResponse:
       properties:
@@ -38318,6 +38326,11 @@ components:
           enum:
           - manual
           type: string
+        wakeAt:
+          format: date-time
+          type:
+          - "null"
+          - string
         wakeError:
           type: string
         wakeFailedAt:

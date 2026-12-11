@@ -419,6 +419,8 @@ A parked worker still hears about its PR. When its PR's CI fails, it gets review
 
 Parking is refused with `SESSION_NOT_PARKABLE` and the worker is left untouched when it is starting, taking a turn, waiting for approval or input, running a terminal command, or its conversation cannot be resumed natively; the error's `reason` is `starting`, `working`, `approval`, `command` or `resume`. Only worker sessions can be parked.
 
+`--wake-at` schedules a follow-up without keeping anything alive: at that time AO wakes the worker and delivers the `--note` as its first message, after the resume notice. It takes a duration (`30m`, `2h`), a local clock time today (`15:30`, `3:30pm`) or an RFC 3339 time (`2026-12-12T09:00:00Z`); an invalid time, or one that is not in the future, is refused before anything is parked. Run `park --wake-at` again on a parked worker to set a new wake time (and a new note, if given). The wake time shows as `parked until <time>` in `ao session ls`, as `wakes at` in `ao session get`, and as `parked.wakeAt` in `--json`. It survives a daemon restart, and a wake time that passed while the daemon was stopped fires when it starts. Waking the worker earlier for any reason (`ao send`, a nudge, `ao session wake`) cancels the scheduled wake. If the scheduled wake fails, the note is kept like any other undelivered message and the wake time is cleared.
+
 If the exact resume fails on wake, the worker stays parked with a wake failure (`parked (wake failed)`, with `wakeFailedAt` and `wakeError` in `--json`), `ao send` fails with `SESSION_WAKE_FAILED`, and the message is kept: the next successful wake delivers it. AO never starts a fresh conversation in its place. An agent stopped with `exit-agent`, or one that crashed, is not parked: `ao send` to it still fails with `AGENT_EXITED`.
 
 **Syntax:**
@@ -432,6 +434,7 @@ ao session park <id> [flags]
 |---|---|---|
 | `--json` | Output as JSON | - |
 | `--note string` | Why the worker is parked; it reads this when it wakes | - |
+| `--wake-at string` | Wake it then and deliver the note: a duration (30m, 2h), a local clock time (15:30) or an RFC 3339 time | - |
 | `-p, --project string` | Project id to scope the lookup | - |
 
 **Examples:**
@@ -439,6 +442,9 @@ ao session park <id> [flags]
 ```bash
 # Park a worker that is waiting on review
 ao session park mer-3 --note "waiting on review of PR #110"
+
+# Park a worker and wake it in two hours to check CI
+ao session park mer-3 --wake-at 2h --note "check whether CI on PR #110 is green"
 ```
 
 ---

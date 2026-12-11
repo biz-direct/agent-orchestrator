@@ -11974,6 +11974,11 @@ export interface components {
         ParkSessionRequest: {
             /** @description Why the worker is parked; shown to it when it wakes. At most 4096 bytes. */
             note?: string;
+            /**
+             * Format: date-time
+             * @description When AO wakes the worker and delivers the note as its first message. Must be in the future. Parking a worker that is parked already with a wake time sets it.
+             */
+            wakeAt?: null | string;
         };
         ParkSessionResponse: {
             ok: boolean;
@@ -13372,6 +13377,8 @@ export interface components {
             parkedAt: string;
             /** @enum {string} */
             reason: "manual";
+            /** Format: date-time */
+            wakeAt?: null | string;
             wakeError?: string;
             /** Format: date-time */
             wakeFailedAt?: null | string;

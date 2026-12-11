@@ -31,11 +31,15 @@ func TestSessionParkingIsKeptPerLaunch(t *testing.T) {
 	if err := s.SetSessionParkingPendingMessages(ctx, rec.ID, []string{"first", "second"}); err != nil {
 		t.Fatal(err)
 	}
+	wakeAt := at.Add(30 * time.Minute)
+	if err := s.SetSessionParkingWakeAt(ctx, rec.ID, &wakeAt, "check CI"); err != nil {
+		t.Fatal(err)
+	}
 	got, found, err := s.GetSessionParking(ctx, rec.ID)
 	if err != nil || !found {
 		t.Fatalf("get = %v %v", found, err)
 	}
-	if got.Note != "waiting on CI" || got.Launch != "launch-2" || got.WakeFailedAt == nil ||
+	if got.Note != "check CI" || got.WakeAt == nil || !got.WakeAt.Equal(wakeAt) || got.Launch != "launch-2" || got.WakeFailedAt == nil ||
 		got.WakeError != "native history missing" || len(got.PendingMessages) != 2 || got.PendingMessages[1] != "second" {
 		t.Fatalf("parked fact = %+v", got)
 	}
@@ -48,10 +52,16 @@ func TestSessionParkingIsKeptPerLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replaced := all[rec.ID]; replaced.Launch != "launch-3" || replaced.WakeFailedAt != nil || len(replaced.PendingMessages) != 0 {
+	if replaced := all[rec.ID]; replaced.Launch != "launch-3" || replaced.WakeFailedAt != nil || replaced.WakeAt != nil || len(replaced.PendingMessages) != 0 {
 		t.Fatalf("replaced fact = %+v", replaced)
 	}
 
+	if err := s.SetSessionParkingWakeAt(ctx, rec.ID, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := s.GetSessionParking(ctx, rec.ID); got.WakeAt != nil {
+		t.Fatalf("cleared wake time = %v", got.WakeAt)
+	}
 	if err := s.ClearSessionParking(ctx, rec.ID); err != nil {
 		t.Fatal(err)
 	}

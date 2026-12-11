@@ -4,12 +4,45 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
 
 type parkSessionRequest struct {
-	Note string `json:"note,omitempty"`
+	Note   string     `json:"note,omitempty"`
+	WakeAt *time.Time `json:"wakeAt,omitempty"`
+}
+
+// wakeAtClockLayouts are the local clock times --wake-at accepts.
+var wakeAtClockLayouts = []string{"15:04", "15:04:05", "3:04pm", "3pm"}
+
+// parseWakeAt reads --wake-at as a duration from now, an RFC 3339 time or a
+// local clock time today. A time that is not after now is refused.
+func parseWakeAt(value string, now time.Time) (time.Time, error) {
+	value = strings.TrimSpace(value)
+	at, ok := time.Time{}, false
+	if d, err := time.ParseDuration(value); err == nil {
+		at, ok = now.Add(d), true
+	} else if t, err := time.Parse(time.RFC3339, value); err == nil {
+		at, ok = t, true
+	} else {
+		for _, layout := range wakeAtClockLayouts {
+			if t, err := time.ParseInLocation(layout, strings.ToLower(value), now.Location()); err == nil {
+				at = time.Date(now.Year(), now.Month(), now.Day(), t.Hour(), t.Minute(), t.Second(), 0, now.Location())
+				ok = true
+				break
+			}
+		}
+	}
+	if !ok {
+		return time.Time{}, fmt.Errorf("invalid --wake-at %q: use a duration such as 30m or 2h, a local clock time such as 15:30, or an RFC 3339 time", value)
+	}
+	if !at.After(now) {
+		return time.Time{}, fmt.Errorf("--wake-at %q is not in the future; for a time on another day use an RFC 3339 time such as %s", value, now.Add(24*time.Hour).Format(time.RFC3339))
+	}
+	return at, nil
 }
 
 // parkSessionResponse mirrors controllers.ParkSessionResponse and
@@ -22,12 +55,14 @@ type parkSessionResponse struct {
 
 func newSessionParkCommand(ctx *commandContext) *cobra.Command {
 	var opts sessionOptions
-	var note string
+	var note, wakeAt string
 	cmd := &cobra.Command{
 		Use:   "park <id>",
 		Short: "Park a worker: stop its agent and keep its exact conversation",
 		Long: "Stop an idle worker's agent to free memory, keeping its worktree, terminal and conversation. " +
 			"`ao send` or `ao session wake` resumes it exactly where it left off. " +
+			"With --wake-at, AO wakes it at that time and delivers the note as its first message; " +
+			"running park again on a parked worker sets a new wake time. " +
 			"A worker that is starting, taking a turn, waiting for approval or input, running a terminal command, " +
 			"or whose conversation cannot be resumed is refused and left running.",
 		Args: oneSessionIDArg,
@@ -36,11 +71,20 @@ func newSessionParkCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return ctx.parkOrWakeSession(cmd.Context(), cmd, id, "park", parkSessionRequest{Note: note}, opts)
+			req := parkSessionRequest{Note: note}
+			if cmd.Flags().Changed("wake-at") {
+				at, err := parseWakeAt(wakeAt, time.Now())
+				if err != nil {
+					return err
+				}
+				req.WakeAt = &at
+			}
+			return ctx.parkOrWakeSession(cmd.Context(), cmd, id, "park", req, opts)
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	cmd.Flags().StringVar(&note, "note", "", "Why the worker is parked; it reads this when it wakes")
+	cmd.Flags().StringVar(&wakeAt, "wake-at", "", "Wake it then and deliver the note: a duration (30m, 2h), a local clock time (15:30) or an RFC 3339 time")
 	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
@@ -81,6 +125,10 @@ func (c *commandContext) parkOrWakeSession(ctx context.Context, cmd *cobra.Comma
 	if action == "wake" {
 		verb = "woke"
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s session %s\n", verb, res.SessionID)
+	line := fmt.Sprintf("%s session %s", verb, res.SessionID)
+	if p := res.Session.Parked; p != nil && p.WakeAt != nil {
+		line += "; it wakes at " + p.WakeAt.Local().Format(time.RFC3339)
+	}
+	_, err := fmt.Fprintln(cmd.OutOrStdout(), line)
 	return err
 }
