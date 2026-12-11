@@ -54,8 +54,10 @@ details, no decisions (those live in `docs/adr/`).
   Listener** with a scoped credential obtained by exchanging its **Connection
   Password** at pairing, and its host identity is checked on every call. Each
   worker host has a worker limit, a retention period and an idle-notice period,
-  and a state: connected, unreachable, or needs sign-in (GitHub or a coding
-  agent is not signed in on it).
+  and a state: connected, unreachable, needs sign-in (GitHub or a coding
+  agent is not signed in on it), or needs update (it speaks a worker-host
+  protocol version the controller does not support, so it takes no new
+  workers).
 
 - **Remote Worker** — a worker session that lives on a **Worker Host**. Its
   agent, workspace and pull request are on that machine; the **Controller**

@@ -63,11 +63,12 @@ func (o workerHostOrchestrators) DeliverToOrchestrator(ctx context.Context, proj
 
 // startWorkerHosts builds the worker-host service, carries over hosts paired
 // with the spike, and starts the health checks and report relay.
-func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.Registry, localHostID string, projects *projectsvc.Service, sessions *sessionsvc.Service, log *slog.Logger) *workerhost.Service {
+func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.Registry, localHostID, version string, projects *projectsvc.Service, sessions *sessionsvc.Service, log *slog.Logger) *workerhost.Service {
 	svc := workerhost.New(workerhost.Deps{
 		Registry:        registry,
 		CredentialsPath: filepath.Join(dataDir, workerHostCredentialsFile),
 		LocalHostID:     localHostID,
+		Version:         version,
 		Projects:        workerHostProjects{projects: projects},
 		Orchestrators:   workerHostOrchestrators{sessions: sessions},
 		Log:             log,

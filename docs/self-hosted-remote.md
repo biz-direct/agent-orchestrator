@@ -307,8 +307,8 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   own daemon is refused.
 - Each host has a state, checked about every 30 seconds: **connected**,
   **unreachable** (no answer, a different machine at that address, or the host
-  no longer accepts this computer's credential), or **needs sign-in** (GitHub or
-  a coding agent is not signed in on the host). `ls` also shows how many live
+  no longer accepts this computer's credential), **needs update** (see below),
+  or **needs sign-in** (GitHub or a coding agent is not signed in on the host). `ls` also shows how many live
   worker sessions the host runs, whoever started them.
 - Each host keeps a worker limit (default 3), a retention period (default 30
   days) and an idle-notice period (default 2 hours). Later releases enforce them.
@@ -328,6 +328,15 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   seconds, as a message to the project's newest live orchestrator on this
   computer. They wait while the project has no orchestrator or the host is
   unreachable.
+- A host announces a worker-host protocol version, which changes only when
+  the contract between this computer and its hosts changes, not with every
+  release. A host on a version this computer does not support, or on a release
+  from before protocol versions, is marked "needs update": new workers and
+  restores there are refused with `WORKER_HOST_NEEDS_UPDATE`, while workers
+  already running there can still be listed, messaged and killed. A host on an
+  older version is given the command to run on it. A host on a newer version is
+  given none, because installing this computer's release there would downgrade
+  it: update AO on this computer instead.
 - Remote workers do not appear in the desktop app, are not destroyed
   automatically, and are only placed on a host when named explicitly.
 - The `/api/v1/worker-hosts` routes are served on this computer's loopback

@@ -32896,9 +32896,12 @@ components:
           type: integer
         hostId:
           type: string
+        workerHostProtocol:
+          type: integer
       required:
       - hostId
       - apiVersion
+      - workerHostProtocol
       type: object
     ImportConnectorsRequest:
       properties:
@@ -41366,21 +41369,34 @@ components:
           type: integer
         name:
           type: string
+        protocolVersion:
+          description: Worker-host protocol the host last announced; 0 for a release
+            from before protocol versions.
+          type: integer
         retentionDays:
           description: Days a destroyed worker's conversation and branch are kept
             on the host.
           type: integer
         state:
-          description: Last observed state. needs_sign_in means GitHub or a coding
-            agent is not signed in on the host.
+          description: 'Last observed state. needs_sign_in means GitHub or a coding
+            agent is not signed in on the host. needs_update means the host speaks
+            a worker-host protocol this computer does not support: it takes no new
+            workers until updated.'
           enum:
           - unknown
           - connected
           - unreachable
           - needs_sign_in
+          - needs_update
           type: string
         stateReason:
           description: Why the host is not connected, in words for the user.
+          type: string
+        updateCommand:
+          description: 'Only when state is needs_update and the host is on an older
+            protocol than this computer: the command to run on the host to install
+            this computer''s release. A host on a newer protocol gets none; update
+            this computer instead.'
           type: string
         url:
           description: LAN address the host's authenticated listener answers on.
@@ -41398,6 +41414,7 @@ components:
       - workerLimit
       - retentionDays
       - idleNoticeMinutes
+      - protocolVersion
       type: object
     WorkspaceBranchResponse:
       properties:
