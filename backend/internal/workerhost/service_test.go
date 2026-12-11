@@ -60,6 +60,8 @@ type fakeHost struct {
 	readinessFails bool
 	// agentAuth, when set, replaces the installed agent's authentication state.
 	agentAuth string
+	// agentDiagnostics, when set, are the installed agent's auth check codes.
+	agentDiagnostics []string
 	// reportsStall, when set, holds every report listing until it is closed;
 	// reportsAsked receives a value as each listing starts waiting.
 	reportsStall chan struct{}
@@ -159,8 +161,12 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		if f.agentAuth != "" {
 			claude = f.agentAuth
 		}
+		diagnostics := make([]map[string]any, 0, len(f.agentDiagnostics))
+		for _, code := range f.agentDiagnostics {
+			diagnostics = append(diagnostics, map[string]any{"method": "provider_validation", "code": code, "source": "credentials-file", "provider": "firstParty"})
+		}
 		write(w, http.StatusOK, map[string]any{"agents": []map[string]any{
-			{"id": "claude-code", "installation": map[string]any{"state": "installed"}, "authentication": map[string]any{"state": claude}},
+			{"id": "claude-code", "installation": map[string]any{"state": "installed"}, "authentication": map[string]any{"state": claude, "diagnostics": diagnostics}},
 			{"id": "codex", "installation": map[string]any{"state": "not_installed"}, "authentication": map[string]any{"state": "unknown"}},
 		}})
 	}))
