@@ -286,21 +286,35 @@ func (m *Manager) wakeParked(ctx context.Context, rec domain.SessionRecord, fact
 		}
 		return notice + "\n\n" + text
 	}
+	// A message written to the pane is delivered even when the request gives
+	// up while its submission is being confirmed, so delivery ignores the
+	// caller's cancellation. A write whose submission could not be confirmed
+	// counts as delivered too: keeping it would send it twice on the next
+	// wake.
+	deliverCtx := context.WithoutCancel(ctx)
 	for i, text := range fact.PendingMessages {
-		if err := m.sendWithConfirmationStop(ctx, rec.ID, withNotice(text), "", ports.MessageDeliveryOptions{InteractionAt: m.clock()}, nil); err != nil {
+		err := m.sendWithConfirmationStop(deliverCtx, rec.ID, withNotice(text), "", ports.MessageDeliveryOptions{InteractionAt: m.clock()}, nil)
+		if errors.Is(err, ErrDeliveryUnconfirmed) {
+			m.logger.Warn("kept message written to a woken session but its submission was not confirmed", "sessionID", rec.ID)
+		} else if err != nil {
 			return m.failWake(ctx, ps, rec, errors.Errorf("deliver kept message: %w", err), undelivered(fact.PendingMessages[i:]))
 		}
 		notice = ""
 	}
+	var unconfirmed error
 	if d != nil {
-		if err := m.sendWithConfirmationStop(ctx, rec.ID, withNotice(d.text), d.clientMessageID, d.options, nil); err != nil {
+		err := m.sendWithConfirmationStop(deliverCtx, rec.ID, withNotice(d.text), d.clientMessageID, d.options, nil)
+		if errors.Is(err, ErrDeliveryUnconfirmed) {
+			unconfirmed = err
+		} else if err != nil {
 			return m.failWake(ctx, ps, rec, errors.Errorf("deliver message: %w", err), undelivered(nil))
 		}
 	}
 	if err := ps.ClearSessionParking(context.WithoutCancel(ctx), rec.ID); err != nil {
 		m.logger.Warn("woke a parked session but could not clear its parked fact", "sessionID", rec.ID, "error", err)
 	}
-	return nil
+	// Like any send, an unconfirmed waking message is reported to its caller.
+	return unconfirmed
 }
 
 // failWake keeps rec parked after a wake failed: it marks the failure

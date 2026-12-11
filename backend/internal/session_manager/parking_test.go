@@ -294,6 +294,49 @@ func TestWakeThatFailsAfterTheResumeStaysParked(t *testing.T) {
 	}
 }
 
+func TestWakeCountsAWrittenMessageAsDelivered(t *testing.T) {
+	t.Run("submission not confirmed", func(t *testing.T) {
+		m, st, _, msg := newParkingTerminalManager(t)
+		ctx := context.Background()
+		if _, err := m.Park(ctx, "mer-1", domain.ParkReasonManual, ""); err != nil {
+			t.Fatal(err)
+		}
+		kept := st.parkings["mer-1"]
+		kept.PendingMessages = []string{"kept from before"}
+		st.parkings["mer-1"] = kept
+		msg.err = ErrDeliveryUnconfirmed
+
+		if err := m.Send(ctx, "mer-1", "new message", nil); !errors.Is(err, ErrDeliveryUnconfirmed) || errors.Is(err, ErrWakeFailed) {
+			t.Fatalf("send = %v, want the unconfirmed delivery reported, not a failed wake", err)
+		}
+		if len(msg.msgs) != 2 {
+			t.Fatalf("delivered %q, want the kept message and the new one", msg.msgs)
+		}
+		if fact, still := st.parkings["mer-1"]; still {
+			t.Fatalf("parked fact %+v kept messages already written to the agent", fact)
+		}
+	})
+	t.Run("request cancelled after the write", func(t *testing.T) {
+		m, st, _, msg := newParkingTerminalManager(t)
+		if _, err := m.Park(context.Background(), "mer-1", domain.ParkReasonManual, ""); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		msg.onSend = func(domain.SessionID, string) { cancel() }
+
+		if err := m.Send(ctx, "mer-1", "new message", nil); err != nil {
+			t.Fatalf("send = %v, want the written message delivered", err)
+		}
+		if len(msg.msgs) != 1 {
+			t.Fatalf("delivered %q, want the one message", msg.msgs)
+		}
+		if fact, still := st.parkings["mer-1"]; still {
+			t.Fatalf("parked fact %+v outlived a delivered wake", fact)
+		}
+	})
+}
+
 func TestSendToAnExitedAgentThatIsNotParkedStillFails(t *testing.T) {
 	m, st, _, msg := newParkingTerminalManager(t)
 	rec := st.sessions["mer-1"]
