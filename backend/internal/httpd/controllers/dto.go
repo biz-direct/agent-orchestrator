@@ -3734,6 +3734,10 @@ type IdentityResponse struct {
 	HostID             string `json:"hostId"`
 	APIVersion         int    `json:"apiVersion"`
 	WorkerHostProtocol int    `json:"workerHostProtocol"`
+	// FORK: WorkerHostUpdate is set when POST /api/v1/remote-host/update
+	// installs a named fork release (see hostupdate.UpdateCapability). A
+	// controller never sends that request to a host without it.
+	WorkerHostUpdate int `json:"workerHostUpdate,omitempty" description:"1 when POST /api/v1/remote-host/update installs a named, checksum-verified release of this fork; absent on older hosts."`
 }
 
 // RemoteHostUpdateResponse is the body of GET and POST /api/v1/remote-host/update.
@@ -3747,13 +3751,20 @@ type RemoteHostUpdateResponse struct {
 	Method    string `json:"method,omitempty" enum:"service,app"`
 	State     string `json:"state" enum:"idle,updating,failed"`
 	Error     string `json:"error,omitempty"`
+	// FORK: Target and LogTail report a self-hosted host's fork update.
+	Target  string   `json:"target,omitempty" description:"The release the last self-hosted update installs."`
+	LogTail []string `json:"logTail,omitempty" description:"The update's last log lines, while it runs or after it failed."`
 }
 
 // RemoteHostUpdateRequest is the optional body of POST /api/v1/remote-host/update.
 // Version is the release the caller confirmed. A host that runs the desktop
-// app installs only that version; a self-hosted host ignores it.
+// app installs only that version. FORK: a self-hosted host installs that
+// release of this fork (the newest when omitted), after checking its SHA-256.
 type RemoteHostUpdateRequest struct {
-	Version string `json:"version,omitempty"`
+	Version string `json:"version,omitempty" maxLength:"64"`
+	// FORK: Force reinstalls the running release, and restarts a service
+	// whose restart would stop live sessions.
+	Force bool `json:"force,omitempty"`
 }
 
 // RemoteHostUpdateCheckResponse is the body of POST /api/v1/remote-host/update/check:

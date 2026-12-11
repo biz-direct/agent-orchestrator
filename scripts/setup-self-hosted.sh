@@ -302,10 +302,21 @@ if [[ "$platform" == Linux ]]; then
 	escaped_runner="${escaped_runner//\\/\\\\}"
 	escaped_runner="${escaped_runner//\"/\\\"}"
 	# Intentional KillMode=process: a cgroup kill would stop sessions the next daemon must adopt.
-	printf '[Unit]\nDescription=Orchestrator self-hosted daemon\nAfter=network-online.target\n\n[Service]\nType=simple\nExecStart="%s"\nKillMode=process\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n' \
+	# FORK: UMask=0022, not the login default (0002 on Ubuntu): group-writable session folders
+	# fail agents' writable-ancestor checks (#138).
+	printf '[Unit]\nDescription=Orchestrator self-hosted daemon\nAfter=network-online.target\n\n[Service]\nType=simple\nExecStart="%s"\nKillMode=process\nUMask=0022\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n' \
 		"$escaped_runner" > "$unit_dir/ao-self-hosted.service"
 	systemctl --user daemon-reload
 	systemctl --user enable ao-self-hosted.service
+	else
+	# FORK: an upgrade keeps the installed unit; one written before UMask was set gets it from a
+	# drop-in, loaded before the restart below (#138).
+	unit_file="$HOME/.config/systemd/user/ao-self-hosted.service"
+	if [[ $'\n'"$(<"$unit_file")" != *$'\nUMask='* ]]; then
+		mkdir -p "$unit_file.d"
+		printf '[Service]\nUMask=0022\n' > "$unit_file.d/umask.conf"
+		systemctl --user daemon-reload
+	fi
 	fi
 	restore_previous_service() {
 		if [[ -z "$previous_target" ]]; then

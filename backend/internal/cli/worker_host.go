@@ -19,18 +19,31 @@ const workerHostPasswordEnv = "AO_WORKER_HOST_PASSWORD" //nolint:gosec // the na
 
 // workerHostView mirrors a paired worker host from the daemon API.
 type workerHostView struct {
-	Name              string     `json:"name"`
-	URL               string     `json:"url"`
-	HostID            string     `json:"hostId"`
-	AddedAt           time.Time  `json:"addedAt"`
-	State             string     `json:"state"`
-	StateReason       string     `json:"stateReason,omitempty"`
-	LiveWorkers       int        `json:"liveWorkers"`
-	CheckedAt         *time.Time `json:"checkedAt,omitempty"`
-	WorkerLimit       int        `json:"workerLimit"`
-	RetentionDays     int        `json:"retentionDays"`
-	IdleNoticeMinutes int        `json:"idleNoticeMinutes"`
-	UpdateCommand     string     `json:"updateCommand,omitempty"`
+	Name              string            `json:"name"`
+	URL               string            `json:"url"`
+	HostID            string            `json:"hostId"`
+	AddedAt           time.Time         `json:"addedAt"`
+	State             string            `json:"state"`
+	StateReason       string            `json:"stateReason,omitempty"`
+	LiveWorkers       int               `json:"liveWorkers"`
+	CheckedAt         *time.Time        `json:"checkedAt,omitempty"`
+	WorkerLimit       int               `json:"workerLimit"`
+	RetentionDays     int               `json:"retentionDays"`
+	IdleNoticeMinutes int               `json:"idleNoticeMinutes"`
+	UpdateCommand     string            `json:"updateCommand,omitempty"`
+	Version           string            `json:"version,omitempty"`
+	UpdateAvailable   bool              `json:"updateAvailable"`
+	Update            *workerHostUpdate `json:"update,omitempty"`
+}
+
+// workerHostUpdate mirrors the last update this computer started on a host.
+type workerHostUpdate struct {
+	State   string   `json:"state"`
+	From    string   `json:"from,omitempty"`
+	To      string   `json:"to"`
+	Path    string   `json:"path"`
+	Message string   `json:"message,omitempty"`
+	LogTail []string `json:"logTail,omitempty"`
 }
 
 // workerHostStateLabel is how the CLI names a worker host state.
@@ -55,8 +68,16 @@ func printWorkerHost(out io.Writer, host workerHostView) error {
 	if host.StateReason != "" {
 		_, _ = fmt.Fprintf(tw, "Reason:\t%s\n", host.StateReason)
 	}
-	if host.UpdateCommand != "" {
+	if host.Version != "" {
+		_, _ = fmt.Fprintf(tw, "Release:\t%s\n", host.Version)
+	}
+	if host.UpdateAvailable {
+		_, _ = fmt.Fprintf(tw, "Update:\tavailable; run ao worker-host update %s\n", host.Name)
+	} else if host.UpdateCommand != "" {
 		_, _ = fmt.Fprintf(tw, "Update:\trun on the server: %s\n", host.UpdateCommand)
+	}
+	if u := host.Update; u != nil {
+		_, _ = fmt.Fprintf(tw, "Last update:\t%s\n", describeWorkerHostUpdate(*u))
 	}
 	if host.CheckedAt != nil {
 		_, _ = fmt.Fprintf(tw, "Checked:\t%s\n", host.CheckedAt.Local().Format(time.RFC3339))
@@ -105,7 +126,11 @@ func newWorkerHostCommand(ctx *commandContext) *cobra.Command {
 				return err
 			}
 			for _, host := range res.Hosts {
-				if host.UpdateCommand != "" {
+				if host.UpdateAvailable {
+					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nServer %s runs an older release; update it with: ao worker-host update %s\n", host.Name, host.Name); err != nil {
+						return err
+					}
+				} else if host.UpdateCommand != "" {
 					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nUpdate %s by running on it:\n  %s\n", host.Name, host.UpdateCommand); err != nil {
 						return err
 					}
@@ -139,6 +164,7 @@ func newWorkerHostCommand(ctx *commandContext) *cobra.Command {
 		},
 	})
 	root.AddCommand(newWorkerHostSetCommand(ctx))
+	root.AddCommand(newWorkerHostUpdateCommand(ctx))
 	root.AddCommand(newWorkerHostPlacementCommand(ctx))
 	root.AddCommand(newWorkerHostRemoveCommand(ctx))
 	root.AddCommand(newWorkerHostSpawnCommand(ctx))
@@ -173,6 +199,107 @@ func newWorkerHostRemoveCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&forget, "forget", false, "Forget a host that cannot be reached, with its workers (anything still running there is left as is)")
+	return cmd
+}
+
+// workerHostUpdatePoll is how often `ao worker-host update` reads progress.
+var workerHostUpdatePoll = 2 * time.Second
+
+// describeWorkerHostUpdate is one line about an update.
+func describeWorkerHostUpdate(u workerHostUpdate) string {
+	from := u.From
+	if from == "" {
+		from = "unknown"
+	}
+	switch u.State {
+	case "succeeded":
+		return fmt.Sprintf("updated from %s to %s", from, u.To)
+	case "failed":
+		return fmt.Sprintf("update to %s failed: %s", u.To, u.Message)
+	}
+	if u.Message != "" {
+		return fmt.Sprintf("updating from %s to %s: %s", from, u.To, u.Message)
+	}
+	return fmt.Sprintf("updating from %s to %s", from, u.To)
+}
+
+func newWorkerHostUpdateCommand(ctx *commandContext) *cobra.Command {
+	var version string
+	var force, noWait bool
+	cmd := &cobra.Command{
+		Use:   "update <name>",
+		Short: "Update a server to this computer's release, from here (no shell on the server)",
+		Long: "Tell a paired server to update itself to a release of this fork: this computer's own\n" +
+			"release, or --version. The server downloads that release's worker host package, checks its\n" +
+			"SHA-256 and installs it in place; its service restarts on the same address, running workers\n" +
+			"keep going and the pairing stays. A server whose restart would stop its sessions is refused,\n" +
+			"listing them, unless --force. A server from before the update route is started through a\n" +
+			"shell terminal on the paired channel, so no SSH is needed. The command waits and shows\n" +
+			"progress until the server answers on the new release, or prints why it failed.",
+		Args: usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			body := map[string]any{}
+			if version != "" {
+				body["version"] = version
+			}
+			if force {
+				body["force"] = true
+			}
+			path := "worker-hosts/" + url.PathEscape(args[0])
+			var res struct {
+				Host workerHostView `json:"host"`
+			}
+			if err := ctx.postSetupJSON(cmd.Context(), path+"/update", body, &res); err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			u := res.Host.Update
+			if u == nil {
+				return errors.New("the daemon accepted the update but reports none")
+			}
+			if _, err := fmt.Fprintf(out, "Updating server %s to %s\n", args[0], u.To); err != nil {
+				return err
+			}
+			if noWait {
+				_, err := fmt.Fprintf(out, "The update runs on the server; follow it with ao worker-host show %s\n", args[0])
+				return err
+			}
+			last := ""
+			for {
+				if u.Message != "" && u.Message != last && u.State == "updating" {
+					last = u.Message
+					if _, err := fmt.Fprintf(out, "  %s\n", u.Message); err != nil {
+						return err
+					}
+				}
+				switch u.State {
+				case "succeeded":
+					_, err := fmt.Fprintf(out, "Server %s now runs %s\n", args[0], u.To)
+					return err
+				case "failed":
+					for _, line := range u.LogTail {
+						_, _ = fmt.Fprintf(out, "  | %s\n", line)
+					}
+					return fmt.Errorf("server %s did not update to %s: %s", args[0], u.To, u.Message)
+				}
+				select {
+				case <-cmd.Context().Done():
+					return cmd.Context().Err()
+				case <-time.After(workerHostUpdatePoll):
+				}
+				if err := ctx.getJSON(cmd.Context(), path, &res); err != nil {
+					return err
+				}
+				if res.Host.Update == nil {
+					return errors.New("the daemon no longer reports the update")
+				}
+				u = res.Host.Update
+			}
+		},
+	}
+	cmd.Flags().StringVar(&version, "version", "", "Release of this fork to install, e.g. 0.3.3 (default: this computer's release)")
+	cmd.Flags().BoolVar(&force, "force", false, "Reinstall the release the server runs, allow an older one, and restart even if that would stop its sessions")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return once the server has accepted the update")
 	return cmd
 }
 

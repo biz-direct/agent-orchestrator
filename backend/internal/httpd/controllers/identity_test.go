@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/hostupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
@@ -49,6 +50,10 @@ func TestGetIdentityReturnsTheHostID(t *testing.T) {
 	if got["workerHostProtocol"] != float64(workerhost.ProtocolVersion) {
 		t.Fatalf("workerHostProtocol = %v, want %d", got["workerHostProtocol"], workerhost.ProtocolVersion)
 	}
+	// FORK: and whether the host updates itself to a named fork release.
+	if got["workerHostUpdate"] != float64(hostupdate.UpdateCapability) {
+		t.Fatalf("workerHostUpdate = %v, want %d", got["workerHostUpdate"], hostupdate.UpdateCapability)
+	}
 }
 
 // The probe is reachable without a credential, so it must not become a place
@@ -67,7 +72,7 @@ func TestGetIdentityExposesNothingBeyondIDAndVersions(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	for k := range got {
-		if k != "hostId" && k != "apiVersion" && k != "workerHostProtocol" {
+		if k != "hostId" && k != "apiVersion" && k != "workerHostProtocol" && k != "workerHostUpdate" {
 			t.Errorf("unexpected field %q in the unauthenticated identity probe", k)
 		}
 	}

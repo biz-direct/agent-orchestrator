@@ -1,0 +1,558 @@
+package workerhost
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+// updateHost is a worker host's identity, update route and shell terminals.
+type updateHost struct {
+	mu sync.Mutex
+	// capability is the identity's workerHostUpdate; 0 is a release from
+	// before the update route.
+	capability int
+	version    string
+	supported  bool
+	state      string
+	// outcome is how an accepted update ends: "succeed" or "fail".
+	outcome string
+	// restartPolls is how many status reads answer 503 after an update
+	// starts, as the service restarts.
+	restartPolls int
+	// refuse makes POST /remote-host/update answer 409 with this code.
+	refuse  string
+	started []map[string]any
+	polls   int
+	target  string
+	// The shell terminal the bootstrap types into.
+	typed       []string
+	closed      []string
+	terminalOut string
+}
+
+func (h *updateHost) handler(t *testing.T) http.Handler {
+	t.Helper()
+	write := func(w http.ResponseWriter, status int, body any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(body)
+	}
+	authed := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+testToken || r.Header.Get("X-AO-Expected-Host-ID") != testHostID {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			next(w, r)
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/identity", func(w http.ResponseWriter, _ *http.Request) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		identity := map[string]any{"hostId": testHostID, "apiVersion": 1, "workerHostProtocol": ProtocolVersion}
+		if h.capability > 0 {
+			identity["workerHostUpdate"] = h.capability
+		}
+		write(w, http.StatusOK, identity)
+	})
+	mux.HandleFunc("GET /api/v1/remote-host/update", authed(func(w http.ResponseWriter, _ *http.Request) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.target != "" {
+			h.polls++
+			switch {
+			case h.polls <= h.restartPolls:
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			case h.polls == h.restartPolls+1:
+				h.state = "updating"
+			case h.outcome == "fail":
+				h.state = "failed"
+			default:
+				h.version, h.state = h.target, "idle"
+			}
+		}
+		status := map[string]any{"version": h.version, "supported": h.supported, "method": "service", "state": h.state}
+		if h.state == "failed" {
+			status["error"] = "SHA-256 mismatch for ao-host-linux-x64.tar.gz; nothing was installed"
+			status["logTail"] = []string{"==> Downloading the worker host package", "error: SHA-256 mismatch"}
+		}
+		write(w, http.StatusOK, status)
+	}))
+	mux.HandleFunc("POST /api/v1/remote-host/update", authed(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.started = append(h.started, body)
+		if h.capability == 0 {
+			t.Error("the update route of a host without the capability was called: it would install upstream's release")
+		}
+		if h.refuse != "" {
+			write(w, http.StatusConflict, map[string]any{"code": h.refuse, "message": "refused", "details": map[string]any{"sessions": []string{"vm-ao-1"}}})
+			return
+		}
+		h.target, _ = body["version"].(string)
+		h.state = "updating"
+		write(w, http.StatusAccepted, map[string]any{"version": h.version, "supported": true, "state": "updating"})
+	}))
+	mux.HandleFunc("POST /api/v1/shell-terminals", authed(func(w http.ResponseWriter, _ *http.Request) {
+		write(w, http.StatusCreated, map[string]any{"shellTerminal": map[string]any{"handleId": "shell-1"}})
+	}))
+	mux.HandleFunc("DELETE /api/v1/shell-terminals/{handle}", authed(func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		h.closed = append(h.closed, r.PathValue("handle"))
+		h.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	mux.HandleFunc("GET /mux", authed(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+		ctx := r.Context()
+		for {
+			var frame muxFrame
+			if err := wsjson.Read(ctx, conn, &frame); err != nil {
+				return
+			}
+			switch frame.Type {
+			case "open":
+				_ = wsjson.Write(ctx, conn, muxFrame{Ch: "terminal", ID: frame.ID, Type: "data", Data: base64.StdEncoding.EncodeToString([]byte("\x1b[1mvm$\x1b[0m "))})
+				_ = wsjson.Write(ctx, conn, muxFrame{Ch: "terminal", ID: frame.ID, Type: "opened"})
+			case "data":
+				raw, _ := base64.StdEncoding.DecodeString(frame.Data)
+				h.mu.Lock()
+				h.typed = append(h.typed, string(raw))
+				out := h.terminalOut
+				if strings.Contains(out, "RESULT:0") {
+					// systemd-run started the installer, which runs on.
+					h.target = versionIn(string(raw))
+					h.state = "updating"
+				}
+				h.mu.Unlock()
+				// The echo of the typed line, then the command's own output,
+				// split across frames and wrapped in escapes as tmux draws it.
+				for _, chunk := range []string{string(raw) + "\n", "\x1b[2K", out[:len(out)/2], out[len(out)/2:]} {
+					_ = wsjson.Write(ctx, conn, muxFrame{Ch: "terminal", ID: frame.ID, Type: "data", Data: base64.StdEncoding.EncodeToString([]byte(chunk))})
+				}
+			}
+		}
+	}))
+	return mux
+}
+
+// versionIn reads the release a typed bootstrap line installs: the word
+// after the script path.
+func versionIn(line string) string {
+	_, rest, _ := strings.Cut(line, `/bin/bash "$f" `)
+	version, _, _ := strings.Cut(rest, ";")
+	return version
+}
+
+func (h *updateHost) set(change func(*updateHost)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	change(h)
+}
+
+// updateService is a service built on version, paired with a fresh update
+// host saved as "vm".
+func updateService(t *testing.T, version string, host *updateHost) *Service {
+	t.Helper()
+	if host.state == "" {
+		host.state = "idle"
+	}
+	if host.outcome == "" {
+		host.outcome = "succeed"
+	}
+	server := httptest.NewServer(host.handler(t))
+	t.Cleanup(server.Close)
+	dataDir := t.TempDir()
+	registry := &memoryRegistry{hosts: map[string]domain.WorkerHost{}}
+	svc := New(Deps{Registry: registry, CredentialsPath: filepath.Join(dataDir, "creds.json"), LocalHostID: "h_local", Version: version, HTTP: server.Client()})
+	svc.updatePoll = 5 * time.Millisecond
+	ctx := context.Background()
+	if err := registry.InsertWorkerHost(ctx, domain.WorkerHost{Name: "vm", URL: server.URL, HostID: testHostID, AddedAt: time.Now().UTC(), Settings: domain.DefaultWorkerHostSettings()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.credentials.put("vm", testToken); err != nil {
+		t.Fatal(err)
+	}
+	return svc
+}
+
+// memoryRegistry keeps hosts in memory: the update flow touches only hosts
+// and their health, and a database would slow every test down.
+type memoryRegistry struct {
+	mu    sync.Mutex
+	hosts map[string]domain.WorkerHost
+}
+
+func (r *memoryRegistry) ListWorkerHosts(context.Context) ([]domain.WorkerHost, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	hosts := make([]domain.WorkerHost, 0, len(r.hosts))
+	for _, host := range r.hosts {
+		hosts = append(hosts, host)
+	}
+	return hosts, nil
+}
+
+func (r *memoryRegistry) GetWorkerHost(_ context.Context, name string) (domain.WorkerHost, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	host, ok := r.hosts[name]
+	return host, ok, nil
+}
+
+func (r *memoryRegistry) InsertWorkerHost(_ context.Context, host domain.WorkerHost) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.hosts[host.Name] = host
+	return nil
+}
+
+func (r *memoryRegistry) RecordWorkerHostHealth(_ context.Context, name string, health domain.WorkerHostHealth) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	host := r.hosts[name]
+	host.Health = health
+	r.hosts[name] = host
+	return nil
+}
+
+func (r *memoryRegistry) DeleteWorkerHost(_ context.Context, name string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.hosts[name]
+	delete(r.hosts, name)
+	return ok, nil
+}
+
+func (*memoryRegistry) UpdateWorkerHostAddress(context.Context, string, string) error { return nil }
+func (*memoryRegistry) UpdateWorkerHostSettings(context.Context, string, domain.WorkerHostSettings) error {
+	return nil
+}
+func (*memoryRegistry) ListWorkerHostProjects(context.Context) ([]domain.WorkerHostProject, error) {
+	return nil, nil
+}
+func (*memoryRegistry) AddWorkerHostProject(context.Context, domain.WorkerHostProject) error {
+	return nil
+}
+func (*memoryRegistry) ListRemoteWorkers(context.Context) ([]domain.RemoteWorker, error) {
+	return nil, nil
+}
+func (*memoryRegistry) AddRemoteWorker(context.Context, domain.RemoteWorker) error { return nil }
+func (*memoryRegistry) ListRelayedWorkerHostReports(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+func (*memoryRegistry) MarkWorkerHostReportRelayed(context.Context, string, string) error { return nil }
+func (*memoryRegistry) ForgetWorkerHostRelayedReports(context.Context, string, []string) error {
+	return nil
+}
+
+// awaitUpdate waits for the server's update to finish and returns it.
+func awaitUpdate(t *testing.T, svc *Service) UpdateView {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if job := svc.updateOf("vm"); job != nil && job.State != UpdateRunning {
+			return *job
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("the update did not finish: %+v", svc.updateOf("vm"))
+	return UpdateView{}
+}
+
+func TestCompareReleases(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want int
+	}{
+		{"0.3.2", "0.3.3", -1}, {"0.3.10", "0.3.9", 1}, {"1.0.0", "1.0.0", 0}, {"0.4.0", "0.3.99", 1},
+		{"1.0.0-rc.1", "1.0.0", -1}, {"1.0.0-rc.2", "1.0.0-rc.10", -1}, {"1.0.0-alpha", "1.0.0-beta", -1}, {"1.0.0-rc.1", "1.0.0-rc.1.1", -1},
+	} {
+		if got := compareReleases(c.a, c.b); got != c.want {
+			t.Errorf("compareReleases(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
+		}
+		if got := compareReleases(c.b, c.a); got != -c.want {
+			t.Errorf("compareReleases(%q, %q) = %d, want %d", c.b, c.a, got, -c.want)
+		}
+	}
+}
+
+func TestStartUpdateThroughTheUpdateRoute(t *testing.T) {
+	host := &updateHost{capability: 1, version: "0.3.2", supported: true, restartPolls: 2}
+	svc := updateService(t, "v0.3.3", host)
+	view, err := svc.StartUpdate(context.Background(), "vm", UpdateInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Update == nil || view.Update.State != UpdateRunning || view.Update.Path != UpdatePathEndpoint || view.Update.From != "0.3.2" || view.Update.To != "0.3.3" {
+		t.Fatalf("started update = %+v", view.Update)
+	}
+	job := awaitUpdate(t, svc)
+	if job.State != UpdateSucceeded || job.FinishedAt == nil {
+		t.Fatalf("finished update = %+v", job)
+	}
+	host.set(func(h *updateHost) {
+		if len(h.started) != 1 || h.started[0]["version"] != "0.3.3" || h.started[0]["force"] != nil {
+			t.Errorf("update request = %+v", h.started)
+		}
+	})
+	got, err := svc.Get(context.Background(), "vm")
+	if err != nil || got.Version != "0.3.3" || got.UpdateAvailable {
+		t.Fatalf("view after update = %+v, %v", got, err)
+	}
+}
+
+func TestStartUpdateReportsFailureWithLogTail(t *testing.T) {
+	host := &updateHost{capability: 1, version: "0.3.2", supported: true, outcome: "fail"}
+	svc := updateService(t, "0.3.3", host)
+	if _, err := svc.StartUpdate(context.Background(), "vm", UpdateInput{}); err != nil {
+		t.Fatal(err)
+	}
+	job := awaitUpdate(t, svc)
+	if job.State != UpdateFailed || !strings.Contains(job.Message, "SHA-256 mismatch") || len(job.LogTail) != 2 {
+		t.Fatalf("failed update = %+v", job)
+	}
+}
+
+func TestStartUpdateRefusals(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name    string
+		version string
+		host    *updateHost
+		input   UpdateInput
+		code    string
+	}{
+		{name: "an arbitrary URL", version: "0.3.3", host: &updateHost{capability: 1, version: "0.3.2"}, input: UpdateInput{Version: "https://evil.example/pkg.tar.gz"}, code: "WORKER_HOST_UPDATE_VERSION_INVALID"},
+		{name: "a shell word", version: "0.3.3", host: &updateHost{capability: 1, version: "0.3.2"}, input: UpdateInput{Version: "0.3.3; reboot"}, code: "WORKER_HOST_UPDATE_VERSION_INVALID"},
+		{name: "a development build", version: "", host: &updateHost{capability: 1, version: "0.3.2"}, code: "WORKER_HOST_UPDATE_VERSION_REQUIRED"},
+		{name: "already current", version: "0.3.3", host: &updateHost{capability: 1, version: "0.3.3"}, code: "WORKER_HOST_UPDATE_NOT_NEEDED"},
+		{name: "a downgrade", version: "0.3.3", host: &updateHost{capability: 1, version: "0.4.0"}, code: "WORKER_HOST_UPDATE_DOWNGRADE"},
+		{name: "already updating", version: "0.3.3", host: &updateHost{capability: 1, version: "0.3.2", state: "updating"}, code: "WORKER_HOST_UPDATE_IN_PROGRESS"},
+		{name: "workers would stop", version: "0.3.3", host: &updateHost{capability: 1, version: "0.3.2", refuse: "HOST_UPDATE_WOULD_STOP_SESSIONS"}, code: "WORKER_HOST_UPDATE_WOULD_STOP_WORKERS"},
+		{name: "an older host not installed as a service", version: "0.3.3", host: &updateHost{version: "0.3.2", supported: false}, code: "WORKER_HOST_UPDATE_UNSUPPORTED"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			svc := updateService(t, c.version, c.host)
+			_, err := svc.StartUpdate(ctx, "vm", c.input)
+			if apiCode(err) != c.code {
+				t.Fatalf("err = %v, want %s", err, c.code)
+			}
+			if svc.updateOf("vm") != nil {
+				t.Errorf("a refused update was recorded: %+v", svc.updateOf("vm"))
+			}
+			if c.code == "WORKER_HOST_UPDATE_WOULD_STOP_WORKERS" && !strings.Contains(err.Error(), "force") {
+				t.Errorf("the refusal does not say how to go ahead: %v", err)
+			}
+		})
+	}
+}
+
+func TestStartUpdateForce(t *testing.T) {
+	host := &updateHost{capability: 1, version: "0.3.3", supported: true}
+	svc := updateService(t, "0.3.3", host)
+	if _, err := svc.StartUpdate(context.Background(), "vm", UpdateInput{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	awaitUpdate(t, svc)
+	host.set(func(h *updateHost) {
+		if len(h.started) != 1 || h.started[0]["force"] != true {
+			t.Errorf("update request = %+v", h.started)
+		}
+	})
+}
+
+func TestStartUpdateOneAtATime(t *testing.T) {
+	host := &updateHost{capability: 1, version: "0.3.2", supported: true, restartPolls: 1000}
+	svc := updateService(t, "0.3.3", host)
+	if _, err := svc.StartUpdate(context.Background(), "vm", UpdateInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.StartUpdate(context.Background(), "vm", UpdateInput{}); apiCode(err) != "WORKER_HOST_UPDATE_IN_PROGRESS" {
+		t.Fatalf("second update err = %v", err)
+	}
+}
+
+func TestStartUpdateBootstrapsAnOlderHost(t *testing.T) {
+	// The marker is split by an escape, as a terminal may draw it.
+	host := &updateHost{version: "0.3.2", supported: true, restartPolls: 2, terminalOut: "Running as unit: ao-self-hosted-update.service\r\n\x1b[32mAO_UPDATE_\x1b[0mRESULT:0\r\n"}
+	svc := updateService(t, "0.3.3", host)
+	view, err := svc.StartUpdate(context.Background(), "vm", UpdateInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Update == nil || view.Update.Path != UpdatePathBootstrap {
+		t.Fatalf("started update = %+v", view.Update)
+	}
+	if job := awaitUpdate(t, svc); job.State != UpdateSucceeded {
+		t.Fatalf("finished update = %+v", job)
+	}
+	host.set(func(h *updateHost) {
+		if len(h.started) != 0 {
+			t.Errorf("the older host's update route was called: %+v", h.started)
+		}
+		if len(h.typed) != 1 || !strings.Contains(h.typed[0], "/bin/bash \"$f\" 0.3.3;") || !strings.HasSuffix(h.typed[0], "\r") {
+			t.Errorf("typed = %q", h.typed)
+		}
+		if len(h.closed) != 1 || h.closed[0] != "shell-1" {
+			t.Errorf("the shell terminal was not closed: %v", h.closed)
+		}
+	})
+}
+
+func TestBootstrapReportsAFailedStart(t *testing.T) {
+	host := &updateHost{version: "0.3.2", supported: true, terminalOut: "Failed to connect to bus: No medium found\r\nAO_UPDATE_RESULT:1\r\n"}
+	svc := updateService(t, "0.3.3", host)
+	_, err := svc.StartUpdate(context.Background(), "vm", UpdateInput{})
+	if apiCode(err) != "WORKER_HOST_UPDATE_FAILED" || !strings.Contains(err.Error(), "Failed to connect to bus") {
+		t.Fatalf("err = %v", err)
+	}
+	host.set(func(h *updateHost) {
+		if len(h.closed) != 1 {
+			t.Errorf("the shell terminal was not closed: %v", h.closed)
+		}
+	})
+}
+
+func TestPlainTextJoinsAMarkerSplitByEscapes(t *testing.T) {
+	if got := plainText("\x1b[32mAO_UPDATE_\x1b[0mRESULT:0\r\n"); !bootstrapResult.MatchString(got) {
+		t.Fatalf("plainText = %q", got)
+	}
+	if bootstrapResult.MatchString(plainText(bootstrapCommand("0.3.3"))) {
+		t.Fatal("the typed line contains the marker, so its echo would pass for a result")
+	}
+}
+
+// TestBootstrapCommandRuns runs the typed line under sh with stand-ins for
+// systemctl and systemd-run, as a server's shell would.
+func TestBootstrapCommandRuns(t *testing.T) {
+	if _, err := exec.LookPath("base64"); err != nil {
+		t.Skip("base64 is not installed")
+	}
+	home, bin := t.TempDir(), t.TempDir()
+	record := filepath.Join(t.TempDir(), "systemd-run.args")
+	for name, body := range map[string]string{
+		"systemctl":   "#!/bin/sh\nexit 0\n",
+		"systemd-run": "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + record + "\necho 'Running as unit: ao-self-hosted-update.service'\n",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := strings.TrimSuffix(strings.TrimPrefix(bootstrapCommand("0.3.3"), " "), "\r")
+	cmd := exec.Command("sh", "-c", line)
+	cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", "XDG_RUNTIME_DIR=/run/user/1000"}
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "AO_UPDATE_RESULT:0") {
+		t.Fatalf("output = %s, err = %v", out, err)
+	}
+	script, err := os.ReadFile(filepath.Join(home, ".ao", "host", "update-bootstrap.sh"))
+	if err != nil || string(script) != bootstrapScript {
+		t.Fatalf("written script = %q, %v", script, err)
+	}
+	args, _ := os.ReadFile(record)
+	for _, want := range []string{"--user", "--unit=" + bootstrapUnit, "--description=Orchestrator worker host update", "--property=RuntimeMaxSec=30min", "/bin/bash", filepath.Join(home, ".ao", "host", "update-bootstrap.sh"), "0.3.3"} {
+		if !strings.Contains("\n"+string(args), "\n"+want+"\n") {
+			t.Errorf("systemd-run args missing %q:\n%s", want, args)
+		}
+	}
+	if check := exec.Command("bash", "-n", filepath.Join(home, ".ao", "host", "update-bootstrap.sh")); check.Run() != nil {
+		t.Error("the bootstrap script does not parse")
+	}
+	if !strings.Contains(bootstrapScript, "https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh") || !strings.Contains(bootstrapScript, `--version "$1"`) {
+		t.Errorf("the bootstrap does not run this fork's verified installer:\n%s", bootstrapScript)
+	}
+
+	// systemd-run failing is reported, not taken for a start.
+	if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte("#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command("sh", "-c", line)
+	cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
+	out, _ = cmd.CombinedOutput()
+	if !strings.Contains(string(out), "AO_UPDATE_RESULT:1") {
+		t.Fatalf("failed start output = %s", out)
+	}
+}
+
+func TestUpdateAvailable(t *testing.T) {
+	svc := &Service{version: "0.3.3"}
+	for _, c := range []struct {
+		state    domain.WorkerHostState
+		protocol int
+		release  string
+		want     bool
+	}{
+		{domain.WorkerHostStateConnected, 1, "0.3.2", true},
+		{domain.WorkerHostStateConnected, 1, "0.3.3", false},
+		{domain.WorkerHostStateConnected, 1, "0.4.0", false},
+		{domain.WorkerHostStateConnected, 1, "", false},
+		{domain.WorkerHostStateUnreachable, 1, "0.3.2", false},
+		{domain.WorkerHostStateNeedsUpdate, 0, "", true},
+		{domain.WorkerHostStateNeedsUpdate, 2, "0.5.0", false},
+	} {
+		if got := svc.updateAvailable(c.state, c.protocol, c.release); got != c.want {
+			t.Errorf("updateAvailable(%s, %d, %q) = %v, want %v", c.state, c.protocol, c.release, got, c.want)
+		}
+	}
+	if (&Service{}).updateAvailable(domain.WorkerHostStateConnected, 1, "0.3.2") {
+		t.Error("a development build offered an update")
+	}
+}
+
+// TestNeverCallsTheUpdateRouteOfAnOlderHost: a host without
+// workerHostUpdate:1 (0.3.2 and older) serves POST /api/v1/remote-host/update
+// to any paired client, but there it installs upstream's newest release over
+// this fork. No path through this computer may call it: not the update in any
+// outcome, forced or not, and not the health checks.
+func TestNeverCallsTheUpdateRouteOfAnOlderHost(t *testing.T) {
+	ctx := context.Background()
+	for name, host := range map[string]*updateHost{
+		"bootstrap succeeds":    {version: "0.3.2", supported: true, terminalOut: "AO_UPDATE_RESULT:0\r\n"},
+		"bootstrap fails":       {version: "0.3.2", supported: true, terminalOut: "Failed to connect to bus\r\nAO_UPDATE_RESULT:1\r\n"},
+		"not a service":         {version: "0.3.2", supported: false},
+		"already on the target": {version: "0.3.3", supported: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := updateService(t, "0.3.3", host)
+			for _, input := range []UpdateInput{{}, {Force: true}, {Version: "0.3.4", Force: true}} {
+				if _, err := svc.StartUpdate(ctx, "vm", input); err == nil {
+					awaitUpdate(t, svc)
+				}
+			}
+			if _, err := svc.Check(ctx, "vm"); err != nil {
+				t.Fatal(err)
+			}
+			svc.CheckAll(ctx)
+			host.set(func(h *updateHost) {
+				if len(h.started) != 0 {
+					t.Fatalf("POST /api/v1/remote-host/update was sent to an older host: %+v", h.started)
+				}
+			})
+		})
+	}
+}

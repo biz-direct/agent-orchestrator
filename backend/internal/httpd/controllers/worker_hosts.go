@@ -21,6 +21,7 @@ type WorkerHostService interface {
 	UpdateSettings(context.Context, string, workerhost.SettingsChange) (workerhost.HostView, error)
 	Check(context.Context, string) (workerhost.HostView, error)
 	Remove(ctx context.Context, name string, forget bool) error
+	StartUpdate(context.Context, string, workerhost.UpdateInput) (workerhost.HostView, error)
 }
 
 // WorkerHostNameParam is the {name} path parameter of the worker-host routes.
@@ -36,19 +37,42 @@ type RemoveWorkerHostQuery struct {
 // WorkerHostView is a paired worker host with its settings and last known
 // state. Its credential is never returned.
 type WorkerHostView struct {
-	Name              string     `json:"name"`
-	URL               string     `json:"url" description:"LAN address the host's authenticated listener answers on."`
-	HostID            string     `json:"hostId" description:"Identity the host proved at pairing; every call is pinned to it."`
-	AddedAt           time.Time  `json:"addedAt"`
-	State             string     `json:"state" enum:"unknown,connected,unreachable,needs_sign_in,needs_update" description:"Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated."`
-	StateReason       string     `json:"stateReason,omitempty" description:"Why the host is not connected, in words for the user."`
-	LiveWorkers       int        `json:"liveWorkers" description:"Live worker sessions on the host, whoever started them."`
-	CheckedAt         *time.Time `json:"checkedAt,omitempty" description:"When the state was last checked."`
-	WorkerLimit       int        `json:"workerLimit" description:"Most live workers the host may run."`
-	RetentionDays     int        `json:"retentionDays" description:"Days a destroyed worker's conversation and branch are kept on the host."`
-	IdleNoticeMinutes int        `json:"idleNoticeMinutes" description:"Minutes a worker with no PR may stay idle before the orchestrator is told."`
-	ProtocolVersion   int        `json:"protocolVersion" description:"Worker-host protocol the host last announced; 0 for a release from before protocol versions."`
-	UpdateCommand     string     `json:"updateCommand,omitempty" description:"Only when state is needs_update and the host is on an older protocol than this computer: the command to run on the host to install this computer's release. A host on a newer protocol gets none; update this computer instead."`
+	Name              string                `json:"name"`
+	URL               string                `json:"url" description:"LAN address the host's authenticated listener answers on."`
+	HostID            string                `json:"hostId" description:"Identity the host proved at pairing; every call is pinned to it."`
+	AddedAt           time.Time             `json:"addedAt"`
+	State             string                `json:"state" enum:"unknown,connected,unreachable,needs_sign_in,needs_update" description:"Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated."`
+	StateReason       string                `json:"stateReason,omitempty" description:"Why the host is not connected, in words for the user."`
+	LiveWorkers       int                   `json:"liveWorkers" description:"Live worker sessions on the host, whoever started them."`
+	CheckedAt         *time.Time            `json:"checkedAt,omitempty" description:"When the state was last checked."`
+	WorkerLimit       int                   `json:"workerLimit" description:"Most live workers the host may run."`
+	RetentionDays     int                   `json:"retentionDays" description:"Days a destroyed worker's conversation and branch are kept on the host."`
+	IdleNoticeMinutes int                   `json:"idleNoticeMinutes" description:"Minutes a worker with no PR may stay idle before the orchestrator is told."`
+	ProtocolVersion   int                   `json:"protocolVersion" description:"Worker-host protocol the host last announced; 0 for a release from before protocol versions."`
+	UpdateCommand     string                `json:"updateCommand,omitempty" description:"Only when state is needs_update and the host is on an older protocol than this computer: the command to run on the host to install this computer's release. A host on a newer protocol gets none; update this computer instead."`
+	Version           string                `json:"version,omitempty" description:"The release the host last reported; absent until it is checked, or for an unversioned build."`
+	UpdateAvailable   bool                  `json:"updateAvailable" description:"This computer can update the host to its own release (POST /api/v1/worker-hosts/{name}/update): the host runs an older release or an older worker-host protocol."`
+	Update            *WorkerHostUpdateView `json:"update,omitempty" description:"The last update this computer started on the host since this daemon started."`
+}
+
+// WorkerHostUpdateView is the last update this computer started on a worker
+// host and how it went.
+type WorkerHostUpdateView struct {
+	State      string     `json:"state" enum:"updating,succeeded,failed"`
+	From       string     `json:"from,omitempty" description:"The release the host ran when the update started."`
+	To         string     `json:"to" description:"The release being installed."`
+	Path       string     `json:"path" enum:"endpoint,bootstrap" description:"endpoint: the host's own update route. bootstrap: a host from before that route, started through a shell terminal on the paired channel."`
+	Message    string     `json:"message,omitempty" description:"The step under way, or why the update failed."`
+	LogTail    []string   `json:"logTail,omitempty" description:"The host's last update log lines."`
+	StartedAt  time.Time  `json:"startedAt"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+}
+
+// UpdateWorkerHostReleaseRequest is the optional body of POST
+// /api/v1/worker-hosts/{name}/update.
+type UpdateWorkerHostReleaseRequest struct {
+	Version string `json:"version,omitempty" maxLength:"64" description:"The release of this fork to install, such as 0.3.3. Omitted installs this computer's own release."`
+	Force   bool   `json:"force,omitempty" description:"Reinstall the release the host runs, allow an older one, and restart a host whose restart would stop its sessions."`
 }
 
 // UpdateWorkerHostRequest changes some of a worker host's settings. An
@@ -92,6 +116,7 @@ func (c *WorkerHostsController) Register(r chi.Router) {
 	r.Get("/worker-hosts/{name}", c.get)
 	r.Patch("/worker-hosts/{name}", c.update)
 	r.Post("/worker-hosts/{name}/check", c.check)
+	r.Post("/worker-hosts/{name}/update", c.startUpdate)
 	r.Delete("/worker-hosts/{name}", c.remove)
 }
 
@@ -119,6 +144,17 @@ func workerHostView(h workerhost.HostView) WorkerHostView {
 		State: string(h.State), StateReason: h.StateReason, LiveWorkers: h.LiveWorkers, CheckedAt: h.CheckedAt,
 		WorkerLimit: h.WorkerLimit, RetentionDays: h.RetentionDays, IdleNoticeMinutes: h.IdleNoticeMinutes,
 		ProtocolVersion: h.ProtocolVersion, UpdateCommand: h.UpdateCommand,
+		Version: h.Version, UpdateAvailable: h.UpdateAvailable, Update: workerHostUpdateView(h.Update),
+	}
+}
+
+func workerHostUpdateView(u *workerhost.UpdateView) *WorkerHostUpdateView {
+	if u == nil {
+		return nil
+	}
+	return &WorkerHostUpdateView{
+		State: u.State, From: u.From, To: u.To, Path: u.Path, Message: u.Message, LogTail: u.LogTail,
+		StartedAt: u.StartedAt, FinishedAt: u.FinishedAt,
 	}
 }
 
@@ -194,6 +230,24 @@ func (c *WorkerHostsController) check(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, WorkerHostResponse{Host: workerHostView(host)})
+}
+
+// startUpdate tells the host to update itself; the update then runs there and
+// GET /api/v1/worker-hosts/{name} reports it.
+func (c *WorkerHostsController) startUpdate(w http.ResponseWriter, r *http.Request) {
+	if c.unavailable(w, r, "POST", "/api/v1/worker-hosts/{name}/update") {
+		return
+	}
+	var req UpdateWorkerHostReleaseRequest
+	if r.ContentLength != 0 && !decodeWorkerHostBody(w, r, &req) {
+		return
+	}
+	host, err := c.Svc.StartUpdate(r.Context(), chi.URLParam(r, "name"), workerhost.UpdateInput{Version: req.Version, Force: req.Force})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, WorkerHostResponse{Host: workerHostView(host)})
 }
 
 func (c *WorkerHostsController) remove(w http.ResponseWriter, r *http.Request) {
