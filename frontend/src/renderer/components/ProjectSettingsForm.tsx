@@ -26,6 +26,7 @@ import { buildIntake } from "./IntakeFields";
 import { ProjectPromptsSettings } from "./ProjectPromptsSettings";
 import { ProjectCrewSettings } from "./ProjectCrewSettings";
 import { ProjectPipelineSettings } from "./ProjectPipelineSettings";
+import { ProjectWorkerPlacementSettings } from "./WorkerPlacement";
 import { ReviewerSelect, reviewerTrustWarning } from "./ReviewerSelect";
 import { ProjectSettingsEditor, type ProjectAgentPickerProps, type ProjectPromptValues, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
 import { CloudProjectSettingsAdapter } from "./CloudProjectSettingsForm";
@@ -371,7 +372,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		modelScope={() => ""} defaultReviewer={(draft) => WORKER_DEFAULT_REVIEWERS[draft.workerAgent] ?? "claude-code"}
 		reviewerWarning={reviewerTrustWarning} save={save} saveUnchanged onSaveState={onSaveState}
 		modelHostId={hostId}
-		generalExtra={<>{!isScratchProject ? <><ProjectPipelineSettings projectId={projectId} hostId={hostId} /><ProjectCrewSettings projectId={projectId} hostId={hostId} /></> : null}{workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
+		generalExtra={<>{!isScratchProject && !hostId ? <ProjectWorkerPlacementSettings projectId={projectId} /> : null}{!isScratchProject ? <><ProjectPipelineSettings projectId={projectId} hostId={hostId} /><ProjectCrewSettings projectId={projectId} hostId={hostId} /></> : null}{workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
 			<SettingsRow label={t("sessionImport.settingsLabel")} description={t("sessionImport.settingsDescription")}>
 				<Button type="button" variant="quiet" size="sm" onClick={() => openProjectImport(projectId)}>{t("sessionImport.menuItem")}</Button>
 			</SettingsRow>

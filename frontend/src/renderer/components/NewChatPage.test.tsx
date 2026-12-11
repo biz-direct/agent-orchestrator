@@ -104,8 +104,12 @@ vi.mock("./TaskComposer", () => ({
 		renderModelControl: () => null,
 		renderEffortControl: () => null,
 		pipeline: h.pipeline,
+		runsOn: { pick: undefined, choose: () => undefined, account: false, pipeline: false },
 		isSubmitting: false,
 	}),
+}));
+vi.mock("./WorkerPlacement", () => ({
+	RunsOnPicker: (props: { attachments?: boolean }) => <span data-testid="runs-on" data-attachments={String(Boolean(props.attachments))} />,
 }));
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
@@ -667,13 +671,30 @@ describe("NewChatPage", () => {
 		renderPage();
 		const files = [{ mimeType: "text/plain", data: btoa("hello"), name: "notes.txt" }];
 		const removedFile = { mimeType: "image/png", data: "iVBORw==", name: "removed.png" };
-		act(() => h.workspace?.onHeldAttachmentsChange?.([...files, removedFile], true));
+		act(() => h.workspace?.onHeldAttachmentsChange?.([...files, removedFile], true, 0));
 		const button = screen.getByRole("button", { name: "Create as Terminal UI" });
 		expect(button).toBeDisabled();
 
-		act(() => h.workspace?.onHeldAttachmentsChange?.(files, false));
+		act(() => h.workspace?.onHeldAttachmentsChange?.(files, false, 0));
 		await act(async () => fireEvent.click(button));
 		expect(h.launchFallback).toHaveBeenCalledWith("Read the attached file", expect.any(String), files);
+	});
+
+	it("tells Runs on about files staged into the prepared worktree, not only held ones", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		renderPage();
+		const tray = () => render(<QueryClientProvider client={queryClient}>{h.workspace?.composerTray}</QueryClientProvider>);
+		let view = tray();
+		expect(view.getByTestId("runs-on")).toHaveAttribute("data-attachments", "false");
+		view.unmount();
+		// A pasted file uploaded into the prepared worktree is no longer held, only staged.
+		act(() => h.workspace?.onHeldAttachmentsChange?.([], false, 1));
+		view = tray();
+		expect(view.getByTestId("runs-on")).toHaveAttribute("data-attachments", "true");
+		view.unmount();
+		act(() => h.workspace?.onHeldAttachmentsChange?.([], false, 0));
+		view = tray();
+		expect(view.getByTestId("runs-on")).toHaveAttribute("data-attachments", "false");
 	});
 
 	it("keeps a refused retry on its project and shows why", async () => {

@@ -4998,6 +4998,42 @@ describe("useTaskLaunch on the new chat page", () => {
 		},
 	);
 
+	it("sends the Runs on pick for this task only, repeats it on a retry, and drops it with the project", async () => {
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
+			? { data: { workerId: "build-box-proj-1-1" } }
+			: { data: {} });
+		let launch!: ReturnType<typeof useTaskLaunch>;
+		function Launcher({ projectId, hostId }: { projectId: string; hostId?: string }) {
+			launch = useTaskLaunch({ projectId, hostId });
+			return null;
+		}
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { rerender } = render(<Wrap queryClient={queryClient}><Launcher projectId="proj-1" /></Wrap>);
+		await waitFor(() => expect(launch.canSubmit).toBe(true));
+		const bodies = () => h.post.mock.calls.filter(([path]) => path === "/api/v1/orchestrators/delegate").map(([, init]) => init.body);
+
+		// Untouched, placement decides: nothing is sent.
+		expect(launch.runsOn?.pick).toBeUndefined();
+		await act(async () => { await launch.launch("Fix the build", { clientRequestId: "req-1" }); });
+		expect(bodies().at(-1)).not.toHaveProperty("workerHost");
+
+		act(() => launch.runsOn?.choose("build-box"));
+		await act(async () => { await launch.launch("Fix the build", { clientRequestId: "req-2" }); });
+		expect(bodies().at(-1)).toMatchObject({ workerHost: "build-box" });
+		const picked = launch.launchSnapshot();
+		expect(picked.workerHost).toBe("build-box");
+		act(() => launch.runsOn?.choose("local"));
+		await act(async () => { await launch.launch("Fix the build", { clientRequestId: "req-2", replay: JSON.parse(JSON.stringify(picked)) }); });
+		expect(bodies().at(-1)).toMatchObject({ workerHost: "build-box" });
+
+		// Another project starts on its own placement again.
+		rerender(<Wrap queryClient={queryClient}><Launcher projectId="proj-2" /></Wrap>);
+		expect(launch.runsOn?.pick).toBeUndefined();
+		// A project on another AO host is not placed from here.
+		rerender(<Wrap queryClient={queryClient}><Launcher projectId="proj-2" hostId="box-a" /></Wrap>);
+		expect(launch.runsOn).toBeUndefined();
+	});
+
 	it("gives the new chat page a project-pinned model the catalog lacks, noted, and never as its default", async () => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path.includes("/models")) {

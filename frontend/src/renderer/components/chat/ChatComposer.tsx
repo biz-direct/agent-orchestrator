@@ -488,7 +488,8 @@ export const ChatComposer = memo(function ChatComposer({
 	 * whose session is created by that send.
 	 */
 	holdAttachments?: boolean;
-	onHeldAttachmentsChange?: (attachments: FileAttachmentPayload[], preparing: boolean) => void;
+	/** `staged` counts files already staged into the session's worktree, which `attachments` leaves out. */
+	onHeldAttachmentsChange?: (attachments: FileAttachmentPayload[], preparing: boolean, staged: number) => void;
 	/**
 	 * Why this chat cannot take files, for a draft that brought some along
 	 * (a new task moved to a target that takes none). They stay as chips with
@@ -1051,7 +1052,8 @@ export const ChatComposer = memo(function ChatComposer({
 	useEffect(() => {
 		if (!holdAttachments || !onHeldAttachmentsChange) return;
 		onHeldAttachmentsChange(fileAttachments.attachments.flatMap((attachment) =>
-			attachment.stagedPath ? [] : attachmentPayload(attachment)), fileAttachments.preparing);
+			attachment.stagedPath ? [] : attachmentPayload(attachment)), fileAttachments.preparing,
+		fileAttachments.attachments.filter((attachment) => attachment.stagedPath).length);
 	}, [fileAttachments.attachments, fileAttachments.preparing, holdAttachments, onHeldAttachmentsChange]);
 
 	// The model menu lives in the settings row, so /model is AO's where one is shown.
