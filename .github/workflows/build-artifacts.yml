@@ -14,6 +14,19 @@ name: Desktop build artifacts
 # staples, and the verify step fails the build if Gatekeeper would reject it.
 # With no Apple secrets the build stays UNSIGNED with a warning; with only some
 # of them it fails (a half-configured release must not ship unsigned silently).
+#
+# FORK runners: `runners` picks self-hosted (the default) or github-hosted.
+# Self-hosted: the Mac is [self-hosted, macOS, ARM64, ao-mac] and Linux is
+# [self-hosted, Linux, X64, vm] (org runner group "agent-orchestrator").
+# Unset, it falls back to the repository variable AO_RUNNERS, then self-hosted.
+# Linux always builds inside an ubuntu:22.04 container, so the glibc baseline
+# stays 22.04 whatever distro the VM runs. A self-hosted Mac signs with the
+# Developer ID identity in its own keychain and notarizes with its notarytool
+# keychain profile (AO_NOTARY_PROFILE, default ao-notary) when present, else
+# with the API-key secrets; it builds against the macOS 26.2 SDK and empties
+# its workspace afterwards. Only the repository owner may start a run: every
+# job checks github.actor and github.triggering_actor
+# (scripts/fork-ci-manual-only.test.mjs enforces this and the triggers).
 
 on:
   workflow_dispatch:
@@ -26,6 +39,11 @@ on:
         description: "Version string to stamp into the app"
         type: string
         required: true
+      runners:
+        description: "Where to build"
+        type: choice
+        options: [self-hosted, github-hosted]
+        default: self-hosted
   workflow_call:
     inputs:
       ref:
@@ -34,6 +52,10 @@ on:
       version:
         type: string
         required: true
+      runners:
+        description: "self-hosted or github-hosted; empty uses vars.AO_RUNNERS, then self-hosted"
+        type: string
+        default: ""
     secrets:
       CSC_LINK:
         required: false
@@ -60,6 +82,8 @@ env:
 
 jobs:
   build:
+    # Only the repository owner may start a run (see the header).
+    if: github.actor == 'luis-cortina' && github.triggering_actor == 'luis-cortina'
     strategy:
       fail-fast: false
       matrix:
@@ -68,26 +92,74 @@ jobs:
           # conductor consumes; the contained filenames keep the existing stable
           # alias names so the cask/updater/landing stay compatible. Do not
           # rename either without updating the conductor.
-          - os: macos-latest
+          - os: ${{ (inputs.runners || vars.AO_RUNNERS) == 'github-hosted' && '"macos-latest"' || '["self-hosted","macOS","ARM64","ao-mac"]' }}
             platform: darwin-arm64
             artifact: mac-arm64
           # Linux tmux links glibc dynamically (#4616). Build on the oldest
-          # supported glibc baseline so the bundle also runs on Ubuntu 22.04.
-          - os: ubuntu-22.04
+          # supported glibc baseline so the bundle also runs on Ubuntu 22.04:
+          # an ubuntu:22.04 container on either kind of runner.
+          - os: ${{ (inputs.runners || vars.AO_RUNNERS) == 'github-hosted' && '"ubuntu-22.04"' || '["self-hosted","Linux","X64","vm"]' }}
+            container: ubuntu:22.04
             platform: linux-x64
             artifact: linux
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON(matrix.os) }}
+    container: ${{ matrix.container }}
     defaults:
       run:
         working-directory: frontend
+        # The ubuntu:22.04 job container's default shell is sh.
+        shell: bash
     steps:
+      # The ubuntu:22.04 container starts bare: install what the hosted image
+      # used to provide before checkout, so checkout gets a real git clone.
+      # clang-15 is for native modules (see "Use clang++-15" below).
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        working-directory: /
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo=""; [ "$(id -u)" = 0 ] || sudo=sudo
+          export DEBIAN_FRONTEND=noninteractive
+          $sudo apt-get update
+          $sudo apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential bison pkg-config xz-utils \
+            file jq lsof procps python3 openssl clang-15
+          ldd --version | head -n1
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+      # Self-hosted Mac: pin the macOS 26.2 SDK (a newer SDK makes libevent
+      # weak-link pipe2 into the bundled tmux, which then crashes on macOS 26)
+      # and keep every cache in RUNNER_TEMP so nothing piles up on its disk.
+      - name: Self-hosted Mac build environment
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+        shell: bash
+        env:
+          SDK: ${{ vars.AO_MAC_SDKROOT || '/Library/Developer/CommandLineTools/SDKs/MacOSX26.2.sdk' }}
+        run: |
+          set -euo pipefail
+          if [ ! -d "$SDK" ]; then
+            echo "::error::macOS SDK $SDK is missing on this Mac. Install the 26.2 Command Line Tools SDK or set the repository variable AO_MAC_SDKROOT."
+            exit 1
+          fi
+          cache="$RUNNER_TEMP/ao-cache"
+          mkdir -p "$cache"
+          {
+            echo "SDKROOT=$SDK"
+            echo "GOCACHE=$cache/go-build"
+            echo "GOMODCACHE=$cache/go-mod"
+            echo "npm_config_cache=$cache/npm"
+            echo "ELECTRON_CACHE=$cache/electron"
+            echo "electron_config_cache=$cache/electron"
+            echo "ELECTRON_BUILDER_CACHE=$cache/electron-builder"
+          } >> "$GITHUB_ENV"
+          echo "SDKROOT=$SDK"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
+          # No restored cache on the self-hosted Mac: its disk is tight.
+          cache: ${{ (runner.os == 'macOS' && runner.environment == 'self-hosted') && '' || 'npm' }}
           cache-dependency-path: |
             frontend/package-lock.json
             packages/product-ui/package-lock.json
@@ -96,6 +168,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
+          cache: ${{ !(runner.os == 'macOS' && runner.environment == 'self-hosted') }}
           cache-dependency-path: backend/go.sum
       - run: npm ci
       - name: Install product UI dependencies
@@ -128,11 +201,20 @@ jobs:
         run: |
           command -v clang++-15
           echo "CXX=clang++-15" >> "$GITHUB_ENV"
+      # Self-hosted Mac: sign with the Developer ID identity already in its
+      # keychain (the repository variable AO_MAC_SIGNING_IDENTITY, else the only
+      # "Developer ID Application" identity found) and notarize with the
+      # notarytool keychain profile when it works, else with the API-key
+      # secrets. Nothing is imported into that Mac's keychain.
+      # GitHub-hosted: the six secrets, imported by macos-signing-setup.
       - name: Detect macOS signing configuration
         id: signing
         if: runner.os == 'macOS'
         shell: bash
         env:
+          SELF_HOSTED: ${{ runner.environment == 'self-hosted' }}
+          LOCAL_IDENTITY: ${{ vars.AO_MAC_SIGNING_IDENTITY }}
+          NOTARY_PROFILE: ${{ vars.AO_NOTARY_PROFILE || 'ao-notary' }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -141,6 +223,44 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
+          if [ "$SELF_HOSTED" = true ]; then
+            identity="$LOCAL_IDENTITY"
+            if [ -z "$identity" ]; then
+              found="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | sort -u)"
+              count="$(printf '%s' "$found" | grep -c . || true)"
+              if [ "$count" -ne 1 ]; then
+                echo "::error::Expected one Developer ID Application identity in this Mac's keychain, found $count. Set the repository variable AO_MAC_SIGNING_IDENTITY."
+                exit 1
+              fi
+              identity="$found"
+            fi
+            security find-identity -v -p codesigning | grep -F "\"$identity\"" >/dev/null \
+              || { echo "::error::Identity '$identity' is not a valid code-signing identity in this Mac's keychain."; exit 1; }
+            echo "APPLE_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+            if xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
+              echo "Notarizing with keychain profile $NOTARY_PROFILE."
+              echo "AO_NOTARY_PROFILE=$NOTARY_PROFILE" >> "$GITHUB_ENV"
+            elif [ -n "$APPLE_API_KEY_BASE64" ] && [ -n "$APPLE_API_KEY_ID" ] && [ -n "$APPLE_API_ISSUER" ]; then
+              echo "Keychain profile $NOTARY_PROFILE not usable; notarizing with the API-key secrets."
+              key_path="$RUNNER_TEMP/AuthKey.p8"
+              node -e "require('fs').writeFileSync(process.argv[1], Buffer.from(process.env.APPLE_API_KEY_BASE64, 'base64'))" "$key_path"
+              {
+                echo "APPLE_API_KEY=$key_path"
+                echo "APPLE_API_KEY_ID=$APPLE_API_KEY_ID"
+                echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"
+              } >> "$GITHUB_ENV"
+            else
+              echo "::error::No notarization credentials: keychain profile $NOTARY_PROFILE is not usable and the APPLE_API_KEY_* secrets are not set."
+              exit 1
+            fi
+            {
+              echo "enabled=true"
+              echo "mode=local"
+              echo "identity=$identity"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "mode=secrets" >> "$GITHUB_OUTPUT"
           set_count=0
           missing=()
           for name in CSC_LINK CSC_KEY_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_KEY_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER; do
@@ -156,7 +276,7 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Set up macOS signing
-        if: steps.signing.outputs.enabled == 'true'
+        if: steps.signing.outputs.enabled == 'true' && steps.signing.outputs.mode == 'secrets'
         uses: ./.github/actions/macos-signing-setup
         with:
           csc-link: ${{ secrets.CSC_LINK }}
@@ -192,7 +312,20 @@ jobs:
             # here avoids building a discarded DMG and its hdiutil detach race.
             npm run make -- --targets @electron-forge/maker-zip
           else
-            npm run make
+            # Only the AppImage is published; skip the deb and rpm makers.
+            npm run make -- --targets appimage
+          fi
+      # The build's own tmux self-check (build-tmux.mjs) starts a session; this
+      # also refuses a tmux that weak-imports pipe2, which macOS 26 lacks.
+      - name: Check bundled tmux does not import pipe2
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x tmux/bin/tmux
+          if nm -m tmux/bin/tmux | grep -w _pipe2; then
+            echo "::error::bundled tmux imports pipe2: it was built against an SDK newer than macOS 26.2 and crashes on macOS 26."
+            exit 1
           fi
       - name: Verify baked update feed repo
         # app-update.yml is what electron-updater reads at runtime to build the
@@ -215,7 +348,7 @@ jobs:
         if: steps.signing.outputs.enabled == 'true'
         shell: bash
         env:
-          EXPECTED_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          EXPECTED_IDENTITY: ${{ steps.signing.outputs.identity || secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           set -euo pipefail
           zip="$(find out/make/zip/darwin -name '*.zip' | head -n1)"
@@ -267,8 +400,8 @@ jobs:
           hash="$(openssl dgst -sha256 "dist-artifact/$name" | awk '{print $NF}')"
           # Pinned digest contract: a flat filename -> sha256 hex map, merged
           # into one digests.json by the digests job below.
-          jq -n --arg f "$name" --arg h "$hash" \
-            '{($f): $h}' > "dist-artifact/$PLATFORM.digest.json"
+          node -e 'process.stdout.write(JSON.stringify({[process.argv[1]]: process.argv[2]}) + "\n")' \
+            "$name" "$hash" > "dist-artifact/$PLATFORM.digest.json"
           echo "$PLATFORM: $name sha256=$hash" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -284,11 +417,23 @@ jobs:
           path: frontend/dist-artifact/${{ matrix.platform }}.digest.json
           retention-days: 1
           if-no-files-found: error
+      # Self-hosted runners keep their workspace between jobs: empty it (the
+      # Mac's disk is tight, and the container leaves root-owned files on the
+      # VM) and drop the decoded API key.
+      - name: Clean self-hosted workspace
+        if: always() && runner.environment == 'self-hosted'
+        shell: bash
+        working-directory: /
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+          rm -rf "$RUNNER_TEMP/ao-cache"
+          find "$GITHUB_WORKSPACE" -mindepth 1 -delete || true
 
   # Merge the per-platform digest fragments into one digests.json artifact so
   # a downstream consumer reads every expected hash from a single file.
   digests:
     needs: build
+    if: github.actor == 'luis-cortina' && github.triggering_actor == 'luis-cortina'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

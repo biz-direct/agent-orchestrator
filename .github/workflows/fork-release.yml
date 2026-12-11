@@ -16,9 +16,17 @@ name: Fork release
 #     the version it contains (skipped quietly if that release already exists).
 #   - workflow_dispatch (Actions tab): enter a version; the workflow creates
 #     tag v<version> at the chosen ref together with the Release.
-#   - pushing a v* tag by hand.
+#   - pushing a v* tag by hand (skipped quietly if that release already exists
+#     and is complete, e.g. the tag a locally published release pushed).
 # No double run: the tag the dispatch path creates is made with the workflow's
 # GITHUB_TOKEN, and events caused by GITHUB_TOKEN never trigger other workflows.
+#
+# Runners (FORK): the builds run on our self-hosted runners by default (the Mac
+# [self-hosted, macOS, ARM64, ao-mac] and the Linux VMs [self-hosted, Linux,
+# X64, vm]); the `runners` input, or the repository variable AO_RUNNERS for
+# push runs, set to github-hosted falls back to GitHub's runners. The small
+# prepare/publish jobs stay on ubuntu-latest. Only the repository owner may
+# start a run: every job checks github.actor and github.triggering_actor.
 
 on:
   push:
@@ -39,6 +47,11 @@ on:
         description: "Mark as prerelease (not offered by the stable updater channel)"
         type: boolean
         default: false
+      runners:
+        description: "Where to build"
+        type: choice
+        options: [self-hosted, github-hosted]
+        default: self-hosted
 
 permissions:
   contents: read
@@ -49,6 +62,8 @@ concurrency:
 
 jobs:
   prepare:
+    # Only the repository owner may start a run; every other job needs this one.
+    if: github.actor == 'luis-cortina' && github.triggering_actor == 'luis-cortina'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -74,19 +89,23 @@ jobs:
         run: |
           set -euo pipefail
           skip=false
-          from_file=false
+          # A FORK_VERSION push or a v* tag push for a release that is already
+          # published and complete is a no-op (e.g. the tag a local release
+          # just pushed). Only a dispatch insists on a new release.
+          skip_if_complete=false
           if [ "$EVENT" = "workflow_dispatch" ]; then
             version="${INPUT_VERSION#v}"
             create_tag=true
             prerelease="$INPUT_PRERELEASE"
           elif [ "$REF_TYPE" = "branch" ]; then
             # FORK_VERSION push to main.
-            from_file=true
+            skip_if_complete=true
             version="$(tr -d '[:space:]' < FORK_VERSION)"
             version="${version#v}"
             create_tag=true
             prerelease=false
           else
+            skip_if_complete=true
             version="${REF_NAME#v}"
             create_tag=false
             prerelease=false
@@ -101,7 +120,7 @@ jobs:
           if [[ "$version" == *-* ]]; then prerelease=true; fi
           tag="v$version"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            if [ "$from_file" = true ]; then
+            if [ "$skip_if_complete" = true ]; then
               # Skip only a complete, published release. A draft or one missing
               # assets is a broken release and must fail loudly, not be ignored.
               complete="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
@@ -132,11 +151,12 @@ jobs:
 
   build:
     needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
+    if: needs.prepare.outputs.skip != 'true' && github.actor == 'luis-cortina' && github.triggering_actor == 'luis-cortina'
     uses: ./.github/workflows/build-artifacts.yml
     with:
       ref: ${{ needs.prepare.outputs.sha }}
       version: ${{ needs.prepare.outputs.version }}
+      runners: ${{ inputs.runners || vars.AO_RUNNERS || 'self-hosted' }}
     secrets:
       CSC_LINK: ${{ secrets.CSC_LINK }}
       CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -146,21 +166,35 @@ jobs:
       APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
 
   # The worker host package for servers. Linux only: it adds no macOS minutes.
-  # ubuntu-22.04 is the glibc baseline the desktop Linux build also uses.
+  # ubuntu:22.04 is the glibc baseline the desktop Linux build also uses; it
+  # builds in that container on either kind of runner.
   host-package:
     needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
-    runs-on: ubuntu-22.04
+    if: needs.prepare.outputs.skip != 'true' && github.actor == 'luis-cortina' && github.triggering_actor == 'luis-cortina'
+    runs-on: ${{ fromJSON((inputs.runners || vars.AO_RUNNERS) == 'github-hosted' && '"ubuntu-22.04"' || '["self-hosted","Linux","X64","vm"]') }}
+    container: ubuntu:22.04
     timeout-minutes: 40
+    defaults:
+      run:
+        # The job container's default shell is sh.
+        shell: bash
     steps:
+      # The container starts bare: install the tools before checkout so it
+      # makes a real git clone.
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          sudo=""; [ "$(id -u)" = 0 ] || sudo=sudo
+          export DEBIAN_FRONTEND=noninteractive
+          $sudo apt-get update
+          $sudo apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential bison pkg-config xz-utils \
+            file lsof procps python3 openssl
+          ldd --version | head -n1
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
-      - name: Install build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential bison pkg-config xz-utils
       # The same script a local build runs: it fetches its pinned Go and Node,
       # stamps the version into `ao version` and checks the package reports it.
       - name: Build worker host package
@@ -185,10 +219,15 @@ jobs:
           path: frontend/dist-host/ao-host-linux-x64.tar.gz
           retention-days: 1
           if-no-files-found: error
+      # The container leaves root-owned files in the VM's workspace.
+      - name: Clean self-hosted workspace
+        if: always() && runner.environment == 'self-hosted'
+        working-directory: /
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete || true
 
   publish:
     needs: [prepare, build, host-package]
-    if: needs.prepare.outputs.skip != 'true'
+    if: needs.prepare.outputs.skip != 'true' && github.actor == 'luis-cortina' && github.triggering_actor == 'luis-cortina'
     runs-on: ubuntu-latest
     permissions:
       contents: write
