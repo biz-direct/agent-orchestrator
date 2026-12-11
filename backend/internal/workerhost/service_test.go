@@ -340,14 +340,15 @@ func (f *fakeHost) session(id string) map[string]any {
 	return nil
 }
 
-// fakeProjects knows one local project, "app".
-type fakeProjects struct{ repo string }
+// fakeProjects knows one local project, "app". Without a path it has no
+// folder on this computer, so the unpushed-commit check has nothing to read.
+type fakeProjects struct{ repo, path, defaultBranch string }
 
 func (p fakeProjects) WorkerHostProject(_ context.Context, id string) (LocalProject, error) {
 	if id != "app" && id != "app-a" && id != "app-b" {
 		return LocalProject{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
-	return LocalProject{ID: id, Name: id, Repo: p.repo}, nil
+	return LocalProject{ID: id, Name: id, Repo: p.repo, Path: p.path, DefaultBranch: p.defaultBranch}, nil
 }
 
 type fakeOrchestrators struct {

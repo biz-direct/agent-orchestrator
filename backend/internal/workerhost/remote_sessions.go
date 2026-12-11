@@ -375,10 +375,7 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	if err != nil {
 		return RemoteSession{}, err
 	}
-	if err := refuseUnreachable(host); err != nil {
-		return RemoteSession{}, err
-	}
-	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
+	if err := s.preflightRemoteSpawn(ctx, c, host, in); err != nil {
 		return RemoteSession{}, err
 	}
 	remoteProjectID, err := s.ensureRemoteProject(ctx, c, host, in.LocalProjectID)

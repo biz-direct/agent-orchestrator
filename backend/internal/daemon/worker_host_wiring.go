@@ -30,7 +30,14 @@ func (p workerHostProjects) WorkerHostProject(ctx context.Context, projectID str
 	if result.Project == nil {
 		return workerhost.LocalProject{}, apierr.Conflict("WORKER_HOST_PROJECT_UNAVAILABLE", "The project is not usable right now", nil)
 	}
-	return workerhost.LocalProject{ID: string(result.Project.ID), Name: result.Project.Name, Repo: result.Project.Repo}, nil
+	defaultBranch := result.Project.DefaultBranch
+	if defaultBranch == domain.DefaultBranchAuto {
+		defaultBranch = ""
+	}
+	return workerhost.LocalProject{
+		ID: string(result.Project.ID), Name: result.Project.Name, Repo: result.Project.Repo,
+		Path: result.Project.Path, DefaultBranch: defaultBranch,
+	}, nil
 }
 
 // workerHostOrchestrators delivers relayed worker reports to the newest live

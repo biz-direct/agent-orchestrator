@@ -40,6 +40,9 @@ type LocalProject struct {
 	ID   string
 	Name string
 	Repo string
+	// Path and DefaultBranch let the pre-flight check find unpushed commits.
+	Path          string
+	DefaultBranch string
 }
 
 // Projects resolves a local project by id.
