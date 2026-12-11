@@ -22,7 +22,11 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 		_ = json.Unmarshal(raw, &body)
 		// Only worker-host routes count: every command also pings CLI telemetry.
 		if strings.HasPrefix(r.URL.Path, "/api/v1/worker-hosts") || r.URL.Path == "/api/v1/sessions" {
-			calls = append(calls, call{route: r.Method + " " + r.URL.Path, body: body})
+			route := r.Method + " " + r.URL.Path
+			if r.URL.RawQuery != "" {
+				route += "?" + r.URL.RawQuery
+			}
+			calls = append(calls, call{route: route, body: body})
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method + " " + r.URL.Path {
@@ -65,6 +69,7 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 		{"set", nil, []string{"worker-host", "set", "vm", "--worker-limit", "5", "--idle-notice", "90m"},
 			"PATCH /api/v1/worker-hosts/vm", map[string]any{"workerLimit": float64(5), "idleNoticeMinutes": float64(90)}, "Idle notice:"},
 		{"rm", nil, []string{"worker-host", "rm", "vm"}, "DELETE /api/v1/worker-hosts/vm", nil, "Removed worker host vm"},
+		{"remove --forget", nil, []string{"worker-host", "remove", "vm", "--forget"}, "DELETE /api/v1/worker-hosts/vm?forget=true", nil, "Forgot worker host vm"},
 		{"spawn", nil, []string{"worker-host", "spawn", "vm", "--project", "app", "--name", "task", "--prompt", "do it", "--agent", "claude-code"},
 			"POST /api/v1/sessions", map[string]any{"projectId": "app", "displayName": "task", "prompt": "do it", "harness": "claude-code", "workerHost": "vm"}, `spawned session vm-app-1 "task" (working) on vm`},
 		{"spawn through ao spawn", nil, []string{"spawn", "--worker-host", "vm", "--project", "app", "--name", "task", "--agent", "claude-code"},
@@ -158,5 +163,35 @@ func TestWorkerHostCLIShowsNeedsUpdate(t *testing.T) {
 	_, _, err := executeCLI(t, deps, "worker-host", "spawn", "vm", "--project", "app", "--name", "task")
 	if err == nil || ExitCode(err) != 1 || !strings.Contains(err.Error(), "needs an update") || !strings.Contains(err.Error(), update) {
 		t.Fatalf("spawn on a host that needs an update: err = %v, exit = %d", err, ExitCode(err))
+	}
+}
+
+func TestWorkerHostCLIRmShowsLiveWorkersRefusal(t *testing.T) {
+	cfg := setConfigEnv(t)
+	const refusal = `Server vm still has 2 live workers: vm-app-1 \"task\", vm-app-2. Removing it would leave them running with nothing on this computer tracking them. Stop each worker (ao session kill <id>) or wait for it to finish, then remove the server.`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method+" "+r.URL.Path != "DELETE /api/v1/worker-hosts/vm" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":"conflict","code":"WORKER_HOST_HAS_LIVE_WORKERS","message":"`+refusal+`","details":{"host":"vm","liveWorkers":2}}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, _, err := executeCLI(t, deps, "worker-host", "rm", "vm")
+	if err == nil || ExitCode(err) != 1 {
+		t.Fatalf("rm of a server with live workers: err = %v, exit = %d", err, ExitCode(err))
+	}
+	for _, want := range []string{`vm-app-1 "task"`, "vm-app-2", "ao session kill", "WORKER_HOST_HAS_LIVE_WORKERS"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("refusal %q is missing %q", err.Error(), want)
+		}
+	}
+	if strings.Contains(out, "Removed") {
+		t.Fatalf("a refused removal must not report success: %q", out)
 	}
 }

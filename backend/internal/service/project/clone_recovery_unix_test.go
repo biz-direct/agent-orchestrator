@@ -99,6 +99,9 @@ func TestCloneDoesNotRetryAuthenticationFailure(t *testing.T) {
 	if strings.Contains(err.Error(), "secret") {
 		t.Fatal("Git output leaked into error")
 	}
+	if !strings.Contains(err.Error(), "Authentication failed for https://***@example.test") {
+		t.Fatalf("the error must name git's sanitized reason: %v", err)
+	}
 	if data, _ := os.ReadFile(count); strings.TrimSpace(string(data)) != "1" {
 		t.Fatalf("attempts = %s, want 1", data)
 	}
@@ -151,5 +154,41 @@ func TestCloneCancellationStopsRetryAndRemovesStaging(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(parent); len(entries) != 0 {
 		t.Fatalf("cancel left files: %v", entries)
+	}
+}
+
+func TestFailedCloneRemovesTheFolderItCreatedAndStaysRetryable(t *testing.T) {
+	m := newManager(t)
+	source := gitRepo(t)
+	count := cloneTestGit(t, "if [ \"$n\" -lt 2 ]; then echo 'git@github.com: Permission denied (publickey).' >&2; exit 128; fi")
+	root := t.TempDir()
+	parent := filepath.Join(root, "ao-projects", "vm-app")
+	in := projectsvc.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: source}).String(), DestinationParent: parent}
+	_, err := m.Clone(t.Context(), in)
+	wantCode(t, err, "GIT_CLONE_FAILED")
+	if !strings.Contains(err.Error(), "Permission denied (publickey)") || !strings.Contains(err.Error(), "no SSH key") {
+		t.Fatalf("the error must name git's reason and a hint: %v", err)
+	}
+	if _, statErr := os.Lstat(parent); !os.IsNotExist(statErr) {
+		t.Fatalf("a failed clone must remove the folder it created: %v", statErr)
+	}
+	if _, err := m.Clone(t.Context(), in); err != nil {
+		t.Fatalf("a retry must clone: %v", err)
+	}
+	if data, _ := os.ReadFile(count); strings.TrimSpace(string(data)) != "2" {
+		t.Fatalf("attempts = %s, want 2", data)
+	}
+}
+
+func TestFailedCloneKeepsADestinationFolderThatExisted(t *testing.T) {
+	m := newManager(t)
+	source := gitRepo(t)
+	cloneTestGit(t, "echo 'fatal: repository not found' >&2; exit 128")
+	parent := t.TempDir()
+	_, err := m.Clone(t.Context(), projectsvc.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: source}).String(), DestinationParent: parent})
+	wantCode(t, err, "GIT_CLONE_FAILED")
+	entries, statErr := os.ReadDir(parent)
+	if statErr != nil || len(entries) != 0 {
+		t.Fatalf("an existing destination must stay, empty: %v, %v", entries, statErr)
 	}
 }
