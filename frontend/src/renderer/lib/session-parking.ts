@@ -1,5 +1,6 @@
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { conversationQueryKey } from "../hooks/useConversation";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { appI18n, type MessageKey } from "../i18n";
@@ -111,7 +112,7 @@ export function parkingErrorMessage(error: unknown, t: TFunction = appI18n.t): s
 }
 
 function parkingError(error: unknown, t: TFunction): Error {
-	return Object.assign(new Error(parkingErrorMessage(error, t)), { code: apiErrorCode(error) });
+	return new AoError(apiErrorCode(error) ?? "SESSION_PARKING_FAILED", parkingErrorMessage(error, t), { cause: error });
 }
 
 export async function parkSession(session: Pick<WorkspaceSession, "id" | "hostId">, note?: string, t: TFunction = appI18n.t): Promise<void> {
