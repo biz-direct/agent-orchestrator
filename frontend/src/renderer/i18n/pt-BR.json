@@ -7765,7 +7765,7 @@
 	"parking.parkedHelp": "O agente está parado para liberar memória. Retome-o ou envie uma mensagem para continuar a mesma conversa.",
 	"parking.wakeFailedHelp": "Não foi possível retomar a conversa. Ele continua estacionado e as mensagens enviadas enquanto isso são mantidas.",
 	"parking.wakesAt": "retoma às {{time}}",
-	"parking.reason.manual": "Estacionado manualmente",
+	"parking.reason.manual": "Manualmente",
 	"parking.reason.done": "Terminou a tarefa",
 	"parking.reason.idle": "Ocioso",
 	"parking.reason.pressure": "Pressão de memória",

@@ -7527,7 +7527,7 @@
 	"parking.parkedHelp": "メモリを空けるためにエージェントを停止しています。再開するかメッセージを送ると、同じ会話を続けます。",
 	"parking.wakeFailedHelp": "会話を再開できませんでした。待機中のままで、その間に送ったメッセージは保持されます。",
 	"parking.wakesAt": "{{time}} に再開",
-	"parking.reason.manual": "手動で待機",
+	"parking.reason.manual": "手動",
 	"parking.reason.done": "タスク完了",
 	"parking.reason.idle": "アイドル",
 	"parking.reason.pressure": "メモリ逼迫",

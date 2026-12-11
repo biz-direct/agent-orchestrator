@@ -7507,7 +7507,7 @@
 	"parking.parkedHelp": "Its agent is stopped to free memory. Wake it or send a message to continue the same conversation.",
 	"parking.wakeFailedHelp": "Its conversation could not be resumed. It stays parked, and messages sent meanwhile are kept.",
 	"parking.wakesAt": "wakes {{time}}",
-	"parking.reason.manual": "Parked by hand",
+	"parking.reason.manual": "By hand",
 	"parking.reason.done": "Finished its task",
 	"parking.reason.idle": "Idle",
 	"parking.reason.pressure": "Memory pressure",

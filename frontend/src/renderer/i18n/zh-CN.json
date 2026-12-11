@@ -7509,7 +7509,7 @@
 	"parking.parkedHelp": "为释放内存，其代理已停止。唤醒它或发送消息即可继续同一对话。",
 	"parking.wakeFailedHelp": "无法恢复其对话。它仍保持暂停，期间发送的消息会被保留。",
 	"parking.wakesAt": "{{time}} 唤醒",
-	"parking.reason.manual": "手动暂停",
+	"parking.reason.manual": "手动",
 	"parking.reason.done": "任务已完成",
 	"parking.reason.idle": "空闲",
 	"parking.reason.pressure": "内存压力",

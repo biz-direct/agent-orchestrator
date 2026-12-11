@@ -74,15 +74,11 @@ export function ParkedSessionNotice({
 						{title}
 						{!failed && detail ? <span className="font-normal text-muted-foreground"> · {detail}</span> : null}
 					</div>
+					{failed && detail !== t("parking.wakeFailedHelp") ? (
+						<div className="mt-0.5 break-words font-mono text-xs text-foreground">{detail}</div>
+					) : null}
 					<div className="mt-0.5 break-words text-xs text-muted-foreground">
-						{failed ? (
-							<>
-								{detail}
-								{detail !== t("parking.wakeFailedHelp") ? <> {t("parking.wakeFailedHelp")}</> : null}
-							</>
-						) : (
-							t("parking.parkedHelp")
-						)}
+						{failed ? t("parking.wakeFailedHelp") : t("parking.parkedHelp")}
 					</div>
 					{requestError ? <div className="mt-1 text-xs text-destructive" role="alert">{requestError}</div> : null}
 				</div>

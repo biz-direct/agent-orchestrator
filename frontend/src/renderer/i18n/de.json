@@ -7527,7 +7527,7 @@
 	"parking.parkedHelp": "Der Agent ist angehalten, um Speicher freizugeben. Wecke ihn auf oder sende eine Nachricht, um dieselbe Unterhaltung fortzusetzen.",
 	"parking.wakeFailedHelp": "Die Unterhaltung konnte nicht fortgesetzt werden. Der Agent bleibt geparkt, und inzwischen gesendete Nachrichten bleiben erhalten.",
 	"parking.wakesAt": "wacht um {{time}} auf",
-	"parking.reason.manual": "Von Hand geparkt",
+	"parking.reason.manual": "Von Hand",
 	"parking.reason.done": "Aufgabe erledigt",
 	"parking.reason.idle": "Untätig",
 	"parking.reason.pressure": "Speicherdruck",

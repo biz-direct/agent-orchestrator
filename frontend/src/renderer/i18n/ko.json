@@ -7527,7 +7527,7 @@
 	"parking.parkedHelp": "메모리를 확보하려고 에이전트를 멈췄습니다. 재개하거나 메시지를 보내면 같은 대화를 이어갑니다.",
 	"parking.wakeFailedHelp": "대화를 재개하지 못했습니다. 대기 상태로 남으며, 그동안 보낸 메시지는 보관됩니다.",
 	"parking.wakesAt": "{{time}}에 재개",
-	"parking.reason.manual": "직접 대기시킴",
+	"parking.reason.manual": "직접",
 	"parking.reason.done": "작업 완료",
 	"parking.reason.idle": "유휴",
 	"parking.reason.pressure": "메모리 부족",

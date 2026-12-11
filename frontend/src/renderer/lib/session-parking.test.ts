@@ -28,7 +28,7 @@ describe("parkedStatusDetail", () => {
 	const now = new Date(2026, 11, 11, 9, 0);
 
 	it("says a worker was parked by hand", () => {
-		expect(parkedStatusDetail(parkedWorker, undefined, now)).toBe("Parked by hand");
+		expect(parkedStatusDetail(parkedWorker, undefined, now)).toBe("By hand");
 	});
 
 	it("shows the note in place of the reason", () => {
@@ -38,7 +38,7 @@ describe("parkedStatusDetail", () => {
 	it("adds the wake time when there is one", () => {
 		const wakeAt = new Date(2026, 11, 11, 14, 30).toISOString();
 		const detail = parkedStatusDetail({ ...parkedWorker, parked: { ...parkedWorker.parked!, wakeAt } }, undefined, now);
-		expect(detail).toBe(`Parked by hand · wakes ${formatWakeTime(wakeAt, now)}`);
+		expect(detail).toBe(`By hand · wakes ${formatWakeTime(wakeAt, now)}`);
 		expect(detail).toMatch(/30/);
 	});
 

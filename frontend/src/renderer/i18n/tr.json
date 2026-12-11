@@ -7507,7 +7507,7 @@
 	"parking.parkedHelp": "Ajan bellek boşaltmak için durduruldu. Aynı konuşmaya devam etmek için uyandırın veya bir mesaj gönderin.",
 	"parking.wakeFailedHelp": "Konuşma sürdürülemedi. Park edilmiş olarak kalır ve bu arada gönderilen mesajlar saklanır.",
 	"parking.wakesAt": "{{time}} saatinde uyanır",
-	"parking.reason.manual": "Elle park edildi",
+	"parking.reason.manual": "Elle",
 	"parking.reason.done": "Görevini bitirdi",
 	"parking.reason.idle": "Boşta",
 	"parking.reason.pressure": "Bellek baskısı",
