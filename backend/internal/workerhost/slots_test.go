@@ -206,3 +206,87 @@ func TestShortDuration(t *testing.T) {
 		}
 	}
 }
+
+// A real host lists a worker as soon as its spawn request arrives and answers
+// only once Setup has run. A spawn still in flight is counted once, so N
+// parallel spawns fill a limit with room for N, and one more is refused.
+func TestParallelSpawnsListedBeforeTheyReturnFillTheLimitExactly(t *testing.T) {
+	for _, tc := range []struct {
+		racers, want int
+	}{{racers: 3, want: 3}, {racers: 4, want: 3}} {
+		ctx := context.Background()
+		svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app")
+		// Two foreign workers plus room for three.
+		pairWithLimit(t, svc, url, 5)
+		// Clone the project first, then free the slot it took.
+		warm, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.KillRemoteSession(ctx, warm.ID); err != nil {
+			t.Fatal(err)
+		}
+		host.set(func(h *fakeHost) { h.listOnArrival, h.delay = true, 200*time.Millisecond })
+
+		var wg sync.WaitGroup
+		errs := make([]error, tc.racers)
+		start := make(chan struct{})
+		for i := range tc.racers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				_, errs[i] = svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
+			}()
+		}
+		close(start)
+		wg.Wait()
+		started := 0
+		for _, err := range errs {
+			if err == nil {
+				started++
+				continue
+			}
+			fullDetails(t, err)
+		}
+		host.mu.Lock()
+		spawned := len(host.spawned) - 1
+		host.mu.Unlock()
+		if started != tc.want || spawned != tc.want {
+			t.Fatalf("%d racers at room for 3: %d started, %d reached the host, want %d (%v)", tc.racers, started, spawned, tc.want, errs)
+		}
+		if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err == nil {
+			t.Fatalf("%d racers: the host is full afterwards", tc.racers)
+		}
+	}
+}
+
+func TestInFlightCountsEachPendingWorkerOnce(t *testing.T) {
+	holders := func(ids ...string) []SlotHolder {
+		out := make([]SlotHolder, 0, len(ids))
+		for _, id := range ids {
+			out = append(out, SlotHolder{ID: id})
+		}
+		return out
+	}
+	spawn := &slotClaim{seen: map[string]bool{"x": true}}
+	slots := &hostSlots{pending: []*slotClaim{spawn}}
+	if got := slots.inFlight(holders("x")); got != 1 {
+		t.Fatalf("a spawn not listed yet counts: %d", got)
+	}
+	if got := slots.inFlight(holders("x", "a")); got != 0 {
+		t.Fatalf("a row new since the spawn was admitted is its own: %d", got)
+	}
+	slots.done = map[string]bool{"b": true}
+	if got := slots.inFlight(holders("x", "b")); got != 1 {
+		t.Fatalf("a finished claim's row is not the pending spawn's: %d", got)
+	}
+	restore := &slotClaim{id: "r", seen: map[string]bool{"x": true}}
+	slots.pending = append(slots.pending, restore)
+	if got := slots.inFlight(holders("x", "b")); got != 2 {
+		t.Fatalf("an unlisted restore counts: %d", got)
+	}
+	if got := slots.inFlight(holders("x", "b", "r")); got != 1 {
+		t.Fatalf("a listed restore is not counted twice, nor taken for the spawn: %d", got)
+	}
+}

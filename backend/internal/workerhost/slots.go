@@ -28,11 +28,62 @@ type SlotHolder struct {
 	HasPR       bool  `json:"hasPr"`
 }
 
-// hostSlots serializes the slot claims on one host. pending counts workers
-// admitted but not yet visible in the host's own listing.
+// hostSlots serializes the slot claims on one host and remembers the claims
+// still in flight, so a worker is counted once: as a claim until the host
+// lists it, then as a listed worker.
 type hostSlots struct {
-	mu      sync.Mutex
-	pending int
+	mu sync.Mutex
+	// pending are the claims whose spawn or restore has not returned, oldest
+	// first.
+	pending []*slotClaim
+	// done are the sessions claims started that returned while older claims
+	// were still pending. Their rows are not a pending claim's.
+	done map[string]bool
+}
+
+// slotClaim is one admitted spawn or restore. A restore knows its session id
+// up front; a spawn learns it only when the host answers, so it keeps the ids
+// the host listed when it was admitted instead.
+type slotClaim struct {
+	id   string
+	seen map[string]bool
+}
+
+// inFlight counts the pending claims the host does not list yet. A restore is
+// listed once its id is. A spawn's row can appear on the host before its
+// request returns, and its id is unknown, so every listed worker that is new
+// since the oldest pending spawn was admitted, and that no finished claim or
+// pending restore accounts for, is taken to be one of the pending spawns. That
+// can only under-count when something else starts workers on the host at the
+// same moment.
+func (h *hostSlots) inFlight(holders []SlotHolder) int {
+	listed := make(map[string]bool, len(holders))
+	for _, holder := range holders {
+		listed[holder.ID] = true
+	}
+	restores := map[string]bool{}
+	var spawns []*slotClaim
+	unlisted := 0
+	for _, claim := range h.pending {
+		if claim.id == "" {
+			spawns = append(spawns, claim)
+			continue
+		}
+		restores[claim.id] = true
+		if !listed[claim.id] {
+			unlisted++
+		}
+	}
+	if len(spawns) == 0 {
+		return unlisted
+	}
+	appeared := 0
+	for _, holder := range holders {
+		if !spawns[0].seen[holder.ID] && !h.done[holder.ID] && !restores[holder.ID] {
+			appeared++
+		}
+	}
+	return unlisted + max(0, len(spawns)-appeared)
 }
 
 // slots holds each host's claim state, created on first use.
@@ -55,12 +106,12 @@ func (s *slots) of(host string) *hostSlots {
 
 // claimSlot admits one new live worker on the host or refuses with
 // WORKER_HOST_FULL. Every live worker session on the host counts, whoever
-// started it, and so do workers this daemon is still starting there. The
-// returned release must be called once the spawn has finished, successfully
-// or not: by then a started worker is in the host's own listing. self is the
-// session a restore brings back; when it is already live it holds its own
-// slot and nothing is claimed.
-func (s *Service) claimSlot(ctx context.Context, c *client, host domain.WorkerHost, self string) (func(), error) {
+// started it, and so do workers this daemon is still starting there that the
+// host does not list yet. The returned release must be called once the spawn
+// or restore has returned, with the id of the session it started or "" when
+// it started none. self is the session a restore brings back; when it is
+// already live it holds its own slot and nothing is claimed.
+func (s *Service) claimSlot(ctx context.Context, c *client, host domain.WorkerHost, self string) (func(started string), error) {
 	claims := s.slots.of(host.Name)
 	claims.mu.Lock()
 	defer claims.mu.Unlock()
@@ -70,23 +121,43 @@ func (s *Service) claimSlot(ctx context.Context, c *client, host domain.WorkerHo
 	}
 	for _, holder := range holders {
 		if self != "" && holder.ID == self {
-			return func() {}, nil
+			return func(string) {}, nil
 		}
 	}
 	limit := host.Settings.WorkerLimit
 	if limit < 1 {
 		limit = domain.DefaultWorkerHostWorkerLimit
 	}
-	if len(holders)+claims.pending >= limit {
-		return nil, hostFullError(host.Name, limit, holders, claims.pending)
+	starting := claims.inFlight(holders)
+	if len(holders)+starting >= limit {
+		return nil, hostFullError(host.Name, limit, holders, starting)
 	}
-	claims.pending++
+	claim := &slotClaim{id: self, seen: make(map[string]bool, len(holders))}
+	for _, holder := range holders {
+		claim.seen[holder.ID] = true
+	}
+	claims.pending = append(claims.pending, claim)
 	var once sync.Once
-	return func() {
+	return func(started string) {
 		once.Do(func() {
 			claims.mu.Lock()
-			claims.pending--
-			claims.mu.Unlock()
+			defer claims.mu.Unlock()
+			for i, pending := range claims.pending {
+				if pending == claim {
+					claims.pending = append(claims.pending[:i], claims.pending[i+1:]...)
+					break
+				}
+			}
+			if len(claims.pending) == 0 {
+				claims.done = nil
+				return
+			}
+			if started != "" {
+				if claims.done == nil {
+					claims.done = map[string]bool{}
+				}
+				claims.done[started] = true
+			}
 		})
 	}, nil
 }
