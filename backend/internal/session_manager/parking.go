@@ -33,6 +33,9 @@ var (
 	// ErrWakeFailed reports a parked session whose exact conversation could
 	// not be resumed. It stays parked and any message is kept for a retry.
 	ErrWakeFailed = errors.New("could not resume the parked session's conversation")
+	// errWakeInterrupted reports a scheduled wake cut short by a daemon
+	// shutdown. The session keeps its wake time and is not marked failed.
+	errWakeInterrupted = errors.New("scheduled wake interrupted by shutdown")
 	// ErrWakeAtNotFuture reports a wake time that is not in the future.
 	ErrWakeAtNotFuture = errors.New("the wake time must be in the future")
 )
@@ -52,6 +55,7 @@ type parkingStore interface {
 	SetSessionParkingWakeFailed(ctx context.Context, id domain.SessionID, at time.Time, reason, launch string) error
 	SetSessionParkingPendingMessages(context.Context, domain.SessionID, []string) error
 	SetSessionParkingWakeAt(ctx context.Context, id domain.SessionID, wakeAt *time.Time, note string) error
+	SetSessionParkingLaunch(ctx context.Context, id domain.SessionID, launch string) error
 	ListSessionParkings(context.Context) (map[domain.SessionID]domain.SessionParking, error)
 	ClearSessionParking(context.Context, domain.SessionID) error
 }
@@ -304,8 +308,13 @@ const scheduledWakeMessage = "Your scheduled wake time has come."
 
 // wakeDue wakes id if its wake time is still due once it holds the session's
 // park lock. A wake that fails keeps the note for the next wake and clears
-// the wake time, so the sweep does not retry it on every pass.
+// the wake time, so the sweep does not retry it on every pass. The wake runs
+// on its own budget; a daemon shutdown during it keeps the wake time, so the
+// wake fires again on the next start.
 func (m *Manager) wakeDue(ctx context.Context, ps parkingStore, id domain.SessionID, now time.Time) error {
+	if ctx.Err() != nil {
+		return nil
+	}
 	defer m.parks.lock(id)()
 	fact, found, err := ps.GetSessionParking(ctx, id)
 	if err != nil || !found || fact.WakeAt == nil || fact.WakeAt.After(now) {
@@ -318,14 +327,29 @@ func (m *Manager) wakeDue(ctx context.Context, ps parkingStore, id domain.Sessio
 	if err != nil {
 		return errors.Errorf("scheduled wake %s: %w", id, err)
 	}
-	if !fact.AppliesTo(rec) {
+	// A wake interrupted after it started the agent left the fact on the
+	// agent's launch: the note is still owed.
+	resumedByWake := !rec.IsTerminated && fact.Launch == domain.ParkingLaunch(rec)
+	if !fact.AppliesTo(rec) && !resumedByWake {
 		return ps.SetSessionParkingWakeAt(ctx, id, nil, fact.Note)
 	}
 	text := cmp.Or(strings.TrimSpace(fact.Note), scheduledWakeMessage)
 	notice := fact
 	notice.Note = ""
-	wakeErr := m.wakeParked(ctx, rec, notice, &parkedDelivery{text: text, options: ports.MessageDeliveryOptions{InteractionAt: m.clock()}})
+	wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), parkWakeResumeBudget+parkWakeReadyLimit)
+	defer cancel()
+	wakeErr := m.wakeParked(wakeCtx, rec, notice, &parkedDelivery{
+		text: text, options: ports.MessageDeliveryOptions{InteractionAt: m.clock()},
+		retried: true, shutdown: ctx,
+	})
+	if errors.Is(wakeErr, errWakeInterrupted) {
+		m.logger.Info("scheduled wake interrupted by shutdown; it fires again on the next start", "sessionID", id)
+		return nil
+	}
 	if wakeErr != nil && !errors.Is(wakeErr, ErrDeliveryUnconfirmed) {
+		if keepErr := ps.SetSessionParkingPendingMessages(context.WithoutCancel(ctx), id, append(m.keptMessages(ctx, ps, id), text)); keepErr != nil {
+			wakeErr = errors.Join(wakeErr, keepErr)
+		}
 		clearErr := ps.SetSessionParkingWakeAt(context.WithoutCancel(ctx), id, nil, fact.Note)
 		return errors.Join(wakeErr, clearErr)
 	}
@@ -341,6 +365,9 @@ type parkedDelivery struct {
 	// lifecycle nudges do, so a failed wake must not also keep it: the next
 	// wake would deliver it twice.
 	retried bool
+	// shutdown, when set, is the daemon's context: a wake that fails once it
+	// is done was cut short by the shutdown and is not recorded as failed.
+	shutdown context.Context
 }
 
 // WakeParkedForNudge wakes a parked worker for a lifecycle nudge (CI failure,
@@ -405,11 +432,20 @@ func (m *Manager) wakeParked(ctx context.Context, rec domain.SessionRecord, fact
 		}
 		return out
 	}
+	fail := func(cause error, pending []string) error {
+		if d != nil && d.shutdown != nil && d.shutdown.Err() != nil {
+			return m.interruptWake(ctx, ps, rec, cause, pending)
+		}
+		return m.failWake(ctx, ps, rec, cause, pending)
+	}
 	if err := m.resumeParked(ctx, rec); err != nil {
-		return m.failWake(ctx, ps, rec, err, undelivered(fact.PendingMessages))
+		return fail(err, undelivered(fact.PendingMessages))
+	}
+	if d != nil && d.shutdown != nil {
+		m.followWakeLaunch(ctx, ps, rec.ID)
 	}
 	if err := m.waitForWakeInput(ctx, rec.ID); err != nil {
-		return m.failWake(ctx, ps, rec, errors.Errorf("wait for input: %w", err), undelivered(fact.PendingMessages))
+		return fail(errors.Errorf("wait for input: %w", err), undelivered(fact.PendingMessages))
 	}
 	notice := ParkResumeNotice(fact)
 	withNotice := func(text string) string {
@@ -429,7 +465,7 @@ func (m *Manager) wakeParked(ctx context.Context, rec domain.SessionRecord, fact
 		if errors.Is(err, ErrDeliveryUnconfirmed) {
 			m.logger.Warn("kept message written to a woken session but its submission was not confirmed", "sessionID", rec.ID)
 		} else if err != nil {
-			return m.failWake(ctx, ps, rec, errors.Errorf("deliver kept message: %w", err), undelivered(fact.PendingMessages[i:]))
+			return fail(errors.Errorf("deliver kept message: %w", err), undelivered(fact.PendingMessages[i:]))
 		}
 		notice = ""
 	}
@@ -439,7 +475,7 @@ func (m *Manager) wakeParked(ctx context.Context, rec domain.SessionRecord, fact
 		if errors.Is(err, ErrDeliveryUnconfirmed) {
 			unconfirmed = err
 		} else if err != nil {
-			return m.failWake(ctx, ps, rec, errors.Errorf("deliver message: %w", err), undelivered(nil))
+			return fail(errors.Errorf("deliver message: %w", err), undelivered(nil))
 		}
 	}
 	if err := ps.ClearSessionParking(context.WithoutCancel(ctx), rec.ID); err != nil {
@@ -464,6 +500,36 @@ func (m *Manager) failWake(ctx context.Context, ps parkingStore, rec domain.Sess
 	)
 	m.logger.Warn("could not wake a parked session; it stays parked", "sessionID", rec.ID, "error", cause)
 	return errors.Errorf("wake %s: %w: %w", rec.ID, ErrWakeFailed, errors.Join(cause, markErr))
+}
+
+// interruptWake keeps rec parked as it was after a daemon shutdown cut its
+// wake short: no failure is marked and pending is kept for the next wake.
+func (m *Manager) interruptWake(ctx context.Context, ps parkingStore, rec domain.SessionRecord, cause error, pending []string) error {
+	keepErr := ps.SetSessionParkingPendingMessages(context.WithoutCancel(ctx), rec.ID, pending)
+	m.logger.Info("wake of a parked session interrupted by shutdown; it stays parked", "sessionID", rec.ID, "cause", cause)
+	return errors.Errorf("wake %s: %w: %w", rec.ID, errWakeInterrupted, errors.Join(cause, keepErr))
+}
+
+// followWakeLaunch moves id's parked fact to the launch its wake just
+// started, so a shutdown before the wake finishes leaves a fact that still
+// names the session's agent.
+func (m *Manager) followWakeLaunch(ctx context.Context, ps parkingStore, id domain.SessionID) {
+	current, err := m.getRecord(ctx, id)
+	if err == nil {
+		err = ps.SetSessionParkingLaunch(context.WithoutCancel(ctx), id, domain.ParkingLaunch(current))
+	}
+	if err != nil {
+		m.logger.Warn("could not move a waking session's parked fact to its new launch", "sessionID", id, "error", err)
+	}
+}
+
+// keptMessages returns the messages kept on id's parked fact now.
+func (m *Manager) keptMessages(ctx context.Context, ps parkingStore, id domain.SessionID) []string {
+	fact, _, err := ps.GetSessionParking(context.WithoutCancel(ctx), id)
+	if err != nil {
+		m.logger.Warn("could not read a parked session's kept messages", "sessionID", id, "error", err)
+	}
+	return fact.PendingMessages
 }
 
 // resumeParked starts rec's agent again on its exact conversation. An agent

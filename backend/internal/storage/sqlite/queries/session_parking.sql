@@ -35,5 +35,10 @@ UPDATE session_parking
 SET wake_at = sqlc.narg(wake_at), note = sqlc.arg(note)
 WHERE session_id = sqlc.arg(session_id);
 
+-- name: SetSessionParkingLaunch :execrows
+UPDATE session_parking
+SET launch = sqlc.arg(launch)
+WHERE session_id = sqlc.arg(session_id);
+
 -- name: DeleteSessionParking :execrows
 DELETE FROM session_parking WHERE session_id = sqlc.arg(session_id);

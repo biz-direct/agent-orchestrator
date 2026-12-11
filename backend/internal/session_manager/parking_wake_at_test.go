@@ -20,6 +20,16 @@ func (f *fakeStore) SetSessionParkingWakeAt(_ context.Context, id domain.Session
 	return nil
 }
 
+func (f *fakeStore) SetSessionParkingLaunch(_ context.Context, id domain.SessionID, launch string) error {
+	fact, ok := f.parkings[id]
+	if !ok {
+		return nil
+	}
+	fact.Launch = launch
+	f.parkings[id] = fact
+	return nil
+}
+
 func (f *fakeStore) ListSessionParkings(context.Context) (map[domain.SessionID]domain.SessionParking, error) {
 	out := make(map[domain.SessionID]domain.SessionParking, len(f.parkings))
 	for id, fact := range f.parkings {
@@ -232,5 +242,48 @@ func TestSweepDropsTheWakeTimeOfAFactThatNoLongerApplies(t *testing.T) {
 	}
 	if fact := st.parkings["mer-1"]; fact.WakeAt != nil {
 		t.Fatalf("stale fact kept its wake time: %+v", fact)
+	}
+}
+
+func TestShutdownDuringAScheduledWakeKeepsTheSchedule(t *testing.T) {
+	m, st, msg, clock := newWakeAtManager(t)
+	limit := parkWakeReadyLimit
+	parkWakeReadyLimit = 300 * time.Millisecond
+	t.Cleanup(func() { parkWakeReadyLimit = limit })
+	wakeAt := clock.now.Add(time.Minute)
+	if _, err := m.ParkUntil(context.Background(), "mer-1", domain.ParkReasonManual, "check the deploy", wakeAt); err != nil {
+		t.Fatal(err)
+	}
+	daemon, shutdown := context.WithCancel(context.Background())
+	// The resumed agent has not reported ready when the daemon shuts down.
+	m.lcm = relaunchedLCM{fakeLCM: &fakeLCM{store: st}, after: func(rec *domain.SessionRecord) {
+		rec.FirstSignalAt = time.Time{}
+		shutdown()
+	}}
+	clock.now = wakeAt
+
+	if err := m.WakeDueParked(daemon); err != nil {
+		t.Fatalf("sweep interrupted by shutdown = %v, want nil", err)
+	}
+	fact, ok := st.parkings["mer-1"]
+	if !ok || fact.WakeAt == nil || !fact.WakeAt.Equal(wakeAt) || fact.WakeFailedAt != nil || len(fact.PendingMessages) != 0 {
+		t.Fatalf("parked fact after an interrupted wake = %+v (found %t), want the schedule kept and no failure", fact, ok)
+	}
+	if fact.Launch != "launch-new" || len(msg.msgs) != 0 {
+		t.Fatalf("launch %q, delivered %q; want the fact on the started launch and nothing delivered", fact.Launch, msg.msgs)
+	}
+
+	// The next start finds the agent the interrupted wake started, ready.
+	rec := st.sessions["mer-1"]
+	rec.FirstSignalAt = clock.now
+	st.sessions["mer-1"] = rec
+	if err := m.WakeDueParked(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "running.\n\ncheck the deploy") {
+		t.Fatalf("delivered %q on the next start, want the note", msg.msgs)
+	}
+	if _, still := st.parkings["mer-1"]; still {
+		t.Fatal("the parked fact outlived the wake on the next start")
 	}
 }

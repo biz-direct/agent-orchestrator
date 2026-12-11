@@ -107,6 +107,16 @@ func (s *Store) SetSessionParkingWakeAt(ctx context.Context, id domain.SessionID
 	return nil
 }
 
+// SetSessionParkingLaunch moves the parked fact to the launch a wake started.
+func (s *Store) SetSessionParkingLaunch(ctx context.Context, id domain.SessionID, launch string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if _, err := s.qw.SetSessionParkingLaunch(ctx, gen.SetSessionParkingLaunchParams{Launch: launch, SessionID: string(id)}); err != nil {
+		return errors.Errorf("move parking of %s to launch %s: %w", id, launch, err)
+	}
+	return nil
+}
+
 // ClearSessionParking removes the session's parked fact.
 func (s *Store) ClearSessionParking(ctx context.Context, id domain.SessionID) error {
 	s.writeMu.Lock()

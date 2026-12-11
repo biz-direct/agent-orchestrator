@@ -122,6 +122,25 @@ func (q *Queries) ListSessionParkings(ctx context.Context) ([]SessionParking, er
 	return items, nil
 }
 
+const setSessionParkingLaunch = `-- name: SetSessionParkingLaunch :execrows
+UPDATE session_parking
+SET launch = ?1
+WHERE session_id = ?2
+`
+
+type SetSessionParkingLaunchParams struct {
+	Launch    string
+	SessionID string
+}
+
+func (q *Queries) SetSessionParkingLaunch(ctx context.Context, arg SetSessionParkingLaunchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSessionParkingLaunch, arg.Launch, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setSessionParkingPendingMessages = `-- name: SetSessionParkingPendingMessages :execrows
 UPDATE session_parking
 SET pending_messages = ?1
