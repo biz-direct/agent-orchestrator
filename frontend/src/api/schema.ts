@@ -10970,11 +10970,13 @@ export interface components {
             pipeline?: components["schemas"]["PipelineSelection"];
             projectId: string;
             taskPreparation?: string;
+            workerHost?: string;
         };
         DelegateTaskResponse: {
             ok: boolean;
             orchestratorId?: string;
             pipeline?: components["schemas"]["PipelineIntentView"];
+            placement?: components["schemas"]["SpawnPlacement"];
             workerId: string;
         };
         DeleteCanvasFramesRequest: {
@@ -44468,6 +44470,12 @@ export interface operations {
                 requestedOutput?: "artifact" | "onboarding";
                 /** @description Override: "local" or a server name. */
                 workerHost?: string;
+                /** @description The session starts with attached files. */
+                attachments?: boolean;
+                /** @description The session names an agent account on this computer. */
+                account?: boolean;
+                /** @description The session names a pipeline choice of its own. */
+                pipeline?: boolean;
             };
             header?: never;
             path?: never;

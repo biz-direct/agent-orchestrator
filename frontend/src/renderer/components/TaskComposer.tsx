@@ -112,6 +112,8 @@ type CreateTaskInput = {
 	/** A local Chat task's starting Fast mode and auto-compaction. */
 	fastMode?: boolean;
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
+	/** Fork: where the task runs ("local" or a server name); omitted, placement decides. */
+	workerHost?: string;
 };
 
 const CHAT_PREFLIGHT_CODES = new Set([
@@ -245,6 +247,8 @@ export type LaunchReplay = {
 	 * pipeline in the request); absent is a launch saved before this field.
 	 */
 	pipeline?: components["schemas"]["PipelineSelection"] | null;
+	/** Fork: the "Runs on" pick saved with the send; absent lets placement decide. */
+	workerHost?: string;
 };
 
 /**
@@ -284,9 +288,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// pipeline picked for one project must not carry over to the next.
 	const pipelineScope = `${hostId ?? ""}\u0000${projectId ?? ""}`;
 	const [pipelineChoiceScope, setPipelineChoiceScope] = useState(pipelineScope);
+	// Fork: "Runs on" picked for this one task; undefined lets placement decide.
+	// Like the pipeline, it belongs to the project it was picked for.
+	const [workerHostPick, setWorkerHostPick] = useState<string>();
 	if (pipelineChoiceScope !== pipelineScope) {
 		setPipelineChoiceScope(pipelineScope);
 		setPipelineChoice(PIPELINE_CHOICE_DEFAULT);
+		setWorkerHostPick(undefined);
 	}
 	const [error, setError] = useState<string | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
@@ -503,6 +511,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 						...(input.pipeline ? { pipeline: input.pipeline } : {}),
 						...(input.fastMode ? { fastMode: true } : {}),
 						...(input.autoCompactWindow ? { autoCompactWindow: input.autoCompactWindow } : {}),
+						...(input.workerHost ? { workerHost: input.workerHost } : {}),
 					},
 				});
 				if (error) {
@@ -732,6 +741,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const selectedAgent = agent || defaultWorkerAgent;
 	const accountProvider = agentAccountProviderFor(selectedAgent);
 	const accountId = accountProvider && !isCloudProject ? accountPicks[accountProvider] : undefined;
+	// Fork: only a project task on this computer's daemon is placed on a server.
+	const placeable = !hostId && !isCloudProject && !isStandalone && Boolean(projectId);
+	const workerHost = placeable ? workerHostPick : undefined;
 	// The connection a cloud task with this agent runs on; its catalog follows it.
 	const selectedCloudConnection = isCloudProject
 		? cloudConnectionsQuery.data?.find(
@@ -1421,6 +1433,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				pipeline: replay && replay.pipeline !== undefined
 					? replay.pipeline ?? undefined
 					: startableWorkflows.length > 0 ? pipelineSelection : undefined,
+				workerHost: replay ? replay.workerHost : workerHost,
 			};
 			const { taskPreparation: _, attachments: _attachments, ...requestPayload } = request;
 			const payload = JSON.stringify({ ...requestPayload, attachmentIds: attachments.map((attachment) => attachment.id) });
@@ -1697,6 +1710,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			fastMode: requestedFast,
 			autoCompactWindow: requestedAutoCompact,
 			pipeline: startableWorkflows.length > 0 ? pipelineSelection ?? null : null,
+			...(workerHost ? { workerHost } : {}),
 		}),
 		account: accountProvider && !isCloudProject ? {
 			provider: accountProvider,
@@ -1714,6 +1728,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 		canSubmit,
 		isSubmitting,
 		pipeline: { startableWorkflows, projectDefaultWorkflow, choice: effectivePipelineChoice, setChoice: setPipelineChoice },
+		// Fork: where a project task on this computer's daemon runs. Undefined
+		// for a Cloud, standalone or remote-host task, which placement never moves.
+		runsOn: placeable ? {
+			pick: workerHostPick,
+			choose: setWorkerHostPick,
+			// What placement must hear about this task to say where it would run.
+			// Attachments are the caller's: the new chat page holds its own.
+			account: Boolean(accountId),
+			pipeline: startableWorkflows.length > 0 && pipelineSelection !== undefined,
+		} : undefined,
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
 		error,
 		status,

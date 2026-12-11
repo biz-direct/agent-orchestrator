@@ -23900,6 +23900,24 @@ paths:
         schema:
           description: 'Override: "local" or a server name.'
           type: string
+      - description: The session starts with attached files.
+        in: query
+        name: attachments
+        schema:
+          description: The session starts with attached files.
+          type: boolean
+      - description: The session names an agent account on this computer.
+        in: query
+        name: account
+        schema:
+          description: The session names an agent account on this computer.
+          type: boolean
+      - description: The session names a pipeline choice of its own.
+        in: query
+        name: pipeline
+        schema:
+          description: The session names a pipeline choice of its own.
+          type: boolean
       responses:
         "200":
           content:
@@ -32017,6 +32035,9 @@ components:
           type: string
         taskPreparation:
           type: string
+        workerHost:
+          maxLength: 32
+          type: string
       required:
       - projectId
       - brief
@@ -32029,6 +32050,8 @@ components:
           type: string
         pipeline:
           $ref: '#/components/schemas/PipelineIntentView'
+        placement:
+          $ref: '#/components/schemas/SpawnPlacement'
         workerId:
           type: string
       required:

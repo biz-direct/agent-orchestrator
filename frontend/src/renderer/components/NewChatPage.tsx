@@ -41,6 +41,7 @@ import { fetchDevices, isPhone, mobileDevicesQueryKey } from "./settings/MobileD
 import { useUiStore } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
 import { CloudMark } from "./CloudMark";
+import { RunsOnPicker } from "./WorkerPlacement";
 import { ProjectIcon } from "./ProjectIcon";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
@@ -597,6 +598,18 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				composerTray={
 					<>
 						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
+						{task.runsOn ? (
+							<RunsOnPicker
+								projectId={projectId}
+								pick={task.runsOn.pick}
+								onPick={task.runsOn.choose}
+								attachments={heldAttachments.length > 0}
+								account={task.runsOn.account}
+								pipeline={task.runsOn.pipeline}
+								disabled={frozen || report}
+								triggerClassName={TRIGGER_CLASS}
+							/>
+						) : null}
 						{hostId ? null : <MobileConnected />}
 					</>
 				}

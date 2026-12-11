@@ -50,6 +50,9 @@ type ResolveWorkerPlacementQuery struct {
 	Kind            string `query:"kind,omitempty" enum:"worker,orchestrator" description:"Session kind; omitted is worker."`
 	RequestedOutput string `query:"requestedOutput,omitempty" enum:"artifact,onboarding" description:"Requested deliverable; omitted is code and a PR."`
 	WorkerHost      string `query:"workerHost,omitempty" description:"Override: \"local\" or a server name."`
+	Attachments     bool   `query:"attachments,omitempty" description:"The session starts with attached files."`
+	Account         bool   `query:"account,omitempty" description:"The session names an agent account on this computer."`
+	Pipeline        bool   `query:"pipeline,omitempty" description:"The session names a pipeline choice of its own."`
 }
 
 // SpawnPlacement is where a session runs and which input decided it.
@@ -152,9 +155,14 @@ func (c *WorkerPlacementController) resolve(w http.ResponseWriter, r *http.Reque
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput must be \"artifact\", \"onboarding\" or omitted", nil)
 		return
 	}
-	placement, err := c.Svc.Place(r.Context(), workerhost.PlacementInput{
+	in := workerhost.PlacementInput{
 		Override: q.Get("workerHost"), ProjectID: domain.ProjectID(q.Get("projectId")), Kind: kind, RequestedOutput: output,
-	})
+		HasAttachments: q.Get("attachments") == "true", HasAccount: q.Get("account") == "true",
+	}
+	if q.Get("pipeline") == "true" {
+		in.Pipeline = &domain.PipelineSelection{}
+	}
+	placement, err := c.Svc.Place(r.Context(), in)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

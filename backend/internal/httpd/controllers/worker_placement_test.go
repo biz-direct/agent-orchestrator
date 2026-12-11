@@ -148,3 +148,65 @@ func TestWorkerPlacementRoutes(t *testing.T) {
 	body, status, _ = doRequest(t, srv, "PUT", "/api/v1/worker-placement/default", `{"runsOn":"default"}`)
 	assertErrorCode(t, body, status, http.StatusBadRequest, "WORKER_PLACEMENT_INVALID")
 }
+
+func delegatePlacementOf(t *testing.T, body []byte) (controllers.DelegateTaskResponse, controllers.SpawnPlacement) {
+	t.Helper()
+	var resp controllers.DelegateTaskResponse
+	if err := json.Unmarshal(body, &resp); err != nil || resp.Placement == nil {
+		t.Fatalf("no placement in %s (%v)", body, err)
+	}
+	return resp, *resp.Placement
+}
+
+func TestDelegateRoutePlacesTheTask(t *testing.T) {
+	srv, svc, remote := newPlacementServer(t, "vm")
+	if body, status, _ := doRequest(t, srv, "PUT", "/api/v1/worker-placement/projects/ao", `{"runsOn":"vm"}`); status != http.StatusOK {
+		t.Fatalf("set project: %d %s", status, body)
+	}
+
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/orchestrators/delegate", `{"projectId":"ao","brief":"Fix the bug","agent":"codex","model":"m1"}`)
+	if status != http.StatusAccepted || svc.delegationInput.ProjectID != "" || len(remote.spawned) != 1 {
+		t.Fatalf("a task placed on vm must start there and not here: %d %s %+v", status, body, remote.spawned)
+	}
+	if got := remote.spawned[0]; got.Host != "vm" || got.LocalProjectID != "ao" || got.Prompt != "Fix the bug" || got.Harness != "codex" || got.Model != "m1" {
+		t.Fatalf("remote spawn %+v", got)
+	}
+	resp, placed := delegatePlacementOf(t, body)
+	if resp.WorkerID != "vm-ao-1" || placed.RunsOn != "vm" || placed.Reason != "project" {
+		t.Fatalf("response %+v placement %+v", resp, placed)
+	}
+
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/orchestrators/delegate", `{"projectId":"ao","brief":"Fix","workerHost":"local"}`)
+	if status != http.StatusAccepted || svc.delegationInput.ProjectID != "ao" || len(remote.spawned) != 1 {
+		t.Fatalf("forced local: %d %s", status, body)
+	}
+	if _, placed := delegatePlacementOf(t, body); placed.RunsOn != "local" || placed.Reason != "override" {
+		t.Fatalf("forced local placement %+v", placed)
+	}
+
+	svc.delegationInput.ProjectID = ""
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/orchestrators/delegate", `{"projectId":"ao","brief":"Fix","accountId":"work"}`)
+	if status != http.StatusAccepted || svc.delegationInput.ProjectID != "ao" || len(remote.spawned) != 1 {
+		t.Fatalf("an account task stays here: %d %s", status, body)
+	}
+	if _, placed := delegatePlacementOf(t, body); placed.Reason != "account" {
+		t.Fatalf("account placement %+v", placed)
+	}
+
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/orchestrators/delegate", `{"projectId":"ao","brief":"Fix","accountId":"work","workerHost":"vm"}`)
+	assertErrorCode(t, body, status, http.StatusBadRequest, "WORKER_HOST_SPAWN_UNSUPPORTED")
+}
+
+func TestResolveRouteKeepsAttachmentsAccountsAndPipelinesHere(t *testing.T) {
+	srv, _, _ := newPlacementServer(t, "vm")
+	if body, status, _ := doRequest(t, srv, "PUT", "/api/v1/worker-placement/default", `{"runsOn":"vm"}`); status != http.StatusOK {
+		t.Fatalf("set default: %d %s", status, body)
+	}
+	for flag, reason := range map[string]string{"attachments": "attachments", "account": "account", "pipeline": "pipeline"} {
+		body, status, _ := doRequest(t, srv, "GET", "/api/v1/worker-placement/resolve?projectId=ao&"+flag+"=true", "")
+		var placed controllers.SpawnPlacement
+		if status != http.StatusOK || json.Unmarshal(body, &placed) != nil || placed.RunsOn != "local" || placed.Reason != reason {
+			t.Fatalf("%s: %d %s", flag, status, body)
+		}
+	}
+}

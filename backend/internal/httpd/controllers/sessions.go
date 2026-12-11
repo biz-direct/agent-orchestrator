@@ -2827,6 +2827,24 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", attachErr.code, attachErr.message, nil)
 		return
 	}
+	var placement *SpawnPlacement
+	remoteHost := strings.TrimSpace(in.WorkerHost)
+	if c.Placement != nil {
+		placed, err := c.Placement.Place(r.Context(), workerhost.PlacementInput{
+			Override: in.WorkerHost, ProjectID: in.ProjectID, Kind: domain.KindWorker, Pipeline: in.Pipeline,
+			HasAttachments: len(in.Attachments) > 0, HasAccount: strings.TrimSpace(in.AccountID) != "",
+		})
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		placement, remoteHost = spawnPlacement(placed), placed.Host
+	}
+	if remoteHost != "" && remoteHost != LocalWorkerHost {
+		c.delegateRemote(w, r, in, remoteHost, placement)
+		return
+	}
+	in.WorkerHost = ""
 	requestHash := ""
 	if in.ClientRequestID != "" {
 		keyless := in
@@ -2858,7 +2876,7 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		envelope.WriteError(w, r, err)
 		return
 	}
-	resp := DelegateTaskResponse{OK: true, WorkerID: out.WorkerID, OrchestratorID: out.OrchestratorID}
+	resp := DelegateTaskResponse{OK: true, WorkerID: out.WorkerID, OrchestratorID: out.OrchestratorID, Placement: placement}
 	if c.Pipelines != nil && out.WorkerID != "" {
 		intent, ierr := c.Pipelines.RecordIntent(r.Context(), pipelineruns.IntentInput{SessionID: out.WorkerID, ProjectID: in.ProjectID, Explicit: in.Pipeline, RequestedBy: domain.PipelineRequestedByUser})
 		if ierr != nil {
