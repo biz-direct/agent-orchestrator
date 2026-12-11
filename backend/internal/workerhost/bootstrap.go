@@ -59,8 +59,8 @@ bash "$installer" --version "$1"
 var bootstrapTimeout = 90 * time.Second
 
 var (
-	bootstrapResult = regexp.MustCompile(`AO_UPDATE_RESULT:([0-9]+)`)
-	ansiEscape      = regexp.MustCompile(`\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[()][0-9A-Za-z]|[=>78DEHM])`)
+	bootstrapResult = regexp.MustCompile(`AO_UPDATE_RESULT:(\d+)`)
+	ansiEscape      = regexp.MustCompile(`\x1b(\[[0-9;?]*[\x20-\x2f]*[\x40-\x7e]|\][^\x07\x1b]*(\x07|\x1b\\)|[()][0-9A-Za-z]|[=>78DEHM])`)
 )
 
 // bootstrapCommand is the line typed into the server's shell: it writes the

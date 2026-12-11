@@ -7,6 +7,7 @@ package hostupdate
 // this fork on the host; see FORK_DECISIONS.md.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -61,7 +62,7 @@ umask 077
 bash "$1" --bundle "$2" --upgrade`
 )
 
-var versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
+var versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
 
 // Refusals of a fork update, besides ErrUnsupported and ErrInProgress.
 var (
@@ -133,7 +134,7 @@ func (u *Updater) StartRelease(ctx context.Context, version string, force bool) 
 		}
 	}
 	if version == strings.TrimPrefix(u.version, "v") && !force {
-		return fmt.Errorf("%w (%s)", ErrCurrent, version)
+		return errors.Errorf("%w (%s)", ErrCurrent, version)
 	}
 	if !force {
 		if err := u.refuseSessionStop(ctx); err != nil {
@@ -144,7 +145,7 @@ func (u *Updater) StartRelease(ctx context.Context, version string, force bool) 
 	u.forkMu.Lock()
 	u.preparing, u.prepErr, u.target = true, "", version
 	u.forkMu.Unlock()
-	go u.prepareAndRun(version)
+	go u.prepareAndRun(context.WithoutCancel(ctx), version)
 	return nil
 }
 
@@ -171,8 +172,8 @@ func (u *Updater) refuseSessionStop(ctx context.Context) error {
 
 // prepareAndRun downloads and verifies the release, then starts the
 // transient unit that installs it.
-func (u *Updater) prepareAndRun(version string) {
-	ctx, cancel := context.WithTimeout(context.Background(), prepareLimit)
+func (u *Updater) prepareAndRun(parent context.Context, version string) {
+	ctx, cancel := context.WithTimeout(parent, prepareLimit)
 	defer cancel()
 	err := u.prepare(ctx, version)
 	u.forkMu.Lock()
@@ -236,7 +237,7 @@ func checkScheme(target *url.URL) error {
 func (u *Updater) latestRelease(ctx context.Context) (string, error) {
 	c := *u.client()
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, forkReleasesURL+"/latest", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, forkReleasesURL+"/latest", http.NoBody)
 	if err != nil {
 		return "", err
 	}
@@ -306,7 +307,7 @@ func download(ctx context.Context, c *http.Client, rawURL string, limit int64, s
 	if err := checkScheme(target); err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +349,7 @@ func parseChecksum(content []byte) ([]byte, error) {
 }
 
 func verifyChecksum(expected, actual []byte) error {
-	if string(expected) != string(actual) {
+	if !bytes.Equal(expected, actual) {
 		return errors.Errorf("%w (expected %s, got %s); nothing was installed", ErrChecksum, hex.EncodeToString(expected), hex.EncodeToString(actual))
 	}
 	return nil

@@ -270,7 +270,7 @@ func (u *Updater) Start(ctx context.Context, version string) error {
 }
 
 // startUpstream is upstream's Start, kept for its launchd path and tests.
-func (u *Updater) startUpstream(ctx context.Context, version string) error {
+func (u *Updater) startUpstream(ctx context.Context, version string) error { //nolint:unparam // upstream's Start, unchanged to keep syncs clean
 	switch u.kind {
 	case "":
 		return ErrUnsupported

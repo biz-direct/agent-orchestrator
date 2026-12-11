@@ -106,7 +106,7 @@ func (s *Service) StartUpdate(ctx context.Context, name string, in UpdateInput) 
 		return HostView{}, err
 	}
 	s.setUpdate(name, job)
-	go s.watchUpdate(name, c, target)
+	go s.watchUpdate(context.WithoutCancel(ctx), name, c, target)
 	return s.view(host), nil
 }
 
@@ -183,8 +183,8 @@ func updateRefusal(name string, err error) error {
 
 // watchUpdate follows an accepted update until the server answers on the
 // target release, reports a failure, or runs out of time.
-func (s *Service) watchUpdate(name string, c *client, target string) {
-	ctx, cancel := context.WithTimeout(context.Background(), updateLimit)
+func (s *Service) watchUpdate(parent context.Context, name string, c *client, target string) {
+	ctx, cancel := context.WithTimeout(parent, updateLimit)
 	defer cancel()
 	poll := *c
 	poll.timeout = healthTimeout
