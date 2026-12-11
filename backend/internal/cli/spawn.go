@@ -694,7 +694,7 @@ func spawnWorkerHost(opts spawnOptions) (string, error) {
 // does not stop it. Any doubt keeps the failure.
 func (c *commandContext) placedOnServer(ctx context.Context, opts spawnOptions, workerHost string, botWorker bool) bool {
 	if workerHost != "" || botWorker || opts.standalone || opts.project == "" || (opts.kind != "" && opts.kind != "worker") ||
-		opts.output != "" || opts.account != "" || opts.pipeline != "" || opts.noPipeline {
+		opts.output != "" || opts.account != "" || opts.pipeline != "" {
 		return false
 	}
 	var placed spawnPlacementView

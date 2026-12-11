@@ -60,10 +60,20 @@ type fakeHost struct {
 	readinessFails bool
 	// agentAuth, when set, replaces the installed agent's authentication state.
 	agentAuth string
+	// agentDiagnostics, when set, are the installed agent's auth check codes.
+	agentDiagnostics []string
 	// reportsStall, when set, holds every report listing until it is closed;
 	// reportsAsked receives a value as each listing starts waiting.
 	reportsStall chan struct{}
 	reportsAsked chan struct{}
+	// globalWorkerRules and configs are the host's own settings; rulesFail
+	// and configFail make their updates answer 400. calls records each
+	// settings update and spawn in order.
+	globalWorkerRules string
+	configs           map[string]map[string]any
+	rulesFail         bool
+	configFail        bool
+	calls             []string
 	// cloneRefusals makes a clone of these URLs answer 400 GIT_CLONE_FAILED
 	// with the given message, as git refusing it; cloneAttempts records the
 	// URL of every clone request.
@@ -159,8 +169,12 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		if f.agentAuth != "" {
 			claude = f.agentAuth
 		}
+		diagnostics := make([]map[string]any, 0, len(f.agentDiagnostics))
+		for _, code := range f.agentDiagnostics {
+			diagnostics = append(diagnostics, map[string]any{"method": "provider_validation", "code": code, "source": "credentials-file", "provider": "firstParty"})
+		}
 		write(w, http.StatusOK, map[string]any{"agents": []map[string]any{
-			{"id": "claude-code", "installation": map[string]any{"state": "installed"}, "authentication": map[string]any{"state": claude}},
+			{"id": "claude-code", "installation": map[string]any{"state": "installed"}, "authentication": map[string]any{"state": claude, "diagnostics": diagnostics}},
 			{"id": "codex", "installation": map[string]any{"state": "not_installed"}, "authentication": map[string]any{"state": "unknown"}},
 		}})
 	}))
@@ -188,6 +202,9 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		for _, p := range f.projects {
 			if p["id"] == r.PathValue("id") {
 				project := map[string]any{"id": p["id"], "repo": p["repo"], "kind": "single_repo"}
+				if config := f.configs[p["id"]]; len(config) > 0 {
+					project["config"] = config
+				}
 				if id, err := strconv.ParseInt(p["canonicalRepoId"], 10, 64); err == nil {
 					project["canonicalRepoId"] = id
 				}
@@ -228,10 +245,44 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.projects = append(f.projects, project)
 		write(w, http.StatusCreated, map[string]any{"project": project})
 	}))
+	mux.HandleFunc("PATCH /api/v1/settings/global-worker-rules", authed(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			GlobalWorkerRules *string `json:"globalWorkerRules"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.calls = append(f.calls, "rules")
+		if f.rulesFail || body.GlobalWorkerRules == nil {
+			write(w, http.StatusBadRequest, map[string]any{"code": "WORKER_RULES_TOO_LARGE", "message": "too large"})
+			return
+		}
+		f.globalWorkerRules = *body.GlobalWorkerRules
+		write(w, http.StatusOK, map[string]any{"globalWorkerRules": f.globalWorkerRules})
+	}))
+	mux.HandleFunc("PUT /api/v1/projects/{id}/config", authed(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Config map[string]any `json:"config"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.calls = append(f.calls, "config")
+		if f.configFail {
+			write(w, http.StatusBadRequest, map[string]any{"code": "INVALID_CONFIG", "message": "agentRulesFile not found"})
+			return
+		}
+		if f.configs == nil {
+			f.configs = map[string]map[string]any{}
+		}
+		f.configs[r.PathValue("id")] = body.Config
+		write(w, http.StatusOK, map[string]any{"project": map[string]any{"id": r.PathValue("id")}})
+	}))
 	mux.HandleFunc("POST /api/v1/sessions", authed(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.mu.Lock()
+		f.calls = append(f.calls, "spawn")
 		early := f.listOnArrival
 		f.mu.Unlock()
 		if !early {
@@ -291,6 +342,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			return
 		}
 		f.actions = append(f.actions, r.PathValue("id")+":"+r.PathValue("action"))
+		f.calls = append(f.calls, r.PathValue("action"))
 		switch r.PathValue("action") {
 		case "send":
 			var body map[string]any
@@ -373,6 +425,7 @@ func (f *fakeHost) session(id string) map[string]any {
 // folder on this computer, so the unpushed-commit check has nothing to read.
 type fakeProjects struct {
 	repo, path, defaultBranch string
+	config                    *domain.ProjectConfig
 	// repoIDs are GitHub's ids for origin URLs, as RepoIdentities resolves them.
 	repoIDs map[string]int64
 }
@@ -383,8 +436,17 @@ func (p fakeProjects) WorkerHostProject(_ context.Context, id string) (LocalProj
 	if id != "app" && id != "app-a" && id != "app-b" {
 		return LocalProject{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
-	return LocalProject{ID: id, Name: id, Repo: p.repo, Path: p.path, DefaultBranch: p.defaultBranch}, nil
+	local := LocalProject{ID: id, Name: id, Repo: p.repo, Path: p.path, DefaultBranch: p.defaultBranch}
+	if p.config != nil {
+		local.Config = *p.config
+	}
+	return local, nil
 }
+
+// fakeRules are this computer's global worker rules.
+type fakeRules struct{ rules string }
+
+func (r *fakeRules) GlobalWorkerRules(context.Context) (string, error) { return r.rules, nil }
 
 type fakeOrchestrators struct {
 	mu        sync.Mutex
@@ -845,6 +907,168 @@ func TestSameRepo(t *testing.T) {
 		if got := sameRepo(tc.a, tc.b); got != tc.want {
 			t.Errorf("sameRepo(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
 		}
+	}
+}
+
+// hostConfig returns a copy of the host project's config as JSON-decoded values.
+func hostConfig(t *testing.T, host *fakeHost, projectID string) map[string]any {
+	t.Helper()
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	raw, err := json.Marshal(host.configs[projectID])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestRemoteWorkersFollowThisComputersRulesAndProjectSettings(t *testing.T) {
+	ctx := context.Background()
+	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
+	rules := &fakeRules{rules: "Mac global rules"}
+	svc.workerRules = rules
+	local := domain.ProjectConfig{
+		AgentRules: "Mac project rules",
+		Worker: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{
+			Model: "gpt-5", Effort: "high", Permissions: domain.PermissionModeAcceptEdits,
+		}},
+		Env:                   map[string]string{"API_TOKEN": "mac-secret-value"},
+		PostCreate:            []string{"./install-secrets.sh"},
+		DefaultPipeline:       &domain.PipelineSelection{Mode: domain.PipelineModeWorkflow, WorkflowID: "review"},
+		TrustPipelineCommands: true,
+	}
+	svc.projects = fakeProjects{repo: "https://github.com/acme/app.git", config: &local}
+	host.set(func(h *fakeHost) {
+		h.globalWorkerRules = "server global rules"
+		h.configs = map[string]map[string]any{"vm-app": {
+			"agentRules": "server rules", "agentRulesFile": "SERVER.md", "workersRequestReview": true,
+			"env": map[string]any{"HOST_ONLY": "1"}, "sessionPrefix": "vm-app",
+		}}
+	})
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword, WorkerLimit: roomy()}); err != nil {
+		t.Fatal(err)
+	}
+	keep := false
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{
+		Host: "vm", LocalProjectID: "app", Prompt: "do it", TrackerProvider: "gitlab", IssueID: "42",
+		TerminateOnPRMerge: &keep, FastMode: true, AutoCompactWindow: "500k", NormalWorker: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	host.mu.Lock()
+	calls, globalRules, spawned := strings.Join(host.calls, ","), host.globalWorkerRules, host.spawned[0]
+	host.mu.Unlock()
+	if calls != "rules,config,spawn" {
+		t.Fatalf("the host must have this computer's rules before the spawn, calls = %s", calls)
+	}
+	if globalRules != "Mac global rules" {
+		t.Fatalf("host global worker rules = %q", globalRules)
+	}
+	config := hostConfig(t, host, "vm-app")
+	worker, _ := config["worker"].(map[string]any)
+	agentConfig, _ := worker["agentConfig"].(map[string]any)
+	if config["agentRules"] != "Mac project rules" || worker["agent"] != "codex" || agentConfig["model"] != "gpt-5" || agentConfig["permissions"] != "accept-edits" {
+		t.Fatalf("the host project must take this computer's worker settings: %+v", config)
+	}
+	if _, set := config["agentRulesFile"]; set {
+		t.Fatalf("a setting this computer leaves unset must be cleared on the host: %+v", config)
+	}
+	if _, set := config["workersRequestReview"]; set {
+		t.Fatalf("a setting this computer leaves unset must be cleared on the host: %+v", config)
+	}
+	if env, _ := config["env"].(map[string]any); len(env) != 1 || env["HOST_ONLY"] != "1" || config["sessionPrefix"] != "vm-app" {
+		t.Fatalf("the host's own env and session prefix must stay: %+v", config)
+	}
+	for _, key := range []string{"postCreate", "defaultPipeline", "trustPipelineCommands"} {
+		if _, set := config[key]; set {
+			t.Fatalf("%s must never be copied to the host: %+v", key, config)
+		}
+	}
+	if raw, _ := json.Marshal(config); strings.Contains(string(raw), "mac-secret-value") {
+		t.Fatalf("a secret reached the host: %s", raw)
+	}
+	pipeline, _ := spawned["pipeline"].(map[string]any)
+	if spawned["trackerProvider"] != "gitlab" || spawned["terminateOnPrMerge"] != false || spawned["fastMode"] != true ||
+		spawned["autoCompactWindow"] != "500k" || pipeline["mode"] != "normal_worker" {
+		t.Fatalf("the spawn's own settings must reach the host: %+v", spawned)
+	}
+
+	// Values edited on the server and a change on this computer: the next
+	// spawn and a revival both put this computer's values back.
+	host.set(func(h *fakeHost) {
+		h.globalWorkerRules = "edited on the server"
+		h.configs["vm-app"]["agentRules"] = "edited on the server"
+		h.calls = nil
+	})
+	rules.rules = "Mac global rules v2"
+	local.AgentRules = "Mac project rules v2"
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := hostConfig(t, host, "vm-app")["agentRules"]; got != "Mac project rules v2" || host.globalWorkerRules != "Mac global rules v2" {
+		t.Fatalf("the next spawn must carry this computer's change: rules %q, project rules %v", host.globalWorkerRules, got)
+	}
+	if err := svc.KillRemoteSession(ctx, "vm-app-1"); err != nil {
+		t.Fatal(err)
+	}
+	host.set(func(h *fakeHost) {
+		h.globalWorkerRules = "edited again"
+		h.configs["vm-app"]["agentRules"] = "edited again"
+		h.calls = nil
+	})
+	if _, _, err := svc.RestoreRemoteSession(ctx, "vm-app-1", RestoreInput{}); err != nil {
+		t.Fatal(err)
+	}
+	host.mu.Lock()
+	calls, globalRules = strings.Join(host.calls, ","), host.globalWorkerRules
+	host.mu.Unlock()
+	if calls != "rules,config,restore" || globalRules != "Mac global rules v2" || hostConfig(t, host, "vm-app")["agentRules"] != "Mac project rules v2" {
+		t.Fatalf("a revival must follow this computer's rules: calls %s, rules %q", calls, globalRules)
+	}
+
+	host.set(func(h *fakeHost) { h.calls = nil })
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(host.calls, ","); got != "rules,spawn" {
+		t.Fatalf("a host project already in line is not rewritten, calls = %s", got)
+	}
+}
+
+func TestRemoteSpawnRefusedWhenHostRejectsRules(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail func(*fakeHost)
+	}{
+		{"global worker rules", func(h *fakeHost) { h.rulesFail = true }},
+		{"project settings", func(h *fakeHost) { h.configFail = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
+			if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword, WorkerLimit: roomy()}); err != nil {
+				t.Fatal(err)
+			}
+			host.set(tc.fail)
+			_, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
+			if apiCode(err) != "WORKER_HOST_RULES_SYNC_FAILED" || !strings.Contains(apiMessage(err), "Server vm did not accept") {
+				t.Fatalf("spawn error = %v, want WORKER_HOST_RULES_SYNC_FAILED", err)
+			}
+			host.mu.Lock()
+			spawned := len(host.spawned)
+			host.mu.Unlock()
+			if spawned != 0 {
+				t.Fatal("no worker may start with stale rules")
+			}
+			if workers, err := svc.LiveRemoteWorkers(ctx, "vm"); err != nil || len(workers) != 0 {
+				t.Fatalf("a refused spawn must record no worker: %+v, %v", workers, err)
+			}
+		})
 	}
 }
 

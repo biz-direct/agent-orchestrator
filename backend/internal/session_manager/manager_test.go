@@ -2041,13 +2041,15 @@ func TestSpawn_OrchestratorPermissionCeiling(t *testing.T) {
 			st.conversations["mer-0"] = domain.ConversationRecord{
 				SessionID: "mer-0", Settings: domain.ConversationSettings{ApprovalMode: tc.parent},
 			}
-			_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+			cfg := ports.SpawnConfig{
 				ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-0",
 				AgentConfig: ports.AgentConfig{Permissions: tc.requested},
-			})
+			}
+			remote, remoteErr := m.RemoteSpawnPermission(ctx, cfg)
+			_, _, _, err := m.Spawn(ctx, cfg)
 			if tc.wantError {
-				if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
-					t.Fatalf("spawn error = %v, want permission ceiling refusal", err)
+				if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) || !errors.Is(remoteErr, ErrSpawnPermissionExceedsPolicy) {
+					t.Fatalf("spawn error = %v, remote spawn error = %v, want permission ceiling refusal", err, remoteErr)
 				}
 				if rt.created != 0 {
 					t.Fatal("runtime was created for an over-permissive worker")
@@ -2059,6 +2061,9 @@ func TestSpawn_OrchestratorPermissionCeiling(t *testing.T) {
 			}
 			if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(tc.wantActive) {
 				t.Fatalf("worker permission environment = %q, want %q", got, tc.wantActive)
+			}
+			if remoteErr != nil || remote != tc.wantActive {
+				t.Fatalf("remote worker permission = %q, %v; want %q like a local worker", remote, remoteErr, tc.wantActive)
 			}
 		})
 	}

@@ -219,7 +219,7 @@ func (p *Placer) Place(ctx context.Context, in PlacementInput) (Placement, error
 	if reason, local := project.localOnly(); local {
 		return Placement{Reason: reason}, nil
 	}
-	if project.DefaultWorkflow {
+	if project.DefaultWorkflow && in.Pipeline == nil {
 		return Placement{Reason: PlacementPipeline}, nil
 	}
 	settings, err := p.Settings(ctx)
@@ -239,7 +239,7 @@ func staysLocal(in PlacementInput) (PlacementReason, bool) {
 		return PlacementStandalone, true
 	case in.RequestedOutput != "":
 		return PlacementRequestedOutput, true
-	case in.Pipeline != nil:
+	case in.Pipeline != nil && in.Pipeline.Mode != domain.PipelineModeNormalWorker:
 		return PlacementPipeline, true
 	case in.HasAttachments:
 		return PlacementAttachments, true

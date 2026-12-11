@@ -1548,7 +1548,7 @@ func Run(buildVersion string) (retErr error) {
 	// Devices are a Developer mode preview: the desktop turns them on through
 	// PUT /devices/availability, and only then do new sessions hear of them.
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
-	workerHosts := startWorkerHosts(ctx, cfg.DataDir, store, hostIdentity.HostID, cfg.Telemetry.AppVersion, projectSvc, sessionSvc, log)
+	workerHosts := startWorkerHosts(ctx, cfg.DataDir, store, hostIdentity.HostID, cfg.Telemetry.AppVersion, projectSvc, sessionSvc, settingsSvc, log)
 	hostUpdater := hostupdate.New(cfg.Telemetry.AppVersion, cfg.DataDir, browserBroker)
 	// FORK: a host update that would stop live sessions is refused over them.
 	hostUpdater.SetLiveSessions(liveSessionIDs(sessionSvc))

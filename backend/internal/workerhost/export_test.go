@@ -41,3 +41,10 @@ func (f *FakeHost) SetProtocol(v int) {
 }
 func (f *FakeHost) SetLegacy() { f.host.set(func(h *fakeHost) { h.protocol, h.legacy = nil, true }) }
 func (f *FakeHost) Stop()      { f.server.Close() }
+
+// Spawned returns the spawn requests the host received.
+func (f *FakeHost) Spawned() []map[string]any {
+	f.host.mu.Lock()
+	defer f.host.mu.Unlock()
+	return append([]map[string]any(nil), f.host.spawned...)
+}
