@@ -2299,7 +2299,7 @@
 	"settings.servers.forget": "Forget server",
 	"settings.servers.forgetLabel": "Forget {{name}}",
 	"settings.servers.forgetTitle": "Forget {{name}}?",
-	"settings.servers.forgetDescription": "Use this when the server is gone for good. This computer forgets the server, its credential and its workers without contacting it. Anything still running on that machine is left as is. Projects that run on it, and the global default if it names it, switch back to This Mac.",
+	"settings.servers.forgetDescription": "Use this when the server is gone for good. This computer forgets the server, its credential and its workers without changing anything on it. Anything still running on that machine is left as is. Projects that run on it, and the global default if it names it, switch back to This Mac.",
 	"settings.servers.forgetting": "Forgetting…",
 	"settings.servers.forgetFailed": "Could not forget the server",
 	"settings.servers.forgetWorkers": "These workers are dropped from this computer:",

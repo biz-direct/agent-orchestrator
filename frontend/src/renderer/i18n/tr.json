@@ -2299,7 +2299,7 @@
 	"settings.servers.forget": "Sunucuyu unut",
 	"settings.servers.forgetLabel": "{{name}} sunucusunu unut",
 	"settings.servers.forgetTitle": "{{name}} unutulsun mu?",
-	"settings.servers.forgetDescription": "Sunucu kalıcı olarak gittiyse bunu kullanın. Bu bilgisayar sunucuya bağlanmadan sunucuyu, kimlik bilgisini ve worker'larını unutur. O makinede hâlâ çalışan her şey olduğu gibi kalır. Üzerinde çalışan projeler ve onu gösteriyorsa genel varsayılan Bu Mac'e geri döner.",
+	"settings.servers.forgetDescription": "Sunucu kalıcı olarak gittiyse bunu kullanın. Bu bilgisayar sunucuda hiçbir şeyi değiştirmeden sunucuyu, kimlik bilgisini ve worker'larını unutur. O makinede hâlâ çalışan her şey olduğu gibi kalır. Üzerinde çalışan projeler ve onu gösteriyorsa genel varsayılan Bu Mac'e geri döner.",
 	"settings.servers.forgetting": "Unutuluyor…",
 	"settings.servers.forgetFailed": "Sunucu unutulamadı",
 	"settings.servers.forgetWorkers": "Bu worker'lar bu bilgisayardan çıkarılır:",

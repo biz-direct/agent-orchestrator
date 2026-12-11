@@ -188,3 +188,47 @@ func TestAPIRefusesToForgetAReachableServer(t *testing.T) {
 		t.Fatal("a refused forget keeps the worker")
 	}
 }
+
+// A spawn still in flight proves the server answered moments ago: forgetting
+// then would leave the worker it starts untracked.
+func TestAPIRefusesToForgetWhileAWorkerIsStarting(t *testing.T) {
+	workerhost.ShortenMirrorTimings(t)
+	fake := workerhost.StartFakeHost(t)
+	api := newSessionsAPI(t, fake)
+	api.pair(fake)
+	release := api.svc.HoldSlotClaim("vm")
+	fake.Stop()
+
+	got := api.call(http.MethodDelete, "/worker-hosts/vm?forget=true", nil)
+	if got.Status != http.StatusConflict || got.Code != "WORKER_HOST_STARTING_WORKER" || got.Details["starting"] != float64(1) {
+		t.Fatalf("forgetting a server with a worker starting = %d %s %+v", got.Status, got.Code, got.Details)
+	}
+	if got := api.call(http.MethodGet, "/worker-hosts/vm", nil); got.Status != http.StatusOK {
+		t.Fatalf("a refused forget keeps the server: %+v", got)
+	}
+
+	release()
+	if got := api.call(http.MethodDelete, "/worker-hosts/vm?forget=true", nil); got.Status != http.StatusNoContent {
+		t.Fatalf("once the start returns the server can be forgotten: %d %s %q", got.Status, got.Code, got.Message)
+	}
+}
+
+// A server that answers as itself but rejects this computer's credential is a
+// credential problem, not a gone server: it is paired again, not forgotten.
+func TestAPIRefusesToForgetAServerThatRejectsTheCredential(t *testing.T) {
+	workerhost.ShortenMirrorTimings(t)
+	fake := workerhost.StartFakeHost(t)
+	api := newSessionsAPI(t, fake)
+	api.pair(fake)
+	worker := api.spawn()
+	fake.SetRevoked(true)
+
+	got := api.call(http.MethodDelete, "/worker-hosts/vm?forget=true", nil)
+	if got.Status != http.StatusConflict || got.Code != "WORKER_HOST_CREDENTIAL_REJECTED" ||
+		!strings.Contains(got.Message, "no longer accepts this computer's credential") || !strings.Contains(got.Message, "Pair it again") {
+		t.Fatalf("forgetting a server that rejects the credential = %d %s %q", got.Status, got.Code, got.Message)
+	}
+	if owned, _ := api.svc.OwnsSession(context.Background(), worker.ID); !owned {
+		t.Fatal("a refused forget keeps the worker")
+	}
+}

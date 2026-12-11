@@ -826,3 +826,27 @@ func TestSameRepo(t *testing.T) {
 		}
 	}
 }
+
+// A server that fails one health check and answers on the next is not gone:
+// forget checks again before deciding.
+func TestForgetChecksAgainBeforeCallingAServerGone(t *testing.T) {
+	ctx := context.Background()
+	svc, fake, _, url, _ := newTestService(t, "https://github.com/acme/app")
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	delay := forgetRecheckDelay
+	forgetRecheckDelay = 300 * time.Millisecond
+	t.Cleanup(func() { forgetRecheckDelay = delay })
+	fake.set(func(h *fakeHost) { h.identity = "h_someone_else" })
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		fake.set(func(h *fakeHost) { h.identity = testHostID })
+	}()
+	if err := svc.Remove(ctx, "vm", true); apiCode(err) != "WORKER_HOST_REACHABLE" {
+		t.Fatalf("a server back on the second check must not be forgotten: %v", err)
+	}
+	if hosts, _ := svc.List(ctx); len(hosts) != 1 {
+		t.Fatalf("the server must be kept: %+v", hosts)
+	}
+}

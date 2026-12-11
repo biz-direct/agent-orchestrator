@@ -47,10 +47,10 @@ func (f *FakeHost) PushEvent(sessionID string) {
 // ShortenMirrorTimings makes the mirror poll and react quickly for a test.
 func ShortenMirrorTimings(t *testing.T) {
 	t.Helper()
-	poll, delay, retry, live := mirrorPollInterval, eventSyncDelay, eventRetryInterval, liveReadTimeout
-	mirrorPollInterval, eventSyncDelay, eventRetryInterval, liveReadTimeout = time.Hour, 20*time.Millisecond, 50*time.Millisecond, time.Second
+	poll, delay, retry, live, recheck := mirrorPollInterval, eventSyncDelay, eventRetryInterval, liveReadTimeout, forgetRecheckDelay
+	mirrorPollInterval, eventSyncDelay, eventRetryInterval, liveReadTimeout, forgetRecheckDelay = time.Hour, 20*time.Millisecond, 50*time.Millisecond, time.Second, 10*time.Millisecond
 	t.Cleanup(func() {
-		mirrorPollInterval, eventSyncDelay, eventRetryInterval, liveReadTimeout = poll, delay, retry, live
+		mirrorPollInterval, eventSyncDelay, eventRetryInterval, liveReadTimeout, forgetRecheckDelay = poll, delay, retry, live, recheck
 	})
 }
 
@@ -71,4 +71,24 @@ func (f *FakeHost) TerminateSession(id string) {
 			session["isTerminated"], session["status"] = true, "terminated"
 		}
 	})
+}
+
+// HoldSlotClaim leaves a spawn admitted on the host until release is called,
+// as one still waiting for the host to answer.
+func (s *Service) HoldSlotClaim(host string) (release func()) {
+	claims := s.slots.of(host)
+	claim := &slotClaim{seen: map[string]bool{}}
+	claims.mu.Lock()
+	claims.pending = append(claims.pending, claim)
+	claims.mu.Unlock()
+	return func() {
+		claims.mu.Lock()
+		defer claims.mu.Unlock()
+		for i, pending := range claims.pending {
+			if pending == claim {
+				claims.pending = append(claims.pending[:i], claims.pending[i+1:]...)
+				return
+			}
+		}
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -26,10 +27,13 @@ type LiveWorker struct {
 // reached is judged by what it last reported.
 //
 // forget is the way out for a host that is gone for good: it skips the live
-// worker check, and is allowed only when a health check made now cannot reach
-// the host. The host's workers are dropped from this computer; anything still
-// running on that machine is left as is. A host that answers is refused with
-// WORKER_HOST_REACHABLE.
+// worker check, and is allowed only when health checks made now (retried, so
+// a brief outage does not count) cannot reach the host. The host's workers are
+// dropped from this computer; anything still running on that machine is left
+// as is. It is refused with WORKER_HOST_REACHABLE for a host that answers,
+// WORKER_HOST_CREDENTIAL_REJECTED for one that answers as itself but has no
+// usable credential here (pair it again instead), and
+// WORKER_HOST_STARTING_WORKER while a spawn or restore there is in flight.
 //
 // Destroyed workers do not block. Removal forgets this computer's record of
 // them, so they can no longer be listed or revived from here; their
@@ -69,27 +73,73 @@ func (s *Service) Remove(ctx context.Context, name string, forget bool) error {
 	return s.deleteHost(ctx, name)
 }
 
-// forget removes a host that cannot be reached now, with its workers.
+// forgetChecks is how many health checks must all fail before a host counts
+// as gone, and forgetRecheckDelay the pause between them. Variables so tests
+// can shorten them.
+var (
+	forgetChecks       = 3
+	forgetRecheckDelay = 2 * time.Second
+)
+
+// forget removes a host that cannot be reached now, with its workers. It
+// checks the host's health up to forgetChecks times, so a brief outage does
+// not count; a host that answers as itself but rejects this computer's
+// credential is a credential problem, not a gone host, and is refused.
 func (s *Service) forget(ctx context.Context, host domain.WorkerHost) error {
-	health := s.checkHealth(ctx, host)
+	var health domain.WorkerHostHealth
+	var cause unreachableCause
+	for attempt := 0; attempt < forgetChecks; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(forgetRecheckDelay):
+			}
+		}
+		health, cause = s.checkHealthCause(ctx, host)
+		if cause != noAnswer {
+			break
+		}
+	}
 	s.recordHealth(ctx, host, health)
-	if health.State != domain.WorkerHostStateUnreachable {
+	switch cause {
+	case reachable:
 		return apierr.Conflict("WORKER_HOST_REACHABLE",
 			fmt.Sprintf("Server %s can be reached, so it is not forgotten: its workers would keep running with nothing on this computer tracking them. Stop each worker (ao session kill <id>) or wait for it to finish, then remove the server.", host.Name),
 			map[string]any{"host": host.Name, "state": health.State})
+	case credentialMissing, credentialRejected:
+		return apierr.Conflict("WORKER_HOST_CREDENTIAL_REJECTED",
+			fmt.Sprintf("Server %s answers, but %s, so it is not forgotten: its workers would keep running with nothing on this computer tracking them. Pair it again (ao worker-host add %s --url %s), then stop its workers and remove it.",
+				host.Name, credentialProblemText(cause), host.Name, host.URL),
+			map[string]any{"host": host.Name, "reason": health.Reason})
 	}
 	claims := s.slots.of(host.Name)
 	claims.mu.Lock()
 	defer claims.mu.Unlock()
+	// A pending claim means the host answered moments ago and a worker may be
+	// starting there; deleting now would leave that worker untracked. Checked
+	// under the slot lock with the delete, so no claim can slip in between.
+	if pending := len(claims.pending); pending > 0 {
+		return apierr.Conflict("WORKER_HOST_STARTING_WORKER",
+			fmt.Sprintf("Server %s is starting a worker right now, so it answered moments ago and is not forgotten. Try again once that start returns; if the server really is gone, the start fails on its own.", host.Name),
+			map[string]any{"host": host.Name, "starting": pending})
+	}
 	if err := s.deleteHost(ctx, host.Name); err != nil {
 		return err
 	}
-	// Free the host's slots: a claim still pending returns into a forgotten
-	// record, and a host paired again under the name starts empty.
+	// Free the host's slots, so a host paired again under the name starts
+	// empty.
 	s.slots.mu.Lock()
 	delete(s.slots.hosts, host.Name)
 	s.slots.mu.Unlock()
 	return nil
+}
+
+func credentialProblemText(cause unreachableCause) string {
+	if cause == credentialMissing {
+		return "this computer has no credential for it"
+	}
+	return "it no longer accepts this computer's credential (it may have been paired from another computer)"
 }
 
 // deleteHost deletes the registry entry, with the host's mirror rows and

@@ -502,8 +502,9 @@ async function fetchServerWorkers(hostName: string): Promise<LiveWorker[]> {
 /**
  * Forgetting is the way out for a server that is gone for good: offered only
  * while it is unreachable, it drops the server and its workers from this
- * computer without contacting it. The daemon re-checks and refuses a server
- * that answers.
+ * computer without changing anything on it. The daemon checks the server's
+ * health again and refuses one that answers, one that rejects this
+ * computer's credential, or one with a worker starting.
  */
 function ForgetServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => void }) {
 	const { t } = useTranslation();

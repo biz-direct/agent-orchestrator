@@ -2278,7 +2278,7 @@
 	"settings.servers.forget": "忘记服务器",
 	"settings.servers.forgetLabel": "忘记 {{name}}",
 	"settings.servers.forgetTitle": "忘记 {{name}}?",
-	"settings.servers.forgetDescription": "服务器已永久不可用时使用。此电脑会在不联系服务器的情况下忘记该服务器、其凭据和其 worker。那台机器上仍在运行的内容保持原样。在其上运行的项目,以及指向它的全局默认设置,都会切换回“这台 Mac”。",
+	"settings.servers.forgetDescription": "服务器已永久不可用时使用。此电脑会在不更改服务器上任何内容的情况下忘记该服务器、其凭据和其 worker。那台机器上仍在运行的内容保持原样。在其上运行的项目,以及指向它的全局默认设置,都会切换回“这台 Mac”。",
 	"settings.servers.forgetting": "正在忘记…",
 	"settings.servers.forgetFailed": "无法忘记服务器",
 	"settings.servers.forgetWorkers": "以下 worker 将从此电脑移除:",

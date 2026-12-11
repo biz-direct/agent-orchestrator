@@ -2347,7 +2347,7 @@
 	"settings.servers.forget": "Oublier le serveur",
 	"settings.servers.forgetLabel": "Oublier {{name}}",
 	"settings.servers.forgetTitle": "Oublier {{name}} ?",
-	"settings.servers.forgetDescription": "À utiliser quand le serveur a disparu pour de bon. Cet ordinateur oublie le serveur, ses identifiants et ses workers sans le contacter. Ce qui tourne encore sur cette machine reste tel quel. Les projets qui s'y exécutent, ainsi que le choix global par défaut s'il le désigne, reviennent sur Ce Mac.",
+	"settings.servers.forgetDescription": "À utiliser quand le serveur a disparu pour de bon. Cet ordinateur oublie le serveur, ses identifiants et ses workers sans rien y modifier. Ce qui tourne encore sur cette machine reste tel quel. Les projets qui s'y exécutent, ainsi que le choix global par défaut s'il le désigne, reviennent sur Ce Mac.",
 	"settings.servers.forgetting": "Oubli…",
 	"settings.servers.forgetFailed": "Impossible d'oublier le serveur",
 	"settings.servers.forgetWorkers": "Ces workers sont retirés de cet ordinateur :",
