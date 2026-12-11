@@ -146,6 +146,7 @@ import {
 import { useSessionInterfaceSwitch } from "../hooks/useSessionInterfaceSwitch";
 import { SESSION_WORKSPACE_ID } from "../hooks/useHeldSession";
 import { canResumeAgent, resumeAgentOnOpen, resumeMayRecover, resumeOpenElsewhere } from "../hooks/useCanResumeAgent";
+import { canWakeSession, useWakeSession } from "../lib/session-parking";
 import { trackImportFirstOpen, useImportedAgentBlock } from "../lib/session-import";
 import { useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
 import { conversationQueryKey, conversationSettled } from "../hooks/useConversation";
@@ -918,6 +919,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		(!usesPreviewWorkspaceData && !hostUnreachable && canResumeAgent(session, resumeStatus.transition) &&
 		!resumeStatus.statusError && !importBlock.block && (openedSession.current.key !== uiSessionId || !openedSession.current.checked));
 	const resumeOnOpen = autoResume.mutateAsync;
+	const { mutateAsync: wakeOnOpen } = useWakeSession({ id: sessionId, hostId: hostId ?? session?.hostId });
 	// This session's background resume failed; the chat shows why.
 	const autoResumeFailed = autoResume.variables === sessionId && autoResume.isError;
 	const remoteConnection = useRef({ key: "", base: remoteBase, at: 0 });
@@ -941,6 +943,17 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		}
 		if (usesPreviewWorkspaceData || session?.cloud || !session || (hostId ? hostUnreachable || remoteSessionFetching || remoteReadAt < remoteConnection.current.at : daemonStatus.state !== "ready") ||
 			(session.statusReadiness && session.statusReadiness !== "ready") || openedSession.current.checked) return;
+		// A parked Chat worker wakes when it is opened, as a hibernated chat does.
+		// A parked terminal worker stays parked: its saved terminal shows a Wake
+		// action, and only that or a message resumes it. One wake per opening; a
+		// failed one waits for the retry on the notice.
+		if (session.parked) {
+			openedSession.current.checked = true;
+			if (session.mode === "chat" && !session.parked.wakeFailedAt && canWakeSession(session)) {
+				wakeOnOpen().catch(() => {});
+			}
+			return;
+		}
 		if (!session.needsResume && !sessionAgentExited(session)) {
 			if (remoteSessionFailed) return;
 			openedSession.current.checked = true;
@@ -953,7 +966,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const resuming = resumeOnOpen(session.id);
 		resuming.catch(() => {});
 		if (session.needsResume) trackImportFirstOpen(session.provider, resuming);
-	}, [canResume, daemonStatus.state, hostId, importBlock.block, importBlock.checking, hostUnreachable, queryClient, refetchRemoteSession, remoteBase, remoteReadAt, remoteSessionFailed, remoteSessionFetching, resumeOnOpen, session, uiSessionId]);
+	}, [canResume, daemonStatus.state, hostId, importBlock.block, importBlock.checking, hostUnreachable, queryClient, refetchRemoteSession, remoteBase, remoteReadAt, remoteSessionFailed, remoteSessionFetching, resumeOnOpen, session, uiSessionId, wakeOnOpen]);
 	useEffect(() => () => {
 		openedSession.current = { key: "", checked: true };
 	}, []);

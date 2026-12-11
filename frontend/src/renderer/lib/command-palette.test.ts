@@ -262,6 +262,18 @@ describe("buildCommands attention", () => {
 		expect(ids.slice(0, flagged.length)).toEqual(flagged);
 	});
 
+	it("lists a worker whose wake failed under Needs attention, and not one that is only parked", () => {
+		const rows = workspaces();
+		const parked = { parkedAt: "2026-06-12T00:00:00Z", reason: "manual" as const };
+		rows[0].sessions.push(
+			session({ id: "w-parked", status: "parked", displayStatus: "Parked", parked }),
+			session({ id: "w-wake-failed", status: "parked", displayStatus: "Wake failed", parked: { ...parked, wakeFailedAt: "2026-06-12T00:05:00Z" } }),
+		);
+		const attention = buildCommands({ workspaces: rows }).filter((item) => item.group === "attention");
+		expect(attention.map((item) => item.id)).not.toContain("attention:w-parked");
+		expect(attention.find((item) => item.id === "attention:w-wake-failed")?.zone).toBe("action");
+	});
+
 	it("puts the most recently active first within the same flag", () => {
 		const rows = workspaces();
 		rows[0].sessions.push(session({ id: "w-newer", status: "needs_input", lastInteractionAt: "2026-06-12T00:00:00Z" }));

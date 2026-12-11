@@ -1,5 +1,5 @@
 import { deliverableArtifacts, type Deliverable } from "../../../../packages/shared/artifacts/deliverables";
-import { attentionZone as presentationAttentionZone } from "../lib/session-presentation";
+import { attentionZone as presentationAttentionZone, type AttentionZone } from "../lib/session-presentation";
 import {
 	AGENT_OPTIONS,
 	agentLabel,
@@ -142,6 +142,27 @@ export type SessionBranchState = {
 /** The session's current launch still runs a harness release an update has replaced. */
 export type SessionStaleBinary = { version: string; since: string; switchFailedAt?: string };
 
+/**
+ * Why AO parked a worker. Only `manual` exists today; automatic parking adds
+ * the others, and an unknown reason from a newer daemon is shown as is.
+ */
+export type SessionParkReason = "manual" | "done" | "idle" | "pressure" | (string & {});
+
+/**
+ * A worker AO stopped on purpose, keeping everything it needs to resume its
+ * exact conversation. It wakes when used (Wake, a message) and, once set, at
+ * `wakeAt`. `wakeFailedAt` marks a wake that could not resume the
+ * conversation: the worker stays parked and needs attention.
+ */
+export type SessionParking = {
+	parkedAt: string;
+	reason: SessionParkReason;
+	note?: string;
+	wakeAt?: string;
+	wakeFailedAt?: string;
+	wakeError?: string;
+};
+
 /** A paired server's health, as the daemon reports it for a remote worker's host. */
 export type WorkerHostState = "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
 
@@ -254,6 +275,8 @@ export type WorkspaceSession = {
 	branchNaming?: boolean;
 	/** Set while this launch runs a harness release an update replaced; it moves to `version` when idle. */
 	staleBinary?: SessionStaleBinary;
+	/** Set while the worker is parked: its agent stopped on purpose, resumable exactly. */
+	parked?: SessionParking;
 	/** Durable runtime fact from the daemon; independent of the derived SCM-aware status. */
 	isTerminated?: boolean;
 	/** Whether the cloud worker has a current control-plane connection. */
@@ -643,11 +666,32 @@ export function canArchiveWorkerSession(session: WorkspaceSession): boolean {
  * Not `sessionIsActive`, which reports row liveness and calls this state alive.
  */
 export function sessionAgentExited(session: WorkspaceSession | undefined): boolean {
-	return Boolean(session && !session.needsResume && session.activity?.state === "exited" && sessionIsActive(session));
+	// A parked worker's agent is stopped too, but on purpose: it comes back
+	// through Wake (or a message), never by being looked at.
+	return Boolean(session && !session.needsResume && !session.parked && session.activity?.state === "exited" && sessionIsActive(session));
+}
+
+/** A live worker AO parked on purpose (see {@link SessionParking}). */
+export function sessionParked(session: Pick<WorkspaceSession, "parked" | "isTerminated" | "status"> | undefined): boolean {
+	return Boolean(session?.parked) && session?.isTerminated !== true && session?.status !== "terminated";
+}
+
+/** A parked worker whose last wake could not resume its conversation. */
+export function sessionWakeFailed(session: Pick<WorkspaceSession, "parked" | "isTerminated" | "status"> | undefined): boolean {
+	return sessionParked(session) && Boolean(session?.parked?.wakeFailedAt);
+}
+
+/**
+ * The attention zone of a session in hand. A parked worker keeps the
+ * `parked` status after a failed wake, so its zone comes from the parked
+ * fact: it needs action, while a plain parked worker stays in `working`.
+ */
+export function sessionAttentionZone(session: WorkspaceSession): AttentionZone {
+	return sessionWakeFailed(session) ? "action" : presentationAttentionZone(session);
 }
 
 export function sessionNeedsAttention(session: WorkspaceSession): boolean {
-	return presentationAttentionZone(session) === "action";
+	return sessionAttentionZone(session) === "action";
 }
 
 export { attentionZone, attentionZoneLabel, attentionZoneOrder } from "../lib/session-presentation";

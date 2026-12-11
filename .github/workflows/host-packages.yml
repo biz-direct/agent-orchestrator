@@ -9,6 +9,11 @@ name: Host packages
 # signs every Mach-O in it, notarizes them, repacks the archive and publishes
 # it with a .sha256 file. Pull requests that touch its inputs build it too, so
 # a break shows before a release.
+#
+# FORK runners: `runners` (or the repository variable AO_RUNNERS) picks
+# self-hosted (the default: the ao-mac Mac and the Linux VMs, Linux inside an
+# ubuntu:22.04 container) or github-hosted. darwin-x64 has no self-hosted
+# runner and always uses GitHub's. Only the repository owner may start a run.
 
 on:
   # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
@@ -21,7 +26,17 @@ on:
       version:
         type: string
         required: true
+      runners:
+        description: "self-hosted or github-hosted; empty uses vars.AO_RUNNERS, then self-hosted"
+        type: string
+        default: ""
   workflow_dispatch:
+    inputs:
+      runners:
+        description: "Where to build"
+        type: choice
+        options: [self-hosted, github-hosted]
+        default: self-hosted
 
 permissions:
   contents: read
@@ -34,24 +49,27 @@ concurrency:
 jobs:
   build:
     # Fork: upstream-only workflow, skipped on the fork (see docs/fork-ci.md).
-    if: github.repository == 'OrchestratorInc/agent-orchestrator'
+    # Fork: only the repository owner may start a run.
+    if: github.repository == 'OrchestratorInc/agent-orchestrator' && github.actor == 'luis-cortina' && github.triggering_actor == 'luis-cortina'
     name: Build ${{ matrix.target }} host package
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: ${{ (inputs.runners || vars.AO_RUNNERS) == 'github-hosted' && '"macos-latest"' || '["self-hosted","macOS","ARM64","ao-mac"]' }}
             target: darwin-arm64
             file: "Mach-O 64-bit executable arm64"
-          - os: macos-15-intel
+          - os: '"macos-15-intel"'
             target: darwin-x64
             file: "Mach-O 64-bit executable x86_64"
           # Native, not cross-built: tmux compiles from source and Node is
           # per-arch. 22.04 is the desktop build's glibc baseline.
-          - os: ubuntu-22.04
+          - os: ${{ (inputs.runners || vars.AO_RUNNERS) == 'github-hosted' && '"ubuntu-22.04"' || '["self-hosted","Linux","X64","vm"]' }}
+            container: ubuntu:22.04
             target: linux-x64
             file: "x86-64"
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON(matrix.os) }}
+    container: ${{ matrix.container }}
     timeout-minutes: 40
     env:
       # build-daemon.mjs bakes it in, so `ao remote-host link` signs in with the
@@ -62,9 +80,28 @@ jobs:
         working-directory: frontend
         shell: bash
     steps:
+      # The ubuntu:22.04 container starts bare: install the tools first.
+      - name: Install build tools
+        if: runner.os == 'Linux'
+        working-directory: /
+        run: |
+          set -euo pipefail
+          sudo=""; [ "$(id -u)" = 0 ] || sudo=sudo
+          export DEBIAN_FRONTEND=noninteractive
+          $sudo apt-get update
+          $sudo apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential bison pkg-config xz-utils \
+            file jq lsof procps python3 openssl
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+      - name: Pin the macOS 26.2 SDK on the self-hosted Mac
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+        env:
+          SDK: ${{ vars.AO_MAC_SDKROOT || '/Library/Developer/CommandLineTools/SDKs/MacOSX26.2.sdk' }}
+        run: |
+          test -d "$SDK" || { echo "::error::macOS SDK $SDK is missing; set AO_MAC_SDKROOT."; exit 1; }
+          echo "SDKROOT=$SDK" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -85,11 +122,6 @@ jobs:
           BUILD_VERSION: ${{ inputs.version }}
         run: |
           node -e "const v=process.env.BUILD_VERSION.split('+')[0]; const fs=require('fs'); const p=require('./package.json'); p.version=v; fs.writeFileSync('./package.json', JSON.stringify(p,null,'\t')+'\n');"
-      - name: Install build tools
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential file pkg-config
       # No frontend `npm ci`: these scripts need only Node built-ins.
       - name: Build host package
         run: |
@@ -156,3 +188,10 @@ jobs:
           path: frontend/dist-artifact/${{ matrix.target }}-host.digest.json
           retention-days: 1
           if-no-files-found: error
+      - name: Clean self-hosted workspace
+        if: always() && runner.environment == 'self-hosted'
+        continue-on-error: true
+        working-directory: /
+        run: |
+          chmod -R u+w "$GITHUB_WORKSPACE" 2>/dev/null || true
+          find "$GITHUB_WORKSPACE" -mindepth 1 -delete || true

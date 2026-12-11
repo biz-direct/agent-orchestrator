@@ -46,7 +46,7 @@ import {
 	toSessionActivity,
 	toSessionStatus,
 	newestActiveOrchestrator,
-	attentionZone,
+	sessionAttentionZone,
 	workerSessions,
 	type WorkspaceSession,
 	type WorkspaceShare,
@@ -200,6 +200,7 @@ export function toWorkspaceSession(
 		branchState: session.branchState,
 		branchNaming: session.branchNaming,
 		staleBinary: session.staleBinary ? { version: session.staleBinary.version, since: session.staleBinary.since, switchFailedAt: session.staleBinary.switchFailedAt ?? undefined } : undefined,
+		...toParkedField(session.parked),
 		isTerminated: session.isTerminated,
 		workspaceCleanup: session.workspaceCleanup,
 		workspaceCleanupReportOnly: session.workspaceCleanupReportOnly,
@@ -224,6 +225,23 @@ export function toWorkspaceSession(
 		...(session.requestedOutput ? { requestedOutput: session.requestedOutput } : {}),
 		artifactFiles: session.artifactFiles?.map(toSessionArtifact),
 		...toWorkerHostField(session.workerHost),
+	};
+}
+
+type ApiSessionParking = components["schemas"]["SessionParking"] & { wakeAt?: string | null };
+
+/** The parked fact as the session carries it; absent when the worker is not parked. */
+export function toParkedField(parked: ApiSessionParking | undefined): Pick<WorkspaceSession, "parked"> {
+	if (!parked) return {};
+	return {
+		parked: {
+			parkedAt: parked.parkedAt,
+			reason: parked.reason,
+			...(parked.note ? { note: parked.note } : {}),
+			...(parked.wakeAt ? { wakeAt: parked.wakeAt } : {}),
+			...(parked.wakeFailedAt ? { wakeFailedAt: parked.wakeFailedAt } : {}),
+			...(parked.wakeError ? { wakeError: parked.wakeError } : {}),
+		},
 	};
 }
 
@@ -316,6 +334,7 @@ function toLocalWorkspaceSession(
 		branchState: session.branchState,
 		branchNaming: session.branchNaming,
 		staleBinary: session.staleBinary ? { version: session.staleBinary.version, since: session.staleBinary.since, switchFailedAt: session.staleBinary.switchFailedAt ?? undefined } : undefined,
+		...toParkedField(session.parked),
 		isTerminated: session.isTerminated,
 		workspaceCleanup: session.workspaceCleanup,
 		needsResume: session.needsResume,
@@ -1575,7 +1594,7 @@ function selectTraySessions(workspaces: WorkspaceSummary[]): TraySessionEntry[] 
 	const entries: TraySessionEntry[] = [];
 	for (const workspace of workspaces) {
 		for (const session of workerSessions(workspace.sessions)) {
-			const zone = attentionZone(session);
+			const zone = sessionAttentionZone(session);
 			if ((zone === "merge" && session.status === "merged") || (zone !== "action" && zone !== "merge")) continue;
 			entries.push({
 				projectId: session.workspaceId,
