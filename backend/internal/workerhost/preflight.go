@@ -76,7 +76,7 @@ func refuseUnpushed(ctx context.Context, hostName string, local LocalProject, in
 	if strings.TrimSpace(local.Path) == "" {
 		return nil
 	}
-	if info, err := os.Stat(local.Path); err != nil || !info.IsDir() {
+	if !isDir(local.Path) {
 		return nil
 	}
 	for _, branch := range startBranches(local, in) {
@@ -99,7 +99,7 @@ func refuseUnpushed(ctx context.Context, hostName string, local LocalProject, in
 // unpushedCommits reads the last fetched state of origin and never contacts it.
 func unpushedCommits(ctx context.Context, repo, branch string) (count int, exists bool, err error) {
 	ref := "refs/heads/" + branch
-	if _, err := runGit(ctx, repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+	if !gitRefExists(ctx, repo, ref) {
 		return 0, false, nil
 	}
 	out, err := runGit(ctx, repo, "rev-list", "--count", ref, "--not", "--remotes=origin")
@@ -111,6 +111,16 @@ func unpushedCommits(ctx context.Context, repo, branch string) (count int, exist
 		return 0, true, errors.Errorf("read unpushed commit count %q: %w", strings.TrimSpace(string(out)), err)
 	}
 	return count, true, nil
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+func gitRefExists(ctx context.Context, repo, ref string) bool {
+	_, err := runGit(ctx, repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	return err == nil
 }
 
 func runGit(ctx context.Context, repo string, args ...string) ([]byte, error) {
