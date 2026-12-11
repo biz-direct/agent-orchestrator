@@ -683,13 +683,13 @@ func TestRemoveForgetsHost(t *testing.T) {
 	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Remove(ctx, "vm"); err != nil {
+	if err := svc.Remove(ctx, "vm", false); err != nil {
 		t.Fatal(err)
 	}
 	if hosts, _ := svc.List(ctx); len(hosts) != 0 {
 		t.Fatalf("host must be gone: %+v", hosts)
 	}
-	if err := svc.Remove(ctx, "vm"); apiCode(err) != "WORKER_HOST_NOT_FOUND" {
+	if err := svc.Remove(ctx, "vm", false); apiCode(err) != "WORKER_HOST_NOT_FOUND" {
 		t.Fatalf("got %v", err)
 	}
 }

@@ -25,16 +25,26 @@ type LiveWorker struct {
 // a worker that already finished does not block. A host that cannot be
 // reached is judged by what it last reported.
 //
+// forget is the way out for a host that is gone for good: it skips the live
+// worker check, and is allowed only when a health check made now cannot reach
+// the host. The host's workers are dropped from this computer; anything still
+// running on that machine is left as is. A host that answers is refused with
+// WORKER_HOST_REACHABLE.
+//
 // Destroyed workers do not block. Removal forgets this computer's record of
 // them, so they can no longer be listed or revived from here; their
 // conversation and branch stay on the host, which this computer no longer
 // cleans up. Projects and the global default that named the host fall back to
 // this computer (the placement's host is set to NULL on delete).
-func (s *Service) Remove(ctx context.Context, name string) error {
+func (s *Service) Remove(ctx context.Context, name string, forget bool) error {
 	s.pairMu.Lock()
 	defer s.pairMu.Unlock()
-	if _, err := s.host(ctx, name); err != nil {
+	host, err := s.host(ctx, name)
+	if err != nil {
 		return err
+	}
+	if forget {
+		return s.forget(ctx, host)
 	}
 	unreachable := false
 	if live, err := s.liveMirrored(ctx, name); err != nil {
@@ -56,6 +66,35 @@ func (s *Service) Remove(ctx context.Context, name string) error {
 	if len(live) > 0 || len(claims.pending) > 0 {
 		return liveWorkersError(name, live, len(claims.pending), unreachable)
 	}
+	return s.deleteHost(ctx, name)
+}
+
+// forget removes a host that cannot be reached now, with its workers.
+func (s *Service) forget(ctx context.Context, host domain.WorkerHost) error {
+	health := s.checkHealth(ctx, host)
+	s.recordHealth(ctx, host, health)
+	if health.State != domain.WorkerHostStateUnreachable {
+		return apierr.Conflict("WORKER_HOST_REACHABLE",
+			fmt.Sprintf("Server %s can be reached, so it is not forgotten: its workers would keep running with nothing on this computer tracking them. Stop each worker (ao session kill <id>) or wait for it to finish, then remove the server.", host.Name),
+			map[string]any{"host": host.Name, "state": health.State})
+	}
+	claims := s.slots.of(host.Name)
+	claims.mu.Lock()
+	defer claims.mu.Unlock()
+	if err := s.deleteHost(ctx, host.Name); err != nil {
+		return err
+	}
+	// Free the host's slots: a claim still pending returns into a forgotten
+	// record, and a host paired again under the name starts empty.
+	s.slots.mu.Lock()
+	delete(s.slots.hosts, host.Name)
+	s.slots.mu.Unlock()
+	return nil
+}
+
+// deleteHost deletes the registry entry, with the host's mirror rows and
+// project links, then the credential and the in-memory mirror state.
+func (s *Service) deleteHost(ctx context.Context, name string) error {
 	removed, err := s.registry.DeleteWorkerHost(ctx, name)
 	if err != nil {
 		return err
@@ -124,9 +163,10 @@ func liveWorkersError(hostName string, live []LiveWorker, starting int, unreacha
 	}
 	message += ". Removing it would leave them running with nothing on this computer tracking them."
 	if unreachable {
-		message += " The server cannot be reached right now, so this is what it last reported."
+		message += fmt.Sprintf(" The server cannot be reached right now, so this is what it last reported. If the machine is gone for good, forget it instead (ao worker-host rm %s --forget, or Forget server in Settings > Servers): its workers are dropped from this computer, and anything still running there is left as is.", hostName)
+	} else {
+		message += " Stop each worker (ao session kill <id>) or wait for it to finish, then remove the server."
 	}
-	message += " Stop each worker (ao session kill <id>) or wait for it to finish, then remove the server."
 	if live == nil {
 		live = []LiveWorker{}
 	}

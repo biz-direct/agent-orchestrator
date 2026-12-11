@@ -22,7 +22,11 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 		_ = json.Unmarshal(raw, &body)
 		// Only worker-host routes count: every command also pings CLI telemetry.
 		if strings.HasPrefix(r.URL.Path, "/api/v1/worker-hosts") || r.URL.Path == "/api/v1/sessions" {
-			calls = append(calls, call{route: r.Method + " " + r.URL.Path, body: body})
+			route := r.Method + " " + r.URL.Path
+			if r.URL.RawQuery != "" {
+				route += "?" + r.URL.RawQuery
+			}
+			calls = append(calls, call{route: route, body: body})
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method + " " + r.URL.Path {
@@ -65,6 +69,7 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 		{"set", nil, []string{"worker-host", "set", "vm", "--worker-limit", "5", "--idle-notice", "90m"},
 			"PATCH /api/v1/worker-hosts/vm", map[string]any{"workerLimit": float64(5), "idleNoticeMinutes": float64(90)}, "Idle notice:"},
 		{"rm", nil, []string{"worker-host", "rm", "vm"}, "DELETE /api/v1/worker-hosts/vm", nil, "Removed worker host vm"},
+		{"remove --forget", nil, []string{"worker-host", "remove", "vm", "--forget"}, "DELETE /api/v1/worker-hosts/vm?forget=true", nil, "Forgot worker host vm"},
 		{"spawn", nil, []string{"worker-host", "spawn", "vm", "--project", "app", "--name", "task", "--prompt", "do it", "--agent", "claude-code"},
 			"POST /api/v1/sessions", map[string]any{"projectId": "app", "displayName": "task", "prompt": "do it", "harness": "claude-code", "workerHost": "vm"}, `spawned session vm-app-1 "task" (working) on vm`},
 		{"spawn through ao spawn", nil, []string{"spawn", "--worker-host", "vm", "--project", "app", "--name", "task", "--agent", "claude-code"},

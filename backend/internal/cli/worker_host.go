@@ -140,23 +140,40 @@ func newWorkerHostCommand(ctx *commandContext) *cobra.Command {
 	})
 	root.AddCommand(newWorkerHostSetCommand(ctx))
 	root.AddCommand(newWorkerHostPlacementCommand(ctx))
-	root.AddCommand(&cobra.Command{
-		Use: "rm <name>", Short: "Forget a worker host that has no live workers",
+	root.AddCommand(newWorkerHostRemoveCommand(ctx))
+	root.AddCommand(newWorkerHostSpawnCommand(ctx))
+	return root
+}
+
+func newWorkerHostRemoveCommand(ctx *commandContext) *cobra.Command {
+	var forget bool
+	cmd := &cobra.Command{
+		Use: "rm <name>", Aliases: []string{"remove"}, Short: "Forget a worker host that has no live workers",
 		Long: "Forget a worker host: its registry entry and stored credential. It is refused while the host has live workers\n" +
 			"started from this computer; the refusal lists them, so stop each one (ao session kill <id>) or let it finish first.\n" +
 			"Projects and the global default that named the host fall back to this computer. Destroyed workers do not block\n" +
-			"removal; their conversation and branch stay on the host, but this computer no longer lists or revives them.",
+			"removal; their conversation and branch stay on the host, but this computer no longer lists or revives them.\n\n" +
+			"--forget is for a host that is gone for good. It is allowed only while the host cannot be reached, and drops its\n" +
+			"workers from this computer; anything still running on that machine is left as is.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := ctx.deleteJSON(cmd.Context(), "worker-hosts/"+url.PathEscape(args[0]), nil); err != nil {
+			path := "worker-hosts/" + url.PathEscape(args[0])
+			if forget {
+				path += "?forget=true"
+			}
+			if err := ctx.deleteJSON(cmd.Context(), path, nil); err != nil {
 				return err
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed worker host %s\n", args[0])
+			verb := "Removed"
+			if forget {
+				verb = "Forgot"
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s worker host %s\n", verb, args[0])
 			return err
 		},
-	})
-	root.AddCommand(newWorkerHostSpawnCommand(ctx))
-	return root
+	}
+	cmd.Flags().BoolVar(&forget, "forget", false, "Forget a host that cannot be reached, with its workers (anything still running there is left as is)")
+	return cmd
 }
 
 func newWorkerHostSetCommand(ctx *commandContext) *cobra.Command {

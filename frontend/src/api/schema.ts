@@ -7707,7 +7707,7 @@ export interface paths {
         get: operations["getWorkerHost"];
         put?: never;
         post?: never;
-        /** Forget a worker host and its credential, refused with WORKER_HOST_HAS_LIVE_WORKERS (listing them) while it has live workers */
+        /** Forget a worker host and its credential, refused with WORKER_HOST_HAS_LIVE_WORKERS (listing them) while it has live workers; forget=true drops an unreachable server with its workers */
         delete: operations["removeWorkerHost"];
         options?: never;
         head?: never;
@@ -44287,7 +44287,10 @@ export interface operations {
     };
     removeWorkerHost: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Forget a server that cannot be reached now, with its live workers: they are dropped from this computer and anything still running on that machine is left as is. Refused with WORKER_HOST_REACHABLE while the server answers. */
+                forget?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Name this computer saved the worker host under. */

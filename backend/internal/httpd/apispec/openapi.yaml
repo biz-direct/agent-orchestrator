@@ -23666,6 +23666,17 @@ paths:
         schema:
           description: Name this computer saved the worker host under.
           type: string
+      - description: 'Forget a server that cannot be reached now, with its live workers:
+          they are dropped from this computer and anything still running on that machine
+          is left as is. Refused with WORKER_HOST_REACHABLE while the server answers.'
+        in: query
+        name: forget
+        schema:
+          description: 'Forget a server that cannot be reached now, with its live
+            workers: they are dropped from this computer and anything still running
+            on that machine is left as is. Refused with WORKER_HOST_REACHABLE while
+            the server answers.'
+          type: boolean
       responses:
         "204":
           description: No Content
@@ -23694,7 +23705,8 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Forget a worker host and its credential, refused with WORKER_HOST_HAS_LIVE_WORKERS
-        (listing them) while it has live workers
+        (listing them) while it has live workers; forget=true drops an unreachable
+        server with its workers
       tags:
       - worker-hosts
     get:

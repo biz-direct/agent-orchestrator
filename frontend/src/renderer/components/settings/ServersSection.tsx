@@ -25,6 +25,7 @@ import { Label } from "../ui/label";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { GlobalWorkerPlacementSection, workerPlacementQueryKey } from "../WorkerPlacement";
+import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 
 /**
  * Settings › Servers: the worker hosts this computer is paired with, talked to
@@ -66,6 +67,7 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 	const [adding, setAdding] = useState(false);
 	const [editing, setEditing] = useState<WorkerHost | null>(null);
 	const [removing, setRemoving] = useState<WorkerHost | null>(null);
+	const [forgetting, setForgetting] = useState<WorkerHost | null>(null);
 	const hosts = servers.data ?? [];
 
 	return (
@@ -91,13 +93,14 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 				) : hosts.length === 0 ? (
 					<div className="settings-row-bar text-sm text-settings-muted" data-testid="servers-empty">{t("settings.servers.empty")}</div>
 				) : (
-					hosts.map((host) => <ServerRow key={host.name} host={host} onEdit={() => setEditing(host)} onRemove={() => setRemoving(host)} />)
+					hosts.map((host) => <ServerRow key={host.name} host={host} onEdit={() => setEditing(host)} onRemove={() => setRemoving(host)} onForget={() => setForgetting(host)} />)
 				)}
 			</SettingsSection>
 			<GlobalWorkerPlacementSection hosts={hosts} />
 			{adding ? <AddServerDialog onClose={() => setAdding(false)} /> : null}
 			{editing ? <EditServerDialog host={editing} onClose={() => setEditing(null)} /> : null}
 			{removing ? <RemoveServerDialog host={removing} onClose={() => setRemoving(null)} /> : null}
+			{forgetting ? <ForgetServerDialog host={forgetting} onClose={() => setForgetting(null)} /> : null}
 		</>
 	);
 }
@@ -149,7 +152,7 @@ export function serverStateDetail(host: WorkerHost, t: TFunction): string | null
 	}
 }
 
-function ServerRow({ host, onEdit, onRemove }: { host: WorkerHost; onEdit: () => void; onRemove: () => void }) {
+function ServerRow({ host, onEdit, onRemove, onForget }: { host: WorkerHost; onEdit: () => void; onRemove: () => void; onForget: () => void }) {
 	const { t } = useTranslation();
 	const detail = serverStateDetail(host, t);
 	const command = host.state === "needs_update" ? host.updateCommand : undefined;
@@ -190,6 +193,11 @@ function ServerRow({ host, onEdit, onRemove }: { host: WorkerHost; onEdit: () =>
 			<Button aria-label={t("settings.servers.removeLabel", { name: host.name })} onClick={onRemove} size="sm" type="button" variant="destructive-ghost">
 				{t("settings.servers.remove")}
 			</Button>
+			{host.state === "unreachable" ? (
+				<Button aria-label={t("settings.servers.forgetLabel", { name: host.name })} onClick={onForget} size="sm" type="button" variant="destructive-ghost">
+					{t("settings.servers.forget")}
+				</Button>
+			) : null}
 		</SettingsRow>
 	);
 }
@@ -434,6 +442,7 @@ function RemoveServerDialog({ host, onClose }: { host: WorkerHost; onClose: () =
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: serversQueryKey }),
 				queryClient.invalidateQueries({ queryKey: workerPlacementQueryKey }),
+				queryClient.invalidateQueries({ queryKey: workspaceQueryKey }),
 			]);
 			onClose();
 		},
@@ -477,6 +486,86 @@ function RemoveServerDialog({ host, onClose }: { host: WorkerHost; onClose: () =
 					{refusal.unreachable ? <p className="text-xs text-settings-muted">{t("settings.servers.liveWorkersUnreachable")}</p> : null}
 				</div>
 			) : null}
+		</ConfirmDialog>
+	);
+}
+
+/** The live workers this computer has on a server, from the session list. */
+async function fetchServerWorkers(hostName: string): Promise<LiveWorker[]> {
+	const { data, error } = await apiClient.GET("/api/v1/sessions", { params: { query: { active: true, kind: "worker" } } });
+	if (error || !data) throw apiErrorException(error);
+	return data.sessions
+		.filter((session) => session.workerHost?.name === hostName)
+		.map((session) => ({ id: session.id, name: session.displayName && session.displayName !== session.id ? session.displayName : undefined }));
+}
+
+/**
+ * Forgetting is the way out for a server that is gone for good: offered only
+ * while it is unreachable, it drops the server and its workers from this
+ * computer without contacting it. The daemon re-checks and refuses a server
+ * that answers.
+ */
+function ForgetServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => void }) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const [error, setError] = useState<string | null>(null);
+	const workers = useQuery({ queryKey: ["worker-host-workers", host.name], queryFn: () => fetchServerWorkers(host.name) });
+	const forget = useMutation({
+		mutationFn: async () => {
+			const { error } = await apiClient.DELETE("/api/v1/worker-hosts/{name}", { params: { path: { name: host.name }, query: { forget: true } } });
+			if (error) throw apiErrorException(error);
+		},
+		onSuccess: async () => {
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: serversQueryKey }),
+				queryClient.invalidateQueries({ queryKey: workerPlacementQueryKey }),
+				queryClient.invalidateQueries({ queryKey: workspaceQueryKey }),
+			]);
+			onClose();
+		},
+		onError: (caught) => setError(caught.message || t("settings.servers.forgetFailed")),
+	});
+	const busy = forget.isPending;
+	const listed = workers.data ?? [];
+	return (
+		<ConfirmDialog
+			open
+			onOpenChange={(open) => !open && !busy && onClose()}
+			title={t("settings.servers.forgetTitle", { name: host.name })}
+			description={t("settings.servers.forgetDescription")}
+			confirmLabel={t("settings.servers.forget")}
+			destructive
+			initialFocus="cancel"
+			busy={busy}
+			busyLabel={t("settings.servers.forgetting")}
+			confirmDisabled={workers.isPending}
+			error={error}
+			onConfirm={() => {
+				setError(null);
+				forget.mutate();
+			}}
+		>
+			<div className="grid gap-1.5" data-testid="server-forget-workers">
+				{workers.isPending ? (
+					<p className="text-xs text-settings-muted">{t("common.loading")}</p>
+				) : workers.isError ? (
+					<p className="text-xs text-settings-muted">{t("settings.servers.forgetWorkersUnknown")}</p>
+				) : listed.length === 0 ? (
+					<p className="text-xs text-settings-muted">{t("settings.servers.forgetNoWorkers")}</p>
+				) : (
+					<>
+						<p className="text-xs text-error">{t("settings.servers.forgetWorkers")}</p>
+						<ul className="grid gap-1 text-xs">
+							{listed.map((worker) => (
+								<li key={worker.id}>
+									<span className="font-mono">{worker.id}</span>
+									{worker.name ? <span className="text-settings-muted">{` · ${worker.name}`}</span> : null}
+								</li>
+							))}
+						</ul>
+					</>
+				)}
+			</div>
 		</ConfirmDialog>
 	);
 }

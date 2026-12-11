@@ -1466,8 +1466,8 @@ func workerHostOperations() []operation {
 		},
 		{
 			method: http.MethodDelete, path: "/api/v1/worker-hosts/{name}", id: "removeWorkerHost", tag: "worker-hosts",
-			summary:    "Forget a worker host and its credential, refused with WORKER_HOST_HAS_LIVE_WORKERS (listing them) while it has live workers",
-			pathParams: []any{controllers.WorkerHostNameParam{}},
+			summary:    "Forget a worker host and its credential, refused with WORKER_HOST_HAS_LIVE_WORKERS (listing them) while it has live workers; forget=true drops an unreachable server with its workers",
+			pathParams: []any{controllers.WorkerHostNameParam{}, controllers.RemoveWorkerHostQuery{}},
 			resps: []respUnit{
 				{http.StatusNoContent, nil},
 				{http.StatusNotFound, envelope.APIError{}},

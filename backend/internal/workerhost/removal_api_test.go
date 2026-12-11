@@ -121,7 +121,70 @@ func TestAPIRefusesRemovalOfAnUnreachableServerWithLiveWorkers(t *testing.T) {
 	if got.Status != http.StatusConflict || got.Code != "WORKER_HOST_HAS_LIVE_WORKERS" || got.Details["unreachable"] != true {
 		t.Fatalf("removing an unreachable server with a live worker = %d %s %+v", got.Status, got.Code, got.Details)
 	}
-	if !strings.Contains(got.Message, worker.ID) || !strings.Contains(got.Message, "cannot be reached") {
-		t.Fatalf("message = %q", got.Message)
+	if !strings.Contains(got.Message, worker.ID) || !strings.Contains(got.Message, "cannot be reached") ||
+		!strings.Contains(got.Message, "ao worker-host rm vm --forget") || strings.Contains(got.Message, "ao session kill") {
+		t.Fatalf("the refusal must point at forgetting, not at a kill that cannot reach the server: %q", got.Message)
+	}
+}
+
+// A server that is gone for good can be forgotten with its workers.
+func TestAPIForgetsAnUnreachableServerWithItsWorkers(t *testing.T) {
+	ctx := context.Background()
+	workerhost.ShortenMirrorTimings(t)
+	fake := workerhost.StartFakeHost(t)
+	api := newSessionsAPI(t, fake)
+	api.pair(fake)
+	placer := workerhost.NewPlacer(api.registry, appPlacement{})
+	if err := placer.SetDefault(ctx, "vm"); err != nil {
+		t.Fatal(err)
+	}
+	if err := placer.SetProject(ctx, "app", "vm"); err != nil {
+		t.Fatal(err)
+	}
+	worker := api.spawn()
+	fake.Stop()
+
+	if got := api.call(http.MethodDelete, "/worker-hosts/vm?forget=true", nil); got.Status != http.StatusNoContent {
+		t.Fatalf("forgetting an unreachable server = %d %s %q", got.Status, got.Code, got.Message)
+	}
+	if got := api.call(http.MethodGet, "/worker-hosts/vm", nil); got.Status != http.StatusNotFound {
+		t.Fatalf("the registry entry must be gone: %+v", got)
+	}
+	if strings.Contains(api.credentials(), `"vm"`) {
+		t.Fatal("the stored credential must be deleted")
+	}
+	if owned, _ := api.svc.OwnsSession(ctx, worker.ID); owned {
+		t.Fatal("the forgotten server's workers must be dropped from this computer")
+	}
+	if _, listed := byID(api.call(http.MethodGet, "/sessions", nil).Sessions)[worker.ID]; listed {
+		t.Fatal("a forgotten worker must leave the session list")
+	}
+	if settings, _ := placer.Settings(ctx); settings.Default != workerhost.RunsOnLocal || settings.Projects["app"] != workerhost.RunsOnLocal {
+		t.Fatalf("placement must fall back to this computer: %+v", settings)
+	}
+
+	// The name is free again, with empty slots: a new server paired under it
+	// takes a worker.
+	again := workerhost.StartFakeHost(t)
+	api.pair(again)
+	api.spawn()
+}
+
+// A server that answers is never forgotten: its workers would run unseen.
+func TestAPIRefusesToForgetAReachableServer(t *testing.T) {
+	fake := workerhost.StartFakeHost(t)
+	api := newSessionsAPI(t, fake)
+	api.pair(fake)
+	worker := api.spawn()
+
+	got := api.call(http.MethodDelete, "/worker-hosts/vm?forget=true", nil)
+	if got.Status != http.StatusConflict || got.Code != "WORKER_HOST_REACHABLE" || !strings.Contains(got.Message, "Server vm can be reached") {
+		t.Fatalf("forgetting a reachable server = %d %s %q", got.Status, got.Code, got.Message)
+	}
+	if got := api.call(http.MethodGet, "/worker-hosts/vm", nil); got.Status != http.StatusOK {
+		t.Fatalf("a refused forget keeps the server: %+v", got)
+	}
+	if owned, _ := api.svc.OwnsSession(context.Background(), worker.ID); !owned {
+		t.Fatal("a refused forget keeps the worker")
 	}
 }
