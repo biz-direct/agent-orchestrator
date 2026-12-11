@@ -1407,6 +1407,9 @@ type WorkerHostSession struct {
 	LocalProjectID  string
 	DisplayName     string
 	CreatedAt       time.Time
+	Snapshot        string
+	SyncedAt        sql.NullTime
+	Gone            int64
 }
 
 type WorkspaceRepo struct {

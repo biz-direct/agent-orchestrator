@@ -19,7 +19,7 @@ func TestSpawnOnSupportedProtocol(t *testing.T) {
 		t.Fatalf("Pair: %v", err)
 	}
 	host.protocol = intPtr(ProtocolVersion)
-	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
 		t.Fatalf("Spawn on a supported host: %v", err)
 	}
 }
@@ -50,15 +50,15 @@ func TestNeedsUpdateRefusesNewWorkersOnly(t *testing.T) {
 			if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
 				t.Fatalf("Pair: %v", err)
 			}
-			if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+			if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
 				t.Fatalf("Spawn: %v", err)
 			}
 			host.mu.Lock()
 			tc.set(host)
 			host.mu.Unlock()
 
-			_, spawnErr := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
-			restoreErr := svc.Restore(ctx, "vm", "remote-proj-1")
+			_, spawnErr := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
+			_, _, restoreErr := svc.RestoreRemoteSession(ctx, "vm-app-1", RestoreInput{})
 			for label, err := range map[string]error{"spawn": spawnErr, "restore": restoreErr} {
 				var api *apierr.Error
 				if !errors.As(err, &api) || api.Code != "WORKER_HOST_NEEDS_UPDATE" || api.Kind != apierr.KindConflict {
@@ -89,14 +89,13 @@ func TestNeedsUpdateRefusesNewWorkersOnly(t *testing.T) {
 				t.Fatalf("a refused spawn or revival reached the host: spawned=%d actions=%v", spawned, actions)
 			}
 
-			sessions, err := svc.Sessions(ctx, "vm")
-			if err != nil || len(sessions) != 1 {
-				t.Fatalf("Sessions = %v, %v; want the running worker", sessions, err)
+			if _, err := svc.GetRemoteSession(ctx, "vm-app-1"); err != nil {
+				t.Fatalf("GetRemoteSession: %v; want the running worker", err)
 			}
-			if err := svc.Send(ctx, "vm", "remote-proj-1", "hello"); err != nil {
+			if err := svc.SendRemoteSession(ctx, "vm-app-1", SendInput{Message: "hello"}); err != nil {
 				t.Fatalf("Send: %v", err)
 			}
-			if err := svc.Kill(ctx, "vm", "remote-proj-1"); err != nil {
+			if err := svc.KillRemoteSession(ctx, "vm-app-1"); err != nil {
 				t.Fatalf("Kill: %v", err)
 			}
 		})
@@ -112,7 +111,7 @@ func TestPairAcceptsHostWithoutProtocolVersion(t *testing.T) {
 	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
 		t.Fatalf("Pair a legacy host: %v", err)
 	}
-	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); apiCode(err) != "WORKER_HOST_NEEDS_UPDATE" {
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); apiCode(err) != "WORKER_HOST_NEEDS_UPDATE" {
 		t.Fatalf("Spawn on a legacy host: got %v, want WORKER_HOST_NEEDS_UPDATE", err)
 	}
 }

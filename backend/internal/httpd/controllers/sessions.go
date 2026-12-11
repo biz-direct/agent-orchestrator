@@ -242,6 +242,8 @@ type SessionsController struct {
 	// nil leaves the artifact-snapshots routes unimplemented.
 	Snapshots *artifactsnapshot.Store
 	HostID    string
+	// Remote serves sessions placed on worker hosts; nil keeps every session local.
+	Remote RemoteSessionRouter
 }
 
 // Register mounts the session routes on the supplied router.
@@ -356,14 +358,16 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{
+	resp := ListSessionsResponse{
 		Sessions:   sessionViews(r, c.HostID, page.Sessions),
 		NextCursor: page.NextCursor,
 		Archived:   archiveSummaryView(page.Archived),
 		PRState:    filter.PRState,
 		Total:      page.Total,
 		Version:    page.Version,
-	})
+	}
+	c.appendRemoteSessions(r, filter, &resp)
+	envelope.WriteJSON(w, http.StatusOK, resp)
 }
 
 func archiveSummaryView(in *sessionsvc.ArchiveSummary) *SessionArchiveSummary {
@@ -428,6 +432,10 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Kind == "" {
 		in.Kind = domain.KindWorker
+	}
+	if host := remoteSpawnHost(in); host != "" {
+		c.spawnRemote(w, r, in, host)
+		return
 	}
 	if in.Pipeline != nil {
 		switch {
@@ -670,6 +678,12 @@ func writeAttachmentWriteError(w http.ResponseWriter, r *http.Request, err error
 func (c *SessionsController) get(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}")
+		return
+	}
+	if remote, handled := c.remoteSessionID(w, r); handled || remote {
+		if remote {
+			c.getRemote(w, r)
+		}
 		return
 	}
 	sess, err := c.Svc.Get(r.Context(), sessionID(r))
@@ -2478,6 +2492,12 @@ func (c *SessionsController) restore(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "RESTORE_PICK_TOO_LONG", "model and effort must be at most 256 bytes", nil)
 		return
 	}
+	if remote, handled := c.remoteSessionID(w, r); handled || remote {
+		if remote {
+			c.restoreRemote(w, r, picks)
+		}
+		return
+	}
 	out, err := c.Svc.RestoreWithSettings(r.Context(), sessionID(r), picks)
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -2555,6 +2575,12 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 	var in KillSessionRequest
 	if err := decodeJSON(r, &in); err != nil && !errors.Is(err, io.EOF) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if remote, handled := c.remoteSessionID(w, r); handled || remote {
+		if remote {
+			c.killRemote(w, r)
+		}
 		return
 	}
 	result, err := c.Svc.RequestKill(sessionsvc.WithActionCaller(r.Context(), in.CallerSessionID), sessionID(r))
@@ -2686,6 +2712,12 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	}
 	message := domain.SanitizeControlChars(in.Message)
 	name := senderName(r, in.SenderName, in.SenderSessionID)
+	if remote, handled := c.remoteSessionID(w, r); handled || remote {
+		if remote {
+			c.sendRemote(w, r, in, message, name)
+		}
+		return
+	}
 	var err error
 	if in.UserAuthored || in.SenderSessionID != "" || name != "" {
 		sender, ok := c.Svc.(sessionMessageOptionsSender)

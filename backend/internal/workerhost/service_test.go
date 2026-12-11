@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
@@ -29,9 +30,13 @@ type fakeHost struct {
 	mu       sync.Mutex
 	projects []map[string]string
 	spawned  []map[string]any
-	sent     []string
-	actions  []string
-	reports  []remoteReport
+	sessions []map[string]any
+	events   chan string
+	// failing makes reads of these sessions answer 500.
+	failing map[string]bool
+	sent    []string
+	actions []string
+	reports []remoteReport
 	// delay holds back the answers to the Setup calls (clone, spawn, restore)
 	// and to the session listing, to exercise the per-call timeouts.
 	delay time.Duration
@@ -73,6 +78,14 @@ func (f *fakeHost) wait() {
 
 func (f *fakeHost) handler(t *testing.T) http.Handler {
 	t.Helper()
+	if f.events == nil {
+		f.events = make(chan string, 16)
+	}
+	// Two live workers someone else started on the host.
+	f.sessions = []map[string]any{
+		{"id": "other-1", "projectId": "other", "kind": "worker", "status": "working", "isTerminated": false},
+		{"id": "other-2", "projectId": "other", "kind": "worker", "status": "working", "isTerminated": false},
+	}
 	mux := http.NewServeMux()
 	authed := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -171,19 +184,28 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		write(w, http.StatusNotFound, map[string]any{"code": "PROJECT_NOT_FOUND", "message": "not found"})
 	}))
 	mux.HandleFunc("POST /api/v1/projects/clone", authed(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]string
+		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.wait()
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		// Like the real host: a second clone into the same folder is refused.
+		id, _ := body["projectId"].(string)
+		if id == "" {
+			id = "remote-proj"
+		}
 		for _, p := range f.projects {
-			if p["id"] == "remote-proj" {
+			if p["id"] == id {
 				write(w, http.StatusConflict, map[string]any{"code": "CLONE_DESTINATION_EXISTS", "message": "destination exists"})
 				return
 			}
 		}
-		project := map[string]string{"id": "remote-proj", "repo": body["remoteUrl"], "parent": body["destinationParent"]}
+		prefix := ""
+		if config, ok := body["config"].(map[string]any); ok {
+			prefix, _ = config["sessionPrefix"].(string)
+		}
+		remoteURL, _ := body["remoteUrl"].(string)
+		parent, _ := body["destinationParent"].(string)
+		project := map[string]string{"id": id, "repo": remoteURL, "parent": parent, "sessionPrefix": prefix}
 		f.projects = append(f.projects, project)
 		write(w, http.StatusCreated, map[string]any{"project": project})
 	}))
@@ -194,15 +216,39 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.spawned = append(f.spawned, body)
-		id := fmt.Sprintf("remote-proj-%d", len(f.spawned))
-		write(w, http.StatusCreated, map[string]any{"session": map[string]any{"id": id, "projectId": body["projectId"], "displayName": body["displayName"], "status": "working"}})
+		session := map[string]any{
+			"id": fmt.Sprintf("%v-%d", body["projectId"], len(f.spawned)), "projectId": body["projectId"], "kind": "worker",
+			"displayName": body["displayName"], "status": "working", "isTerminated": false, "branch": "feat/x",
+			"activity": map[string]any{"state": "active"}, "prs": []any{}, "url": "https://host.example/link",
+		}
+		f.sessions = append(f.sessions, session)
+		write(w, http.StatusCreated, map[string]any{"session": session})
 	}))
 	mux.HandleFunc("GET /api/v1/sessions", authed(func(w http.ResponseWriter, _ *http.Request) {
 		f.wait()
-		write(w, http.StatusOK, map[string]any{"sessions": []map[string]any{
-			{"id": "remote-proj-1", "projectId": "remote-proj", "status": "working"},
-			{"id": "someone-elses", "projectId": "remote-proj", "status": "working"},
-		}})
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		live := []map[string]any{}
+		for _, session := range f.sessions {
+			if session["isTerminated"] != true {
+				live = append(live, session)
+			}
+		}
+		write(w, http.StatusOK, map[string]any{"sessions": live})
+	}))
+	mux.HandleFunc("GET /api/v1/sessions/{id}", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.wait()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.failing[r.PathValue("id")] {
+			write(w, http.StatusInternalServerError, map[string]any{"code": "INTERNAL", "message": "boom"})
+			return
+		}
+		if session := f.session(r.PathValue("id")); session != nil {
+			write(w, http.StatusOK, map[string]any{"session": session})
+			return
+		}
+		write(w, http.StatusNotFound, map[string]any{"code": "SESSION_NOT_FOUND", "message": "Unknown session"})
 	}))
 	mux.HandleFunc("POST /api/v1/sessions/{id}/{action}", authed(func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("action") == "restore" {
@@ -210,13 +256,53 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if r.PathValue("action") == "send" {
-			var body map[string]string
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			f.sent = append(f.sent, body["message"])
+		session := f.session(r.PathValue("id"))
+		if session == nil {
+			write(w, http.StatusNotFound, map[string]any{"code": "SESSION_NOT_FOUND", "message": "Unknown session"})
+			return
 		}
 		f.actions = append(f.actions, r.PathValue("id")+":"+r.PathValue("action"))
-		write(w, http.StatusOK, map[string]any{"ok": true})
+		switch r.PathValue("action") {
+		case "send":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			message, _ := body["message"].(string)
+			if message == "" {
+				write(w, http.StatusBadRequest, map[string]any{"code": "MESSAGE_REQUIRED", "message": "Message is required"})
+				return
+			}
+			f.sent = append(f.sent, message)
+			write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": session["id"], "message": message})
+		case "kill":
+			session["isTerminated"], session["status"] = true, "terminated"
+			write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": session["id"]})
+		case "restore":
+			session["isTerminated"], session["status"] = false, "working"
+			write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": session["id"], "restoreMode": "resumed", "session": session})
+		default:
+			write(w, http.StatusOK, map[string]any{"ok": true})
+		}
+	}))
+	mux.HandleFunc("GET /api/v1/events", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		events := f.events
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, "id: 1\nevent: cursor\ndata: {}\n\n")
+		w.(http.Flusher).Flush()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case sessionID, ok := <-events:
+				if !ok {
+					return
+				}
+				_, _ = fmt.Fprintf(w, "id: 2\nevent: session_updated\ndata: {\"seq\":2,\"sessionId\":%q,\"type\":\"session_updated\"}\n\n", sessionID)
+				w.(http.Flusher).Flush()
+			}
+		}
 	}))
 	mux.HandleFunc("GET /api/v1/reports", authed(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -231,7 +317,11 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if r.URL.Query().Get("projectId") != "remote-proj" {
+		known := false
+		for _, p := range f.projects {
+			known = known || p["id"] == r.URL.Query().Get("projectId")
+		}
+		if !known {
 			write(w, http.StatusOK, map[string]any{"reports": []remoteReport{}})
 			return
 		}
@@ -240,9 +330,23 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 	return mux
 }
 
+// session returns the host's session with an id; the caller holds f.mu.
+func (f *fakeHost) session(id string) map[string]any {
+	for _, session := range f.sessions {
+		if session["id"] == id {
+			return session
+		}
+	}
+	return nil
+}
+
+// fakeProjects knows one local project, "app".
 type fakeProjects struct{ repo string }
 
 func (p fakeProjects) WorkerHostProject(_ context.Context, id string) (LocalProject, error) {
+	if id != "app" && id != "app-a" && id != "app-b" {
+		return LocalProject{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
 	return LocalProject{ID: id, Name: id, Repo: p.repo}, nil
 }
 
@@ -361,52 +465,65 @@ func TestPairRejectsBadInput(t *testing.T) {
 	}
 }
 
-func TestSpawnClonesOnceThenForwardsSessionCalls(t *testing.T) {
+func TestSpawnClonesOnceUnderAHostNamedProjectThenForwardsSessionCalls(t *testing.T) {
 	ctx := context.Background()
 	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
 	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 2; i++ {
-		view, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", DisplayName: "task", Prompt: "do it", Harness: "claude-code"})
+	for i, want := range []string{"vm-app-1", "vm-app-2"} {
+		rs, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", DisplayName: "task", Prompt: "do it", Harness: "claude-code"})
 		if err != nil {
-			t.Fatalf("Spawn %d: %v", i, err)
+			t.Fatalf("spawn %d: %v", i, err)
 		}
-		if view.ID != fmt.Sprintf("remote-proj-%d", i+1) || view.Host != "vm" || view.ProjectID != "remote-proj" {
-			t.Fatalf("unexpected session: %+v", view)
+		if rs.ID != want || rs.Host != "vm" || rs.LocalProjectID != "app" {
+			t.Fatalf("unexpected session: %+v", rs)
 		}
 	}
-	if len(host.projects) != 1 || host.projects[0]["parent"] != RemoteProjectsDir {
-		t.Fatalf("project must be cloned once under %s: %+v", RemoteProjectsDir, host.projects)
+	if len(host.projects) != 1 {
+		t.Fatalf("the project must be cloned once: %+v", host.projects)
+	}
+	project := host.projects[0]
+	if project["id"] != "vm-app" || project["sessionPrefix"] != "vm-app" || project["parent"] != RemoteProjectsDir+"/vm-app" {
+		t.Fatalf("the host project must be named after the host: %+v", project)
 	}
 	first := host.spawned[0]
-	if first["projectId"] != "remote-proj" || first["kind"] != "worker" || first["prompt"] != "do it" || first["harness"] != "claude-code" {
+	if first["projectId"] != "vm-app" || first["kind"] != "worker" || first["prompt"] != "do it" || first["harness"] != "claude-code" {
 		t.Fatalf("unexpected spawn request: %+v", first)
 	}
 	if _, set := first["model"]; set {
 		t.Fatalf("empty fields must be omitted: %+v", first)
 	}
 
-	sessions, err := svc.Sessions(ctx, "vm")
-	if err != nil || len(sessions) != 1 || sessions[0].ID != "remote-proj-1" {
-		t.Fatalf("Sessions must list only sessions this daemon started: %+v, %v", sessions, err)
+	if owned, err := svc.OwnsSession(ctx, "vm-app-1"); err != nil || !owned {
+		t.Fatalf("a spawned worker must be owned: %v, %v", owned, err)
 	}
-	if err := svc.Send(ctx, "vm", "remote-proj-1", "hello"); err != nil {
+	if err := svc.SendRemoteSession(ctx, "vm-app-1", SendInput{Message: "hello"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Kill(ctx, "vm", "remote-proj-1"); err != nil {
+	if err := svc.KillRemoteSession(ctx, "vm-app-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Restore(ctx, "vm", "remote-proj-1"); err != nil {
-		t.Fatal(err)
+	if _, mode, err := svc.RestoreRemoteSession(ctx, "vm-app-1", RestoreInput{}); err != nil || mode != "resumed" {
+		t.Fatalf("restore: %q, %v", mode, err)
 	}
-	if got := strings.Join(host.actions, ","); got != "remote-proj-1:send,remote-proj-1:kill,remote-proj-1:restore" || host.sent[0] != "hello" {
+	if got := strings.Join(host.actions, ","); got != "vm-app-1:send,vm-app-1:kill,vm-app-1:restore" || host.sent[0] != "hello" {
 		t.Fatalf("forwarded actions = %s, sent = %v", got, host.sent)
 	}
-	if err := svc.Kill(ctx, "vm", "someone-elses"); apiCode(err) != "WORKER_HOST_SESSION_NOT_FOUND" {
+	if err := svc.SendRemoteSession(ctx, "vm-app-1", SendInput{}); apiCode(err) != "MESSAGE_REQUIRED" {
+		t.Fatalf("the host's refusal must keep its code, got %v", err)
+	}
+
+	host.mu.Lock()
+	host.sessions = append(host.sessions, map[string]any{"id": "vm-app-99", "projectId": "vm-app", "kind": "worker"})
+	host.mu.Unlock()
+	if owned, _ := svc.OwnsSession(ctx, "vm-app-99"); owned {
+		t.Fatal("a session this daemon did not start on the host must not be owned")
+	}
+	if err := svc.KillRemoteSession(ctx, "vm-app-99"); apiCode(err) != "SESSION_NOT_FOUND" {
 		t.Fatalf("a session this daemon did not start must be refused, got %v", err)
 	}
-	if _, err := svc.Spawn(ctx, SpawnInput{Host: "nope", LocalProjectID: "app"}); apiCode(err) != "WORKER_HOST_NOT_FOUND" {
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "nope", LocalProjectID: "app"}); apiCode(err) != "WORKER_HOST_NOT_FOUND" {
 		t.Fatalf("unknown host must be refused, got %v", err)
 	}
 }
@@ -417,7 +534,7 @@ func TestSpawnNeedsOriginRepository(t *testing.T) {
 	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); apiCode(err) != "WORKER_HOST_PROJECT_HAS_NO_REMOTE" {
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); apiCode(err) != "WORKER_HOST_PROJECT_HAS_NO_REMOTE" {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -428,11 +545,11 @@ func TestRelayDeliversEachOwnedReportOnce(t *testing.T) {
 	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", DisplayName: "task"}); err != nil {
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", DisplayName: "task"}); err != nil {
 		t.Fatal(err)
 	}
 	host.reports = []remoteReport{
-		{ID: "rpt_1", SessionID: "remote-proj-1", State: "needs_input", Note: "which database?"},
+		{ID: "rpt_1", SessionID: "vm-app-1", State: "needs_input", Note: "which database?"},
 		{ID: "rpt_x", SessionID: "someone-elses", State: "done", Note: "not ours"},
 	}
 
@@ -450,7 +567,7 @@ func TestRelayDeliversEachOwnedReportOnce(t *testing.T) {
 		t.Fatalf("report must be delivered exactly once: %v", orchestrators.delivered)
 	}
 	got := orchestrators.delivered[0]
-	for _, want := range []string{"app|", "remote-proj-1 (task)", "worker host vm", "needs_input", "which database?", "ao worker-host send vm remote-proj-1"} {
+	for _, want := range []string{"app|", "vm-app-1 (task)", "worker host vm", "needs_input", "which database?", "ao send --session vm-app-1 --message"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("delivered report %q is missing %q", got, want)
 		}
@@ -465,13 +582,13 @@ func TestRelayNeverRedeliversPastManyReports(t *testing.T) {
 	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
 		t.Fatal(err)
 	}
 	const total = 2500 // above the old 2000-id cap
 	reports := make([]remoteReport, 0, total)
 	for i := 0; i < total; i++ {
-		reports = append(reports, remoteReport{ID: fmt.Sprintf("rpt_%04d", i), SessionID: "remote-proj-1", State: "checkpoint"})
+		reports = append(reports, remoteReport{ID: fmt.Sprintf("rpt_%04d", i), SessionID: "vm-app-1", State: "checkpoint"})
 	}
 	host.mu.Lock()
 	host.reports = reports
@@ -506,25 +623,24 @@ func TestRelayNeverRedeliversPastManyReports(t *testing.T) {
 	}
 }
 
-// Regression: two local projects can be clones of the same origin and so
-// share one host project, whose report listing then holds both projects'
-// workers. Each report must reach the project its worker was spawned for.
+// Two local projects can be clones of the same origin. Each gets its own host
+// project, and each report must reach the project its worker was spawned for.
 func TestRelayRoutesReportsByWorkersLocalProject(t *testing.T) {
 	ctx := context.Background()
 	svc, host, orchestrators, url, _ := newTestService(t, "https://github.com/acme/app")
 	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
 		t.Fatal(err)
 	}
-	a, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app-a"})
+	a, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app-b"})
+	b, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app-b"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(host.projects) != 1 {
-		t.Fatalf("both local projects must share one host project: %+v", host.projects)
+	if !strings.HasPrefix(a.ID, "vm-app-a-") || !strings.HasPrefix(b.ID, "vm-app-b-") || len(host.projects) != 2 {
+		t.Fatalf("each local project must get its own host project: %s %s %+v", a.ID, b.ID, host.projects)
 	}
 	host.mu.Lock()
 	host.reports = []remoteReport{
@@ -563,41 +679,34 @@ func TestRemoveForgetsHost(t *testing.T) {
 	}
 }
 
-// Regression: the host's project list has no origin, so matching must read the
-// project details. A host project for the same repository (here over SSH while
-// the local origin is HTTPS) is reused, and so is the one a previous pairing
-// cloned, instead of a second clone that the host refuses.
-func TestSpawnReusesHostProjectForSameRepository(t *testing.T) {
+// After the host is forgotten and paired again, the host's project for the
+// same repository (here over SSH while the local origin is HTTPS) is reused
+// rather than cloned a second time, which the host would refuse. A host
+// project of that name for another repository is refused.
+func TestSpawnReusesTheHostNamedProject(t *testing.T) {
 	ctx := context.Background()
 	svc, host, _, url, _ := newTestService(t, "https://github.com/Acme/app")
 	host.projects = []map[string]string{
-		{"id": "other", "repo": "https://github.com/acme/other"},
-		{"id": "remote-proj", "repo": "git@github.com:acme/app.git"},
+		{"id": "app", "repo": "https://github.com/acme/app"},
+		{"id": "vm-app", "repo": "git@github.com:acme/app.git"},
 	}
 	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
 		t.Fatalf("spawn must reuse the host's project: %v", err)
 	}
-	// Forget the host and pair again: the local project link is gone, the
-	// host's clone is not.
-	if err := svc.Remove(ctx, "vm"); err != nil {
+	if len(host.projects) != 2 || host.spawned[0]["projectId"] != "vm-app" {
+		t.Fatalf("worker must run in vm-app without a clone: %+v %+v", host.projects, host.spawned)
+	}
+
+	other, otherHost, _, otherURL, _ := newTestService(t, "https://github.com/acme/app")
+	otherHost.projects = []map[string]string{{"id": "vm-app", "repo": "https://github.com/acme/different"}}
+	if _, err := other.Pair(ctx, PairInput{Name: "vm", URL: otherURL, Password: testPassword}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
-		t.Fatalf("spawn after re-pairing must reuse the host's project: %v", err)
-	}
-	if len(host.projects) != 2 {
-		t.Fatalf("nothing may be cloned: %+v", host.projects)
-	}
-	for _, spawned := range host.spawned {
-		if spawned["projectId"] != "remote-proj" {
-			t.Fatalf("worker spawned in %v, want remote-proj", spawned["projectId"])
-		}
+	if _, err := other.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); apiCode(err) != "WORKER_HOST_PROJECT_MISMATCH" {
+		t.Fatalf("a host project of the same name for another repository must be refused, got %v", err)
 	}
 }
 
@@ -617,15 +726,22 @@ func TestSetupCallsAreNotBoundByRequestTimeout(t *testing.T) {
 	host.delay = 400 * time.Millisecond
 	host.mu.Unlock()
 
-	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
 		t.Fatalf("a slow clone and spawn must finish: %v", err)
 	}
-	if err := svc.Restore(ctx, "vm", "remote-proj-1"); err != nil {
+	if _, _, err := svc.RestoreRemoteSession(ctx, "vm-app-1", RestoreInput{}); err != nil {
 		t.Fatalf("a slow restore must finish: %v", err)
 	}
 	// A short call stays bounded.
-	if _, err := svc.Sessions(ctx, "vm"); err == nil {
-		t.Fatal("a session listing slower than requestTimeout must fail")
+	if err := svc.KillRemoteSession(ctx, "vm-app-1"); err != nil {
+		t.Fatalf("kill is not slowed by the fake: %v", err)
+	}
+	savedLive := liveReadTimeout
+	liveReadTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { liveReadTimeout = savedLive })
+	rs, err := svc.GetRemoteSession(ctx, "vm-app-1")
+	if err != nil || rs.HostState != domain.WorkerHostStateUnreachable {
+		t.Fatalf("a read slower than its bound must answer from the mirror as unreachable: %+v, %v", rs, err)
 	}
 }
 
@@ -638,7 +754,7 @@ func TestRelayReadsReportHistoryPastResponseCap(t *testing.T) {
 	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
 		t.Fatal(err)
 	}
 	note := strings.Repeat("x", 512)
@@ -646,7 +762,7 @@ func TestRelayReadsReportHistoryPastResponseCap(t *testing.T) {
 	for i := 0; len(history)*(len(note)+100) < 2*maxResponseBytes; i++ {
 		history = append(history, remoteReport{ID: fmt.Sprintf("old_%06d", i), SessionID: "someone-elses", State: "checkpoint", Note: note})
 	}
-	history = append(history, remoteReport{ID: "rpt_new", SessionID: "remote-proj-1", State: "done", Note: "finished"})
+	history = append(history, remoteReport{ID: "rpt_new", SessionID: "vm-app-1", State: "done", Note: "finished"})
 	if raw, _ := json.Marshal(map[string]any{"reports": history}); len(raw) <= maxResponseBytes {
 		t.Fatalf("history is %d bytes, want more than the %d-byte cap", len(raw), maxResponseBytes)
 	}

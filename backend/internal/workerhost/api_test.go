@@ -75,7 +75,7 @@ func newControllerAPI(t *testing.T, fake *workerhost.FakeHost, localHostID strin
 		Registry: registry, CredentialsPath: filepath.Join(dataDir, "worker-host-credentials.json"),
 		LocalHostID: localHostID, Projects: noProjects{}, Orchestrators: noOrchestrators{}, HTTP: fake.Client, Log: log,
 	})
-	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{WorkerHosts: svc}, httpd.ControlDeps{})
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{WorkerHosts: svc, RemoteSessions: svc, Sessions: &localSessions{}}, httpd.ControlDeps{})
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	return &controllerAPI{t: t, url: server.URL, svc: svc, dataDir: dataDir, logs: logs}
@@ -311,9 +311,8 @@ func TestSpikePairedHostsAreCarriedOver(t *testing.T) {
 	if checked.Host.State != "connected" {
 		t.Fatalf("the carried-over credential must still work: %+v", checked.Host)
 	}
-	sessions := api.call(http.MethodGet, "/worker-hosts/vm/sessions", nil)
-	if sessions.Status != http.StatusOK || !strings.Contains(api.bodies[len(api.bodies)-1], "remote-proj-1") {
-		t.Fatalf("carried-over workers must still be listed: %s", api.bodies[len(api.bodies)-1])
+	if owned, err := api.svc.OwnsSession(context.Background(), "remote-proj-1"); err != nil || !owned {
+		t.Fatalf("carried-over workers must still be this daemon's: %v, %v", owned, err)
 	}
 	if err := api.svc.ImportSpikeState(context.Background(), spikeFile); err != nil {
 		t.Fatalf("a second import with no file must do nothing: %v", err)
@@ -351,7 +350,7 @@ func TestAPIMarksHostNeedsUpdate(t *testing.T) {
 		if len(listed.Hosts) != 1 || listed.Hosts[0].State != "needs_update" || listed.Hosts[0].UpdateCommand != wantCommand {
 			t.Fatalf("the needs_update state must be kept and listed: %+v", listed.Hosts)
 		}
-		spawn := api.call(http.MethodPost, "/worker-hosts/vm/sessions", map[string]any{"projectId": "app", "displayName": "task"})
+		spawn := api.call(http.MethodPost, "/sessions", map[string]any{"projectId": "app", "workerHost": "vm", "displayName": "task"})
 		if spawn.Status != http.StatusConflict || spawn.Code != "WORKER_HOST_NEEDS_UPDATE" ||
 			strings.Contains(spawn.Message, "install-worker-host") == !hostBehind ||
 			(hostBehind && !strings.Contains(spawn.Message, wantCommand)) {

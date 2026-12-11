@@ -100,7 +100,7 @@ func TestHealthUpdatesWhileReportRelayStalls(t *testing.T) {
 	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Spawn(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", DisplayName: "task"}); err != nil {
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", DisplayName: "task"}); err != nil {
 		t.Fatal(err)
 	}
 	stall, asked := make(chan struct{}), make(chan struct{}, 1)
