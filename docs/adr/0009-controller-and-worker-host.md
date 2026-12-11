@@ -30,8 +30,8 @@ The **Controller** (the laptop's daemon) owns:
   exchanges the host's **Connection Password** for a scoped credential. The
   password is not stored;
 - health: it checks each host's identity, credential, live worker count and
-  GitHub and agent sign-in, and keeps a state of connected, unreachable or
-  needs sign-in;
+  GitHub and agent sign-in and worker-host protocol version, and keeps a state
+  of connected, unreachable, needs sign-in or needs update;
 - placement, the worker limit, forwarding of session commands, the report relay
   and notices to its orchestrator.
 

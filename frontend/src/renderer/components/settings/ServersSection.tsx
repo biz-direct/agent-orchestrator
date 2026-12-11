@@ -1,0 +1,402 @@
+import { CircleAlert, CircleCheck, Plus, WifiOff } from "@/components/app-icons";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import type { components } from "../../../api/schema";
+import { apiClient, apiErrorCode, apiErrorDetails } from "../../lib/api-client";
+import { apiErrorException } from "../../lib/api-error-exception";
+import { CopyButton } from "../chat/CopyButton";
+import { Button } from "../ui/button";
+import {
+	Dialog,
+	DialogClose,
+	DialogContent,
+	DialogDescription,
+	DialogTitle,
+	settingsDialogBodyClass,
+	settingsDialogContentClass,
+	settingsDialogFooterClass,
+	settingsDialogHeaderClass,
+} from "../ui/dialog";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
+import { SettingsRow } from "./SettingsRow";
+import { SettingsSection } from "./SettingsSection";
+
+/**
+ * Settings › Servers: the worker hosts this computer is paired with, talked to
+ * directly over the LAN through the local daemon. It uses no AO Cloud account.
+ * With no server added the section is an empty list and nothing else changes.
+ */
+
+export type WorkerHost = components["schemas"]["WorkerHostView"];
+type WorkerHostState = WorkerHost["state"];
+
+export const serversQueryKey = ["worker-hosts"] as const;
+
+/** The daemon checks each server every 30 seconds; this keeps the list close behind. */
+const REFRESH_MS = 15_000;
+
+/** The bounds the daemon enforces (domain.MaxWorkerHost*). */
+const LIMITS = {
+	workerLimit: { min: 1, max: 64 },
+	retentionDays: { min: 1, max: 3650 },
+	idleNoticeMinutes: { min: 1, max: 10080 },
+} as const;
+type LimitField = keyof typeof LIMITS;
+const DEFAULT_WORKER_LIMIT = 3;
+
+async function fetchServers(): Promise<WorkerHost[]> {
+	const { data, error } = await apiClient.GET("/api/v1/worker-hosts");
+	if (error || !data) throw apiErrorException(error);
+	return data.hosts;
+}
+
+export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
+	const { t } = useTranslation();
+	const servers = useQuery({ queryKey: serversQueryKey, queryFn: fetchServers, refetchInterval: REFRESH_MS });
+	const [adding, setAdding] = useState(false);
+	const [editing, setEditing] = useState<WorkerHost | null>(null);
+	const hosts = servers.data ?? [];
+
+	return (
+		<>
+			<SettingsSection
+				title={t("settings.servers.title")}
+				sectionId="servers"
+				titleHidden={titleHidden}
+				grouped
+				action={
+					<Button onClick={() => setAdding(true)} size="sm" type="button" variant="quiet">
+						<Plus aria-hidden="true" className="size-icon-md" />
+						{t("settings.servers.add")}
+					</Button>
+				}
+			>
+				{servers.isError ? (
+					<div className="settings-row-bar text-xs text-error" role="alert">
+						{servers.error.message || t("settings.servers.loadFailed")}
+					</div>
+				) : servers.isPending ? (
+					<div className="settings-row-bar text-sm text-settings-muted">{t("common.loading")}</div>
+				) : hosts.length === 0 ? (
+					<div className="settings-row-bar text-sm text-settings-muted" data-testid="servers-empty">{t("settings.servers.empty")}</div>
+				) : (
+					hosts.map((host) => <ServerRow key={host.name} host={host} onEdit={() => setEditing(host)} />)
+				)}
+			</SettingsSection>
+			{adding ? <AddServerDialog onClose={() => setAdding(false)} /> : null}
+			{editing ? <EditServerDialog host={editing} onClose={() => setEditing(null)} /> : null}
+		</>
+	);
+}
+
+function stateLabel(state: WorkerHostState, t: TFunction): string {
+	switch (state) {
+		case "connected":
+			return t("settings.servers.state.connected");
+		case "unreachable":
+			return t("settings.servers.state.unreachable");
+		case "needs_sign_in":
+			return t("settings.servers.state.needsSignIn");
+		case "needs_update":
+			return t("settings.servers.state.needsUpdate");
+		default:
+			return t("settings.servers.state.checking");
+	}
+}
+
+/** One fixed status slot; the shape differs per state so colour is never the only signal. */
+function StateGlyph({ state }: { state: WorkerHostState }) {
+	switch (state) {
+		case "connected":
+			return <CircleCheck aria-hidden="true" className="size-icon-sm text-status-ready" />;
+		case "unreachable":
+			return <WifiOff aria-hidden="true" className="size-icon-sm text-status-exited" />;
+		case "needs_sign_in":
+		case "needs_update":
+			return <CircleAlert aria-hidden="true" className="size-icon-sm text-status-in-review" />;
+		default:
+			return (
+				<span aria-hidden="true" className="flex size-icon-sm items-center justify-center">
+					<span className="size-1.5 rounded-full bg-status-idle" />
+				</span>
+			);
+	}
+}
+
+/** What the server needs from the person, in the daemon's words where it gave them. */
+function stateDetail(host: WorkerHost, t: TFunction): string | null {
+	switch (host.state) {
+		case "needs_sign_in":
+			return host.stateReason || t("settings.servers.signInFallback");
+		case "needs_update":
+			return host.stateReason || t("settings.servers.updateFallback");
+		default:
+			// unreachable, and unknown when a sign-in check was inconclusive.
+			return host.stateReason || null;
+	}
+}
+
+function ServerRow({ host, onEdit }: { host: WorkerHost; onEdit: () => void }) {
+	const { t } = useTranslation();
+	const detail = stateDetail(host, t);
+	const command = host.state === "needs_update" ? host.updateCommand : undefined;
+	return (
+		<SettingsRow
+			data-testid="server-row"
+			data-state={host.state}
+			leading={<StateGlyph state={host.state} />}
+			label={host.name}
+			description={
+				<>
+					<span className="font-mono">{host.url}</span>
+					{" · "}
+					<span data-testid="server-state">{stateLabel(host.state, t)}</span>
+					{" · "}
+					<span className="tabular-nums" data-testid="server-slots">
+						{t("settings.servers.slots", { used: host.liveWorkers, limit: host.workerLimit })}
+					</span>
+					{detail ? <span className="mt-1 block" data-testid="server-detail">{detail}</span> : null}
+					{command ? (
+						<span className="mt-1.5 flex items-center gap-2">
+							<Input
+								aria-label={t("settings.servers.updateCommand", { name: host.name })}
+								className="font-mono"
+								readOnly
+								value={command}
+								onFocus={(event) => event.currentTarget.select()}
+							/>
+							<CopyButton text={command} label={t("settings.servers.copyCommand")} copiedLabel={t("settings.servers.copied")} compact />
+						</span>
+					) : null}
+				</>
+			}
+		>
+			<Button aria-label={t("settings.servers.editLabel", { name: host.name })} onClick={onEdit} size="sm" type="button" variant="quiet">
+				{t("settings.servers.edit")}
+			</Button>
+		</SettingsRow>
+	);
+}
+
+type FieldErrors = Partial<Record<"name" | "url" | "password" | LimitField | "form", string>>;
+
+/** Puts a refused pairing next to the field it is about, in words that say what to do. */
+export function pairErrorFor(error: Error, t: TFunction): FieldErrors {
+	const cause = error.cause;
+	const code = apiErrorCode(cause);
+	const message = error.message;
+	switch (code) {
+		case "WORKER_HOST_PASSWORD_REJECTED":
+			return { password: t("settings.servers.errors.passwordRejected") };
+		case "WORKER_HOST_PASSWORD_REQUIRED":
+			return { password: t("settings.servers.errors.passwordRequired") };
+		case "WORKER_HOST_UNREACHABLE":
+			return { url: t("settings.servers.errors.unreachable") };
+		case "WORKER_HOST_IS_LOCAL":
+			return { url: t("settings.servers.errors.isLocal") };
+		case "WORKER_HOST_URL_INVALID":
+			return { url: message };
+		case "WORKER_HOST_NAME_INVALID":
+		case "WORKER_HOST_NAME_TAKEN":
+			return { name: message };
+		case "WORKER_HOST_SETTINGS_INVALID":
+			return limitErrorFor(error);
+		default:
+			return { form: message || t("settings.servers.errors.pairFailed") };
+	}
+}
+
+function limitErrorFor(error: Error): FieldErrors {
+	const field = apiErrorDetails(error.cause)?.field;
+	return typeof field === "string" && field in LIMITS ? { [field]: error.message } : { form: error.message };
+}
+
+/** A whole number inside the field's bounds, or null. */
+function parseLimit(raw: string, field: LimitField): number | null {
+	if (!/^\d+$/.test(raw.trim())) return null;
+	const value = Number(raw);
+	const { min, max } = LIMITS[field];
+	return value >= min && value <= max ? value : null;
+}
+
+function AddServerDialog({ onClose }: { onClose: () => void }) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const formId = useId();
+	const [name, setName] = useState("");
+	const [url, setUrl] = useState("");
+	const [password, setPassword] = useState("");
+	const [workerLimit, setWorkerLimit] = useState(String(DEFAULT_WORKER_LIMIT));
+	const [errors, setErrors] = useState<FieldErrors>({});
+	const pair = useMutation({
+		mutationFn: async () => {
+			const limit = parseLimit(workerLimit, "workerLimit");
+			const { data, error } = await apiClient.POST("/api/v1/worker-hosts", {
+				body: { name: name.trim(), url: url.trim(), password, ...(limit === null ? {} : { workerLimit: limit }) },
+			});
+			if (error || !data) throw apiErrorException(error);
+			return data.host;
+		},
+		onSuccess: async () => {
+			await queryClient.invalidateQueries({ queryKey: serversQueryKey });
+			onClose();
+		},
+		onError: (error) => setErrors(pairErrorFor(error, t)),
+	});
+	const busy = pair.isPending;
+	const canSubmit = !busy && name.trim() !== "" && url.trim() !== "" && password !== "" && workerLimit.trim() !== "";
+	const submit = (event: FormEvent) => {
+		event.preventDefault();
+		if (!canSubmit) return;
+		if (parseLimit(workerLimit, "workerLimit") === null) {
+			setErrors({ workerLimit: t("settings.servers.errors.range", { ...LIMITS.workerLimit }) });
+			return;
+		}
+		setErrors({});
+		pair.mutate();
+	};
+	const edit = (field: keyof FieldErrors, set: (value: string) => void) => (value: string) => {
+		set(value);
+		setErrors((current) => (current[field] || current.form ? { ...current, [field]: undefined, form: undefined } : current));
+	};
+
+	return (
+		<Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
+				<div className={settingsDialogHeaderClass}>
+					<DialogTitle className="settings-dialog-title">{t("settings.servers.addTitle")}</DialogTitle>
+					<DialogDescription className="text-sm text-settings-muted">{t("settings.servers.takeoverWarning")}</DialogDescription>
+				</div>
+				<form className={settingsDialogBodyClass} id={formId} noValidate onSubmit={submit}>
+					<Field label={t("settings.servers.name")} error={errors.name}>
+						{(props) => <Input {...props} autoFocus maxLength={32} placeholder={t("settings.servers.namePlaceholder")} value={name} onChange={(event) => edit("name", setName)(event.target.value)} />}
+					</Field>
+					<Field label={t("settings.servers.address")} error={errors.url}>
+						{(props) => <Input {...props} className="font-mono" placeholder={t("settings.servers.addressPlaceholder")} value={url} onChange={(event) => edit("url", setUrl)(event.target.value)} />}
+					</Field>
+					<Field label={t("settings.servers.password")} hint={t("settings.servers.passwordHint")} error={errors.password}>
+						{(props) => <Input {...props} autoComplete="off" type="password" value={password} onChange={(event) => edit("password", setPassword)(event.target.value)} />}
+					</Field>
+					<Field label={t("settings.servers.workerLimit")} error={errors.workerLimit}>
+						{(props) => <Input {...props} className="w-24" inputMode="numeric" max={LIMITS.workerLimit.max} min={LIMITS.workerLimit.min} type="number" value={workerLimit} onChange={(event) => edit("workerLimit", setWorkerLimit)(event.target.value)} />}
+					</Field>
+					{errors.form ? <p className="text-xs text-error" role="alert">{errors.form}</p> : null}
+				</form>
+				<div className={settingsDialogFooterClass}>
+					<DialogClose asChild>
+						<Button disabled={busy} type="button" variant="secondary">{t("confirm.cancel")}</Button>
+					</DialogClose>
+					<Button disabled={!canSubmit} form={formId} type="submit" variant="primary">
+						{busy ? t("settings.servers.pairing") : t("settings.servers.pair")}
+					</Button>
+				</div>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+function EditServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => void }) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const formId = useId();
+	const [values, setValues] = useState<Record<LimitField, string>>({
+		workerLimit: String(host.workerLimit),
+		retentionDays: String(host.retentionDays),
+		idleNoticeMinutes: String(host.idleNoticeMinutes),
+	});
+	const [errors, setErrors] = useState<FieldErrors>({});
+	const save = useMutation({
+		mutationFn: async (body: Record<LimitField, number>) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/worker-hosts/{name}", {
+				params: { path: { name: host.name } },
+				body,
+			});
+			if (error || !data) throw apiErrorException(error);
+			return data.host;
+		},
+		onSuccess: async () => {
+			await queryClient.invalidateQueries({ queryKey: serversQueryKey });
+			onClose();
+		},
+		onError: (error) => setErrors(limitErrorFor(error)),
+	});
+	const busy = save.isPending;
+	const submit = (event: FormEvent) => {
+		event.preventDefault();
+		if (busy) return;
+		const fields = Object.keys(LIMITS) as LimitField[];
+		const invalid: FieldErrors = {};
+		const body = {} as Record<LimitField, number>;
+		for (const field of fields) {
+			const value = parseLimit(values[field], field);
+			if (value === null) invalid[field] = t("settings.servers.errors.range", { ...LIMITS[field] });
+			else body[field] = value;
+		}
+		setErrors(invalid);
+		if (Object.keys(invalid).length === 0) save.mutate(body);
+	};
+	const field = (key: LimitField, label: string, hint: string, width: string) => (
+		<Field label={label} hint={hint} error={errors[key]}>
+			{(props) => (
+				<Input
+					{...props}
+					className={width}
+					inputMode="numeric"
+					max={LIMITS[key].max}
+					min={LIMITS[key].min}
+					type="number"
+					value={values[key]}
+					onChange={(event) => {
+						const next = event.target.value;
+						setValues((current) => ({ ...current, [key]: next }));
+						setErrors((current) => (current[key] || current.form ? { ...current, [key]: undefined, form: undefined } : current));
+					}}
+				/>
+			)}
+		</Field>
+	);
+
+	return (
+		<Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
+				<div className={settingsDialogHeaderClass}>
+					<DialogTitle className="settings-dialog-title">{t("settings.servers.editTitle", { name: host.name })}</DialogTitle>
+				</div>
+				<form className={settingsDialogBodyClass} id={formId} noValidate onSubmit={submit}>
+					{field("workerLimit", t("settings.servers.workerLimit"), t("settings.servers.workerLimitHint"), "w-24")}
+					{field("retentionDays", t("settings.servers.retentionDays"), t("settings.servers.retentionHint"), "w-24")}
+					{field("idleNoticeMinutes", t("settings.servers.idleNoticeMinutes"), t("settings.servers.idleNoticeHint"), "w-24")}
+					{errors.form ? <p className="text-xs text-error" role="alert">{errors.form}</p> : null}
+				</form>
+				<div className={settingsDialogFooterClass}>
+					<DialogClose asChild>
+						<Button disabled={busy} type="button" variant="secondary">{t("confirm.cancel")}</Button>
+					</DialogClose>
+					<Button disabled={busy} form={formId} type="submit" variant="primary">{t("settings.servers.save")}</Button>
+				</div>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+type FieldProps = { id: string; "aria-invalid"?: true; "aria-describedby"?: string };
+
+function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: (props: FieldProps) => ReactNode }) {
+	const id = useId();
+	const hintId = `${id}-hint`;
+	const errorId = `${id}-error`;
+	const describedBy = [error ? errorId : null, hint ? hintId : null].filter(Boolean).join(" ");
+	return (
+		<div className="grid gap-1.5">
+			<Label className="text-xs font-normal text-muted-foreground" htmlFor={id}>
+				{label}
+			</Label>
+			{children({ id, ...(error ? { "aria-invalid": true as const } : {}), ...(describedBy ? { "aria-describedby": describedBy } : {}) })}
+			{error ? <span className="text-xs text-error" id={errorId} role="alert">{error}</span> : null}
+			{hint ? <span className="text-xs text-muted-foreground" id={hintId}>{hint}</span> : null}
+		</div>
+	);
+}

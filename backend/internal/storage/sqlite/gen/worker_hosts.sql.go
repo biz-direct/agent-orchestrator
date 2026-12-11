@@ -38,7 +38,7 @@ func (q *Queries) DeleteWorkerHostRelayedReport(ctx context.Context, arg DeleteW
 }
 
 const getWorkerHost = `-- name: GetWorkerHost :one
-SELECT name, url, host_id, worker_limit, retention_days, idle_notice_minutes, state, state_reason, live_workers, checked_at, added_at FROM worker_hosts WHERE name = ?1
+SELECT name, url, host_id, worker_limit, retention_days, idle_notice_minutes, state, state_reason, live_workers, checked_at, added_at, protocol_version FROM worker_hosts WHERE name = ?1
 `
 
 func (q *Queries) GetWorkerHost(ctx context.Context, name string) (WorkerHost, error) {
@@ -56,6 +56,7 @@ func (q *Queries) GetWorkerHost(ctx context.Context, name string) (WorkerHost, e
 		&i.LiveWorkers,
 		&i.CheckedAt,
 		&i.AddedAt,
+		&i.ProtocolVersion,
 	)
 	return i, err
 }
@@ -240,7 +241,7 @@ func (q *Queries) ListWorkerHostSessions(ctx context.Context) ([]WorkerHostSessi
 }
 
 const listWorkerHosts = `-- name: ListWorkerHosts :many
-SELECT name, url, host_id, worker_limit, retention_days, idle_notice_minutes, state, state_reason, live_workers, checked_at, added_at FROM worker_hosts ORDER BY name
+SELECT name, url, host_id, worker_limit, retention_days, idle_notice_minutes, state, state_reason, live_workers, checked_at, added_at, protocol_version FROM worker_hosts ORDER BY name
 `
 
 func (q *Queries) ListWorkerHosts(ctx context.Context) ([]WorkerHost, error) {
@@ -264,6 +265,7 @@ func (q *Queries) ListWorkerHosts(ctx context.Context) ([]WorkerHost, error) {
 			&i.LiveWorkers,
 			&i.CheckedAt,
 			&i.AddedAt,
+			&i.ProtocolVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -297,16 +299,18 @@ UPDATE worker_hosts
 SET state = ?1,
     state_reason = ?2,
     live_workers = ?3,
-    checked_at = ?4
-WHERE name = ?5
+    checked_at = ?4,
+    protocol_version = ?5
+WHERE name = ?6
 `
 
 type UpdateWorkerHostHealthParams struct {
-	State       string
-	StateReason string
-	LiveWorkers int64
-	CheckedAt   sql.NullTime
-	Name        string
+	State           string
+	StateReason     string
+	LiveWorkers     int64
+	CheckedAt       sql.NullTime
+	ProtocolVersion int64
+	Name            string
 }
 
 func (q *Queries) UpdateWorkerHostHealth(ctx context.Context, arg UpdateWorkerHostHealthParams) error {
@@ -315,6 +319,7 @@ func (q *Queries) UpdateWorkerHostHealth(ctx context.Context, arg UpdateWorkerHo
 		arg.StateReason,
 		arg.LiveWorkers,
 		arg.CheckedAt,
+		arg.ProtocolVersion,
 		arg.Name,
 	)
 	return err

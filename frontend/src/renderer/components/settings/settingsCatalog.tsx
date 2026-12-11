@@ -25,6 +25,7 @@ import { UseTailscaleSection } from "./UseTailscaleSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { ReportProblemContent } from "./ReportProblemContent";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
+import { ServersSection } from "./ServersSection";
 import { SettingsSection } from "./SettingsSection";
 import { teamsUnavailable } from "../../hooks/useTeams";
 import { TeamsSection } from "./TeamsSection";
@@ -206,6 +207,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		icon: Server,
 		label: (t) => t("settings.remoteHosts"),
 		render: (_t, titleHidden) => <RemoteHostsSettings titleHidden={titleHidden} />,
+	},
+	{
+		// Fork: worker hosts paired over the LAN (spec #78). Local daemon only, no AO Cloud.
+		id: "servers",
+		icon: Server,
+		label: (t) => t("settings.servers.title"),
+		render: (_t, titleHidden) => <ServersSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "mobile",

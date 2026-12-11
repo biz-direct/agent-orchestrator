@@ -18,6 +18,7 @@ func workerHostFromRow(row gen.WorkerHost) domain.WorkerHost {
 		},
 		Health: domain.WorkerHostHealth{
 			State: domain.WorkerHostState(row.State), Reason: row.StateReason, LiveWorkers: int(row.LiveWorkers),
+			ProtocolVersion: int(row.ProtocolVersion),
 		},
 	}
 	if row.CheckedAt.Valid {
@@ -105,6 +106,7 @@ func (s *Store) RecordWorkerHostHealth(ctx context.Context, name string, health 
 	err := s.qw.UpdateWorkerHostHealth(ctx, gen.UpdateWorkerHostHealthParams{
 		Name: name, State: string(health.State), StateReason: health.Reason,
 		LiveWorkers: int64(health.LiveWorkers), CheckedAt: checked,
+		ProtocolVersion: int64(health.ProtocolVersion),
 	})
 	if err != nil {
 		return errors.Errorf("record worker host %s health: %w", name, err)

@@ -1193,7 +1193,7 @@ above.
   `model_picker`, `slash_menu`, `mention_menu`, `split_view`, `terminal`,
   `onboarding`, `toast`, or a settings page: `settings_general`,
   `settings_agents`, `settings_teams`, `settings_billing`, `settings_browser`,
-  `settings_computer_use`, `settings_coder`, `settings_compute`, `settings_remote_hosts`,
+  `settings_computer_use`, `settings_coder`, `settings_compute`, `settings_remote_hosts`, `settings_servers`,
   `settings_mobile`, `settings_shortcuts`, `settings_diagnostics`,
   `settings_updates`, `settings_help`, or `settings_project`. A settings page
   added later reports as `settings_general` until it is listed.

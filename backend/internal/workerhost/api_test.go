@@ -92,13 +92,16 @@ type hostJSON struct {
 	WorkerLimit       int    `json:"workerLimit"`
 	RetentionDays     int    `json:"retentionDays"`
 	IdleNoticeMinutes int    `json:"idleNoticeMinutes"`
+	ProtocolVersion   int    `json:"protocolVersion"`
+	UpdateCommand     string `json:"updateCommand"`
 }
 
 type apiReply struct {
-	Status int
-	Host   hostJSON   `json:"host"`
-	Hosts  []hostJSON `json:"hosts"`
-	Code   string     `json:"code"`
+	Status  int
+	Host    hostJSON   `json:"host"`
+	Hosts   []hostJSON `json:"hosts"`
+	Code    string     `json:"code"`
+	Message string     `json:"message"`
 }
 
 func (a *controllerAPI) call(method, path string, body any) apiReply {
@@ -315,4 +318,71 @@ func TestSpikePairedHostsAreCarriedOver(t *testing.T) {
 		t.Fatalf("a second import with no file must do nothing: %v", err)
 	}
 	api.assertNoCredentialLeak()
+}
+
+// A host on a worker-host protocol this computer does not support, or on a
+// release from before protocol versions, is shown as needs_update with the
+// command that updates it, and refuses new workers with its own code.
+func TestAPIMarksHostNeedsUpdate(t *testing.T) {
+	fake := workerhost.StartFakeHost(t)
+	api := newControllerAPI(t, fake, "h_local")
+	paired := api.pair("vm", fake.URL, nil)
+	if paired.Status != http.StatusCreated || paired.Host.State != "connected" ||
+		paired.Host.ProtocolVersion != workerhost.ProtocolVersion || paired.Host.UpdateCommand != "" {
+		t.Fatalf("a host on the supported protocol is connected: %d %+v", paired.Status, paired.Host)
+	}
+	// hostBehind: the host is older than this computer, so it is given the
+	// command that updates it. A newer host is not: that command would
+	// downgrade it, and this computer is told to update instead.
+	check := func(wantVersion int, hostBehind bool) {
+		t.Helper()
+		wantCommand, wantReason := "", "update AO on this computer"
+		if hostBehind {
+			wantCommand, wantReason = workerhost.UpdateCommand(""), "update the server"
+		}
+		reply := api.call(http.MethodPost, "/worker-hosts/vm/check", nil)
+		host := reply.Host
+		if host.State != "needs_update" || host.ProtocolVersion != wantVersion ||
+			host.UpdateCommand != wantCommand || !strings.Contains(host.StateReason, wantReason) {
+			t.Fatalf("check = %+v, want needs_update at protocol %d, command %q, reason %q", host, wantVersion, wantCommand, wantReason)
+		}
+		listed := api.call(http.MethodGet, "/worker-hosts", nil)
+		if len(listed.Hosts) != 1 || listed.Hosts[0].State != "needs_update" || listed.Hosts[0].UpdateCommand != wantCommand {
+			t.Fatalf("the needs_update state must be kept and listed: %+v", listed.Hosts)
+		}
+		spawn := api.call(http.MethodPost, "/worker-hosts/vm/sessions", map[string]any{"projectId": "app", "displayName": "task"})
+		if spawn.Status != http.StatusConflict || spawn.Code != "WORKER_HOST_NEEDS_UPDATE" ||
+			strings.Contains(spawn.Message, "install-worker-host") == !hostBehind ||
+			(hostBehind && !strings.Contains(spawn.Message, wantCommand)) {
+			t.Fatalf("spawn = %d %s %q, want a WORKER_HOST_NEEDS_UPDATE refusal (server command: %v)", spawn.Status, spawn.Code, spawn.Message, hostBehind)
+		}
+	}
+
+	fake.SetProtocol(workerhost.ProtocolVersion + 1)
+	check(workerhost.ProtocolVersion+1, false)
+	// It comes before a missing sign-in, which would not make the host usable.
+	fake.SetGitHubSignedOut(true)
+	check(workerhost.ProtocolVersion+1, false)
+	fake.SetGitHubSignedOut(false)
+	fake.SetProtocol(workerhost.ProtocolVersion - 1)
+	check(workerhost.ProtocolVersion-1, true)
+	fake.SetLegacy()
+	check(0, true)
+
+	fake.SetProtocol(workerhost.ProtocolVersion)
+	if reply := api.call(http.MethodPost, "/worker-hosts/vm/check", nil); reply.Host.State != "connected" || reply.Host.UpdateCommand != "" {
+		t.Fatalf("an updated host is connected again: %+v", reply.Host)
+	}
+}
+
+// Pairing a host from before protocol versions is not an error: it is saved
+// and shown as needing an update.
+func TestAPIPairsLegacyHostAsNeedsUpdate(t *testing.T) {
+	fake := workerhost.StartFakeHost(t)
+	fake.SetLegacy()
+	api := newControllerAPI(t, fake, "h_local")
+	paired := api.pair("vm", fake.URL, nil)
+	if paired.Status != http.StatusCreated || paired.Host.State != "needs_update" || paired.Host.ProtocolVersion != 0 {
+		t.Fatalf("pair a legacy host = %d %s %+v", paired.Status, paired.Code, paired.Host)
+	}
 }

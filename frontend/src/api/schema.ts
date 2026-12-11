@@ -11199,6 +11199,7 @@ export interface components {
         IdentityResponse: {
             apiVersion: number;
             hostId: string;
+            workerHostProtocol: number;
         };
         ImportConnectorsRequest: {
             /** @description Candidate IDs to add as connectors. */
@@ -14465,15 +14466,19 @@ export interface components {
             /** @description Live worker sessions on the host, whoever started them. */
             liveWorkers: number;
             name: string;
+            /** @description Worker-host protocol the host last announced; 0 for a release from before protocol versions. */
+            protocolVersion: number;
             /** @description Days a destroyed worker's conversation and branch are kept on the host. */
             retentionDays: number;
             /**
-             * @description Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host.
+             * @description Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated.
              * @enum {string}
              */
-            state: "unknown" | "connected" | "unreachable" | "needs_sign_in";
+            state: "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
             /** @description Why the host is not connected, in words for the user. */
             stateReason?: string;
+            /** @description Only when state is needs_update and the host is on an older protocol than this computer: the command to run on the host to install this computer's release. A host on a newer protocol gets none; update this computer instead. */
+            updateCommand?: string;
             /** @description LAN address the host's authenticated listener answers on. */
             url: string;
             /** @description Most live workers the host may run. */

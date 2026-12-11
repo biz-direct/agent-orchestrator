@@ -284,6 +284,9 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 	if err := refuseUnreachable(host); err != nil {
 		return RemoteSession{}, "", err
 	}
+	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
+		return RemoteSession{}, "", err
+	}
 	body := map[string]any{}
 	if in.Model != "" {
 		body["model"] = in.Model
@@ -373,6 +376,9 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 		return RemoteSession{}, err
 	}
 	if err := refuseUnreachable(host); err != nil {
+		return RemoteSession{}, err
+	}
+	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
 		return RemoteSession{}, err
 	}
 	remoteProjectID, err := s.ensureRemoteProject(ctx, c, host, in.LocalProjectID)
