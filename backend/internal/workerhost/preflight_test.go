@@ -115,22 +115,39 @@ func TestSpawnChecksTheRequestedBaseAndAnExistingWorkerBranch(t *testing.T) {
 	gitIn(t, clone, "checkout", "-b", "feature")
 	commitIn(t, clone, "feature work")
 	_, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", BaseBranch: "origin/feature"})
-	if apiCode(err) != "WORKER_HOST_BRANCH_NOT_PUSHED" || !strings.Contains(apiMessage(err), "Branch feature has a commit that is not on origin") {
+	if apiCode(err) != "WORKER_HOST_BRANCH_NOT_PUSHED" || !strings.Contains(apiMessage(err), "Branch feature is not on origin") {
 		t.Fatalf("an unpushed base branch must be refused, got %v", err)
 	}
 
-	// The worker's own branch, when it exists here with commits origin lacks.
+	// The worker's own branch, when it exists here with commits no origin branch has.
 	_, err = svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Branch: "feature"})
 	if apiCode(err) != "WORKER_HOST_BRANCH_NOT_PUSHED" || !strings.Contains(apiMessage(err), "feature") {
 		t.Fatalf("an unpushed worker branch must be refused, got %v", err)
 	}
 	assertNothingStarted(t, svc, host)
 
-	// A branch with nothing of its own and a worker branch absent here are clean.
+	// A base branch that exists only here, even with nothing of its own, is not
+	// on origin, so the server's clone could not start from it.
 	gitIn(t, clone, "checkout", "main")
-	gitIn(t, clone, "branch", "fresh")
-	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", BaseBranch: "fresh", Branch: "ao/new-work"}); err != nil {
-		t.Fatalf("a branch with no unpushed commits must spawn: %v", err)
+	gitIn(t, clone, "branch", "stack-base")
+	_, err = svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", BaseBranch: "stack-base"})
+	if apiCode(err) != "WORKER_HOST_BRANCH_NOT_PUSHED" || !strings.Contains(apiMessage(err), "Branch stack-base is not on origin") {
+		t.Fatalf("a base branch missing from origin must be refused, got %v", err)
+	}
+
+	// Main's commits pushed only to another origin branch are still missing from origin/main.
+	commitIn(t, clone, "on main, pushed elsewhere")
+	gitIn(t, clone, "push", "origin", "main:elsewhere")
+	_, err = svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
+	if apiCode(err) != "WORKER_HOST_BRANCH_NOT_PUSHED" || !strings.Contains(apiMessage(err), "Branch main has a commit that is not on origin") {
+		t.Fatalf("main ahead of origin/main must be refused, got %v", err)
+	}
+	assertNothingStarted(t, svc, host)
+
+	// A pushed base, and a worker branch absent here, are clean.
+	gitIn(t, clone, "push", "origin", "main")
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Branch: "ao/new-work"}); err != nil {
+		t.Fatalf("a pushed base must spawn: %v", err)
 	}
 }
 

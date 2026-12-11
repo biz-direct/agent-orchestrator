@@ -342,8 +342,9 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   does not answer), `WORKER_HOST_NEEDS_SIGN_IN` (naming GitHub or a coding
   agent), `WORKER_HOST_NEEDS_UPDATE`, `WORKER_HOST_PROJECT_HAS_NO_REMOTE` (the
   project has no `origin`), and `WORKER_HOST_BRANCH_NOT_PUSHED` (the start
-  branch, or an existing worker branch, has commits that are not on `origin`;
-  push it yourself, AO pushes nothing). A host last seen unreachable or signed
+  branch is not on `origin` or has commits `origin/<branch>` lacks, or an
+  existing worker branch has commits on no `origin` branch; push it yourself,
+  AO pushes nothing). A host last seen unreachable or signed
   out is checked again first. A refused spawn never runs on this computer; a
   spawn forced local (`--local` or `--worker-host local`) skips these checks.
 - Reports the worker files with `ao report` are delivered, about every ten

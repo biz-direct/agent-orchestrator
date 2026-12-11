@@ -47,70 +47,68 @@ func projectLabel(p LocalProject) string {
 	return "The project"
 }
 
-// startBranches are the start branch and, if it exists here, the worker's own branch.
-func startBranches(local LocalProject, in SpawnInput) []string {
-	var branches []string
-	add := func(name string) {
-		name = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(name), "refs/heads/"), "origin/")
-		if name == "" {
-			return
-		}
-		for _, existing := range branches {
-			if existing == name {
-				return
-			}
-		}
-		branches = append(branches, name)
-	}
-	base := in.BaseBranch
-	if strings.TrimSpace(base) == "" {
-		base = local.DefaultBranch
-	}
-	add(base)
-	add(in.Branch)
-	return branches
+func branchName(name string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(name), "refs/heads/"), "origin/")
 }
 
-// refuseUnpushed refuses a start branch whose commits are not all on origin; it never pushes.
+// refuseUnpushed refuses a start the server's clone cannot reproduce; it never pushes.
 func refuseUnpushed(ctx context.Context, hostName string, local LocalProject, in SpawnInput) error {
-	if strings.TrimSpace(local.Path) == "" {
+	if strings.TrimSpace(local.Path) == "" || !isDir(local.Path) || !gitRefExists(ctx, local.Path, "HEAD") {
 		return nil
 	}
-	if !isDir(local.Path) {
-		return nil
+	base := branchName(in.BaseBranch)
+	if base == "" {
+		base = branchName(local.DefaultBranch)
 	}
-	for _, branch := range startBranches(local, in) {
-		count, exists, err := unpushedCommits(ctx, local.Path, branch)
-		if err != nil || !exists || count == 0 {
-			continue
+	if base != "" {
+		// The server starts from origin/<base>, so that exact branch must be on origin.
+		if !gitRefExists(ctx, local.Path, "refs/remotes/origin/"+base) {
+			return apierr.Conflict("WORKER_HOST_BRANCH_NOT_PUSHED",
+				fmt.Sprintf("Branch %s is not on origin, and a worker on server %s starts from origin/%s. Push %s first (git push origin %s), or fetch if it was pushed elsewhere; AO does not push for you.",
+					base, hostName, base, base, base),
+				map[string]any{"host": hostName, "branch": base, "onOrigin": false})
 		}
-		commits := strconv.Itoa(count) + " commits that are"
-		if count == 1 {
-			commits = "a commit that is"
+		if err := refuseCommitsBeyond(ctx, hostName, local.Path, base, "refs/remotes/origin/"+base); err != nil {
+			return err
 		}
-		return apierr.Conflict("WORKER_HOST_BRANCH_NOT_PUSHED",
-			fmt.Sprintf("Branch %s has %s not on origin, and a worker on server %s starts from what origin has. Push %s first (git push origin %s); AO does not push for you.",
-				branch, commits, hostName, branch, branch),
-			map[string]any{"host": hostName, "branch": branch, "unpushedCommits": count})
+	}
+	if worker := branchName(in.Branch); worker != "" && worker != base {
+		return refuseCommitsBeyond(ctx, hostName, local.Path, worker, "--remotes=origin")
 	}
 	return nil
 }
 
-// unpushedCommits reads the last fetched state of origin and never contacts it.
-func unpushedCommits(ctx context.Context, repo, branch string) (count int, exists bool, err error) {
+// refuseCommitsBeyond refuses a local branch with commits that upstream does not contain.
+func refuseCommitsBeyond(ctx context.Context, hostName, repo, branch, upstream string) error {
+	count, err := unpushedCommits(ctx, repo, branch, upstream)
+	if err != nil || count == 0 {
+		return nil //nolint:nilerr // a branch git cannot count is not refused
+	}
+	commits := strconv.Itoa(count) + " commits that are"
+	if count == 1 {
+		commits = "a commit that is"
+	}
+	return apierr.Conflict("WORKER_HOST_BRANCH_NOT_PUSHED",
+		fmt.Sprintf("Branch %s has %s not on origin, and a worker on server %s starts from what origin has. Push %s first (git push origin %s); AO does not push for you.",
+			branch, commits, hostName, branch, branch),
+		map[string]any{"host": hostName, "branch": branch, "onOrigin": true, "unpushedCommits": count})
+}
+
+// unpushedCommits counts a local branch's commits that upstream lacks; 0 when the branch is not here.
+func unpushedCommits(ctx context.Context, repo, branch, upstream string) (int, error) {
 	ref := "refs/heads/" + branch
 	if !gitRefExists(ctx, repo, ref) {
-		return 0, false, nil
+		return 0, nil
 	}
-	out, err := runGit(ctx, repo, "rev-list", "--count", ref, "--not", "--remotes=origin")
+	out, err := runGit(ctx, repo, "rev-list", "--count", ref, "--not", upstream)
 	if err != nil {
-		return 0, true, err
+		return 0, err
 	}
-	count, err = strconv.Atoi(strings.TrimSpace(string(out)))
+	count, err := strconv.Atoi(strings.TrimSpace(string(out)))
 	if err != nil {
-		return 0, true, errors.Errorf("read unpushed commit count %q: %w", strings.TrimSpace(string(out)), err)
+		return 0, errors.Errorf("read unpushed commit count %q: %w", strings.TrimSpace(string(out)), err)
 	}
-	return count, true, nil
+	return count, nil
 }
 
 func isDir(path string) bool {
