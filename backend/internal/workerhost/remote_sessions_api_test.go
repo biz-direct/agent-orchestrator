@@ -109,13 +109,13 @@ type sessionsAPI struct {
 	dataDir  string
 }
 
-func newSessionsAPI(t *testing.T, fake *workerhost.FakeHost) *sessionsAPI {
+func newSessionsAPI(t *testing.T, fake *workerhost.FakeHost, configure ...func(*workerhost.Deps)) *sessionsAPI {
 	t.Helper()
 	dataDir := t.TempDir()
-	return newSessionsAPIAt(t, fake, dataDir)
+	return newSessionsAPIAt(t, fake, dataDir, configure...)
 }
 
-func newSessionsAPIAt(t *testing.T, fake *workerhost.FakeHost, dataDir string) *sessionsAPI {
+func newSessionsAPIAt(t *testing.T, fake *workerhost.FakeHost, dataDir string, configure ...func(*workerhost.Deps)) *sessionsAPI {
 	t.Helper()
 	registry, err := sqlite.Open(dataDir)
 	if err != nil {
@@ -123,10 +123,14 @@ func newSessionsAPIAt(t *testing.T, fake *workerhost.FakeHost, dataDir string) *
 	}
 	t.Cleanup(func() { _ = registry.Close() })
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	svc := workerhost.New(workerhost.Deps{
+	deps := workerhost.Deps{
 		Registry: registry, CredentialsPath: filepath.Join(dataDir, "worker-host-credentials.json"),
 		LocalHostID: "h_local", Projects: appProject{}, Orchestrators: noOrchestrators{}, HTTP: fake.Client, Log: log,
-	})
+	}
+	for _, change := range configure {
+		change(&deps)
+	}
+	svc := workerhost.New(deps)
 	local := &localSessions{}
 	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{WorkerHosts: svc, RemoteSessions: svc, Sessions: local}, httpd.ControlDeps{})
 	server := httptest.NewServer(router)
@@ -292,6 +296,30 @@ func TestAPIRefusesRemoteSpawnsItCannotForward(t *testing.T) {
 	}
 	if got := api.call(http.MethodPost, "/sessions", map[string]any{"projectId": "app", "workerHost": "nope"}); got.Status != http.StatusNotFound || got.Code != "WORKER_HOST_NOT_FOUND" {
 		t.Fatalf("unknown server: %+v", got)
+	}
+	workflow := map[string]any{"projectId": "app", "workerHost": "vm", "pipeline": map[string]any{"mode": "workflow", "workflowId": "review"}}
+	if got := api.call(http.MethodPost, "/sessions", workflow); got.Status != http.StatusBadRequest || got.Code != "WORKER_HOST_SPAWN_UNSUPPORTED" {
+		t.Fatalf("a workflow cannot run on a server: %+v", got)
+	}
+	if len(fake.Spawned()) != 0 {
+		t.Fatalf("a refused spawn must reach no server: %+v", fake.Spawned())
+	}
+}
+
+func TestAPIStartsAnExplicitNormalWorkerOnTheServer(t *testing.T) {
+	fake := workerhost.StartFakeHost(t)
+	api := newSessionsAPI(t, fake)
+	api.pair(fake)
+	got := api.call(http.MethodPost, "/sessions", map[string]any{"projectId": "app", "workerHost": "vm", "pipeline": map[string]any{"mode": "normal_worker"}})
+	if got.Status != http.StatusCreated || got.Session.ID != "vm-app-1" {
+		t.Fatalf("--no-pipeline is an ordinary worker and runs on the server: %+v", got)
+	}
+	spawned := fake.Spawned()
+	if len(spawned) != 1 {
+		t.Fatalf("spawned = %+v", spawned)
+	}
+	if pipeline, _ := spawned[0]["pipeline"].(map[string]any); pipeline["mode"] != "normal_worker" {
+		t.Fatalf("the server must run it as an ordinary worker too: %+v", spawned[0])
 	}
 }
 

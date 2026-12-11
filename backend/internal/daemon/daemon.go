@@ -1548,7 +1548,7 @@ func Run(buildVersion string) (retErr error) {
 	// Devices are a Developer mode preview: the desktop turns them on through
 	// PUT /devices/availability, and only then do new sessions hear of them.
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
-	workerHosts := startWorkerHosts(ctx, cfg.DataDir, store, hostIdentity.HostID, cfg.Telemetry.AppVersion, projectSvc, sessionSvc, log)
+	workerHosts := startWorkerHosts(ctx, cfg.DataDir, store, hostIdentity.HostID, cfg.Telemetry.AppVersion, projectSvc, sessionSvc, settingsSvc, log)
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,

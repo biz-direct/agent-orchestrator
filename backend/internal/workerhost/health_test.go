@@ -72,6 +72,11 @@ func TestHealthUnknownWhenFirstSignInCheckIsInconclusive(t *testing.T) {
 		{"agent unknown", func(h *fakeHost) { h.agentAuth = "unknown" }, "Could not confirm the sign-in to a coding agent on the server"},
 		// configured means a credential on disk that nothing has verified.
 		{"only agent configured", func(h *fakeHost) { h.agentAuth = "configured" }, "Could not confirm the sign-in to a coding agent on the server"},
+		// A stored credential the provider check could not reach stays open.
+		{"agent configured, provider unreachable", func(h *fakeHost) {
+			h.agentAuth = "configured"
+			h.agentDiagnostics = []string{"provider_unreachable", "credential_present"}
+		}, "Could not confirm the sign-in to a coding agent on the server"},
 		{"both fail", func(h *fakeHost) { h.githubFails = true; h.readinessFails = true }, "GitHub and a coding agent"},
 	}
 	for _, tc := range cases {
@@ -87,6 +92,25 @@ func TestHealthUnknownWhenFirstSignInCheckIsInconclusive(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A stored login whose access token expired but whose refresh token is still
+// valid is signed in: the agent renews it on its next run. Right after pairing,
+// before any worker has run, the host reads connected (#130).
+func TestHealthConnectedWhenAgentLoginAwaitsRenewal(t *testing.T) {
+	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app")
+	host.set(func(h *fakeHost) {
+		h.agentAuth = "configured"
+		h.agentDiagnostics = []string{"token_renewal_pending", "credential_present"}
+	})
+	view, err := svc.Pair(context.Background(), PairInput{Name: "vm", URL: url, Password: testPassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.State != domain.WorkerHostStateConnected || view.StateReason != "" {
+		t.Fatalf("state = %q (%q), want connected", view.State, view.StateReason)
+	}
+	checkState(t, svc, domain.WorkerHostStateConnected, "")
 }
 
 // A slow report listing must not hold the health checks back.

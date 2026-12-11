@@ -143,8 +143,11 @@ func TestSpawnSkipsTheLocalAgentCheckWhenPlacedOnAServer(t *testing.T) {
 	if out, _, err := executeCLI(t, deps, args...); err != nil || spawns != 1 || !strings.Contains(out, "placed on server vm") {
 		t.Fatalf("a worker placed on a server must not need the agent here: err=%v out=%s", err, out)
 	}
+	if out, _, err := executeCLI(t, deps, append(args, "--no-pipeline")...); err != nil || spawns != 2 || !strings.Contains(out, "placed on server vm") {
+		t.Fatalf("an explicit ordinary worker placed on a server must not need the agent here: err=%v out=%s", err, out)
+	}
 	placedOn = ""
-	if _, _, err := executeCLI(t, deps, args...); err == nil || !strings.Contains(err.Error(), "needs install") || spawns != 1 {
+	if _, _, err := executeCLI(t, deps, args...); err == nil || !strings.Contains(err.Error(), "needs install") || spawns != 2 {
 		t.Fatalf("a local worker still needs the agent here: %v", err)
 	}
 }
