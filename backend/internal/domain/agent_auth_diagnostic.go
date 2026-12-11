@@ -19,6 +19,24 @@ type AgentAuthDiagnostic struct {
 	HTTPStatus int       `json:"httpStatus,omitempty"`
 }
 
+// AgentAuthDiagnosticTokenRenewalPending marks a stored subscription login
+// whose access token has expired while its refresh token is still valid: the
+// harness renews it the next time it runs, so the login is signed in even
+// though no request has proved it yet. It is read from the credential's expiry
+// metadata only, never from a provider call or the token itself.
+const AgentAuthDiagnosticTokenRenewalPending = "token_renewal_pending"
+
+// AgentAuthRenewalPending reports whether the checks found a signed-in login
+// that only awaits its own token renewal.
+func AgentAuthRenewalPending(diagnostics []AgentAuthDiagnostic) bool {
+	for _, d := range diagnostics {
+		if d.Code == AgentAuthDiagnosticTokenRenewalPending {
+			return true
+		}
+	}
+	return false
+}
+
 // NewAgentAuthDiagnostic uses authored explanations rather than exporting raw
 // subprocess or provider messages, which can echo tokens even on failure.
 func NewAgentAuthDiagnostic(method, code string) AgentAuthDiagnostic {
@@ -105,7 +123,7 @@ func NewAgentAuthDiagnostic(method, code string) AgentAuthDiagnostic {
 	case "account_unconfirmed":
 		d.Reason = "The CLI reported a saved login, but could not confirm the account with the provider. The provider may have rejected the saved login, or it could not be reached."
 		d.NextStep = "If updates or sessions fail with an authentication error, log out and log in again."
-	case "token_renewal_pending":
+	case AgentAuthDiagnosticTokenRenewalPending:
 		d.Reason = "Signed in. The stored access token has expired; the harness renews it with its refresh token the next time it runs, so no action is needed."
 	case "provider_accepted":
 		d.Reason = "The provider accepted the selected credential."

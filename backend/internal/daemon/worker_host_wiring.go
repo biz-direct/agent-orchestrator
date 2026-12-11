@@ -44,6 +44,11 @@ func (p workerHostProjects) WorkerHostProject(ctx context.Context, projectID str
 	return local, nil
 }
 
+// GitHubRepoID returns GitHub's id for a github.com origin, or 0.
+func (p workerHostProjects) GitHubRepoID(ctx context.Context, origin string) int64 {
+	return p.projects.CanonicalGitHubRepoID(ctx, origin)
+}
+
 // workerHostOrchestrators delivers relayed worker reports to the newest live
 // orchestrator of a local project.
 type workerHostOrchestrators struct{ sessions *sessionsvc.Service }

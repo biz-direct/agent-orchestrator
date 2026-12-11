@@ -61,6 +61,36 @@ func (s *Service) recordHealth(ctx context.Context, host domain.WorkerHost, heal
 // supported worker-host protocol, and whether GitHub and a coding agent are
 // signed in on it.
 func (s *Service) checkHealth(ctx context.Context, host domain.WorkerHost) domain.WorkerHostHealth {
+	health, _ := s.checkHealthCause(ctx, host)
+	return health
+}
+
+// unreachableCause says why a health check found a host unreachable.
+type unreachableCause int
+
+const (
+	reachable unreachableCause = iota
+	// noAnswer: nothing answered, another installation answers at the
+	// address, or the host failed mid-check.
+	noAnswer
+	// credentialMissing: the host answers as itself, but this computer has no
+	// credential for it.
+	credentialMissing
+	// credentialRejected: the host answers as itself but no longer accepts
+	// this computer's credential.
+	credentialRejected
+)
+
+// checkHealthCause is checkHealth that also says why a host is unreachable.
+func (s *Service) checkHealthCause(ctx context.Context, host domain.WorkerHost) (domain.WorkerHostHealth, unreachableCause) {
+	health, cause := s.probeHealth(ctx, host)
+	if health.State != domain.WorkerHostStateUnreachable {
+		cause = reachable
+	}
+	return health, cause
+}
+
+func (s *Service) probeHealth(ctx context.Context, host domain.WorkerHost) (domain.WorkerHostHealth, unreachableCause) {
 	checkedAt := s.now().UTC()
 	health := domain.WorkerHostHealth{State: domain.WorkerHostStateUnreachable, LiveWorkers: host.Health.LiveWorkers, CheckedAt: &checkedAt}
 
@@ -68,16 +98,16 @@ func (s *Service) checkHealth(ctx context.Context, host domain.WorkerHost) domai
 	probe := &client{http: s.http, base: host.URL, timeout: healthTimeout}
 	if err := probe.do(ctx, http.MethodGet, "/api/v1/identity", nil, nil, &identity); err != nil {
 		health.Reason = "Could not reach the server at " + host.URL
-		return health
+		return health, noAnswer
 	}
 	if identity.HostID != host.HostID {
 		health.Reason = "A different AO installation answers at " + host.URL + "; pair the server again at its current address"
-		return health
+		return health, noAnswer
 	}
 	token, err := s.credentials.get(host.Name)
 	if err != nil || token == "" {
 		health.Reason = "This computer has no credential for the server; pair it again"
-		return health
+		return health, credentialMissing
 	}
 	c := &client{http: s.http, base: host.URL, bearer: token, hostID: host.HostID, timeout: healthTimeout}
 
@@ -90,10 +120,10 @@ func (s *Service) checkHealth(ctx context.Context, host domain.WorkerHost) domai
 		var remote *RemoteError
 		if errors.As(err, &remote) && (remote.Status == http.StatusUnauthorized || remote.Status == http.StatusForbidden) {
 			health.Reason = "The server no longer accepts this computer's credential (it may have been paired from another computer); pair it again"
-			return health
+			return health, credentialRejected
 		}
 		health.Reason = "The server did not answer: " + err.Error()
-		return health
+		return health, noAnswer
 	}
 	health.LiveWorkers = len(workers.Sessions)
 
@@ -103,7 +133,7 @@ func (s *Service) checkHealth(ctx context.Context, host domain.WorkerHost) domai
 	if !ProtocolSupported(identity.WorkerHostProtocol) {
 		health.State = domain.WorkerHostStateNeedsUpdate
 		health.Reason = needsUpdateReason(identity.WorkerHostProtocol)
-		return health
+		return health, noAnswer
 	}
 
 	var missing, unconfirmed []string
@@ -139,7 +169,7 @@ func (s *Service) checkHealth(ctx context.Context, host domain.WorkerHost) domai
 		health.State = domain.WorkerHostStateConnected
 		health.Reason = ""
 	}
-	return health
+	return health, reachable
 }
 
 // signInResult is what a sign-in check observed on the host.
@@ -173,6 +203,14 @@ func (s *Service) githubSignIn(ctx context.Context, c *client) signInResult {
 // domain.EffectiveAgentReadiness: one ready agent is enough, an agent whose
 // readiness is unknown (including a configured but unverified credential)
 // leaves the answer open, and otherwise none is signed in.
+//
+// One configured credential counts as signed in: a stored login whose access
+// token has expired but whose refresh token is still valid. The host reads
+// that from the credential's expiry metadata, and the agent renews it on its
+// next run; the host does not renew it itself, because the refresh token is
+// single-use and a check racing a running agent would sign the account out.
+// Without this, a freshly paired host whose agent is signed in reads unknown
+// until a worker has run there.
 func (s *Service) agentSignIn(ctx context.Context, c *client) signInResult {
 	slow := *c
 	slow.timeout = readinessTimeout
@@ -182,7 +220,8 @@ func (s *Service) agentSignIn(ctx context.Context, c *client) signInResult {
 				State string `json:"state"`
 			} `json:"installation"`
 			Authentication struct {
-				State string `json:"state"`
+				State       string                       `json:"state"`
+				Diagnostics []domain.AgentAuthDiagnostic `json:"diagnostics"`
 			} `json:"authentication"`
 		} `json:"agents"`
 	}
@@ -193,7 +232,13 @@ func (s *Service) agentSignIn(ctx context.Context, c *client) signInResult {
 	}
 	result := signedOut
 	for _, agent := range readiness.Agents {
-		switch domain.EffectiveAgentReadiness(domain.AgentInstallationState(agent.Installation.State), domain.AgentAuthenticationState(agent.Authentication.State)) {
+		installation := domain.AgentInstallationState(agent.Installation.State)
+		authentication := domain.AgentAuthenticationState(agent.Authentication.State)
+		if installation == domain.AgentInstallationInstalled && authentication == domain.AgentAuthenticationConfigured &&
+			domain.AgentAuthRenewalPending(agent.Authentication.Diagnostics) {
+			return signedIn
+		}
+		switch domain.EffectiveAgentReadiness(installation, authentication) {
 		case domain.AgentReadinessReady:
 			return signedIn
 		case domain.AgentReadinessUnknown:
