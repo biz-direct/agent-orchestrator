@@ -40,6 +40,7 @@ import {
 } from "./update-settings";
 import { reconcileFeaturePin } from "./feature-builds";
 import { captureMainError, type MainErrorReason } from "./main-error-capture";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { evaluateEscalation } from "./escalation-evaluator";
 import {
   boundPlainReleaseNotes,
@@ -676,7 +677,7 @@ function claimInstallLock(version: string): void {
   );
   if (!result.acquired) {
     recordUpdateDiagnostic("install-lock-busy", { holderPid: result.holder.pid, holderVersion: result.holder.version });
-    throw new Error(INSTALL_ALREADY_RUNNING_MESSAGE);
+    throw new AoError("UPDATE_INSTALL_ALREADY_RUNNING", INSTALL_ALREADY_RUNNING_MESSAGE);
   }
   recordUpdateDiagnostic("install-lock-acquired", { version });
 }
