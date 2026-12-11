@@ -294,6 +294,9 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		return RemoteSession{}, "", err
 	}
 	defer release(sessionID)
+	if err := s.syncWorkerRules(ctx, c, host.Name, worker.LocalProjectID, worker.RemoteProjectID); err != nil {
+		return RemoteSession{}, "", err
+	}
 	body := map[string]any{}
 	if in.Model != "" {
 		body["model"] = in.Model
@@ -368,6 +371,14 @@ type SpawnInput struct {
 	BaseBranch      string
 	IssueID         string
 	ApprovalMode    string
+	TrackerProvider string
+	// TerminateOnPRMerge nil follows the project's setting, as on this computer.
+	TerminateOnPRMerge *bool
+	FastMode           bool
+	AutoCompactWindow  string
+	// NormalWorker is the explicit choice of an ordinary worker over the
+	// project's default pipeline.
+	NormalWorker bool
 }
 
 // SpawnRemoteSession starts a worker on the host. On first use for a project
@@ -397,6 +408,9 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	if err != nil {
 		return RemoteSession{}, err
 	}
+	if err := s.syncWorkerRules(ctx, c, host.Name, in.LocalProjectID, remoteProjectID); err != nil {
+		return RemoteSession{}, err
+	}
 	clientRequestID := in.ClientRequestID
 	if clientRequestID == "" {
 		clientRequestID = uuid.NewString()
@@ -405,7 +419,8 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	for key, value := range map[string]string{
 		"displayName": in.DisplayName, "prompt": in.Prompt, "harness": in.Harness, "model": in.Model,
 		"effort": in.Effort, "mode": in.Mode, "branch": in.Branch, "baseBranch": in.BaseBranch,
-		"issueId": in.IssueID, "approvalMode": in.ApprovalMode,
+		"issueId": in.IssueID, "approvalMode": in.ApprovalMode, "trackerProvider": in.TrackerProvider,
+		"autoCompactWindow": in.AutoCompactWindow,
 	} {
 		if strings.TrimSpace(value) != "" {
 			request[key] = value
@@ -413,6 +428,15 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	}
 	if in.DisplayName != "" {
 		request["displayNameExplicit"] = true
+	}
+	if in.TerminateOnPRMerge != nil {
+		request["terminateOnPrMerge"] = *in.TerminateOnPRMerge
+	}
+	if in.FastMode {
+		request["fastMode"] = true
+	}
+	if in.NormalWorker {
+		request["pipeline"] = domain.PipelineSelection{Mode: domain.PipelineModeNormalWorker}
 	}
 	var spawned struct {
 		Session json.RawMessage `json:"session"`

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -17,8 +18,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
@@ -153,19 +157,77 @@ func (h *hostSessions) RequestKill(_ context.Context, id domain.SessionID) (sess
 	return sessionmanager.KillResult{Freed: true}, nil
 }
 
+// configuredProject is the local project "app" with settings of its own.
+type configuredProject struct{ config domain.ProjectConfig }
+
+func (p configuredProject) WorkerHostProject(_ context.Context, id string) (workerhost.LocalProject, error) {
+	if id != "app" {
+		return workerhost.LocalProject{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
+	return workerhost.LocalProject{ID: "app", Name: "app", Repo: "https://github.com/acme/app", Config: p.config}, nil
+}
+
+// hostSettings is the worker host's settings service, in memory; the route in
+// front of it is the real daemon's.
+type hostSettings struct {
+	controllers.SettingsService
+	mu    sync.Mutex
+	rules string
+}
+
+func (h *hostSettings) SetGlobalWorkerRules(_ context.Context, rules string) (settingssvc.Snapshot, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.rules = rules
+	return settingssvc.Snapshot{GlobalWorkerRules: rules}, nil
+}
+
+func (h *hostSettings) ChatHarnesses([]domain.AgentHarness) []domain.AgentHarness { return nil }
+func (h *hostSettings) Offering() settingssvc.Offering                            { return settingssvc.Offering{} }
+
+func (h *hostSettings) get() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.rules
+}
+
+type localRules string
+
+func (r localRules) GlobalWorkerRules(context.Context) (string, error) { return string(r), nil }
+
 // The controller's worker-host client is run against a real daemon API, so
 // the fake host the other tests use cannot drift from the real contract.
 func TestContractWorkerHostClientAgainstARealDaemonAPI(t *testing.T) {
+	ctx := context.Background()
 	sessions := &hostSessions{}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	hostStore, err := sqlite.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = hostStore.Close() })
+	if err := hostStore.UpsertProject(ctx, domain.ProjectRecord{
+		ID: "vm-app", Path: t.TempDir(), RepoOriginURL: "https://github.com/acme/app", Kind: domain.ProjectKindSingleRepo, RegisteredAt: time.Now().UTC(),
+		Config: domain.ProjectConfig{SessionPrefix: "vm-app", AgentRules: "server rules", Env: map[string]string{"HOST_ONLY": "1"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hostSettings := &hostSettings{rules: "server global rules"}
 	hostRouter := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
 		HostID: "h_host", Sessions: sessions, Mobile: &controllers.MobileController{Bridge: hostBridge{}},
+		Projects: projectsvc.New(hostStore), Settings: hostSettings,
 	}, httpd.ControlDeps{})
 	host := httptest.NewServer(hostRouter)
 	t.Cleanup(host.Close)
 
 	fake := &workerhost.FakeHost{URL: host.URL, Client: host.Client()}
-	api := newSessionsAPI(t, fake)
+	local := domain.ProjectConfig{
+		AgentRules: "Mac project rules", Env: map[string]string{"API_TOKEN": "mac-secret-value"},
+		Worker: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "gpt-5", Permissions: domain.PermissionModeAcceptEdits}},
+	}
+	api := newSessionsAPI(t, fake, func(d *workerhost.Deps) {
+		d.Projects, d.WorkerRules = configuredProject{config: local}, localRules("Mac global rules")
+	})
 	api.pair(fake)
 	// Cloning needs the host's project service; the link stands in for a clone
 	// that already happened, so the session calls are what is checked here.
@@ -179,6 +241,17 @@ func TestContractWorkerHostClientAgainstARealDaemonAPI(t *testing.T) {
 	}
 	if got := sessions.spawns[0]; got.ProjectID != "vm-app" || got.Kind != domain.KindWorker || got.Prompt != "do it" || got.DisplayName != "task" {
 		t.Fatalf("the host received %+v", got)
+	}
+	if rules := hostSettings.get(); rules != "Mac global rules" {
+		t.Fatalf("the host's global worker rules = %q", rules)
+	}
+	row, _, err := hostStore.GetProject(ctx, "vm-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg := row.Config; cfg.AgentRules != "Mac project rules" || cfg.Worker.Harness != domain.HarnessCodex || cfg.Worker.AgentConfig.Model != "gpt-5" ||
+		cfg.Worker.AgentConfig.Permissions != domain.PermissionModeAcceptEdits || cfg.SessionPrefix != "vm-app" || len(cfg.Env) != 1 || cfg.Env["HOST_ONLY"] != "1" {
+		t.Fatalf("the real host project must take this computer's worker settings and keep its own: %+v", cfg)
 	}
 
 	remote, ok := byID(api.call(http.MethodGet, "/sessions", nil).Sessions)["vm-app-1"]

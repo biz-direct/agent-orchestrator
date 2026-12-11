@@ -2769,3 +2769,19 @@ func isRulesFileError(err error) bool {
 	var rfe *rulesfile.Error
 	return errors.As(err, &rfe)
 }
+
+// RemoteSpawnPermission is the approval mode a worker placed on a worker host
+// takes from its parent session here, refusing one above the parent's ceiling.
+func (s *Service) RemoteSpawnPermission(ctx context.Context, cfg ports.SpawnConfig) (domain.PermissionMode, error) {
+	resolver, ok := s.manager.(interface {
+		RemoteSpawnPermission(ctx context.Context, cfg ports.SpawnConfig) (domain.PermissionMode, error)
+	})
+	if !ok || cfg.ParentSessionID == "" {
+		return cfg.AgentConfig.Permissions, nil
+	}
+	mode, err := resolver.RemoteSpawnPermission(ctx, cfg)
+	if err != nil {
+		return "", toSpawnAPIError(err)
+	}
+	return mode, nil
+}
