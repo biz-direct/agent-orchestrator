@@ -63,6 +63,11 @@ type fakeHost struct {
 	// reportsAsked receives a value as each listing starts waiting.
 	reportsStall chan struct{}
 	reportsAsked chan struct{}
+	// cloneRefusals makes a clone of these URLs answer 400 GIT_CLONE_FAILED
+	// with the given message, as git refusing it; cloneAttempts records the
+	// URL of every clone request.
+	cloneRefusals map[string]string
+	cloneAttempts []string
 }
 
 // set changes the fake host's state under its lock.
@@ -208,6 +213,11 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			prefix, _ = config["sessionPrefix"].(string)
 		}
 		remoteURL, _ := body["remoteUrl"].(string)
+		f.cloneAttempts = append(f.cloneAttempts, remoteURL)
+		if message, refused := f.cloneRefusals[remoteURL]; refused {
+			write(w, http.StatusBadRequest, map[string]any{"error": "bad_request", "code": "GIT_CLONE_FAILED", "message": message})
+			return
+		}
 		parent, _ := body["destinationParent"].(string)
 		project := map[string]string{"id": id, "repo": remoteURL, "parent": parent, "sessionPrefix": prefix}
 		f.projects = append(f.projects, project)
