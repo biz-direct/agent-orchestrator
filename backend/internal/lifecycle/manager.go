@@ -281,6 +281,10 @@ type Manager struct {
 	projects         projectConfigLoader
 	operationGateMu  sync.RWMutex
 	operationGate    sessionOperationGate
+	// parked is late-bound to Session Manager, which wakes parked workers.
+	// Nil leaves every exited session undeliverable.
+	parkedMu sync.RWMutex
+	parked   ParkedSessions
 	// dataDir backs ReconcileSessionOutputType's artifact-dir fallback for
 	// sessions rows created before session_output_type/artifact_dir existed.
 	dataDir string
@@ -386,6 +390,52 @@ func (m *Manager) SetSessionOperationGate(gate sessionOperationGate) {
 	m.operationGateMu.Lock()
 	m.operationGate = gate
 	m.operationGateMu.Unlock()
+}
+
+// ParkedSessions is Session Manager's view of parked workers: whether one is
+// parked, and the wake that delivers a nudge to it.
+type ParkedSessions interface {
+	IsParked(ctx context.Context, id domain.SessionID) (bool, error)
+	sessionguard.ParkedWaker
+}
+
+// SetParkedSessions lets reaction nudges reach parked workers: their delivery
+// gates treat a parked session as deliverable, and the guard wakes it before
+// delivering. A crashed or deliberately exited agent stays undeliverable.
+func (m *Manager) SetParkedSessions(parked ParkedSessions) {
+	m.parkedMu.Lock()
+	m.parked = parked
+	m.parkedMu.Unlock()
+	if m.guard != nil {
+		var waker sessionguard.ParkedWaker
+		if parked != nil {
+			waker = parked
+		}
+		m.guard.SetParkedWaker(waker)
+	}
+}
+
+// undeliverable reports whether a nudge has nowhere to go: the session ended,
+// or its agent exited and it is not parked (a parked worker wakes for it).
+func (m *Manager) undeliverable(ctx context.Context, rec domain.SessionRecord) bool {
+	if rec.IsTerminated {
+		return true
+	}
+	if rec.Activity.State != domain.ActivityExited {
+		return false
+	}
+	m.parkedMu.RLock()
+	parked := m.parked
+	m.parkedMu.RUnlock()
+	if parked == nil {
+		return true
+	}
+	is, err := parked.IsParked(ctx, rec.ID)
+	if err != nil {
+		slog.Default().WarnContext(ctx, "lifecycle: read parked state", "session", rec.ID, "err", err)
+		return true
+	}
+	return !is
 }
 
 func (m *Manager) sessionMutationInProgress(id domain.SessionID) bool {

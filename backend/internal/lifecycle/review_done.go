@@ -108,7 +108,7 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 	if err != nil || !ok {
 		return err
 	}
-	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+	if m.undeliverable(ctx, rec) {
 		return nil
 	}
 	runs, err := store.ListPendingReviewRunNotices(ctx, id)
@@ -141,6 +141,13 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 			sendCtx = ports.WithClientMessageID(ctx, reviewNoticeClientID(run, run.WorkerNoticeAttempts))
 		}
 		outcome, err := m.guard.Nudge(sendCtx, id, msg)
+		if outcome == sessionguard.SuppressedWakeFailed {
+			// The parked worker did not wake. The session shows the failure;
+			// the notice stays pending, and a wake that never delivered it does
+			// not count toward its attempt cap.
+			slog.Default().WarnContext(ctx, "lifecycle: review done notice waits for a parked worker that failed to wake", "session", id, "run", run.ID, "err", err)
+			return nil
+		}
 		if errors.Is(err, ports.ErrDeliveryUnconfirmed) {
 			// The message reached the worker's pane; only its acceptance was
 			// not confirmed, and the messenger already re-sent Enter. Count it

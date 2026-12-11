@@ -234,6 +234,30 @@ type parkedDelivery struct {
 	text            string
 	clientMessageID string
 	options         ports.MessageDeliveryOptions
+	// retried says the caller delivers text again on its next attempt, as
+	// lifecycle nudges do, so a failed wake must not also keep it: the next
+	// wake would deliver it twice.
+	retried bool
+}
+
+// WakeParkedForNudge wakes a parked worker for a lifecycle nudge (CI failure,
+// review comments, a merge conflict, a review notice) and delivers msg,
+// preceded by the resume notice. It reports false, with nothing done, when the
+// session is not parked. A failed wake leaves the session parked and marked
+// as needing attention but does not keep msg, because lifecycle retries the
+// nudge on its next observation. A client message id carried by ctx travels
+// with the message, so a Chat relay can be settled by it.
+func (m *Manager) WakeParkedForNudge(ctx context.Context, id domain.SessionID, msg string) (bool, error) {
+	woken, err := m.wakeForDelivery(ctx, id, parkedDelivery{
+		text:            msg,
+		clientMessageID: ports.ClientMessageIDFromContext(ctx),
+		options:         ports.MessageDeliveryOptions{InteractionAt: m.clock()},
+		retried:         true,
+	})
+	if err != nil && !woken {
+		return false, errors.Errorf("wake %s for nudge: %w", id, err)
+	}
+	return woken, err
 }
 
 // wakeForDelivery wakes a parked session and delivers d to it. It reports
@@ -268,7 +292,7 @@ func (m *Manager) wakeParked(ctx context.Context, rec domain.SessionRecord, fact
 	ps, _ := m.parkingStore()
 	undelivered := func(kept []string) []string {
 		out := append([]string(nil), kept...)
-		if d != nil {
+		if d != nil && !d.retried {
 			out = append(out, d.text)
 		}
 		return out

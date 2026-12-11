@@ -84,6 +84,11 @@ const (
 	// User-initiated Deliver refuses so the caller can retry; it is retryable
 	// because the composer clears as soon as the operator submits or discards.
 	SuppressedComposerBusy
+	// SuppressedWakeFailed means the session is parked and AO could not
+	// resume its exact conversation to deliver the message. The session stays
+	// parked and needs attention; the message was not kept, so the caller
+	// retries it on its next attempt.
+	SuppressedWakeFailed
 )
 
 // String names the outcome for logs.
@@ -107,9 +112,20 @@ func (o Outcome) String() string {
 		return "suppressed_startup_pending"
 	case SuppressedComposerBusy:
 		return "suppressed_composer_busy"
+	case SuppressedWakeFailed:
+		return "suppressed_wake_failed"
 	default:
 		return "suppressed_unknown"
 	}
+}
+
+// ParkedWaker wakes a parked session and delivers a message to it. handled
+// is false, with nothing done, when the session is not parked. A failed wake
+// leaves the session parked and marked as needing attention, and does not
+// keep msg: the caller owns the retry. A client message id carried by ctx
+// (ports.WithClientMessageID) travels with the message.
+type ParkedWaker interface {
+	WakeParkedForNudge(ctx context.Context, id domain.SessionID, msg string) (handled bool, err error)
 }
 
 // Guard is the guarded pane-write primitive shared by the session manager and
@@ -127,6 +143,9 @@ type Guard struct {
 
 	startupGateMu           sync.RWMutex
 	startupSignalGatesInput func(domain.AgentHarness) bool
+
+	parkedMu sync.RWMutex
+	parked   ParkedWaker
 }
 
 var _ ports.AgentMessenger = (*Guard)(nil)
@@ -186,6 +205,47 @@ func (g *Guard) SetStartupSignalGate(pred func(domain.AgentHarness) bool) {
 	g.startupGateMu.Lock()
 	g.startupSignalGatesInput = pred
 	g.startupGateMu.Unlock()
+}
+
+// SetParkedWaker routes every leased write (Deliver, Nudge, NudgeUrgent,
+// NudgeCoordination) to a parked session through w instead of the pane: the
+// agent of a parked session is stopped, so the write needs a wake first. Only
+// a guard whose writes do not already pass through Session Manager's own
+// wake-on-send (lifecycle's) sets it. Writes under an AO mutation are never
+// handed off. Nil turns the hand-off off.
+func (g *Guard) SetParkedWaker(w ParkedWaker) {
+	g.parkedMu.Lock()
+	g.parked = w
+	g.parkedMu.Unlock()
+}
+
+// wakeParked hands msg to the parked waker. It runs before the input lease is
+// taken: a terminal wake closes input admission and waits for leases to drain.
+func (g *Guard) wakeParked(ctx context.Context, id domain.SessionID, msg string) (Outcome, bool, error) {
+	g.parkedMu.RLock()
+	w := g.parked
+	g.parkedMu.RUnlock()
+	if w == nil {
+		return SuppressedUnknown, false, nil
+	}
+	handled, err := w.WakeParkedForNudge(ctx, id, msg)
+	if !handled {
+		if err != nil {
+			return SuppressedUnknown, true, errors.Errorf("guard %s: read parked state: %w", id, err)
+		}
+		return SuppressedUnknown, false, nil
+	}
+	if errors.Is(err, ports.ErrDeliveryUnconfirmed) {
+		// The woken agent got the message; only its acceptance went unseen.
+		// Counting it as sent keeps a retry from delivering it twice.
+		g.logger.Warn("sessionguard: message to a woken parked session unconfirmed", "sessionID", id, "error", err)
+		return Sent, true, nil
+	}
+	if err != nil {
+		g.logger.Info("sessionguard: write suppressed", "sessionID", id, "reason", SuppressedWakeFailed.String(), "error", err)
+		return SuppressedWakeFailed, true, errors.Errorf("guard %s: %w", id, err)
+	}
+	return Sent, true, nil
 }
 
 // Send satisfies ports.AgentMessenger so a Guard can sit in for the raw
@@ -394,6 +454,9 @@ func (g *Guard) send(ctx context.Context, id domain.SessionID, msg string, refus
 }
 
 func (g *Guard) sendThenChecked(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), composerBusy func(context.Context, domain.SessionRecord) (bool, func()), after func(context.Context) error) (Outcome, error) {
+	if outcome, handled, err := g.wakeParked(ctx, id, msg); handled {
+		return outcome, err
+	}
 	g.leaseMu.RLock()
 	lease := g.lease
 	g.leaseMu.RUnlock()

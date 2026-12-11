@@ -988,6 +988,9 @@ var (
 	_ sessionmanager.ChatWakeWaiter       = chatLauncher{}
 	_ sessionmanager.ChatVersionRefresher = chatLauncher{}
 	_ sessionmanager.ChatUpdateHibernator = chatLauncher{}
+	// daemon.go hands Session Manager to lifecycle so nudges wake parked
+	// workers; it finds the capability by type assertion.
+	_ lifecycle.ParkedSessions = (*sessionmanager.Manager)(nil)
 )
 
 // ArmChatHandoff closes Chat intake and dispatch synchronously at transition
