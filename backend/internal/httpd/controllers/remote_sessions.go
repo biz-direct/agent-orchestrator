@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -167,21 +168,7 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_UNAVAILABLE", "This daemon cannot run sessions on a server", nil)
 		return
 	}
-	var unsupported string
-	switch {
-	case in.Kind != domain.KindWorker:
-		unsupported = "only workers can run on a server"
-	case len(in.Attachments) > 0:
-		unsupported = "attachments cannot be sent to a worker on a server yet"
-	case in.Pipeline != nil:
-		unsupported = "a pipeline cannot run on a server"
-	case in.RequestedOutput != "":
-		unsupported = "a session that produces an artifact or onboarding stays on this computer"
-	case in.AccountID != "":
-		unsupported = "an agent account on this computer cannot be used on a server"
-	}
-	if unsupported != "" {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_SPAWN_UNSUPPORTED", "Cannot start this session on "+host+": "+unsupported, nil)
+	if refuseRemoteSpawn(w, r, host, remoteSpawnUnsupported(in.Kind, len(in.Attachments) > 0 || referencesStagedAttachments(in.Prompt), in.Pipeline != nil, in.RequestedOutput, in.AccountID)) {
 		return
 	}
 	rs, err := c.Remote.SpawnRemoteSession(r.Context(), workerhost.SpawnInput{
@@ -196,4 +183,69 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: c.remoteSessionView(rs), Placement: placement})
+}
+
+// remoteSpawnUnsupported says why a session cannot start on a server, or ""
+// when it can.
+func remoteSpawnUnsupported(kind domain.SessionKind, attachments, pipeline bool, output domain.RequestedOutput, accountID string) string {
+	switch {
+	case kind != domain.KindWorker:
+		return "only workers can run on a server"
+	case attachments:
+		return "attachments cannot be sent to a worker on a server yet"
+	case pipeline:
+		return "a pipeline cannot run on a server"
+	case output != "":
+		return "a session that produces an artifact or onboarding stays on this computer"
+	case strings.TrimSpace(accountID) != "":
+		return "an agent account on this computer cannot be used on a server"
+	}
+	return ""
+}
+
+func refuseRemoteSpawn(w http.ResponseWriter, r *http.Request, host, unsupported string) bool {
+	if unsupported == "" {
+		return false
+	}
+	envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_SPAWN_UNSUPPORTED", "Cannot start this session on "+host+": "+unsupported, nil)
+	return true
+}
+
+// delegateRemote starts a task from the New Task composer on a server. The
+// server's own daemon names it and picks the project's agent when none is set.
+func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Request, in DelegateTaskRequest, host string, placement *SpawnPlacement) {
+	if c.Remote == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_UNAVAILABLE", "This daemon cannot run sessions on a server", nil)
+		return
+	}
+	if refuseRemoteSpawn(w, r, host, remoteSpawnUnsupported(domain.KindWorker, len(in.Attachments) > 0 || referencesStagedAttachments(in.Brief), in.Pipeline != nil, "", in.AccountID)) {
+		return
+	}
+	effort := ""
+	if in.Effort != nil {
+		effort = strings.TrimSpace(*in.Effort)
+	}
+	rs, err := c.Remote.SpawnRemoteSession(r.Context(), workerhost.SpawnInput{
+		Host: host, LocalProjectID: string(in.ProjectID), ClientRequestID: in.ClientRequestID,
+		Prompt: domain.SanitizeControlChars(in.Brief), Harness: string(in.Agent),
+		Model: domain.SanitizeControlChars(strings.TrimSpace(in.Model)), Effort: effort, Mode: string(in.Mode),
+		Branch: domain.SanitizeControlChars(strings.TrimSpace(in.Branch)), BaseBranch: strings.TrimSpace(in.BaseBranch),
+		ApprovalMode: string(in.ApprovalMode),
+	})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, DelegateTaskResponse{OK: true, WorkerID: domain.SessionID(rs.ID), Placement: placement})
+}
+
+// stagedAttachmentPath is a file the composer staged into a prepared worktree
+// on this computer (attachmentstore.WorkspaceDir), named in the brief.
+var stagedAttachmentPath = regexp.MustCompile(`(?:^|[\s(])\.ao/attachments/(?:attachment|image)-[A-Za-z0-9]`)
+
+// referencesStagedAttachments reports a brief that points at files staged on
+// this computer: a server would get the words but not the files, so the task
+// counts as one with attachments and stays here.
+func referencesStagedAttachments(brief string) bool {
+	return stagedAttachmentPath.MatchString(brief)
 }

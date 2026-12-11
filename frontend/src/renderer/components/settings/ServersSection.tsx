@@ -23,6 +23,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { GlobalWorkerPlacementSection } from "../WorkerPlacement";
 
 /**
  * Settings › Servers: the worker hosts this computer is paired with, talked to
@@ -53,9 +54,14 @@ async function fetchServers(): Promise<WorkerHost[]> {
 	return data.hosts;
 }
 
+/** The registered servers, refreshed while shown; shared with the placement controls. */
+export function useServersQuery() {
+	return useQuery({ queryKey: serversQueryKey, queryFn: fetchServers, refetchInterval: REFRESH_MS });
+}
+
 export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 	const { t } = useTranslation();
-	const servers = useQuery({ queryKey: serversQueryKey, queryFn: fetchServers, refetchInterval: REFRESH_MS });
+	const servers = useServersQuery();
 	const [adding, setAdding] = useState(false);
 	const [editing, setEditing] = useState<WorkerHost | null>(null);
 	const hosts = servers.data ?? [];
@@ -86,13 +92,14 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 					hosts.map((host) => <ServerRow key={host.name} host={host} onEdit={() => setEditing(host)} />)
 				)}
 			</SettingsSection>
+			<GlobalWorkerPlacementSection hosts={hosts} />
 			{adding ? <AddServerDialog onClose={() => setAdding(false)} /> : null}
 			{editing ? <EditServerDialog host={editing} onClose={() => setEditing(null)} /> : null}
 		</>
 	);
 }
 
-function stateLabel(state: WorkerHostState, t: TFunction): string {
+export function serverStateLabel(state: WorkerHostState, t: TFunction): string {
 	switch (state) {
 		case "connected":
 			return t("settings.servers.state.connected");
@@ -127,7 +134,7 @@ function StateGlyph({ state }: { state: WorkerHostState }) {
 }
 
 /** What the server needs from the person, in the daemon's words where it gave them. */
-function stateDetail(host: WorkerHost, t: TFunction): string | null {
+export function serverStateDetail(host: WorkerHost, t: TFunction): string | null {
 	switch (host.state) {
 		case "needs_sign_in":
 			return host.stateReason || t("settings.servers.signInFallback");
@@ -141,7 +148,7 @@ function stateDetail(host: WorkerHost, t: TFunction): string | null {
 
 function ServerRow({ host, onEdit }: { host: WorkerHost; onEdit: () => void }) {
 	const { t } = useTranslation();
-	const detail = stateDetail(host, t);
+	const detail = serverStateDetail(host, t);
 	const command = host.state === "needs_update" ? host.updateCommand : undefined;
 	return (
 		<SettingsRow
@@ -153,7 +160,7 @@ function ServerRow({ host, onEdit }: { host: WorkerHost; onEdit: () => void }) {
 				<>
 					<span className="font-mono">{host.url}</span>
 					{" · "}
-					<span data-testid="server-state">{stateLabel(host.state, t)}</span>
+					<span data-testid="server-state">{serverStateLabel(host.state, t)}</span>
 					{" · "}
 					<span className="tabular-nums" data-testid="server-slots">
 						{t("settings.servers.slots", { used: host.liveWorkers, limit: host.workerLimit })}

@@ -1675,6 +1675,9 @@ type DelegateTaskRequest struct {
 	// workflow, or the normal worker. Omitted, the project's default workflow
 	// applies.
 	Pipeline *domain.PipelineSelection `json:"pipeline,omitempty"`
+	// WorkerHost is where the task runs: omitted lets placement decide,
+	// "local" keeps it on this computer, a server name runs it on that server.
+	WorkerHost string `json:"workerHost,omitempty" maxLength:"32"`
 }
 
 // PrepareTaskResponse returns the opaque token for a speculative task workspace.
@@ -1692,6 +1695,9 @@ type DelegateTaskResponse struct {
 	// Pipeline is the workflow that will start on the new task once it is ready,
 	// or the reason it will not. Absent for an ordinary worker.
 	Pipeline *pipelineruns.IntentView `json:"pipeline,omitempty"`
+	// Placement says where the task runs and why. Absent when this daemon
+	// does not place sessions.
+	Placement *SpawnPlacement `json:"placement,omitempty"`
 }
 
 // SessionPRFacts is the pull-request read shape returned under session PR routes.
