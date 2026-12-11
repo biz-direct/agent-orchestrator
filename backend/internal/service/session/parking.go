@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -11,6 +12,7 @@ import (
 // parkCommander keeps parking optional for focused service fakes.
 type parkCommander interface {
 	Park(ctx context.Context, id domain.SessionID, reason domain.ParkReason, note string) (domain.SessionRecord, error)
+	ParkUntil(ctx context.Context, id domain.SessionID, reason domain.ParkReason, note string, wakeAt time.Time) (domain.SessionRecord, error)
 	Wake(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error)
 	IsParked(ctx context.Context, id domain.SessionID) (bool, error)
 }
@@ -63,13 +65,20 @@ func (s *Service) parker() (parkCommander, error) {
 	return manager, nil
 }
 
-// Park stops a worker's agent on purpose and records it as parked.
-func (s *Service) Park(ctx context.Context, id domain.SessionID, note string) (domain.Session, error) {
+// Park stops a worker's agent on purpose and records it as parked. With a
+// wake time, a sweep wakes it then and delivers note as its first message;
+// a worker that is parked already gets the new wake time.
+func (s *Service) Park(ctx context.Context, id domain.SessionID, note string, wakeAt *time.Time) (domain.Session, error) {
 	manager, err := s.parker()
 	if err != nil {
 		return domain.Session{}, err
 	}
-	rec, err := manager.Park(ctx, id, domain.ParkReasonManual, note)
+	var rec domain.SessionRecord
+	if wakeAt != nil {
+		rec, err = manager.ParkUntil(ctx, id, domain.ParkReasonManual, note, *wakeAt)
+	} else {
+		rec, err = manager.Park(ctx, id, domain.ParkReasonManual, note)
+	}
 	if err != nil {
 		return domain.Session{}, toAPIError(err)
 	}

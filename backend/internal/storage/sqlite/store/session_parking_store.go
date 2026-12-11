@@ -47,6 +47,7 @@ func (s *Store) ParkSession(ctx context.Context, id domain.SessionID, parking do
 		Reason:    string(parking.Reason),
 		Note:      parking.Note,
 		Launch:    parking.Launch,
+		WakeAt:    timePtrToNullTime(parking.WakeAt),
 	})
 	if err != nil {
 		return false, errors.Errorf("park session %s: %w", id, err)
@@ -91,6 +92,31 @@ func (s *Store) SetSessionParkingPendingMessages(ctx context.Context, id domain.
 	return nil
 }
 
+// SetSessionParkingWakeAt sets, or with a nil wakeAt clears, when a sweep
+// wakes the parked session, and the note it delivers then.
+func (s *Store) SetSessionParkingWakeAt(ctx context.Context, id domain.SessionID, wakeAt *time.Time, note string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if _, err := s.qw.SetSessionParkingWakeAt(ctx, gen.SetSessionParkingWakeAtParams{
+		WakeAt:    timePtrToNullTime(wakeAt),
+		Note:      note,
+		SessionID: string(id),
+	}); err != nil {
+		return errors.Errorf("set wake time of %s: %w", id, err)
+	}
+	return nil
+}
+
+// SetSessionParkingLaunch moves the parked fact to the launch a wake started.
+func (s *Store) SetSessionParkingLaunch(ctx context.Context, id domain.SessionID, launch string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if _, err := s.qw.SetSessionParkingLaunch(ctx, gen.SetSessionParkingLaunchParams{Launch: launch, SessionID: string(id)}); err != nil {
+		return errors.Errorf("move parking of %s to launch %s: %w", id, launch, err)
+	}
+	return nil
+}
+
 // ClearSessionParking removes the session's parked fact.
 func (s *Store) ClearSessionParking(ctx context.Context, id domain.SessionID) error {
 	s.writeMu.Lock()
@@ -111,6 +137,7 @@ func parkingFromRow(row gen.SessionParking) domain.SessionParking {
 		Launch:          row.Launch,
 		WakeFailedAt:    nullTimeToTimePtr(row.WakeFailedAt),
 		WakeError:       row.WakeError,
+		WakeAt:          nullTimeToTimePtr(row.WakeAt),
 		PendingMessages: pending,
 	}
 }
