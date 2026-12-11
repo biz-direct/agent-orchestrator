@@ -440,7 +440,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	if c.Placement != nil {
 		placed, err := c.Placement.Place(r.Context(), workerhost.PlacementInput{
 			Override: in.WorkerHost, ProjectID: in.ProjectID, Kind: in.Kind, RequestedOutput: in.RequestedOutput,
-			Pipeline: in.Pipeline, HasAttachments: len(in.Attachments) > 0, HasAccount: strings.TrimSpace(in.AccountID) != "",
+			Pipeline: in.Pipeline, HasAttachments: len(in.Attachments) > 0 || referencesStagedAttachments(in.Prompt), HasAccount: strings.TrimSpace(in.AccountID) != "",
 		})
 		if err != nil {
 			envelope.WriteError(w, r, err)
@@ -2832,7 +2832,7 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 	if c.Placement != nil {
 		placed, err := c.Placement.Place(r.Context(), workerhost.PlacementInput{
 			Override: in.WorkerHost, ProjectID: in.ProjectID, Kind: domain.KindWorker, Pipeline: in.Pipeline,
-			HasAttachments: len(in.Attachments) > 0, HasAccount: strings.TrimSpace(in.AccountID) != "",
+			HasAttachments: len(in.Attachments) > 0 || referencesStagedAttachments(in.Brief), HasAccount: strings.TrimSpace(in.AccountID) != "",
 		})
 		if err != nil {
 			envelope.WriteError(w, r, err)

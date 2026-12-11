@@ -210,3 +210,28 @@ func TestResolveRouteKeepsAttachmentsAccountsAndPipelinesHere(t *testing.T) {
 		}
 	}
 }
+
+func TestDelegateRouteKeepsABriefWithStagedFilesHere(t *testing.T) {
+	srv, svc, remote := newPlacementServer(t, "vm")
+	if body, status, _ := doRequest(t, srv, "PUT", "/api/v1/worker-placement/default", `{"runsOn":"vm"}`); status != http.StatusOK {
+		t.Fatalf("set default: %d %s", status, body)
+	}
+	brief := `Fix this\n\nAttached files (read these files in the workspace for context):\n- .ao/attachments/image-ab12.png`
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/orchestrators/delegate", `{"projectId":"ao","brief":"`+brief+`","taskPreparation":"prep-1"}`)
+	if status != http.StatusAccepted || svc.delegationInput.ProjectID != "ao" || len(remote.spawned) != 0 {
+		t.Fatalf("staged files must keep the task here: %d %s %+v", status, body, remote.spawned)
+	}
+	if _, placed := delegatePlacementOf(t, body); placed.RunsOn != "local" || placed.Reason != "attachments" {
+		t.Fatalf("placement %+v", placed)
+	}
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/orchestrators/delegate", `{"projectId":"ao","brief":"`+brief+`","workerHost":"vm"}`)
+	assertErrorCode(t, body, status, http.StatusBadRequest, "WORKER_HOST_SPAWN_UNSUPPORTED")
+	if len(remote.spawned) != 0 {
+		t.Fatalf("staged files reached the server: %+v", remote.spawned)
+	}
+	// Prose that mentions the folder is not a staged file.
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/orchestrators/delegate", `{"projectId":"ao","brief":"Clean up the .ao/attachments folder handling"}`)
+	if status != http.StatusAccepted || len(remote.spawned) != 1 {
+		t.Fatalf("plain brief: %d %s", status, body)
+	}
+}

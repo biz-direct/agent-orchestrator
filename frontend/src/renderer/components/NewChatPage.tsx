@@ -128,9 +128,13 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const [fallbackStarting, setFallbackStarting] = useState(false);
 	const [heldAttachments, setHeldAttachments] = useState<FileAttachmentPayload[]>([]);
 	const [attachmentsPreparing, setAttachmentsPreparing] = useState(false);
-	const onHeldAttachmentsChange = useCallback((attachments: FileAttachmentPayload[], preparing: boolean) => {
+	// Files already staged into the prepared worktree: they live on this computer,
+	// so a task carrying them is never placed on a server.
+	const [stagedAttachments, setStagedAttachments] = useState(0);
+	const onHeldAttachmentsChange = useCallback((attachments: FileAttachmentPayload[], preparing: boolean, staged: number) => {
 		setHeldAttachments(attachments);
 		setAttachmentsPreparing(preparing);
+		setStagedAttachments(staged);
 	}, []);
 	// Bumped when a saved launch is resolved, so the page re-reads it.
 	const [, setLaunchRevision] = useState(0);
@@ -603,7 +607,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 								projectId={projectId}
 								pick={task.runsOn.pick}
 								onPick={task.runsOn.choose}
-								attachments={heldAttachments.length > 0}
+								attachments={heldAttachments.length > 0 || stagedAttachments > 0 || attachmentsPreparing}
 								account={task.runsOn.account}
 								pipeline={task.runsOn.pipeline}
 								disabled={frozen || report}

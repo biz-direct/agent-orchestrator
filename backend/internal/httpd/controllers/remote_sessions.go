@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -167,7 +168,7 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_UNAVAILABLE", "This daemon cannot run sessions on a server", nil)
 		return
 	}
-	if refuseRemoteSpawn(w, r, host, remoteSpawnUnsupported(in.Kind, len(in.Attachments) > 0, in.Pipeline != nil, in.RequestedOutput, in.AccountID)) {
+	if refuseRemoteSpawn(w, r, host, remoteSpawnUnsupported(in.Kind, len(in.Attachments) > 0 || referencesStagedAttachments(in.Prompt), in.Pipeline != nil, in.RequestedOutput, in.AccountID)) {
 		return
 	}
 	rs, err := c.Remote.SpawnRemoteSession(r.Context(), workerhost.SpawnInput{
@@ -217,7 +218,7 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_UNAVAILABLE", "This daemon cannot run sessions on a server", nil)
 		return
 	}
-	if refuseRemoteSpawn(w, r, host, remoteSpawnUnsupported(domain.KindWorker, len(in.Attachments) > 0, in.Pipeline != nil, "", in.AccountID)) {
+	if refuseRemoteSpawn(w, r, host, remoteSpawnUnsupported(domain.KindWorker, len(in.Attachments) > 0 || referencesStagedAttachments(in.Brief), in.Pipeline != nil, "", in.AccountID)) {
 		return
 	}
 	effort := ""
@@ -236,4 +237,15 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	envelope.WriteJSON(w, http.StatusAccepted, DelegateTaskResponse{OK: true, WorkerID: domain.SessionID(rs.ID), Placement: placement})
+}
+
+// stagedAttachmentPath is a file the composer staged into a prepared worktree
+// on this computer (attachmentstore.WorkspaceDir), named in the brief.
+var stagedAttachmentPath = regexp.MustCompile(`(?:^|[\s(])\.ao/attachments/(?:attachment|image)-[A-Za-z0-9]`)
+
+// referencesStagedAttachments reports a brief that points at files staged on
+// this computer: a server would get the words but not the files, so the task
+// counts as one with attachments and stays here.
+func referencesStagedAttachments(brief string) bool {
+	return stagedAttachmentPath.MatchString(brief)
 }
