@@ -281,6 +281,11 @@ type Manager struct {
 	projects         projectConfigLoader
 	operationGateMu  sync.RWMutex
 	operationGate    sessionOperationGate
+	// parked is late-bound to Session Manager, which wakes parked workers.
+	// Nil leaves every exited session undeliverable.
+	parkedMu    sync.RWMutex
+	parked      ParkedSessions
+	parkedWakes *parkedWakes
 	// dataDir backs ReconcileSessionOutputType's artifact-dir fallback for
 	// sessions rows created before session_output_type/artifact_dir existed.
 	dataDir string
@@ -318,9 +323,9 @@ type Manager struct {
 	// adapter via WithUrgentNudgeGate; the default answers false, so an unknown
 	// harness never takes an urgent write while waiting_input.
 	urgentNudgeWaitingInputSafe func(domain.AgentHarness) bool
-	// reviewNoticeMu serializes "review done" deliveries so the submit path,
+	// reviewNoticeLocks serializes one session's "review done" deliveries so the submit path,
 	// a PR observation, and the sweep can never send the same notice twice.
-	reviewNoticeMu sync.Mutex
+	reviewNoticeLocks reactionState
 }
 
 // New builds a Lifecycle Manager over the session store it writes and the messenger it uses for agent nudges.
@@ -335,6 +340,7 @@ func New(store sessionStore, messenger ports.AgentMessenger, opts ...Option) *Ma
 		window:                      defaultRecentActivityWindow,
 		clock:                       clock,
 		react:                       newReactionState(),
+		reviewNoticeLocks:           newReactionState(),
 		flights:                     map[domain.SessionID]*toolFlight{},
 		steps:                       map[domain.SessionID][]domain.SessionStep{},
 		pendingLaunches:             map[domain.SessionID]pendingLaunch{},
@@ -386,6 +392,58 @@ func (m *Manager) SetSessionOperationGate(gate sessionOperationGate) {
 	m.operationGateMu.Lock()
 	m.operationGate = gate
 	m.operationGateMu.Unlock()
+}
+
+// ParkedSessions is Session Manager's view of parked workers: whether one is
+// parked, and the wake that delivers a nudge to it.
+type ParkedSessions interface {
+	IsParked(ctx context.Context, id domain.SessionID) (bool, error)
+	sessionguard.ParkedWaker
+}
+
+// SetParkedSessions lets reaction nudges reach parked workers: their delivery
+// gates treat a parked session as deliverable, and the guard starts a
+// background wake that delivers the nudge (see parkedWakes). A crashed or
+// deliberately exited agent stays undeliverable.
+func (m *Manager) SetParkedSessions(parked ParkedSessions) {
+	var wakes *parkedWakes
+	if parked != nil {
+		wakes = newParkedWakes(parked, func() time.Time { return m.clock() })
+	}
+	m.parkedMu.Lock()
+	m.parked = parked
+	m.parkedWakes = wakes
+	m.parkedMu.Unlock()
+	if m.guard != nil {
+		var waker sessionguard.ParkedWaker
+		if wakes != nil {
+			waker = wakes
+		}
+		m.guard.SetParkedWaker(waker)
+	}
+}
+
+// undeliverable reports whether a nudge has nowhere to go: the session ended,
+// or its agent exited and it is not parked (a parked worker wakes for it).
+func (m *Manager) undeliverable(ctx context.Context, rec domain.SessionRecord) bool {
+	if rec.IsTerminated {
+		return true
+	}
+	if rec.Activity.State != domain.ActivityExited {
+		return false
+	}
+	m.parkedMu.RLock()
+	parked := m.parked
+	m.parkedMu.RUnlock()
+	if parked == nil {
+		return true
+	}
+	is, err := parked.IsParked(ctx, rec.ID)
+	if err != nil {
+		slog.Default().WarnContext(ctx, "lifecycle: read parked state", "session", rec.ID, "err", err)
+		return true
+	}
+	return !is
 }
 
 func (m *Manager) sessionMutationInProgress(id domain.SessionID) bool {

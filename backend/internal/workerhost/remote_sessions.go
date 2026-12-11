@@ -287,6 +287,11 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
 		return RemoteSession{}, "", err
 	}
+	release, err := s.claimSlot(ctx, c, host, sessionID)
+	if err != nil {
+		return RemoteSession{}, "", err
+	}
+	defer release(sessionID)
 	body := map[string]any{}
 	if in.Model != "" {
 		body["model"] = in.Model
@@ -375,12 +380,17 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	if err != nil {
 		return RemoteSession{}, err
 	}
-	if err := refuseUnreachable(host); err != nil {
+	if err := s.preflightRemoteSpawn(ctx, c, host, in); err != nil {
 		return RemoteSession{}, err
 	}
-	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
+	// A full host refuses before anything is cloned or started; the worker is
+	// never run on this computer instead.
+	release, err := s.claimSlot(ctx, c, host, "")
+	if err != nil {
 		return RemoteSession{}, err
 	}
+	started := ""
+	defer func() { release(started) }()
 	remoteProjectID, err := s.ensureRemoteProject(ctx, c, host, in.LocalProjectID)
 	if err != nil {
 		return RemoteSession{}, err
@@ -412,6 +422,7 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	if facts.ID == "" {
 		return RemoteSession{}, apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The server did not return a session")
 	}
+	started = facts.ID
 	worker := domain.MirroredRemoteWorker{RemoteWorker: domain.RemoteWorker{
 		Host: host.Name, SessionID: facts.ID, RemoteProjectID: remoteProjectID,
 		LocalProjectID: in.LocalProjectID, DisplayName: in.DisplayName, CreatedAt: s.now().UTC(),

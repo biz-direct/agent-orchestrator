@@ -199,8 +199,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			gate = trec
 		}
 	}
-	// A terminated task is never nudged, whatever its holder's state.
-	if rec.IsTerminated || gate.IsTerminated || gate.Activity.State == domain.ActivityExited {
+	// A terminated task is never nudged, whatever its holder's state. A
+	// parked holder is deliverable: the guard wakes it for the nudge.
+	if rec.IsTerminated || m.undeliverable(ctx, gate) {
 		return rearmErr
 	}
 	// cannotNudge's remaining condition, needs-input, defers CI-failure and
@@ -1191,6 +1192,9 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 		return sendOnceSuppressed, nil
 	}
 	id = target
+	// A parked worker's wake remembers this nudge by its dedup identity, not
+	// its text, which a later observation may rebuild differently.
+	ctx = withWakeKey(ctx, key+"\x00"+sig)
 	defer m.react.lockKey(key)()
 	due, attempts, err := m.nudgeDue(ctx, prURL, key, sig, maxAttempts)
 	if err != nil {

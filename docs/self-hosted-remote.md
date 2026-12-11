@@ -311,7 +311,14 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   or **needs sign-in** (GitHub or a coding agent is not signed in on the host). `ls` also shows how many live
   worker sessions the host runs, whoever started them.
 - Each host keeps a worker limit (default 3), a retention period (default 30
-  days) and an idle-notice period (default 2 hours). Later releases enforce them.
+  days) and an idle-notice period (default 2 hours). The worker limit is
+  enforced: every live worker session on the host counts, whoever started it.
+  When the host is full, a new worker or a restore there is refused with
+  `WORKER_HOST_FULL`, naming each worker holding a slot with its age, idle time
+  and whether it has a PR; it is never started on this computer instead. Two
+  spawns racing for the last slot start one worker. Lowering the limit below
+  the live count stops nothing; it only refuses new workers until enough end.
+  The retention and idle-notice periods are enforced in later releases.
 - Hosts live in the AO database. The password is exchanged for a scoped
   credential kept in `worker-host-credentials.json` in the AO data directory
   with owner-only access; it is never in the database, an API response or a log
@@ -330,6 +337,16 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   `~/ao-projects`. The host needs its own Git credentials and a signed-in agent.
   A remote worker branches from `origin`: commits that exist only on this
   computer are not visible to it.
+- Before a remote spawn AO checks what would otherwise fail later, and refuses
+  with its own code and nothing started: `WORKER_HOST_UNREACHABLE` (the host
+  does not answer), `WORKER_HOST_NEEDS_SIGN_IN` (naming GitHub or a coding
+  agent), `WORKER_HOST_NEEDS_UPDATE`, `WORKER_HOST_PROJECT_HAS_NO_REMOTE` (the
+  project has no `origin`), and `WORKER_HOST_BRANCH_NOT_PUSHED` (the start
+  branch is not on `origin` or has commits `origin/<branch>` lacks, or an
+  existing worker branch has commits on no `origin` branch; push it yourself,
+  AO pushes nothing). A host last seen unreachable or signed
+  out is checked again first. A refused spawn never runs on this computer; a
+  spawn forced local (`--local` or `--worker-host local`) skips these checks.
 - Reports the worker files with `ao report` are delivered, about every ten
   seconds, as a message to the project's newest live orchestrator on this
   computer. They wait while the project has no orchestrator or the host is

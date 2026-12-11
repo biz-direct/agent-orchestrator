@@ -3,6 +3,7 @@ package controllers_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
@@ -21,9 +23,14 @@ import (
 type fakeRemoteSpawner struct {
 	controllers.RemoteSessionRouter
 	spawned []workerhost.SpawnInput
+	// refusal, when set, is the error every remote spawn answers.
+	refusal error
 }
 
 func (f *fakeRemoteSpawner) SpawnRemoteSession(_ context.Context, in workerhost.SpawnInput) (workerhost.RemoteSession, error) {
+	if f.refusal != nil {
+		return workerhost.RemoteSession{}, f.refusal
+	}
 	f.spawned = append(f.spawned, in)
 	id := in.Host + "-" + in.LocalProjectID + "-1"
 	return workerhost.RemoteSession{
@@ -116,6 +123,37 @@ func TestSpawnRouteRefusesAnUnknownServerWithoutSpawningHere(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusNotFound, "WORKER_HOST_NOT_FOUND")
 	if svc.lastSpawn.ProjectID != "" {
 		t.Fatalf("spawned here after a refusal: %+v", svc.lastSpawn)
+	}
+}
+
+// TestRemoteSpawnRefusalsNeverSpawnHere: each refusal keeps its code and neither route spawns here.
+func TestRemoteSpawnRefusalsNeverSpawnHere(t *testing.T) {
+	refusals := []struct {
+		err    error
+		status int
+	}{
+		{apierr.Conflict("WORKER_HOST_BRANCH_NOT_PUSHED", "Branch main has a commit that is not on origin", nil), http.StatusConflict},
+		{apierr.Invalid("WORKER_HOST_PROJECT_HAS_NO_REMOTE", "Project ao has no origin repository", nil), http.StatusBadRequest},
+		{apierr.Unavailable("WORKER_HOST_UNREACHABLE", "Server vm cannot be reached right now"), http.StatusServiceUnavailable},
+		{apierr.Conflict("WORKER_HOST_NEEDS_SIGN_IN", "Server vm cannot take new workers until it is signed in. Sign in to GitHub on the server", nil), http.StatusConflict},
+	}
+	for _, refusal := range refusals {
+		var api *apierr.Error
+		_ = errors.As(refusal.err, &api)
+		t.Run(api.Code, func(t *testing.T) {
+			srv, svc, remote := newPlacementServer(t, "vm")
+			remote.refusal = refusal.err
+			if body, status, _ := doRequest(t, srv, "PUT", "/api/v1/worker-placement/default", `{"runsOn":"vm"}`); status != http.StatusOK {
+				t.Fatalf("set default: %d %s", status, body)
+			}
+			body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions", `{"projectId":"ao","harness":"codex","displayName":"Fix"}`)
+			assertErrorCode(t, body, status, refusal.status, api.Code)
+			body, status, _ = doRequest(t, srv, "POST", "/api/v1/orchestrators/delegate", `{"projectId":"ao","brief":"Fix"}`)
+			assertErrorCode(t, body, status, refusal.status, api.Code)
+			if svc.lastSpawn.ProjectID != "" || svc.delegationInput.ProjectID != "" {
+				t.Fatalf("a refused server spawn ran here: %+v, %+v", svc.lastSpawn, svc.delegationInput)
+			}
+		})
 	}
 }
 

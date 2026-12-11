@@ -101,14 +101,13 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 	if !ok || m.guard == nil {
 		return nil
 	}
-	m.reviewNoticeMu.Lock()
-	defer m.reviewNoticeMu.Unlock()
+	defer m.reviewNoticeLocks.lockKey(string(id))()
 
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil || !ok {
 		return err
 	}
-	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+	if m.undeliverable(ctx, rec) {
 		return nil
 	}
 	runs, err := store.ListPendingReviewRunNotices(ctx, id)
@@ -136,11 +135,22 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 		if err != nil || !ready {
 			return err
 		}
-		sendCtx := ctx
+		noticeID := reviewNoticeClientID(run, run.WorkerNoticeAttempts)
+		sendCtx := withWakeKey(ctx, noticeID)
 		if isChat {
-			sendCtx = ports.WithClientMessageID(ctx, reviewNoticeClientID(run, run.WorkerNoticeAttempts))
+			sendCtx = ports.WithClientMessageID(sendCtx, noticeID)
 		}
 		outcome, err := m.guard.Nudge(sendCtx, id, msg)
+		if outcome == sessionguard.SuppressedWakePending || outcome == sessionguard.SuppressedWakeFailed {
+			// The parked worker is being woken in the background, or waits out
+			// a failed wake's backoff. The notice stays pending without
+			// spending an attempt; the wake delivers it, and the next pass
+			// records it.
+			if err != nil {
+				slog.Default().WarnContext(ctx, "lifecycle: review done notice waits for a parked worker that failed to wake", "session", id, "run", run.ID, "err", err)
+			}
+			return nil
+		}
 		if errors.Is(err, ports.ErrDeliveryUnconfirmed) {
 			// The message reached the worker's pane; only its acceptance was
 			// not confirmed, and the messenger already re-sent Enter. Count it

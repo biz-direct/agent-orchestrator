@@ -40,6 +40,9 @@ type LocalProject struct {
 	ID   string
 	Name string
 	Repo string
+	// Path and DefaultBranch let the pre-flight check find unpushed commits.
+	Path          string
+	DefaultBranch string
 }
 
 // Projects resolves a local project by id.
@@ -86,6 +89,8 @@ type Service struct {
 	// pairMu serializes pairing, settings changes and removal, which read a
 	// host and then write it.
 	pairMu sync.Mutex
+	// slots enforces each host's worker limit across concurrent spawns.
+	slots slots
 
 	mirrorOnce sync.Once
 	mirror     *mirror
