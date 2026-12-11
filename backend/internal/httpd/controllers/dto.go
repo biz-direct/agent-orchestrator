@@ -789,8 +789,8 @@ type SpawnSessionRequest struct {
 	// TerminateOnPRMerge explicitly sets whether this session auto-terminates
 	// when its PR is merged. Nil falls back to project/global defaults.
 	TerminateOnPRMerge *bool `json:"terminateOnPrMerge,omitempty"`
-	// WorkerHost runs the worker on the named worker host; "local" or empty
-	// keeps it on this computer.
+	// WorkerHost is where the session runs: omitted lets placement decide,
+	// "local" keeps it on this computer, a server name runs it on that server.
 	WorkerHost string `json:"workerHost,omitempty" maxLength:"32"`
 	// Attachments are files pasted or dropped into the task brief. Each carries
 	// its bytes as standard base64 (no data: URL prefix). The daemon writes them
@@ -847,6 +847,9 @@ type SpawnSessionResponse struct {
 	// Pipeline is the workflow that will start on this task once it is ready,
 	// or the reason it will not. Absent for an ordinary worker.
 	Pipeline *pipelineruns.IntentView `json:"pipeline,omitempty"`
+	// Placement says where the session runs and why. Absent when this daemon
+	// does not place sessions.
+	Placement *SpawnPlacement `json:"placement,omitempty"`
 }
 
 // StageSessionAttachmentsRequest attaches files to a session that is already

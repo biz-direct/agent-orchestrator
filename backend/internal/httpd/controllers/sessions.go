@@ -46,6 +46,7 @@ import (
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
 )
 
@@ -241,6 +242,8 @@ type SessionsController struct {
 	// Snapshots prepares artifacts for a client publishing them elsewhere;
 	// nil leaves the artifact-snapshots routes unimplemented.
 	Snapshots *artifactsnapshot.Store
+	// Placement decides where a spawn runs; nil keeps every spawn here.
+	Placement WorkerPlacementService
 	HostID    string
 	// Remote serves sessions placed on worker hosts; nil keeps every session local.
 	Remote RemoteSessionRouter
@@ -433,8 +436,20 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	if in.Kind == "" {
 		in.Kind = domain.KindWorker
 	}
+	var placement *SpawnPlacement
+	if c.Placement != nil {
+		placed, err := c.Placement.Place(r.Context(), workerhost.PlacementInput{
+			Override: in.WorkerHost, ProjectID: in.ProjectID, Kind: in.Kind, RequestedOutput: in.RequestedOutput,
+			Pipeline: in.Pipeline, HasAttachments: len(in.Attachments) > 0, HasAccount: strings.TrimSpace(in.AccountID) != "",
+		})
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		placement, in.WorkerHost = spawnPlacement(placed), placed.Host
+	}
 	if host := remoteSpawnHost(in); host != "" {
-		c.spawnRemote(w, r, in, host)
+		c.spawnRemote(w, r, in, host, placement)
 		return
 	}
 	if in.Pipeline != nil {
@@ -479,7 +494,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	resp := SpawnSessionResponse{Session: sessionView(r, c.HostID, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes}
+	resp := SpawnSessionResponse{Session: sessionView(r, c.HostID, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes, Placement: placement}
 	if c.Pipelines != nil && in.Kind == domain.KindWorker && sess.ProjectID != "" {
 		requester := domain.PipelineRequestedByUser
 		if in.ParentSessionID != "" {

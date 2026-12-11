@@ -139,6 +139,7 @@ func newWorkerHostCommand(ctx *commandContext) *cobra.Command {
 		},
 	})
 	root.AddCommand(newWorkerHostSetCommand(ctx))
+	root.AddCommand(newWorkerHostPlacementCommand(ctx))
 	root.AddCommand(&cobra.Command{
 		Use: "rm <name>", Short: "Forget a worker host (its sessions keep running there)", Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {

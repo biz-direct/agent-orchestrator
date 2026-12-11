@@ -1008,7 +1008,7 @@ func TestSpawnNotInstalledAgentReadinessBlocks(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "agent \"codex\" needs install") {
 		t.Fatalf("err=%v, want needs install", err)
 	}
-	want := []string{"GET /api/v1/projects/demo", "POST /api/v1/agents/readiness/ensure"}
+	want := []string{"GET /api/v1/projects/demo", "POST /api/v1/agents/readiness/ensure", "GET /api/v1/worker-placement/resolve?projectId=demo"}
 	if !reflect.DeepEqual(requests, want) {
 		t.Fatalf("requests=%#v want %#v", requests, want)
 	}

@@ -1389,6 +1389,11 @@ type WorkerHost struct {
 	ProtocolVersion   int64
 }
 
+type WorkerHostPlacement struct {
+	ProjectID string
+	HostName  sql.NullString
+}
+
 type WorkerHostProject struct {
 	HostName        string
 	LocalProjectID  string

@@ -442,13 +442,14 @@ func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host domai
 		return "", err
 	}
 	remoteID := RemoteProjectID(host.Name, localProjectID)
-	stale := false
+	linked, stale := false, false
 	for _, link := range links {
 		if link.Host == host.Name && link.LocalProjectID == localProjectID {
 			if link.RemoteProjectID == remoteID {
-				return remoteID, nil
+				linked = true
+			} else {
+				stale = true
 			}
-			stale = true
 		}
 	}
 	local, err := s.projects.WorkerHostProject(ctx, localProjectID)
@@ -458,7 +459,7 @@ func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host domai
 	if strings.TrimSpace(local.Repo) == "" {
 		return "", apierr.Invalid("WORKER_HOST_PROJECT_HAS_NO_REMOTE", "The project has no origin repository, so a server cannot clone it", nil)
 	}
-	if _, err := s.projects.WorkerHostProject(ctx, remoteID); err == nil {
+	if _, err := s.projects.WorkerHostProject(ctx, remoteID); err == nil && !linked {
 		return "", apierr.Conflict("WORKER_HOST_PROJECT_ID_TAKEN", "A project on this computer is already called "+remoteID+", so workers on "+host.Name+" could not get ids of their own", nil)
 	}
 
@@ -496,8 +497,13 @@ func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host domai
 		if cloned.Project.ID != remoteID {
 			return "", apierr.Unavailable("WORKER_HOST_PROJECT_FAILED", "The server registered the project under an unexpected id")
 		}
+	case linked:
+		s.log.Debug("worker hosts: read linked host project", "project", remoteID, "error", err)
 	default:
 		return "", remoteFailure("WORKER_HOST_PROJECT_FAILED", "Could not read the server's project", err)
+	}
+	if linked {
+		return remoteID, nil
 	}
 	link := domain.WorkerHostProject{Host: host.Name, LocalProjectID: localProjectID, RemoteProjectID: remoteID}
 	if stale {

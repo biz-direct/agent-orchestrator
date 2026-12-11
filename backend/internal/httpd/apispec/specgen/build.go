@@ -869,13 +869,19 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersBotRepoSetupEnvelope":      "BotRepoSetupEnvelope",
 	"ControllersBotRepoSetupStreamEvent":   "BotRepoSetupStreamEvent",
 	// httpd/controllers — worker host wire envelopes
-	"ControllersSessionWorkerHost":       "SessionWorkerHost",
-	"ControllersWorkerHostNameParam":     "WorkerHostNameParam",
-	"ControllersWorkerHostView":          "WorkerHostView",
-	"ControllersListWorkerHostsResponse": "ListWorkerHostsResponse",
-	"ControllersPairWorkerHostRequest":   "PairWorkerHostRequest",
-	"ControllersUpdateWorkerHostRequest": "UpdateWorkerHostRequest",
-	"ControllersWorkerHostResponse":      "WorkerHostResponse",
+	"ControllersSessionWorkerHost":           "SessionWorkerHost",
+	"ControllersWorkerHostNameParam":         "WorkerHostNameParam",
+	"ControllersWorkerHostView":              "WorkerHostView",
+	"ControllersListWorkerHostsResponse":     "ListWorkerHostsResponse",
+	"ControllersPairWorkerHostRequest":       "PairWorkerHostRequest",
+	"ControllersUpdateWorkerHostRequest":     "UpdateWorkerHostRequest",
+	"ControllersWorkerHostResponse":          "WorkerHostResponse",
+	"ControllersWorkerPlacementView":         "WorkerPlacementView",
+	"ControllersProjectWorkerPlacement":      "ProjectWorkerPlacement",
+	"ControllersSetWorkerPlacementRequest":   "SetWorkerPlacementRequest",
+	"ControllersWorkerPlacementProjectParam": "WorkerPlacementProjectParam",
+	"ControllersResolveWorkerPlacementQuery": "ResolveWorkerPlacementQuery",
+	"ControllersSpawnPlacement":              "SpawnPlacement",
 	// httpd/controllers — PR wire envelopes
 	"ControllersMergePRRequest":             "MergePRRequest",
 	"ControllersPRStackLayerResponse":       "PRStackLayerResponse",
@@ -1165,6 +1171,7 @@ func operations() []operation {
 	ops = append(ops, botFolderOperations()...)
 	ops = append(ops, connectorOperations()...)
 	ops = append(ops, workerHostOperations()...)
+	ops = append(ops, workerPlacementOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, computerUseOperations()...)
 	ops = append(ops, remoteComputerUseOperations()...)
@@ -6511,6 +6518,54 @@ func botOperations() []operation {
 			reqBody:    controllers.SetBotObjectiveRequest{},
 			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
 				errs(http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+	}
+}
+
+// workerPlacementOperations declares the loopback-only routes that choose
+// where development work runs.
+func workerPlacementOperations() []operation {
+	settings := []respUnit{
+		{http.StatusOK, controllers.WorkerPlacementView{}},
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/worker-placement", id: "getWorkerPlacement", tag: "worker-hosts",
+			summary: "Read where development work runs, globally and per project",
+			resps: []respUnit{
+				{http.StatusOK, controllers.WorkerPlacementView{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/worker-placement/default", id: "setDefaultWorkerPlacement", tag: "worker-hosts",
+			summary: "Set where development work runs for projects without a choice of their own",
+			reqBody: controllers.SetWorkerPlacementRequest{},
+			resps:   settings,
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/worker-placement/projects/{projectId}", id: "setProjectWorkerPlacement", tag: "worker-hosts",
+			summary:    "Set where a project's development work runs",
+			pathParams: []any{controllers.WorkerPlacementProjectParam{}},
+			reqBody:    controllers.SetWorkerPlacementRequest{},
+			resps:      settings,
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/worker-placement/resolve", id: "resolveWorkerPlacement", tag: "worker-hosts",
+			summary:    "Say where a session would run without starting it",
+			pathParams: []any{controllers.ResolveWorkerPlacementQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SpawnPlacement{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
 		},
 	}
 }

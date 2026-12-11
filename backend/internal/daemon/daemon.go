@@ -1565,6 +1565,7 @@ func Run(buildVersion string) (retErr error) {
 		Reports:            reportSvc,
 		WorkerHosts:        workerHosts,
 		RemoteSessions:     workerHosts,
+		WorkerPlacement:    newWorkerPlacement(store),
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
 		Webhook:            webhooks,

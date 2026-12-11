@@ -699,6 +699,10 @@ func TestSpawnReusesTheHostNamedProject(t *testing.T) {
 	if len(host.projects) != 2 || host.spawned[0]["projectId"] != "vm-app" {
 		t.Fatalf("worker must run in vm-app without a clone: %+v %+v", host.projects, host.spawned)
 	}
+	svc.projects = fakeProjects{repo: "https://github.com/acme/other"}
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); apiCode(err) != "WORKER_HOST_PROJECT_MISMATCH" {
+		t.Fatalf("a project re-registered for another repository must not reuse the linked clone, got %v", err)
+	}
 
 	other, otherHost, _, otherURL, _ := newTestService(t, "https://github.com/acme/app")
 	otherHost.projects = []map[string]string{{"id": "vm-app", "repo": "https://github.com/acme/different"}}

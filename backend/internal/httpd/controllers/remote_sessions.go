@@ -162,7 +162,7 @@ func remoteSpawnHost(in SpawnSessionRequest) string {
 	return host
 }
 
-func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request, in SpawnSessionRequest, host string) {
+func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request, in SpawnSessionRequest, host string, placement *SpawnPlacement) {
 	if c.Remote == nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_UNAVAILABLE", "This daemon cannot run sessions on a server", nil)
 		return
@@ -195,5 +195,5 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: c.remoteSessionView(rs)})
+	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: c.remoteSessionView(rs), Placement: placement})
 }
