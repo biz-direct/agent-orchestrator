@@ -413,3 +413,17 @@ describe("session presentation", () => {
 		expect(getSessionTimelinePillView(status)).toMatchObject({ label, tone, breathe: false });
 	});
 });
+
+describe("getSessionRowIndicator for a remote worker", () => {
+	it("keeps the working spinner while the server answers", () => {
+		const session = sessionWith({ status: "working", activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" }, workerHost: { name: "vm", state: "connected" } });
+		expect(getSessionRowIndicator(session)).toBe("working");
+	});
+
+	it("shows no live indicator while its server is unreachable", () => {
+		const working = sessionWith({ status: "working", activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" }, workerHost: { name: "vm", state: "unreachable" } });
+		const asking = sessionWith({ status: "needs_input", workerHost: { name: "vm", state: "unreachable" } });
+		expect(getSessionRowIndicator(working)).toBeNull();
+		expect(getSessionRowIndicator(asking)).toBeNull();
+	});
+});

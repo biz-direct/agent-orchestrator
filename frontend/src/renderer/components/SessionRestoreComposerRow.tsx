@@ -55,6 +55,8 @@ export function SessionRestoreComposerRow({
 	const canRestore =
 		!readOnly &&
 		!sessionIsActive(session) &&
+		// The desktop offers no revive control for a remote worker.
+		!session.workerHost &&
 		session.cloud?.shared !== true &&
 		!contentExpired &&
 		!session.movedTo &&

@@ -1276,6 +1276,20 @@ describe("SessionView", () => {
 		});
 	});
 
+	it("shows a remote worker's pane in place of its chat and terminal, which stay on its server", () => {
+		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
+		worker.workerHost = { name: "ao-worker", state: "connected" };
+		try {
+			render(<SessionView sessionId="sess-1" />);
+			expect(screen.getByTestId("remote-worker-pane")).toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: "This worker runs on ao-worker" })).toBeInTheDocument();
+			expect(screen.queryByTestId("chat-surface")).toBeNull();
+			expect(screen.queryByTestId("terminal-center")).toBeNull();
+		} finally {
+			delete worker.workerHost;
+		}
+	});
+
 	it("keeps a PR tab open beside the chat when the modular sidebar is turned on", () => {
 		const url = "https://github.com/acme/app/pull/7";
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;

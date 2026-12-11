@@ -842,3 +842,45 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(within(footer).getByRole("button", { name: "Artifacts" })).toBeInTheDocument();
 	});
 });
+
+describe("SidebarV2 remote workers", () => {
+	const remote = (state: NonNullable<WorkspaceSession["workerHost"]>["state"]): WorkspaceSession => ({
+		...session,
+		id: "vm-proj-1-1",
+		title: "remote task",
+		status: "working",
+		activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" },
+		workerHost: { name: "ao-worker", state },
+	});
+
+	it("names the server on a detailed row's second line", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [remote("connected")] }] });
+
+		const row = screen.getByRole("button", { name: "Open remote task · Runs on ao-worker" });
+		const mark = row.querySelector("[data-session-detail] [data-worker-host]");
+		expect(mark).toHaveTextContent("ao-worker");
+		expect(mark?.querySelector("svg")).toHaveClass("icon-server");
+		expect(row.querySelector("[data-session-activity]")).toHaveAttribute("data-session-activity", "working");
+	});
+
+	it("marks a compact row with the server icon", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "compact" });
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [remote("connected")] }] });
+
+		const row = screen.getByRole("button", { name: "Open remote task · Runs on ao-worker" });
+		expect(row.querySelector("[data-worker-host]")).toHaveAttribute("data-worker-host-state", "connected");
+	});
+
+	it("says Unreachable in place of the last reported activity", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [remote("unreachable")] }] });
+
+		const row = screen.getByRole("button", { name: "Open remote task · ao-worker is unreachable" });
+		const activity = row.querySelector("[data-session-activity]");
+		expect(activity).toHaveAttribute("data-session-activity", "unreachable");
+		expect(activity).toHaveTextContent("Unreachable");
+		expect(activity?.querySelector("[data-session-unreachable]")).toBeInTheDocument();
+		expect(row.querySelector("[data-session-spinner]")).toBeNull();
+	});
+});

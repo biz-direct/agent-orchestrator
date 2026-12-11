@@ -142,6 +142,12 @@ export type SessionBranchState = {
 /** The session's current launch still runs a harness release an update has replaced. */
 export type SessionStaleBinary = { version: string; since: string; switchFailedAt?: string };
 
+/** A paired server's health, as the daemon reports it for a remote worker's host. */
+export type WorkerHostState = "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
+
+/** The server a remote worker runs on: a worker host this Mac started it on. */
+export type SessionWorkerHost = { name: string; state: WorkerHostState };
+
 export type WorkspaceSession = {
 	workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
 	/** The cleanup was started by a sweep, not an archive: its state raises no app feedback. */
@@ -252,6 +258,12 @@ export type WorkspaceSession = {
 	isTerminated?: boolean;
 	/** Whether the cloud worker has a current control-plane connection. */
 	runtimeConnected?: boolean;
+	/**
+	 * Set only on a remote worker: the server it runs on and that server's
+	 * health. Its presence is the one signal that a session is remote; its
+	 * status and activity are the last ones the server reported.
+	 */
+	workerHost?: SessionWorkerHost;
 	chatProviderPreserved?: boolean;
 	/** An imported chat not opened yet: it has no AO workspace until it resumes. */
 	needsResume?: boolean;
@@ -596,6 +608,19 @@ export function sortedWorkerSessions(sessions: WorkspaceSession[]): WorkspaceSes
  */
 export function sessionWorkspaceReady(session: Pick<WorkspaceSession, "workspacePublished">): boolean {
 	return session.workspacePublished !== false;
+}
+
+/** A worker running on a paired server rather than on this Mac. */
+export function isRemoteWorker(session: Pick<WorkspaceSession, "workerHost"> | undefined): boolean {
+	return Boolean(session?.workerHost);
+}
+
+/**
+ * The server a remote worker runs on cannot be reached, so its status is the
+ * last one it reported, not what it is doing now.
+ */
+export function workerHostUnreachable(session: Pick<WorkspaceSession, "workerHost"> | undefined): boolean {
+	return session?.workerHost?.state === "unreachable";
 }
 
 export function sessionIsActive(session: WorkspaceSession): boolean {

@@ -80,6 +80,7 @@ import {
 	ownScratchpadWorkspaces,
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
+	workerHostUnreachable,
 } from "../types/workspace";
 import {
 	getSessionRowIndicator,
@@ -149,6 +150,7 @@ import { menuFocusReturnTarget } from "./ui/menu-focus";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { CloudMark } from "./CloudMark";
+import { WorkerHostMark, WorkerHostUnreachableGlyph, workerHostDescription } from "./WorkerHostMark";
 import { ProjectIcon } from "./ProjectIcon";
 import { OrchestratorIcon } from "./icons";
 import { OrchestratorReplyIcon, orchestratorReplyLabel, ReplyBadge } from "./OrchestratorReplyIcon";
@@ -708,7 +710,9 @@ export function SessionStatusDot({ session, indicator }: {
 			aria-hidden="true"
 			className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5"
 		>
-			{marker ? (
+			{workerHostUnreachable(session) ? (
+				<WorkerHostUnreachableGlyph />
+			) : marker ? (
 				<SessionMarkerIcon
 					data-session-status={session.status}
 					marker={marker}
@@ -3241,7 +3245,7 @@ const SessionRow = memo(function SessionRow({
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const marqueeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	// A remote chat prefetches its page too; only a local agent can be woken from here.
-	const canPrefetchChat = session.mode === "chat" && !session.cloud && !active && !isDragging;
+	const canPrefetchChat = session.mode === "chat" && !session.cloud && !session.workerHost && !active && !isDragging;
 	const canPrefetch = canPrefetchChat && !session.hostId;
 	useEffect(() => () => clearTimeout(hoverTimerRef.current), [canPrefetch]);
 	const resumeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -3385,7 +3389,7 @@ const SessionRow = memo(function SessionRow({
 					data-testid={session.hostId ? "remote-session-row" : undefined}
 					aria-keyshortcuts="F2"
 					data-telemetry-id="sidebar.session_row"
-					aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
+					aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined, session.workerHost ? workerHostDescription(session.workerHost, t) : undefined].filter(Boolean).join(" · ") })}
 					className={cn(
 						"flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg py-0 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 						// In the tree the pill starts after the arm, so the dot keeps the
@@ -3466,6 +3470,7 @@ const SessionRow = memo(function SessionRow({
 						</span>
 						{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 						{cloud ? <CloudMark /> : null}
+						{session.workerHost ? <WorkerHostMark workerHost={session.workerHost} /> : null}
 					</span>
 				</Pressable>
 			</div>

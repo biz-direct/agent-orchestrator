@@ -88,6 +88,7 @@ import {
 	ownScratchpadWorkspaces,
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
+	workerHostUnreachable,
 } from "../types/workspace";
 import {
 	getSessionRowIndicator,
@@ -164,6 +165,7 @@ import { lastProjectId } from "../lib/last-project";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { CloudMark } from "./CloudMark";
+import { WorkerHostMark, WorkerHostUnreachableGlyph, workerHostDescription } from "./WorkerHostMark";
 import { AgentAvatar } from "./AgentAvatar";
 import { agentLabel } from "../lib/agent-options";
 import { ProjectIcon } from "./ProjectIcon";
@@ -676,7 +678,9 @@ function SessionStatusDot({ session, indicator }: {
 			aria-hidden="true"
 			className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5"
 		>
-			{marker ? (
+			{workerHostUnreachable(session) ? (
+				<WorkerHostUnreachableGlyph />
+			) : marker ? (
 				<SessionMarkerIcon
 					data-session-status={session.status}
 					marker={marker}
@@ -4244,6 +4248,8 @@ function SessionRowDetail({ session, project, cloud, hostLabel }: { session: Wor
 				<span className="inline-flex shrink-0" data-session-where="cloud" title={t("shell.runsInCloud")}>
 					<CloudMark className="opacity-70" />
 				</span>
+			) : session.workerHost ? (
+				<WorkerHostMark className="text-caption" variant="label" workerHost={session.workerHost} />
 			) : hostLabel ? (
 				<span className="inline-flex min-w-0 max-w-1/2 shrink items-center gap-1 text-passive" data-session-where="host" title={t("shell.runsOnHost", { host: hostLabel })}>
 					<Monitor aria-hidden="true" className="size-icon-xs shrink-0" />
@@ -4311,6 +4317,18 @@ const SessionActivityLabel = memo(function SessionActivityLabel({ session, pinne
 	const { t } = useTranslation();
 	const indicator = getSessionRowIndicator(session);
 	const unread = useSessionUnread(session);
+	if (workerHostUnreachable(session)) {
+		// The server cannot be reached, so its last state is not shown as current.
+		return (
+			<span
+				className={cn(ACTIVITY_LABEL_FLOW_CLASS, "gap-1 whitespace-nowrap text-caption font-medium text-muted-foreground")}
+				data-session-activity="unreachable"
+			>
+				<WorkerHostUnreachableGlyph />
+				<span className="min-w-0 truncate">{t("settings.servers.state.unreachable")}</span>
+			</span>
+		);
+	}
 	if (!indicator) {
 		return (
 			<span className={cn(ACTIVITY_LABEL_FLOW_CLASS, "gap-1")} data-session-activity="">
@@ -4599,7 +4617,7 @@ const SessionRow = memo(function SessionRow({
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const marqueeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	// A remote chat prefetches its page too; only a local agent can be woken from here.
-	const canPrefetchChat = session.mode === "chat" && !session.cloud && !active && !listIsDragging && !reorder?.isDragging;
+	const canPrefetchChat = session.mode === "chat" && !session.cloud && !session.workerHost && !active && !listIsDragging && !reorder?.isDragging;
 	const canPrefetch = canPrefetchChat && !session.hostId;
 	useEffect(() => () => clearTimeout(hoverTimerRef.current), [canPrefetch]);
 	const resumeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -4687,6 +4705,7 @@ const SessionRow = memo(function SessionRow({
 			</span>
 			{hostLabel && !detailed ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 			{cloud && !detailed ? <CloudMark /> : null}
+			{session.workerHost && !detailed ? <WorkerHostMark workerHost={session.workerHost} /> : null}
 			</>
 	);
 
@@ -4791,7 +4810,7 @@ const SessionRow = memo(function SessionRow({
 							aria-keyshortcuts="F2"
 							data-session-open=""
 							data-telemetry-id="sidebar.session_row"
-							aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
+							aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined, session.workerHost ? workerHostDescription(session.workerHost, t) : undefined].filter(Boolean).join(" · ") })}
 							className={cn(
 								"flex min-w-0 flex-1 gap-1.5 rounded-lg text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 								// Detailed rows stack the title over a second line, centred: the
@@ -4860,12 +4879,12 @@ const SessionRow = memo(function SessionRow({
 											// The row menu keeps the buttons up after the pointer has left
 											// the row for it, so the title keeps their room until it closes.
 											// Otherwise a pinned row's pin sits over this end of the line.
-											actionsMenuOpen ? "pr-sidebar-project-actions" : session.isPinned && !indicator && "pr-6",
+											actionsMenuOpen ? "pr-sidebar-project-actions" : session.isPinned && !indicator && !workerHostUnreachable(session) && "pr-6",
 											!reorder?.isDragging && "group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 										)}
 									>
 										{titleLine}
-										{actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel pinned={session.isPinned === true} session={session} />}
+										{actionsMenuOpen || (session.isPinned && !indicator && !workerHostUnreachable(session)) ? null : <SessionActivityLabel pinned={session.isPinned === true} session={session} />}
 									</span>
 									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
 								</span>
@@ -5090,7 +5109,7 @@ const SessionActions = memo(function SessionActions({
 				{pinned && !detailed ? pinButton : null}
 			</div>
 			{/* A detailed row has no status mark, so what a pinned session needs outranks its resting pin. */}
-			{pinned && !(detailed && getSessionRowIndicator(session)) ? <SessionPinMark /> : detailed ? null : <SessionMessageAge session={session} />}
+			{pinned && !(detailed && (getSessionRowIndicator(session) || workerHostUnreachable(session))) ? <SessionPinMark /> : detailed ? null : <SessionMessageAge session={session} />}
 		</div>
 	);
 });
