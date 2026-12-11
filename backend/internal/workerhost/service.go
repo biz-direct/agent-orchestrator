@@ -380,21 +380,6 @@ func (s *Service) UpdateSettings(ctx context.Context, name string, change Settin
 	return s.view(host), nil
 }
 
-// Remove forgets a host, what this daemon recorded about it, and its
-// credential. Sessions on the host keep running; it does not contact the host.
-func (s *Service) Remove(ctx context.Context, name string) error {
-	s.pairMu.Lock()
-	defer s.pairMu.Unlock()
-	removed, err := s.registry.DeleteWorkerHost(ctx, name)
-	if err != nil {
-		return err
-	}
-	if !removed {
-		return apierr.NotFound("WORKER_HOST_NOT_FOUND", "Unknown worker host")
-	}
-	return s.credentials.remove(name)
-}
-
 // clientFor returns an authenticated client for a host, pinned to its
 // identity.
 func (s *Service) clientFor(ctx context.Context, name string) (*client, domain.WorkerHost, error) {
