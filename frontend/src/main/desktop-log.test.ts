@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wr
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createDesktopLogWriter, initializeDesktopLog } from "./desktop-log";
+import { createDesktopLogWriter, daemonLineLevel, initializeDesktopLog, logDaemonOutput } from "./desktop-log";
 
 // Windows reports no separate owner, group and other permission bits.
 const posix = process.platform !== "win32";
@@ -47,5 +47,26 @@ describe("desktop.log", () => {
 		const text = readFileSync(path.join(dir, "desktop.log"), "utf8");
 		for (const word of ["hello", "warning", "failure", "uncaught"]) expect(text).toContain(word);
 		for (const original of originals) expect(original).toHaveBeenCalledOnce();
+	});
+	it("tags daemon output by its slog level instead of marking all stderr as an error", () => {
+		expect(daemonLineLevel('time=2026-12-11T14:01:39Z level=INFO msg="daemon listening" port=3000', "stderr")).toBe("info");
+		expect(daemonLineLevel("time=x level=WARN msg=slow", "stderr")).toBe("warn");
+		expect(daemonLineLevel("time=x level=ERROR msg=boom", "stdout")).toBe("error");
+		expect(daemonLineLevel("time=x level=DEBUG+2 msg=noise", "stderr")).toBe("debug");
+		expect(daemonLineLevel("panic: runtime error: index out of range", "stderr")).toBe("error");
+		expect(daemonLineLevel("listen tcp 127.0.0.1:3000: bind: address already in use", "stderr")).toBe("warn");
+		expect(daemonLineLevel("plain text from a tool", "stdout")).toBe("info");
+		const dir = dataDir();
+		vi.spyOn(process, "on").mockReturnValue(process);
+		for (const level of ["log", "warn", "error"] as const) vi.spyOn(console, level).mockImplementation(() => undefined);
+		const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+		initializeDesktopLog(dir);
+		logDaemonOutput('time=t level=INFO msg="daemon listening"\ntime=t level=ERROR msg="store failed"\nopen store: migration failed\n', "stderr");
+		const text = readFileSync(path.join(dir, "desktop.log"), "utf8");
+		expect(text).toContain('[daemon:info] time=t level=INFO msg="daemon listening"');
+		expect(text).toContain('[daemon:error] time=t level=ERROR msg="store failed"');
+		expect(text).toContain("[daemon:warn] open store: migration failed");
+		expect(text).not.toContain("[error]");
+		expect(stderr).toHaveBeenCalledOnce();
 	});
 });

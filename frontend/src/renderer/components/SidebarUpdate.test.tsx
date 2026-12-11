@@ -5,10 +5,10 @@ import type { UpdateStatus } from "../../main/update-settings";
 import { SidebarUpdateRow, sidebarUpdateAction, updateFailurePhase } from "./SidebarUpdate";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { checkMock, downloadMock } = vi.hoisted(() => ({ checkMock: vi.fn(), downloadMock: vi.fn() }));
+const { checkMock, downloadMock, installMock } = vi.hoisted(() => ({ checkMock: vi.fn(), downloadMock: vi.fn(), installMock: vi.fn(async () => undefined) }));
 vi.mock("../lib/bridge", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../lib/bridge")>();
-	return { aoBridge: { ...actual.aoBridge, updates: { ...actual.aoBridge.updates, check: checkMock, download: downloadMock } } };
+	return { aoBridge: { ...actual.aoBridge, updates: { ...actual.aoBridge.updates, check: checkMock, download: downloadMock, install: installMock } } };
 });
 
 function renderRow(status: UpdateStatus, onRequestInstall = vi.fn()) {
@@ -51,6 +51,12 @@ describe("sidebarUpdateAction", () => {
 		};
 		expect(sidebarUpdateAction(status)).toEqual({ kind: "download", version: "1.1.0" });
 		expect(sidebarUpdateAction({ ...status, version: "1.0.0" })).toEqual({ kind: "install", version: "1.0.0" });
+	});
+
+	it("says quit to install while an earlier installer owns the update", () => {
+		expect(sidebarUpdateAction({ state: "downloaded", version: "0.3.2", installPending: {} })).toEqual({ kind: "quit-to-install", version: "0.3.2" });
+		expect(sidebarUpdateAction({ state: "checking", staged: { version: "0.3.1", stagedAt: 1, escalated: false }, installPending: { version: "0.3.2" } }))
+			.toEqual({ kind: "quit-to-install", version: "0.3.2" });
 	});
 
 	it("ignores failing checks", () => {
@@ -123,5 +129,17 @@ describe("SidebarUpdateRow retry", () => {
 		await userEvent.click(screen.getByRole("button", { name: /^Retry$/ }));
 		expect(onRequestInstall).toHaveBeenCalledTimes(1);
 		expect(checkMock).not.toHaveBeenCalled();
+	});
+});
+
+describe("quit to install row", () => {
+	it("quits through the installer path without opening the restart confirmation", async () => {
+		const onRequestInstall = vi.fn();
+		renderRow({ state: "downloaded", version: "0.3.2", installPending: { version: "0.3.2" } }, onRequestInstall);
+		const row = screen.getByTestId("sidebar-update-quit-to-install");
+		expect(row).toHaveTextContent("Update ready: quit to install");
+		await userEvent.click(row);
+		expect(installMock).toHaveBeenCalledOnce();
+		expect(onRequestInstall).not.toHaveBeenCalled();
 	});
 });

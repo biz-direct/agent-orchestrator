@@ -3,6 +3,7 @@ package workerhost
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -293,6 +294,9 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		return RemoteSession{}, "", err
 	}
 	defer release(sessionID)
+	if err := s.syncWorkerRules(ctx, c, host.Name, worker.LocalProjectID, worker.RemoteProjectID); err != nil {
+		return RemoteSession{}, "", err
+	}
 	body := map[string]any{}
 	if in.Model != "" {
 		body["model"] = in.Model
@@ -367,6 +371,14 @@ type SpawnInput struct {
 	BaseBranch      string
 	IssueID         string
 	ApprovalMode    string
+	TrackerProvider string
+	// TerminateOnPRMerge nil follows the project's setting, as on this computer.
+	TerminateOnPRMerge *bool
+	FastMode           bool
+	AutoCompactWindow  string
+	// NormalWorker is the explicit choice of an ordinary worker over the
+	// project's default pipeline.
+	NormalWorker bool
 }
 
 // SpawnRemoteSession starts a worker on the host. On first use for a project
@@ -396,6 +408,9 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	if err != nil {
 		return RemoteSession{}, err
 	}
+	if err := s.syncWorkerRules(ctx, c, host.Name, in.LocalProjectID, remoteProjectID); err != nil {
+		return RemoteSession{}, err
+	}
 	clientRequestID := in.ClientRequestID
 	if clientRequestID == "" {
 		clientRequestID = uuid.NewString()
@@ -404,7 +419,8 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	for key, value := range map[string]string{
 		"displayName": in.DisplayName, "prompt": in.Prompt, "harness": in.Harness, "model": in.Model,
 		"effort": in.Effort, "mode": in.Mode, "branch": in.Branch, "baseBranch": in.BaseBranch,
-		"issueId": in.IssueID, "approvalMode": in.ApprovalMode,
+		"issueId": in.IssueID, "approvalMode": in.ApprovalMode, "trackerProvider": in.TrackerProvider,
+		"autoCompactWindow": in.AutoCompactWindow,
 	} {
 		if strings.TrimSpace(value) != "" {
 			request[key] = value
@@ -412,6 +428,15 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	}
 	if in.DisplayName != "" {
 		request["displayNameExplicit"] = true
+	}
+	if in.TerminateOnPRMerge != nil {
+		request["terminateOnPrMerge"] = *in.TerminateOnPRMerge
+	}
+	if in.FastMode {
+		request["fastMode"] = true
+	}
+	if in.NormalWorker {
+		request["pipeline"] = domain.PipelineSelection{Mode: domain.PipelineModeNormalWorker}
 	}
 	var spawned struct {
 		Session json.RawMessage `json:"session"`
@@ -464,7 +489,7 @@ func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host domai
 			}
 		}
 	}
-	local, err := s.projects.WorkerHostProject(ctx, localProjectID)
+	local, err := s.localProject(ctx, localProjectID)
 	if err != nil {
 		return "", err
 	}
@@ -477,37 +502,21 @@ func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host domai
 
 	var existing struct {
 		Project struct {
-			ID   string `json:"id"`
-			Repo string `json:"repo"`
+			ID              string `json:"id"`
+			Repo            string `json:"repo"`
+			CanonicalRepoID int64  `json:"canonicalRepoId"`
 		} `json:"project"`
 	}
 	err = c.do(ctx, http.MethodGet, "/api/v1/projects/"+url.PathEscape(remoteID), nil, nil, &existing)
 	var remote *RemoteError
 	switch {
 	case err == nil && existing.Project.ID == remoteID:
-		if !sameRepo(existing.Project.Repo, local.Repo) {
-			return "", apierr.Conflict("WORKER_HOST_PROJECT_MISMATCH", "The server already has a project "+remoteID+" for a different repository", nil)
+		if err := s.checkHostProjectRepo(ctx, host.Name, remoteID, existing.Project.Repo, existing.Project.CanonicalRepoID, local); err != nil {
+			return "", err
 		}
 	case err == nil || (errors.As(err, &remote) && remote.Status == http.StatusNotFound):
-		var cloned struct {
-			Project struct {
-				ID string `json:"id"`
-			} `json:"project"`
-		}
-		body := map[string]any{
-			"remoteUrl":         local.Repo,
-			"destinationParent": RemoteProjectsDir + "/" + remoteID,
-			"projectId":         remoteID,
-			"config":            map[string]any{"sessionPrefix": remoteID},
-		}
-		if local.Name != "" {
-			body["name"] = local.Name
-		}
-		if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/projects/clone", nil, body, &cloned); err != nil {
-			return "", remoteFailure("WORKER_HOST_PROJECT_FAILED", "The server could not clone the project", err)
-		}
-		if cloned.Project.ID != remoteID {
-			return "", apierr.Unavailable("WORKER_HOST_PROJECT_FAILED", "The server registered the project under an unexpected id")
+		if err := s.cloneOnHost(ctx, c, host, remoteID, local); err != nil {
+			return "", err
 		}
 	case linked:
 		s.log.Debug("worker hosts: read linked host project", "project", remoteID, "error", err)
@@ -532,6 +541,83 @@ func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host domai
 		return "", err
 	}
 	return remoteID, nil
+}
+
+// checkHostProjectRepo accepts the host's existing project for a local
+// project when it is a clone of the same repository as the current origin:
+// the same URL in any transport, or, on GitHub, the same repository id, which
+// a rename or transfer keeps (the host's clone still reaches it through
+// GitHub's redirect). Anything else is refused, naming both URLs and how to
+// recover, since workers would otherwise push to the wrong repository.
+func (s *Service) checkHostProjectRepo(ctx context.Context, hostName, remoteID, hostRepo string, hostRepoID int64, local LocalProject) error {
+	if sameRepo(hostRepo, local.Repo) {
+		return nil
+	}
+	if identities, ok := s.projects.(RepoIdentities); ok && hostRepoID != 0 {
+		if id := identities.GitHubRepoID(ctx, local.Repo); id == hostRepoID {
+			s.log.Info("worker hosts: origin moved to the same GitHub repository; using the host project", "host", hostName, "project", remoteID, "hostRepo", hostRepo, "origin", local.Repo)
+			return nil
+		}
+	}
+	return apierr.Conflict("WORKER_HOST_PROJECT_MISMATCH",
+		fmt.Sprintf("Server %s already has project %s cloned from %s, but this project's origin is now %s, and AO cannot tell they are the same repository. "+
+			"If the origin change was a mistake, set it back (git remote set-url origin %s). "+
+			"Otherwise, once no worker of this project runs on %s, remove the server's copy so the next spawn clones the new origin: on the server run ao project rm %s -y, then rm -rf %s/%s.",
+			hostName, remoteID, hostRepo, local.Repo, hostRepo, hostName, remoteID, RemoteProjectsDir, remoteID),
+		map[string]any{"host": hostName, "projectId": local.ID, "hostProjectId": remoteID, "hostRepo": hostRepo, "origin": local.Repo})
+}
+
+// cloneOnHost clones a local project's origin as the host's project remoteID,
+// trying each URL of cloneURLs in turn while git itself refuses one. The host
+// stages the checkout and removes it, and a folder it created, when a clone
+// fails, so a failed attempt leaves nothing to clean up and can be retried.
+func (s *Service) cloneOnHost(ctx context.Context, c *client, host domain.WorkerHost, remoteID string, local LocalProject) error {
+	urls := cloneURLs(local.Repo)
+	var failures []string
+	for i, remoteURL := range urls {
+		var cloned struct {
+			Project struct {
+				ID string `json:"id"`
+			} `json:"project"`
+		}
+		body := map[string]any{
+			"remoteUrl":         remoteURL,
+			"destinationParent": RemoteProjectsDir + "/" + remoteID,
+			"projectId":         remoteID,
+			"config":            map[string]any{"sessionPrefix": remoteID},
+		}
+		if local.Name != "" {
+			body["name"] = local.Name
+		}
+		err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/projects/clone", nil, body, &cloned)
+		if err == nil {
+			if cloned.Project.ID != remoteID {
+				return apierr.Unavailable("WORKER_HOST_PROJECT_FAILED", "The server registered the project under an unexpected id")
+			}
+			if i > 0 {
+				s.log.Info("worker hosts: cloned project over its fallback URL", "host", host.Name, "project", remoteID, "url", remoteURL)
+			}
+			return nil
+		}
+		var remote *RemoteError
+		if !errors.As(err, &remote) || remote.Code != "GIT_CLONE_FAILED" {
+			return remoteFailure("WORKER_HOST_PROJECT_FAILED", "The server could not clone the project", err)
+		}
+		reason := strings.TrimSuffix(remote.Message, ".")
+		if reason == "" {
+			reason = "git refused the clone"
+		}
+		failures = append(failures, remoteURL+": "+reason)
+		s.log.Info("worker hosts: host could not clone project", "host", host.Name, "project", remoteID, "url", remoteURL, "reason", reason)
+		if i == len(urls)-1 {
+			message := "The server could not clone the project from " + strings.Join(failures, ". From ") + "."
+			if hint := cloneFailureHint(host.Name, urls, remote.Message); hint != "" {
+				message += " " + hint
+			}
+			return apierr.Conflict("WORKER_HOST_PROJECT_FAILED", message, map[string]any{"host": host.Name, "projectId": local.ID, "tried": urls})
+		}
+	}
+	return nil
 }
 
 // sameRepo reports whether two origin URLs name the same repository. Case, a

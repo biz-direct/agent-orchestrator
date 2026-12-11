@@ -293,7 +293,7 @@ func (p *Plugin) probeResolvedAuthDiagnostics(ctx context.Context, resolved clau
 		return ports.AgentAuthStatusUnknown, false, diagnostic("provider_unsupported")
 	}
 	if resolved.found && resolved.credential.ExpiredButRenewable(claudeNow()) {
-		return ports.AgentAuthStatusConfigured, true, diagnostic("token_renewal_pending")
+		return ports.AgentAuthStatusConfigured, true, diagnostic(domain.AgentAuthDiagnosticTokenRenewalPending)
 	}
 	if !resolved.found {
 		return ports.AgentAuthStatusUnknown, false, diagnostic("credential_missing")

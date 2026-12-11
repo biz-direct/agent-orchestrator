@@ -5,6 +5,11 @@ struct StateTests {
     static func main() throws {
         let request = UpdateRequest(version: "1.2.3", appPath: "/Applications/AO.app", parentPID: 123, startedAt: 1000)
         var state = UpdateProgressState(request: request, now: 1000)
+        assert(request.valid && request.shipItLog == nil)
+        let mirrored = try JSONDecoder().decode(UpdateRequest.self, from: Data("{\"version\":\"1.2.3\",\"appPath\":\"/Applications/AO.app\",\"parentPID\":123,\"startedAt\":1000,\"shipItLog\":\"/Users/a/Library/Caches/dev.ao.ShipIt/ShipIt_stderr.log\"}".utf8))
+        assert(mirrored.valid)
+        assert(!UpdateRequest.acceptableShipItLog("/etc/passwd"))
+        assert(!UpdateRequest.acceptableShipItLog("/Users/a/Library/Caches/../x.ShipIt/ShipIt_stderr.log"))
         func completion(_ json: String) throws -> UpdateCompletion {
             try JSONDecoder().decode(UpdateCompletion.self, from: Data(json.utf8))
         }

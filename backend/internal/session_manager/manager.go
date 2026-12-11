@@ -1251,43 +1251,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if rolePermission := roleOverride(cfg.Kind, project.Config).AgentConfig.Permissions; rolePermission != "" {
 		projectPermission = rolePermission
 	}
-	if cfg.ParentSessionID != "" {
-		parentPermission, isOrchestrator, sameProject, err := m.inheritedSpawnPermissions(ctx, cfg.ProjectID, cfg.ParentSessionID)
-		if err != nil {
-			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
-		}
-		if sameProject {
-			ceiling := projectPermission
-			if ceiling == "" && isOrchestrator {
-				ceiling = parentPermission
-				if ceiling == "" {
-					ceiling = ports.PermissionModeAuto
-				}
-			}
-			requested := cfg.AgentConfig.Permissions
-			if requested == "" && resolvedHarness == domain.HarnessUnreal {
-				requested = ports.PermissionModeBypassPermissions
-			}
-			if requested != "" && ceiling != "" {
-				allowed := false
-				for _, mode := range ports.PermissionModesStrictestFirst {
-					if mode == requested {
-						allowed = true
-						break
-					}
-					if mode == ceiling {
-						break
-					}
-				}
-				if !allowed {
-					return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: requested %q exceeds %q", ErrSpawnPermissionExceedsPolicy, requested, ceiling)
-				}
-			}
-			if isOrchestrator && cfg.AgentConfig.Permissions == "" && projectPermission == "" {
-				cfg.AgentConfig.Permissions = parentPermission
-			}
-		}
+	permission, err := m.parentSpawnPermission(ctx, cfg, resolvedHarness, projectPermission)
+	if err != nil {
+		return domain.SessionRecord{}, 0, 0, err
 	}
+	cfg.AgentConfig.Permissions = permission
 	// A per-project role override picks the harness when the spawn names none,
 	// so a project can default workers to one agent and orchestrators to another.
 	cfg.Harness = resolvedHarness
@@ -2461,6 +2429,65 @@ func containsString(values []string, value string) bool {
 		}
 	}
 	return false
+}
+
+// parentSpawnPermission applies a parent session's approval rules to a spawn:
+// a same-project spawn cannot exceed the ceiling, and an orchestrator's worker
+// inherits its mode when neither the spawn nor the project sets one.
+func (m *Manager) parentSpawnPermission(ctx context.Context, cfg ports.SpawnConfig, resolvedHarness domain.AgentHarness, projectPermission domain.PermissionMode) (domain.PermissionMode, error) {
+	if cfg.ParentSessionID != "" {
+		parentPermission, isOrchestrator, sameProject, err := m.inheritedSpawnPermissions(ctx, cfg.ProjectID, cfg.ParentSessionID)
+		if err != nil {
+			return "", errors.Errorf("spawn: %w", err)
+		}
+		if sameProject {
+			ceiling := projectPermission
+			if ceiling == "" && isOrchestrator {
+				ceiling = parentPermission
+				if ceiling == "" {
+					ceiling = ports.PermissionModeAuto
+				}
+			}
+			requested := cfg.AgentConfig.Permissions
+			if requested == "" && resolvedHarness == domain.HarnessUnreal {
+				requested = ports.PermissionModeBypassPermissions
+			}
+			if requested != "" && ceiling != "" {
+				allowed := false
+				for _, mode := range ports.PermissionModesStrictestFirst {
+					if mode == requested {
+						allowed = true
+						break
+					}
+					if mode == ceiling {
+						break
+					}
+				}
+				if !allowed {
+					return "", errors.Errorf("spawn: %w: requested %q exceeds %q", ErrSpawnPermissionExceedsPolicy, requested, ceiling)
+				}
+			}
+			if isOrchestrator && cfg.AgentConfig.Permissions == "" && projectPermission == "" {
+				return parentPermission, nil
+			}
+		}
+	}
+	return cfg.AgentConfig.Permissions, nil
+}
+
+// RemoteSpawnPermission is the approval mode a worker started on a worker
+// host gets from its parent session on this computer, which the host cannot
+// see. It refuses a mode above the parent's ceiling as a local spawn would.
+func (m *Manager) RemoteSpawnPermission(ctx context.Context, cfg ports.SpawnConfig) (domain.PermissionMode, error) {
+	project, err := m.loadProject(ctx, cfg.ProjectID)
+	if err != nil {
+		return "", errors.Errorf("spawn: %w", err)
+	}
+	projectPermission := project.Config.AgentConfig.Permissions
+	if rolePermission := roleOverride(cfg.Kind, project.Config).AgentConfig.Permissions; rolePermission != "" {
+		projectPermission = rolePermission
+	}
+	return m.parentSpawnPermission(ctx, cfg, effectiveHarness(cfg.Harness, cfg.Kind, project.Config), projectPermission)
 }
 
 // inheritedSpawnPermissions identifies an in-project parent and derives a

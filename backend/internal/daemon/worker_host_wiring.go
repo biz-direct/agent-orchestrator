@@ -34,10 +34,19 @@ func (p workerHostProjects) WorkerHostProject(ctx context.Context, projectID str
 	if defaultBranch == domain.DefaultBranchAuto {
 		defaultBranch = ""
 	}
-	return workerhost.LocalProject{
+	local := workerhost.LocalProject{
 		ID: string(result.Project.ID), Name: result.Project.Name, Repo: result.Project.Repo,
 		Path: result.Project.Path, DefaultBranch: defaultBranch,
-	}, nil
+	}
+	if result.Project.Config != nil {
+		local.Config = *result.Project.Config
+	}
+	return local, nil
+}
+
+// GitHubRepoID returns GitHub's id for a github.com origin, or 0.
+func (p workerHostProjects) GitHubRepoID(ctx context.Context, origin string) int64 {
+	return p.projects.CanonicalGitHubRepoID(ctx, origin)
 }
 
 // workerHostOrchestrators delivers relayed worker reports to the newest live
@@ -70,7 +79,7 @@ func (o workerHostOrchestrators) DeliverToOrchestrator(ctx context.Context, proj
 
 // startWorkerHosts builds the worker-host service, carries over hosts paired
 // with the spike, and starts the health checks and report relay.
-func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.Registry, localHostID, version string, projects *projectsvc.Service, sessions *sessionsvc.Service, log *slog.Logger) *workerhost.Service {
+func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.Registry, localHostID, version string, projects *projectsvc.Service, sessions *sessionsvc.Service, rules workerhost.WorkerRules, log *slog.Logger) *workerhost.Service {
 	svc := workerhost.New(workerhost.Deps{
 		Registry:        registry,
 		CredentialsPath: filepath.Join(dataDir, workerHostCredentialsFile),
@@ -78,6 +87,7 @@ func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.R
 		Version:         version,
 		Projects:        workerHostProjects{projects: projects},
 		Orchestrators:   workerHostOrchestrators{sessions: sessions},
+		WorkerRules:     rules,
 		Log:             log,
 	})
 	if err := svc.ImportSpikeState(ctx, filepath.Join(dataDir, spikeWorkerHostsFile)); err != nil {

@@ -25,13 +25,19 @@ func (s *Service) preflightRemoteSpawn(ctx context.Context, c *client, host doma
 	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
 		return err
 	}
-	local, err := s.projects.WorkerHostProject(ctx, in.LocalProjectID)
+	// The project's current origin, not the URL stored when it was added.
+	local, err := s.localProject(ctx, in.LocalProjectID)
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(local.Repo) == "" {
 		return apierr.Invalid("WORKER_HOST_PROJECT_HAS_NO_REMOTE",
 			fmt.Sprintf("%s has no origin repository, so server %s cannot clone it. Add an origin remote and push the project, or run this session on this computer.", projectLabel(local), host.Name),
+			map[string]any{"host": host.Name, "projectId": in.LocalProjectID})
+	}
+	if originHasCredentials(local.Repo) {
+		return apierr.Invalid("WORKER_HOST_ORIGIN_HAS_CREDENTIALS",
+			fmt.Sprintf("The origin URL of %s carries credentials, which AO never sends to server %s. Set origin to the plain https URL (git remote set-url origin <url>) and give the server its own Git credentials (gh auth login, then gh auth setup-git).", strings.TrimPrefix(projectLabel(local), "Project "), host.Name),
 			map[string]any{"host": host.Name, "projectId": in.LocalProjectID})
 	}
 	return refuseUnpushed(ctx, host.Name, local, in)

@@ -337,11 +337,33 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   `~/ao-projects`. The host needs its own Git credentials and a signed-in agent.
   A remote worker branches from `origin`: commits that exist only on this
   computer are not visible to it.
+- AO clones the project's current `origin`, read from its checkout at spawn
+  time, so `git remote set-url origin ...` takes effect without adding the
+  project again. The host is set up with https credentials (`gh auth login`,
+  then `gh auth setup-git`) and usually has no SSH key, so an SSH origin on
+  GitHub, GitLab or Bitbucket (`git@github.com:owner/repo.git` or
+  `ssh://git@github.com/owner/repo.git`) is cloned over https first, and over
+  the SSH URL only if that fails (for a host with an SSH key but no https
+  credentials). Any other origin is cloned as it is, so an SSH origin on
+  another server needs an SSH key on the host. A failed clone names each URL
+  tried with git's reason, with credentials removed, and a hint at the fix; it
+  leaves no folder on the host and no project link, so the spawn can simply
+  be retried. A plain user name in an https origin (Bitbucket's and Azure
+  DevOps' clone URLs) is dropped; the host's credential helper logs in.
+- Once a host has cloned a project, a changed `origin` is accepted when it is
+  the same repository: the same URL over another transport, or on GitHub the
+  same repository id (a rename or transfer; the host's clone still reaches it
+  through GitHub's redirect). Any other origin is refused with
+  `WORKER_HOST_PROJECT_MISMATCH`, naming both URLs: set origin back, or, once
+  no worker of the project runs there, run `ao project rm <host>-<project> -y`
+  and `rm -rf ~/ao-projects/<host>-<project>` on the host, and the next spawn
+  clones the new origin.
 - Before a remote spawn AO checks what would otherwise fail later, and refuses
   with its own code and nothing started: `WORKER_HOST_UNREACHABLE` (the host
   does not answer), `WORKER_HOST_NEEDS_SIGN_IN` (naming GitHub or a coding
   agent), `WORKER_HOST_NEEDS_UPDATE`, `WORKER_HOST_PROJECT_HAS_NO_REMOTE` (the
-  project has no `origin`), and `WORKER_HOST_BRANCH_NOT_PUSHED` (the start
+  project has no `origin`), `WORKER_HOST_ORIGIN_HAS_CREDENTIALS` (the `origin`
+  URL carries a password or token, which AO never sends to a host), and `WORKER_HOST_BRANCH_NOT_PUSHED` (the start
   branch is not on `origin` or has commits `origin/<branch>` lacks, or an
   existing worker branch has commits on no `origin` branch; push it yourself,
   AO pushes nothing). A host last seen unreachable or signed

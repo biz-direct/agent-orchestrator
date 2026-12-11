@@ -1440,7 +1440,7 @@ func workerHostOperations() []operation {
 			summary: "Pair this daemon with a worker host",
 			reqBody: controllers.PairWorkerHostRequest{},
 			resps: append(with(respUnit{http.StatusCreated, controllers.WorkerHostResponse{}}),
-				respUnit{http.StatusForbidden, envelope.APIError{}}),
+				respUnit{http.StatusTooManyRequests, envelope.APIError{}}),
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/worker-hosts/{name}", id: "getWorkerHost", tag: "worker-hosts",

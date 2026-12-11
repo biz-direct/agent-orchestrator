@@ -223,10 +223,11 @@ func newWorkerHostAddCommand(ctx *commandContext) *cobra.Command {
 		Use:   "add <name>",
 		Short: "Pair this computer with a worker host",
 		Long: "Pair with a worker host by its LAN address; no tunnel is needed. On that machine,\n" +
-			"`ao remote-host status` prints the address and connection password. Pairing replaces\n" +
-			"any earlier pairing of that host, including one made from another computer. Supply\n" +
-			"the password in " + workerHostPasswordEnv + " or with --password-stdin; it is exchanged\n" +
-			"for a scoped credential and not stored.",
+			"`ao remote --show-password` prints the address and the connection password (its\n" +
+			"Password line; a pairing code does not work here). Pairing replaces any earlier\n" +
+			"pairing of that host, including one made from another computer. Supply the password\n" +
+			"in " + workerHostPasswordEnv + " or with --password-stdin; it is exchanged for a scoped\n" +
+			"credential and not stored.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(address) == "" {

@@ -35,6 +35,9 @@ type ClonePreparationResult struct {
 	Path          string `json:"path"`
 	RemoteURL     string `json:"remoteUrl"`
 	PreparationID string `json:"preparationId"`
+	// createdParent is the destination folder this clone created, removed
+	// again when the clone is abandoned after a failure.
+	createdParent string
 }
 
 // CloneProgressPhase names the git clone step a checkout is in.
