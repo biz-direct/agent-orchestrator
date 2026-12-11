@@ -3,6 +3,7 @@ import path from "node:path";
 
 export const UPDATE_DIAGNOSTICS_FILE = "updater.jsonl";
 export const UPDATE_DIAGNOSTICS_MAX_BYTES = 1024 * 1024;
+export const UPDATE_DIAGNOSTICS_GENERATIONS = 3;
 type Fields = Record<string, string | number | boolean | null | undefined>;
 
 // Local troubleshooting only: never forwarded to renderer telemetry. Preserve
@@ -27,9 +28,16 @@ function errorDetail(error: unknown, depth = 0): unknown {
   };
 }
 
+export function rotateLogGenerations(file: string, generations = UPDATE_DIAGNOSTICS_GENERATIONS): void {
+  rmSync(`${file}.${generations}`, { force: true });
+  for (let index = generations - 1; index >= 1; index -= 1) {
+    try { renameSync(`${file}.${index}`, `${file}.${index + 1}`); } catch { /* Missing generation. */ }
+  }
+  renameSync(file, `${file}.1`);
+}
+
 // Synchronous, bounded writes keep the last failure available even when AO
 // immediately quits. All I/O fails open: diagnostics must never affect updates.
-// Retain one previous file across both rotation and process launches.
 export function createUpdateDiagnostics(stateDir: string, runningVersion: string) {
   const directory = path.join(stateDir, "logs");
   const file = path.join(directory, UPDATE_DIAGNOSTICS_FILE);
@@ -54,8 +62,7 @@ export function createUpdateDiagnostics(stateDir: string, runningVersion: string
       if (stat.size + Buffer.byteLength(line) > UPDATE_DIAGNOSTICS_MAX_BYTES) {
         closeSync(fd);
         fd = undefined;
-        rmSync(`${file}.1`, { force: true });
-        renameSync(file, `${file}.1`);
+        rotateLogGenerations(file);
         fd = open();
       }
       fchmodSync(fd, 0o600);

@@ -24,6 +24,25 @@ export function createDesktopLogWriter(dataDir: string) {
 	};
 }
 
+export type DaemonLogLevel = "debug" | "info" | "warn" | "error";
+
+export function daemonLineLevel(line: string, stream: "stdout" | "stderr"): DaemonLogLevel {
+	const level = /(?:^|\s)level=(DEBUG|INFO|WARN|ERROR)(?:[+-]\d+)?(?:\s|$)/.exec(line)?.[1];
+	if (level) return level.toLowerCase() as DaemonLogLevel;
+	if (stream === "stderr" && /^(?:panic:|fatal error:|goroutine \d+ \[)/.test(line.trimStart())) return "error";
+	return "info";
+}
+
+let recordDesktopLog: ((level: string, args: unknown[]) => void) | undefined;
+
+export function logDaemonOutput(text: string, stream: "stdout" | "stderr"): void {
+	for (const line of text.split(/\r?\n/)) {
+		if (!line.trim()) continue;
+		recordDesktopLog?.(`daemon:${daemonLineLevel(line, stream)}`, [line]);
+	}
+	try { process[stream].write(text.endsWith("\n") ? text : `${text}\n`); } catch { /* Detached console. */ }
+}
+
 export function initializeDesktopLog(dataDir: string) {
 	try {
 		const write = createDesktopLogWriter(dataDir);
@@ -31,6 +50,7 @@ export function initializeDesktopLog(dataDir: string) {
 			try { write(level, args); }
 			catch (error) { process.stderr.write(`Could not write desktop.log: ${String(error)}\n`); }
 		};
+		recordDesktopLog = record;
 		for (const level of ["log", "warn", "error"] as const) {
 			const original = console[level].bind(console);
 			console[level] = (...args: unknown[]) => { record(level, args); original(...args); };
