@@ -24,15 +24,18 @@ export function workerHostDescription(workerHost: SessionWorkerHost, t: TFunctio
 	}
 }
 
-/** A server state worth naming beside the server, in a word or two; none while it answers. */
+/**
+ * A server state worth naming beside the server, in a word or two; none while
+ * it answers. The words are Settings > Servers' own, so the two never differ.
+ */
 export function workerHostStateWord(workerHost: SessionWorkerHost, t: TFunction): string | undefined {
 	switch (workerHost.state) {
 		case "unreachable":
-			return t("workerHost.unreachableShort");
+			return t("settings.servers.state.unreachable");
 		case "needs_sign_in":
-			return t("workerHost.needsSignInShort");
+			return t("settings.servers.state.needsSignIn");
 		case "needs_update":
-			return t("workerHost.needsUpdateShort");
+			return t("settings.servers.state.needsUpdate");
 		default:
 			return undefined;
 	}

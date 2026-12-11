@@ -4325,7 +4325,7 @@ const SessionActivityLabel = memo(function SessionActivityLabel({ session, pinne
 				data-session-activity="unreachable"
 			>
 				<WorkerHostUnreachableGlyph />
-				<span className="min-w-0 truncate">{t("workerHost.unreachableShort")}</span>
+				<span className="min-w-0 truncate">{t("settings.servers.state.unreachable")}</span>
 			</span>
 		);
 	}
