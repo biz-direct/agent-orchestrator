@@ -90,9 +90,11 @@ type sessionJSON struct {
 
 type sessionsReply struct {
 	Status   int
-	Code     string        `json:"code"`
-	Session  sessionJSON   `json:"session"`
-	Sessions []sessionJSON `json:"sessions"`
+	Code     string         `json:"code"`
+	Message  string         `json:"message"`
+	Details  map[string]any `json:"details"`
+	Session  sessionJSON    `json:"session"`
+	Sessions []sessionJSON  `json:"sessions"`
 	Host     struct {
 		State string `json:"state"`
 	} `json:"host"`
@@ -384,5 +386,42 @@ func TestAPINeverForwardsASessionThisComputerRuns(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("app-1 must be listed once: %d", count)
+	}
+}
+
+// A full server refuses a spawn over the API with its own code, naming the
+// workers holding the slots, and the worker runs nowhere: not on the server,
+// not on this computer (the local session service here has no Spawn).
+func TestAPIRefusesASpawnOnAFullServer(t *testing.T) {
+	fake := workerhost.StartFakeHost(t)
+	api := newSessionsAPI(t, fake)
+	api.pair(fake)
+	first := api.spawn()
+
+	got := api.call(http.MethodPost, "/sessions", map[string]any{"projectId": "app", "workerHost": "vm", "displayName": "more", "prompt": "do it"})
+	if got.Status != http.StatusConflict || got.Code != "WORKER_HOST_FULL" || !strings.Contains(got.Message, "Server vm is full") {
+		t.Fatalf("spawn on a full server = %d %s %q", got.Status, got.Code, got.Message)
+	}
+	workers, _ := got.Details["workers"].([]any)
+	if got.Details["workerLimit"] != float64(3) || len(workers) != 3 {
+		t.Fatalf("details = %+v", got.Details)
+	}
+	ids := map[string]bool{}
+	for _, raw := range workers {
+		holder, _ := raw.(map[string]any)
+		for _, field := range []string{"id", "ageSeconds", "idleSeconds", "hasPr"} {
+			if _, ok := holder[field]; !ok {
+				t.Fatalf("slot holder %+v lacks %s", holder, field)
+			}
+		}
+		id, _ := holder["id"].(string)
+		ids[id] = true
+	}
+	if !ids["other-1"] || !ids["other-2"] || !ids[first.ID] {
+		t.Fatalf("every live worker on the server holds a slot: %v", ids)
+	}
+	listed := byID(api.call(http.MethodGet, "/sessions", nil).Sessions)
+	if len(listed) != 2 {
+		t.Fatalf("the refused spawn must leave no session: %+v", listed)
 	}
 }

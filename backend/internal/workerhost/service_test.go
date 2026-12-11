@@ -468,7 +468,7 @@ func TestPairRejectsBadInput(t *testing.T) {
 func TestSpawnClonesOnceUnderAHostNamedProjectThenForwardsSessionCalls(t *testing.T) {
 	ctx := context.Background()
 	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
-	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword, WorkerLimit: roomy()}); err != nil {
 		t.Fatal(err)
 	}
 	for i, want := range []string{"vm-app-1", "vm-app-2"} {
@@ -628,7 +628,7 @@ func TestRelayNeverRedeliversPastManyReports(t *testing.T) {
 func TestRelayRoutesReportsByWorkersLocalProject(t *testing.T) {
 	ctx := context.Background()
 	svc, host, orchestrators, url, _ := newTestService(t, "https://github.com/acme/app")
-	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword, WorkerLimit: roomy()}); err != nil {
 		t.Fatal(err)
 	}
 	a, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app-a"})
@@ -690,7 +690,7 @@ func TestSpawnReusesTheHostNamedProject(t *testing.T) {
 		{"id": "app", "repo": "https://github.com/acme/app"},
 		{"id": "vm-app", "repo": "git@github.com:acme/app.git"},
 	}
-	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword, WorkerLimit: roomy()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {

@@ -287,6 +287,11 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
 		return RemoteSession{}, "", err
 	}
+	release, err := s.claimSlot(ctx, c, host, sessionID)
+	if err != nil {
+		return RemoteSession{}, "", err
+	}
+	defer release()
 	body := map[string]any{}
 	if in.Model != "" {
 		body["model"] = in.Model
@@ -381,6 +386,13 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
 		return RemoteSession{}, err
 	}
+	// A full host refuses before anything is cloned or started; the worker is
+	// never run on this computer instead.
+	release, err := s.claimSlot(ctx, c, host, "")
+	if err != nil {
+		return RemoteSession{}, err
+	}
+	defer release()
 	remoteProjectID, err := s.ensureRemoteProject(ctx, c, host, in.LocalProjectID)
 	if err != nil {
 		return RemoteSession{}, err
