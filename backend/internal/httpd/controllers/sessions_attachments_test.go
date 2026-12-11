@@ -1,8 +1,14 @@
 package controllers
 
 import (
+	"context"
 	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 )
 
 func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
@@ -201,5 +207,41 @@ func TestDecodeSpawnAttachmentsTrimsWhitespace(t *testing.T) {
 	}
 	if len(out) != 1 || string(out[0].Data) != "hi" {
 		t.Fatalf("whitespace not trimmed: %+v", out)
+	}
+}
+
+type delegationRecorder struct {
+	SessionService
+	marked []domain.SessionID
+}
+
+func (d *delegationRecorder) MarkDelegated(_ context.Context, id domain.SessionID) error {
+	d.marked = append(d.marked, id)
+	return nil
+}
+
+func TestSpawnMarksOnlySessionsAnotherDaemonPlacedHere(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctx  func(context.Context) context.Context
+		want bool
+	}{
+		{name: "loopback", ctx: func(ctx context.Context) context.Context { return ctx }},
+		{name: "phone on the LAN", ctx: func(ctx context.Context) context.Context {
+			return requestscope.WithCredential(requestscope.WithLAN(ctx), requestscope.Credential{Kind: requestscope.CredentialDevice, DeviceID: "phone"})
+		}},
+		{name: "controller with an account token", want: true, ctx: func(ctx context.Context) context.Context {
+			return requestscope.WithCredential(requestscope.WithLAN(ctx), requestscope.Credential{Kind: requestscope.CredentialAccount})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &delegationRecorder{}
+			c := &SessionsController{Svc: svc}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions", nil)
+			c.markDelegated(req.WithContext(tc.ctx(req.Context())), "ao-2")
+			if got := len(svc.marked) == 1; got != tc.want {
+				t.Fatalf("marked %v, want delegated=%t", svc.marked, tc.want)
+			}
+		})
 	}
 }

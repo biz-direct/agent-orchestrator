@@ -141,3 +141,27 @@ func parkingFromRow(row gen.SessionParking) domain.SessionParking {
 		PendingMessages: pending,
 	}
 }
+
+// MarkSessionDelegated records that another AO daemon started the session
+// through the LAN listener.
+func (s *Store) MarkSessionDelegated(ctx context.Context, id domain.SessionID) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.MarkSessionDelegated(ctx, string(id)); err != nil {
+		return errors.Errorf("mark session %s delegated: %w", id, err)
+	}
+	return nil
+}
+
+// ListDelegatedSessions lists the sessions another AO daemon started.
+func (s *Store) ListDelegatedSessions(ctx context.Context) ([]domain.SessionID, error) {
+	ids, err := s.qr.ListDelegatedSessions(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list delegated sessions: %w", err)
+	}
+	out := make([]domain.SessionID, len(ids))
+	for i, id := range ids {
+		out[i] = domain.SessionID(id)
+	}
+	return out, nil
+}

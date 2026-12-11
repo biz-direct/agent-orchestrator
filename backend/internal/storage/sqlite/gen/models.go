@@ -526,6 +526,10 @@ type CrewBatonEvent struct {
 	CreatedAt      time.Time
 }
 
+type DelegatedSession struct {
+	SessionID string
+}
+
 type DeletedSessionAccountUsage struct {
 	AccountID          string
 	Day                string

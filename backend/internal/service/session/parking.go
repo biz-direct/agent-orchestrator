@@ -135,3 +135,17 @@ func parkWaitText(reason domain.SessionWaitReason) string {
 		return string(reason)
 	}
 }
+
+type delegationMarker interface {
+	MarkSessionDelegated(ctx context.Context, id domain.SessionID) error
+}
+
+// MarkDelegated records that another AO daemon started the session, so
+// automatic parking leaves it alone. A store without the fact ignores it.
+func (s *Service) MarkDelegated(ctx context.Context, id domain.SessionID) error {
+	marker, ok := s.store.(delegationMarker)
+	if !ok {
+		return nil
+	}
+	return marker.MarkSessionDelegated(ctx, id)
+}

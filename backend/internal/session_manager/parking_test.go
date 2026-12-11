@@ -402,7 +402,12 @@ func TestParkAndWakeAChatWorker(t *testing.T) {
 // reportingStore adds a session's reports to the fake store.
 type reportingStore struct {
 	*fakeStore
-	reports map[domain.SessionID][]domain.ReportRecord
+	reports   map[domain.SessionID][]domain.ReportRecord
+	delegated []domain.SessionID
+}
+
+func (s *reportingStore) ListDelegatedSessions(context.Context) ([]domain.SessionID, error) {
+	return s.delegated, nil
 }
 
 func (s *reportingStore) RecordSessionInteraction(_ context.Context, id domain.SessionID, _ string, at time.Time) error {
@@ -546,6 +551,9 @@ func TestAutoParkSkipsWorkersItMustLeaveRunning(t *testing.T) {
 			rec := st.sessions["mer-1"]
 			rec.ProjectID, rec.BotID = "", "bot-1"
 			st.sessions["mer-1"] = rec
+		}},
+		{name: "placed here by another AO daemon", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
+			st.delegated = []domain.SessionID{"mer-1"}
 		}},
 		{name: "project turns it off", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
 			project := st.projects["mer"]
