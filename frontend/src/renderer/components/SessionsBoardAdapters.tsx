@@ -30,6 +30,7 @@ import { formatTimeCompact } from "../lib/format-time";
 import { prBrowserUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import type { PRTabSection } from "../lib/pr-tabs";
 import { sessionPRMix } from "../lib/session-pr-mix";
+import { parkedStatusDetail } from "../lib/session-parking";
 import { agentLabel } from "../lib/agent-options";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { sessionDeliverables, trackerIssueLink } from "../types/workspace";
@@ -106,6 +107,7 @@ export function toBoardSessionPresentation(
 		kanbanColumn: session.kanbanColumn,
 		displayStatus: session.displayStatus,
 		prMix: sessionPRMix(session),
+		statusDetail: parkedStatusDetail(session),
 		provider: session.provider,
 		status: session.status,
 		statusReadiness: session.statusReadiness,

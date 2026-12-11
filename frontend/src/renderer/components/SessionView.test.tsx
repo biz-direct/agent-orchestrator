@@ -1164,6 +1164,7 @@ describe("SessionView", () => {
 			delete session.isTerminated;
 			delete session.runtimeConnected;
 			delete session.needsResume;
+			delete session.parked;
 			delete session.cloud;
 			session.status = "working";
 			session.provider = "claude-code";
@@ -1463,6 +1464,43 @@ describe("SessionView", () => {
 		expect(resumeAgentPostMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/resume-agent", {
 			params: { path: { sessionId: "sess-2" } },
 		});
+	});
+
+	it("leaves a parked terminal worker parked when it is opened", async () => {
+		const session = workerSession("sess-1");
+		session.status = "parked";
+		session.activity = { state: "exited", lastActivityAt: "" };
+		session.parked = { parkedAt: "2026-12-11T10:00:00Z", reason: "manual" };
+		render(<StrictMode><SessionView sessionId="sess-1" /></StrictMode>);
+		await act(async () => {});
+		expect(resumeAgentPostMock).not.toHaveBeenCalled();
+		expect(chatViewPostMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/wake", expect.anything());
+	});
+
+	it("wakes a parked Chat worker once when it is opened", async () => {
+		const session = workerSession("sess-1");
+		session.mode = "chat";
+		session.status = "parked";
+		session.activity = { state: "idle", lastActivityAt: "" };
+		session.parked = { parkedAt: "2026-12-11T10:00:00Z", reason: "manual" };
+		const view = render(<StrictMode><SessionView sessionId="sess-1" /></StrictMode>);
+		await waitFor(() => expect(chatViewPostMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/wake", {
+			params: { path: { sessionId: "sess-1" } },
+		}));
+		view.rerender(<StrictMode><SessionView sessionId="sess-1" /></StrictMode>);
+		await act(async () => {});
+		expect(chatViewPostMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/wake")).toHaveLength(1);
+		expect(resumeAgentPostMock).not.toHaveBeenCalled();
+	});
+
+	it("does not wake a parked Chat worker on opening after its wake failed", async () => {
+		const session = workerSession("sess-1");
+		session.mode = "chat";
+		session.status = "parked";
+		session.parked = { parkedAt: "2026-12-11T10:00:00Z", reason: "manual", wakeFailedAt: "2026-12-11T10:05:00Z", wakeError: "resume refused" };
+		render(<SessionView sessionId="sess-1" />);
+		await act(async () => {});
+		expect(chatViewPostMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/wake", expect.anything());
 	});
 
 	it("resumes only the opened stopped session once, including in StrictMode", async () => {

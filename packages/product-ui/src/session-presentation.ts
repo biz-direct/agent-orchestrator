@@ -36,6 +36,7 @@ const englishLabels: Record<SessionPresentationMessageKey, string> = {
 	"status.idle": "Idle",
 	"status.needs_input": "Input needed",
 	"status.exited": "Exited",
+	"status.parked": "Parked",
 	"status.no_signal": "No signal",
 	"status.ci_failed": "CI failed",
 	"status.changes_requested": "Changes requested",
@@ -74,6 +75,8 @@ const englishLabels: Record<SessionPresentationMessageKey, string> = {
 	"displayStatus.blocked": "Blocked",
 	"displayStatus.needsInput": "Needs input",
 	"displayStatus.exited": "Exited",
+	"displayStatus.parked": "Parked",
+	"displayStatus.wakeFailed": "Wake failed",
 	"displayStatus.noSignal": "No signal",
 	"displayStatus.interrupted": "Interrupted",
 	"displayStatus.idle": "Idle",
@@ -108,6 +111,8 @@ export const displayStatusLabelKeys: Record<DisplayStatus, `displayStatus.${stri
 	Blocked: "displayStatus.blocked",
 	"Needs input": "displayStatus.needsInput",
 	Exited: "displayStatus.exited",
+	Parked: "displayStatus.parked",
+	"Wake failed": "displayStatus.wakeFailed",
 	"No signal": "displayStatus.noSignal",
 	Interrupted: "displayStatus.interrupted",
 	Idle: "displayStatus.idle",
@@ -238,6 +243,8 @@ const sessionStatusStyles: Record<SessionStatus, Omit<SessionStatusView, "label"
 	idle: { className: "text-status-idle", dotClassName: "bg-status-idle" },
 	needs_input: { className: "text-status-needs-you", dotClassName: "bg-status-needs-you" },
 	exited: { className: "text-status-exited", dotClassName: "bg-status-exited" },
+	// Resting on purpose, not broken: quiet, never the exited red.
+	parked: { className: "text-muted-foreground", dotClassName: "bg-passive" },
 	no_signal: { className: "text-status-unknown", dotClassName: "bg-status-unknown" },
 	ci_failed: { className: "text-status-exited", dotClassName: "bg-status-exited" },
 	changes_requested: { className: "text-status-needs-you", dotClassName: "bg-status-needs-you" },
@@ -468,6 +475,7 @@ export function attentionZone(input: SessionStatus | SessionStatusModel): Attent
 			return "pending";
 		case "working":
 		case "idle":
+		case "parked":
 			return "working";
 	}
 }

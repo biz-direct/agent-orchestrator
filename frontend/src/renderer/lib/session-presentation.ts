@@ -95,6 +95,8 @@ export function getSessionStatusDotView(
 	if (sectionStatus === "exited") return dot("bg-passive");
 	if (sessionNeedsInput(session)) return { ...dot("bg-status-needs-you"), needsInput: true };
 	if (sessionNeedsYou(session)) return dot("bg-status-needs-you");
+	// Resting on purpose; a wake that failed is caught just above.
+	if (sectionStatus === "parked") return dot("bg-passive");
 
 	const column = toKanbanColumn(session.kanbanColumn, sectionStatus);
 	// The card paints a merged PR purple inside the Ready lane; the dot follows.
@@ -112,7 +114,7 @@ export function getSessionStatusDotView(
  *  - "input", amber question mark: the agent stopped to ask you something
  *    (a question, a decision or a permission prompt)
  *  - "attention", red: something went wrong that you have to fix (CI failing,
- *    merge conflicts or changes requested)
+ *    merge conflicts, changes requested, or a parked worker that failed to wake)
  *  - "ready", green: a PR you can merge
  *  - "review", amber alert: a person's review is next (same amber as "input";
  *    the shape tells them apart)
@@ -138,7 +140,7 @@ export function getSessionRowMarker(session: {
 	if (display === "Terminated" || sectionStatus === "terminated" || display === "Closed without merge") return null;
 
 	if (sessionNeedsInput(session)) return "input";
-	if (display === "CI failing" || display === "Merge conflicts" || display === "Changes requested") return "attention";
+	if (display === "CI failing" || display === "Merge conflicts" || display === "Changes requested" || display === "Wake failed") return "attention";
 	if (!display && (session.status === "ci_failed" || session.status === "changes_requested")) {
 		return "attention";
 	}
@@ -227,6 +229,7 @@ function sessionNeedsYou(session: {
 		case "CI failing":
 		case "Merge conflicts":
 		case "Changes requested":
+		case "Wake failed":
 			return true;
 		case undefined:
 			// A daemon too old to send `displayStatus`: the card falls back to the zone.

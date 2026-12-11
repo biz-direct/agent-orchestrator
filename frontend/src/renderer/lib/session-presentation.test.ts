@@ -427,3 +427,23 @@ describe("getSessionRowIndicator for a remote worker", () => {
 		expect(getSessionRowIndicator(asking)).toBeNull();
 	});
 });
+
+describe("a parked worker in the sidebar", () => {
+	const parked = { parkedAt: "2026-12-11T10:00:00Z", reason: "manual" };
+	it("keeps the quiet passive dot and no marker, like a resting row", () => {
+		const session = sessionWith({ status: "parked", displayStatus: "Parked", activity: { state: "exited", lastActivityAt: "" }, parked });
+		expect(getSessionRowMarker(session)).toBeNull();
+		expect(getSessionStatusDotView(session).className).toBe("bg-passive");
+	});
+
+	it("flags a wake that failed for attention", () => {
+		const session = sessionWith({ status: "parked", displayStatus: "Wake failed", parked: { ...parked, wakeFailedAt: "2026-12-11T10:05:00Z" } });
+		expect(getSessionRowMarker(session)).toBe("attention");
+		expect(getSessionStatusDotView(session).className).toBe("bg-status-needs-you");
+	});
+
+	it("labels the parked status apart from exited", () => {
+		expect(getSessionStatusView("parked").label).toBe("Parked");
+		expect(getSessionStatusView("parked").className).not.toBe(getSessionStatusView("exited").className);
+	});
+});

@@ -695,7 +695,7 @@ function SessionStatusDot({ session, indicator }: {
 				/>
 			) : (
 				<SessionActivityGlyph
-					data-session-idle={stopped ? "stopped" : "idle"}
+					data-session-idle={session.parked ? "parked" : stopped ? "stopped" : "idle"}
 					data-session-status={session.status}
 					state={unread ? "unread" : "read"}
 				/>
