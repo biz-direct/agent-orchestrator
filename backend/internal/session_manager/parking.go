@@ -487,8 +487,26 @@ func (m *Manager) wakeParked(ctx context.Context, rec domain.SessionRecord, fact
 	if err := ps.ClearSessionParking(context.WithoutCancel(ctx), rec.ID); err != nil {
 		m.logger.Warn("woke a parked session but could not clear its parked fact", "sessionID", rec.ID, "error", err)
 	}
+	m.recordWakeInteraction(context.WithoutCancel(ctx), rec.ID)
 	// Like any send, an unconfirmed waking message is reported to its caller.
 	return unconfirmed
+}
+
+type sessionInteractionRecorder interface {
+	RecordSessionInteraction(ctx context.Context, id domain.SessionID, sender string, at time.Time) error
+}
+
+// recordWakeInteraction counts a wake as direction, so automatic parking
+// restarts its timers: a woken worker that had reported done then follows
+// the idle rule instead of being parked again after the done grace.
+func (m *Manager) recordWakeInteraction(ctx context.Context, id domain.SessionID) {
+	recorder, ok := m.store.(sessionInteractionRecorder)
+	if !ok {
+		return
+	}
+	if err := recorder.RecordSessionInteraction(ctx, id, "", m.clock().UTC()); err != nil {
+		m.logger.Warn("woke a parked session but could not record the wake", "sessionID", id, "error", err)
+	}
 }
 
 // failWake keeps rec parked after a wake failed: it marks the failure

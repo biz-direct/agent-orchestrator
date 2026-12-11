@@ -405,6 +405,13 @@ type reportingStore struct {
 	reports map[domain.SessionID][]domain.ReportRecord
 }
 
+func (s *reportingStore) RecordSessionInteraction(_ context.Context, id domain.SessionID, _ string, at time.Time) error {
+	rec := s.sessions[id]
+	rec.Metadata.LatestInteractionAt = at
+	s.sessions[id] = rec
+	return nil
+}
+
 func (s *reportingStore) ListReportsBySession(_ context.Context, id domain.SessionID) ([]domain.ReportRecord, error) {
 	return s.reports[id], nil
 }
@@ -651,4 +658,42 @@ func setActivity(st *reportingStore, state domain.ActivityState) {
 	rec := st.sessions["mer-1"]
 	rec.Activity.State = state
 	st.sessions["mer-1"] = rec
+}
+
+func TestAutoParkGivesAWokenFinishedWorkerTheIdlePeriod(t *testing.T) {
+	m, st, now, _ := newAutoParkManager(t)
+	ctx := context.Background()
+	quietAt := *now
+	st.reports["mer-1"] = []domain.ReportRecord{{State: domain.ReportDone, CreatedAt: quietAt}}
+	*now = quietAt.Add(AutoParkDoneGrace)
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if fact := st.parkings["mer-1"]; fact.Reason != domain.ParkReasonDone {
+		t.Fatalf("parked fact = %+v, want reason done", fact)
+	}
+
+	woken := now.Add(time.Minute)
+	*now = woken
+	if _, err := m.Wake(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	rec := st.sessions["mer-1"]
+	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: woken}
+	st.sessions["mer-1"] = rec
+
+	*now = woken.Add(AutoParkDoneGrace)
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if fact, parked := st.parkings["mer-1"]; parked {
+		t.Fatalf("parked a woken finished worker again after the done grace: %+v", fact)
+	}
+	*now = woken.Add(autoParkPolicy.Idle)
+	if err := m.AutoParkWorkers(ctx, autoParkPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if fact, parked := st.parkings["mer-1"]; !parked || fact.Reason != domain.ParkReasonIdle {
+		t.Fatalf("parked fact = %+v (found %t), want reason idle after the idle period", fact, parked)
+	}
 }
