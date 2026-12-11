@@ -23,6 +23,7 @@ import (
 const maxDisplayNameLen = 100
 
 type spawnOptions struct {
+	workerHost      string
 	project         string
 	standalone      bool
 	harness         string
@@ -46,6 +47,7 @@ type spawnOptions struct {
 	trackerProvider string
 	pipeline        string
 	noPipeline      bool
+	local           bool
 	// removedRepo catches the removed --repo flag, so using it is a clear
 	// usage error rather than an unknown flag.
 	removedRepo []string
@@ -81,20 +83,22 @@ type spawnRequest struct {
 	// Async publishes a Chat session as starting, with its prompt queued, before
 	// the worktree and agent are up, as the desktop's new task does. The CLI
 	// then waits for the start to settle so failures still reach the caller.
-	Async bool `json:"async,omitempty"`
+	Async      bool   `json:"async,omitempty"`
+	WorkerHost string `json:"workerHost,omitempty"`
 	// Pipeline is the explicit workflow or normal-worker choice; omitted, the
 	// project's default workflow (if any) applies.
 	Pipeline *spawnPipelineSelection `json:"pipeline,omitempty"`
 }
 
 type spawnedSession struct {
-	ID             string `json:"id"`
-	URL            string `json:"url,omitempty"`
-	Status         string `json:"status"`
-	DisplayName    string `json:"displayName"`
-	ProvisionState string `json:"provisionState,omitempty"`
-	ProvisionError string `json:"provisionError,omitempty"`
-	IsTerminated   bool   `json:"isTerminated,omitempty"`
+	ID             string                `json:"id"`
+	URL            string                `json:"url,omitempty"`
+	Status         string                `json:"status"`
+	DisplayName    string                `json:"displayName"`
+	ProvisionState string                `json:"provisionState,omitempty"`
+	ProvisionError string                `json:"provisionError,omitempty"`
+	IsTerminated   bool                  `json:"isTerminated,omitempty"`
+	WorkerHost     *sessionWorkerHostDTO `json:"workerHost,omitempty"`
 }
 
 type spawnResult struct {
@@ -108,6 +112,7 @@ type spawnResult struct {
 		State        string `json:"state"`
 		Detail       string `json:"detail"`
 	} `json:"pipeline,omitempty"`
+	Placement *spawnPlacementView `json:"placement,omitempty"`
 }
 
 func newSpawnCommand(ctx *commandContext) *cobra.Command {
@@ -122,6 +127,11 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if opts.standalone && strings.TrimSpace(opts.project) != "" {
 				return usageError{fmt.Errorf("--standalone and --project cannot be used together")}
+			}
+			opts.workerHost = strings.TrimSpace(opts.workerHost)
+			remote := opts.workerHost != "" && opts.workerHost != "local"
+			if remote && (opts.standalone || opts.kind == "orchestrator" || opts.claimPR != "" || opts.output != "" || opts.account != "") {
+				return usageError{fmt.Errorf("--worker-host starts a project worker; it cannot be combined with --standalone, --kind orchestrator, --claim-pr, --output or --account")}
 			}
 			if opts.noTakeover && opts.claimPR == "" {
 				return usageError{fmt.Errorf("--no-takeover requires --claim-pr")}
@@ -179,6 +189,10 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if (opts.pipeline != "" || opts.noPipeline) && (opts.standalone || opts.kind == "orchestrator") {
 				return usageError{fmt.Errorf("--pipeline and --no-pipeline apply to project worker tasks only")}
 			}
+			workerHost, err := spawnWorkerHost(opts)
+			if err != nil {
+				return err
+			}
 
 			tp := strings.TrimSpace(opts.trackerProvider)
 			if tp == "" {
@@ -190,7 +204,6 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			opts.trackerProvider = tp
 
 			var project projectDetails
-			var err error
 			if !opts.standalone && !botWorker {
 				project, err = ctx.resolveSpawnProject(cmd.Context(), opts.project)
 				if err != nil {
@@ -215,9 +228,11 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				}
 			}
 
-			if !opts.skipAgentCheck && opts.harness != "" {
+			if !opts.skipAgentCheck && opts.harness != "" && !remote {
 				if err := ctx.preflightSpawnAgentAuth(cmd.Context(), cmd, opts.harness); err != nil {
-					return err
+					if !errors.As(err, new(agentNotInstalledError)) || !ctx.placedOnServer(cmd.Context(), opts, workerHost, botWorker) {
+						return err
+					}
 				}
 			}
 			claimRef := ""
@@ -251,6 +266,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				DisplayName:         name,
 				DisplayNameExplicit: true,
 				Async:               !opts.standalone && !botWorker,
+				WorkerHost:          workerHost,
 			}
 			switch {
 			case strings.TrimSpace(opts.pipeline) != "":
@@ -315,8 +331,17 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					BranchChanged bool   `json:"branchChanged,omitempty"`
 				}{res, claimed, claim.BranchChanged})
 			}
-			if _, err := fmt.Fprintf(out, "spawned session %s %q (%s)%s%s\n", res.Session.ID, displayName, res.Session.Status, claimLabel, promptSize); err != nil {
+			placement := ""
+			if res.Session.WorkerHost != nil {
+				placement = " on " + res.Session.WorkerHost.Name
+			}
+			if _, err := fmt.Fprintf(out, "spawned session %s %q (%s)%s%s%s\n", res.Session.ID, displayName, res.Session.Status, placement, claimLabel, promptSize); err != nil {
 				return err
+			}
+			if line := placementLine(res.Placement); line != "" {
+				if _, err := fmt.Fprintln(out, line); err != nil {
+					return err
+				}
 			}
 			if p := res.Pipeline; p != nil {
 				label := fmt.Sprintf("pipeline %s (%s): %s", p.WorkflowID, p.Source, p.State)
@@ -366,6 +391,8 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.claimPR, "claim-pr", "", "Claim PR ownership metadata only for the spawned session; does not check out the PR branch")
 	f.StringVar(&opts.pipeline, "pipeline", "", "Run this repository workflow on the new task (see `ao pipeline ls`); overrides the project default for this task")
 	f.BoolVar(&opts.noPipeline, "no-pipeline", false, "Run this task as an ordinary worker even when the project has a default workflow")
+	f.StringVar(&opts.workerHost, "worker-host", "", "Run this session on the named server (see ao worker-host ls), or \"local\" for this Mac, instead of where placement would put it (see ao worker-host placement); a server worker branches from the project's origin")
+	f.BoolVar(&opts.local, "local", false, "Run this session on this Mac whatever the placement settings say (same as --worker-host local)")
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")
@@ -572,7 +599,7 @@ func (c *commandContext) preflightSpawnAgentAuth(ctx context.Context, cmd *cobra
 	}
 	snapshot := readiness.Agents[0]
 	if snapshot.Installation.State == "not_installed" {
-		return fmt.Errorf("agent %q needs install; install the agent CLI before spawning", agentID)
+		return agentNotInstalledError{agent: agentID}
 	}
 	if snapshot.Installation.State == "unknown" {
 		_, err = fmt.Fprintf(cmd.ErrOrStderr(), "warning: agent %q installation status is unknown; continuing and letting spawn validate runtime readiness\n", agentID)
@@ -643,4 +670,43 @@ func checkBotSpawn(opts *spawnOptions) error {
 	}
 	opts.kind = "worker"
 	return nil
+}
+
+// spawnWorkerHost turns the placement flags into the request's workerHost. A
+// PR claim is made on this Mac, so a claiming spawn stays here unless told
+// otherwise, and cannot be sent to a server.
+func spawnWorkerHost(opts spawnOptions) (string, error) {
+	host := strings.TrimSpace(opts.workerHost)
+	if opts.local {
+		if host != "" && host != "local" {
+			return "", usageError{fmt.Errorf("--local and --worker-host cannot be used together")}
+		}
+		host = "local"
+	}
+	if strings.TrimSpace(opts.claimPR) != "" && host == "" {
+		host = "local"
+	}
+	return host, nil
+}
+
+// placedOnServer reports whether the daemon would place this spawn on a
+// server, whose own agent the daemon checks, so a failed local agent check
+// does not stop it. Any doubt keeps the failure.
+func (c *commandContext) placedOnServer(ctx context.Context, opts spawnOptions, workerHost string, botWorker bool) bool {
+	if workerHost != "" || botWorker || opts.standalone || opts.project == "" || (opts.kind != "" && opts.kind != "worker") ||
+		opts.output != "" || opts.account != "" || opts.pipeline != "" || opts.noPipeline {
+		return false
+	}
+	var placed spawnPlacementView
+	if err := c.getJSON(ctx, "worker-placement/resolve?projectId="+url.QueryEscape(opts.project), &placed); err != nil {
+		return false
+	}
+	return placed.WorkerHost != ""
+}
+
+// agentNotInstalledError is a launch preflight that found no agent CLI here.
+type agentNotInstalledError struct{ agent string }
+
+func (e agentNotInstalledError) Error() string {
+	return fmt.Sprintf("agent %q needs install; install the agent CLI before spawning", e.agent)
 }

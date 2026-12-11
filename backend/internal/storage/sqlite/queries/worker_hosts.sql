@@ -1,0 +1,58 @@
+-- name: ListWorkerHosts :many
+SELECT * FROM worker_hosts ORDER BY name;
+
+-- name: GetWorkerHost :one
+SELECT * FROM worker_hosts WHERE name = sqlc.arg(name);
+
+-- name: InsertWorkerHost :exec
+INSERT INTO worker_hosts (name, url, host_id, worker_limit, retention_days, idle_notice_minutes, added_at)
+VALUES (sqlc.arg(name), sqlc.arg(url), sqlc.arg(host_id), sqlc.arg(worker_limit), sqlc.arg(retention_days), sqlc.arg(idle_notice_minutes), sqlc.arg(added_at));
+
+-- name: UpdateWorkerHostAddress :exec
+UPDATE worker_hosts SET url = sqlc.arg(url) WHERE name = sqlc.arg(name);
+
+-- name: UpdateWorkerHostSettings :exec
+UPDATE worker_hosts
+SET worker_limit = sqlc.arg(worker_limit),
+    retention_days = sqlc.arg(retention_days),
+    idle_notice_minutes = sqlc.arg(idle_notice_minutes)
+WHERE name = sqlc.arg(name);
+
+-- name: UpdateWorkerHostHealth :exec
+UPDATE worker_hosts
+SET state = sqlc.arg(state),
+    state_reason = sqlc.arg(state_reason),
+    live_workers = sqlc.arg(live_workers),
+    checked_at = sqlc.arg(checked_at),
+    protocol_version = sqlc.arg(protocol_version)
+WHERE name = sqlc.arg(name);
+
+-- name: DeleteWorkerHost :execrows
+DELETE FROM worker_hosts WHERE name = sqlc.arg(name);
+
+-- name: ListWorkerHostProjects :many
+SELECT * FROM worker_host_projects ORDER BY host_name, local_project_id;
+
+-- name: InsertWorkerHostProject :exec
+INSERT INTO worker_host_projects (host_name, local_project_id, remote_project_id)
+VALUES (sqlc.arg(host_name), sqlc.arg(local_project_id), sqlc.arg(remote_project_id))
+ON CONFLICT (host_name, local_project_id) DO NOTHING;
+
+-- name: ListWorkerHostSessions :many
+SELECT * FROM worker_host_sessions ORDER BY host_name, created_at, session_id;
+
+-- name: InsertWorkerHostSession :exec
+INSERT INTO worker_host_sessions (host_name, session_id, remote_project_id, local_project_id, display_name, created_at)
+VALUES (sqlc.arg(host_name), sqlc.arg(session_id), sqlc.arg(remote_project_id), sqlc.arg(local_project_id), sqlc.arg(display_name), sqlc.arg(created_at))
+ON CONFLICT (host_name, session_id) DO NOTHING;
+
+-- name: ListWorkerHostRelayedReports :many
+SELECT report_id FROM worker_host_relayed_reports WHERE host_name = sqlc.arg(host_name) ORDER BY report_id;
+
+-- name: InsertWorkerHostRelayedReport :exec
+INSERT INTO worker_host_relayed_reports (host_name, report_id)
+VALUES (sqlc.arg(host_name), sqlc.arg(report_id))
+ON CONFLICT (host_name, report_id) DO NOTHING;
+
+-- name: DeleteWorkerHostRelayedReport :exec
+DELETE FROM worker_host_relayed_reports WHERE host_name = sqlc.arg(host_name) AND report_id = sqlc.arg(report_id);

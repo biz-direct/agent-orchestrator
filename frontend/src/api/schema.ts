@@ -7651,7 +7651,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List paired worker hosts */
+        /** List paired worker hosts with their settings and last known state */
         get: operations["listWorkerHosts"];
         put?: never;
         /** Pair this daemon with a worker host */
@@ -7669,35 +7669,19 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read a worker host's settings and last known state */
+        get: operations["getWorkerHost"];
         put?: never;
         post?: never;
         /** Forget a worker host without contacting it */
         delete: operations["removeWorkerHost"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Change a worker host's worker limit, retention period or idle-notice period */
+        patch: operations["updateWorkerHost"];
         trace?: never;
     };
-    "/api/v1/worker-hosts/{name}/sessions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List the sessions this daemon started on a worker host */
-        get: operations["listWorkerHostSessions"];
-        put?: never;
-        /** Start a worker session on a worker host for a local project */
-        post: operations["spawnWorkerHostSession"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/worker-hosts/{name}/sessions/{sessionId}/kill": {
+    "/api/v1/worker-hosts/{name}/check": {
         parameters: {
             query?: never;
             header?: never;
@@ -7706,15 +7690,32 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Terminate a worker session on a worker host */
-        post: operations["killWorkerHostSession"];
+        /** Check a worker host's state now */
+        post: operations["checkWorkerHost"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/worker-hosts/{name}/sessions/{sessionId}/restore": {
+    "/api/v1/worker-placement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read where development work runs, globally and per project */
+        get: operations["getWorkerPlacement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-placement/default": {
         parameters: {
             query?: never;
             header?: never;
@@ -7722,16 +7723,16 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
-        /** Restore a terminated worker session on a worker host */
-        post: operations["restoreWorkerHostSession"];
+        /** Set where development work runs for projects without a choice of their own */
+        put: operations["setDefaultWorkerPlacement"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/worker-hosts/{name}/sessions/{sessionId}/send": {
+    "/api/v1/worker-placement/projects/{projectId}": {
         parameters: {
             query?: never;
             header?: never;
@@ -7739,9 +7740,26 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /** Set where a project's development work runs */
+        put: operations["setProjectWorkerPlacement"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-placement/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Say where a session would run without starting it */
+        get: operations["resolveWorkerPlacement"];
         put?: never;
-        /** Send a message to a worker session on a worker host */
-        post: operations["sendWorkerHostSession"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10309,12 +10327,12 @@ export interface components {
             updatedAt: string;
             /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
             url?: string;
+            workerHost?: components["schemas"]["SessionWorkerHost"];
             /** @enum {string} */
             workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
             workspaceCleanupReportOnly?: boolean;
             /** @description Whether the session has a recorded workspace that workspace reads can use. */
             workspacePublished: boolean;
-            workerHost?: components["schemas"]["SessionWorkerHostRef"];
         };
         ControllersSetKeepAwakeRequest: {
             enabled: boolean;
@@ -11249,6 +11267,7 @@ export interface components {
         IdentityResponse: {
             apiVersion: number;
             hostId: string;
+            workerHostProtocol: number;
         };
         ImportConnectorsRequest: {
             /** @description Candidate IDs to add as connectors. */
@@ -11534,9 +11553,6 @@ export interface components {
         };
         ListShellTerminalsResponse: {
             shellTerminals: components["schemas"]["ShellTerminalResponse"][];
-        };
-        ListWorkerHostSessionsResponse: {
-            sessions: components["schemas"]["WorkerHostSessionView"][];
         };
         ListWorkerHostsResponse: {
             hosts: components["schemas"]["WorkerHostView"][];
@@ -11914,7 +11930,9 @@ export interface components {
         PairWorkerHostRequest: {
             name: string;
             password: string;
+            /** @description The host's LAN address and port, such as 192.168.1.20:3011 or http://192.168.1.20:3011. */
             url: string;
+            workerLimit?: null | number;
         };
         PipelineAttemptView: {
             attemptNo: number;
@@ -12403,6 +12421,11 @@ export interface components {
             path: string;
             resolveError?: string;
             sessionPrefix: string;
+        };
+        ProjectWorkerPlacement: {
+            projectId: string;
+            /** @description "local" for this computer, or a server name. */
+            runsOn: string;
         };
         PromoteQueuedTurnResponse: {
             activityId: string;
@@ -12919,9 +12942,6 @@ export interface components {
             resources?: components["schemas"]["ConversationResourceContentRequest"][];
             text: string;
         };
-        SendWorkerHostMessageRequest: {
-            message: string;
-        };
         SessionActivityResponse: {
             current?: components["schemas"]["SessionStepResponse"];
             recent: components["schemas"]["SessionStepResponse"][];
@@ -13407,6 +13427,15 @@ export interface components {
             reason: "working" | "command" | "approval" | "starting" | "reviewer" | "resume";
             sessionId: string;
         };
+        SessionWorkerHost: {
+            /** @description Name this computer saved the worker host under. */
+            name: string;
+            /**
+             * @description The host's last known state. While it is unreachable the session's status is its last known one.
+             * @enum {string}
+             */
+            state: "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
+        };
         SetActivityRequest: {
             /** @description Native agent session identifier used to resume its transcript. */
             agentSessionId?: string;
@@ -13615,6 +13644,10 @@ export interface components {
         };
         SetUseTailscaleRequest: {
             enabled: null | boolean;
+        };
+        SetWorkerPlacementRequest: {
+            /** @description "local" for this computer, a server name, or for a project "default" to follow the global choice. */
+            runsOn: string;
         };
         SettingsResponse: {
             /** @description A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts). */
@@ -13859,6 +13892,17 @@ export interface components {
         SpawnOrchestratorResponse: {
             orchestrator: components["schemas"]["OrchestratorResponse"];
         };
+        SpawnPlacement: {
+            /**
+             * @description The input that decided: an explicit override, no server registered, a session kind or requested output that stays on this computer, a pipeline, attachments, an agent account on this computer, a project with no git origin or a multi-repo workspace, the project's choice, or the global choice.
+             * @enum {string}
+             */
+            reason: "override" | "no_hosts" | "session_kind" | "standalone" | "requested_output" | "pipeline" | "attachments" | "account" | "no_origin" | "workspace" | "project" | "global";
+            /** @description "local" for this computer, or the server's name. */
+            runsOn: string;
+            /** @description The server the session runs on; absent on this computer. */
+            workerHost?: string;
+        };
         SpawnSessionRequest: {
             accountId?: string;
             /** @enum {string} */
@@ -13891,22 +13935,14 @@ export interface components {
             terminateOnPrMerge?: null | boolean;
             /** @enum {string} */
             trackerProvider?: "github" | "gitlab";
+            workerHost?: string;
         };
         SpawnSessionResponse: {
             pipeline?: components["schemas"]["PipelineIntentView"];
+            placement?: components["schemas"]["SpawnPlacement"];
             promptBytes: number;
             session: components["schemas"]["ControllersSessionView"];
             systemPromptBytes: number;
-        };
-        SpawnWorkerHostSessionRequest: {
-            branch?: string;
-            displayName?: string;
-            harness?: string;
-            /** @enum {string} */
-            mode?: "chat" | "tui";
-            model?: string;
-            projectId: string;
-            prompt?: string;
         };
         StageSessionAttachmentsRequest: {
             attachments: components["schemas"]["AttachmentInput"][];
@@ -14299,6 +14335,11 @@ export interface components {
         UpdateVersionRefreshRequest: {
             enabled: null | boolean;
         };
+        UpdateWorkerHostRequest: {
+            idleNoticeMinutes?: null | number;
+            retentionDays?: null | number;
+            workerLimit?: null | number;
+        };
         UpdateWorkspaceFileRequest: {
             content: string;
             expectedFileFingerprint: string;
@@ -14496,35 +14537,46 @@ export interface components {
             /** @description The token name. */
             name?: string;
         };
-        WorkerHostActionResponse: {
-            ok: boolean;
-        };
         WorkerHostResponse: {
             host: components["schemas"]["WorkerHostView"];
-        };
-        WorkerHostSessionResponse: {
-            session: components["schemas"]["WorkerHostSessionView"];
-        };
-        WorkerHostSessionView: {
-            branch?: string;
-            displayName?: string;
-            harness?: string;
-            host: string;
-            id: string;
-            projectId: string;
-            status?: string;
-        };
-        SessionWorkerHostRef: {
-            name: string;
-            /** @enum {string} */
-            state: "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
         };
         WorkerHostView: {
             /** Format: date-time */
             addedAt: string;
+            /**
+             * Format: date-time
+             * @description When the state was last checked.
+             */
+            checkedAt?: null | string;
+            /** @description Identity the host proved at pairing; every call is pinned to it. */
             hostId: string;
+            /** @description Minutes a worker with no PR may stay idle before the orchestrator is told. */
+            idleNoticeMinutes: number;
+            /** @description Live worker sessions on the host, whoever started them. */
+            liveWorkers: number;
             name: string;
+            /** @description Worker-host protocol the host last announced; 0 for a release from before protocol versions. */
+            protocolVersion: number;
+            /** @description Days a destroyed worker's conversation and branch are kept on the host. */
+            retentionDays: number;
+            /**
+             * @description Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated.
+             * @enum {string}
+             */
+            state: "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
+            /** @description Why the host is not connected, in words for the user. */
+            stateReason?: string;
+            /** @description Only when state is needs_update and the host is on an older protocol than this computer: the command to run on the host to install this computer's release. A host on a newer protocol gets none; update this computer instead. */
+            updateCommand?: string;
+            /** @description LAN address the host's authenticated listener answers on. */
             url: string;
+            /** @description Most live workers the host may run. */
+            workerLimit: number;
+        };
+        WorkerPlacementView: {
+            /** @description "local" for this computer, or a server name. Projects without a choice of their own use it. */
+            default: string;
+            projects: components["schemas"]["ProjectWorkerPlacement"][];
         };
         WorkspaceBranchResponse: {
             checkedOut: boolean;
@@ -43988,6 +44040,56 @@ export interface operations {
             };
         };
     };
+    getWorkerHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     removeWorkerHost: {
         parameters: {
             query?: never;
@@ -44036,84 +44138,7 @@ export interface operations {
             };
         };
     };
-    listWorkerHostSessions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Name this computer saved the worker host under. */
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ListWorkerHostSessionsResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    spawnWorkerHostSession: {
+    updateWorkerHost: {
         parameters: {
             query?: never;
             header?: never;
@@ -44125,17 +44150,17 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SpawnWorkerHostSessionRequest"];
+                "application/json": components["schemas"]["UpdateWorkerHostRequest"];
             };
         };
         responses: {
-            /** @description Created */
-            201: {
+            /** @description OK */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkerHostSessionResponse"];
+                    "application/json": components["schemas"]["WorkerHostResponse"];
                 };
             };
             /** @description Bad Request */
@@ -44194,15 +44219,13 @@ export interface operations {
             };
         };
     };
-    killWorkerHostSession: {
+    checkWorkerHost: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 /** @description Name this computer saved the worker host under. */
                 name: string;
-                /** @description Session id on the worker host. */
-                sessionId: string;
             };
             cookie?: never;
         };
@@ -44214,7 +44237,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkerHostActionResponse"];
+                    "application/json": components["schemas"]["WorkerHostResponse"];
                 };
             };
             /** @description Bad Request */
@@ -44273,16 +44296,11 @@ export interface operations {
             };
         };
     };
-    restoreWorkerHostSession: {
+    getWorkerPlacement: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                /** @description Name this computer saved the worker host under. */
-                name: string;
-                /** @description Session id on the worker host. */
-                sessionId: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -44293,7 +44311,49 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkerHostActionResponse"];
+                    "application/json": components["schemas"]["WorkerPlacementView"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setDefaultWorkerPlacement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetWorkerPlacementRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerPlacementView"];
                 };
             };
             /** @description Bad Request */
@@ -44307,15 +44367,6 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -44341,32 +44392,21 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
         };
     };
-    sendWorkerHostSession: {
+    setProjectWorkerPlacement: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Name this computer saved the worker host under. */
-                name: string;
-                /** @description Session id on the worker host. */
-                sessionId: string;
+                /** @description Local project id. */
+                projectId: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SendWorkerHostMessageRequest"];
+                "application/json": components["schemas"]["SetWorkerPlacementRequest"];
             };
         };
         responses: {
@@ -44376,7 +44416,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkerHostActionResponse"];
+                    "application/json": components["schemas"]["WorkerPlacementView"];
                 };
             };
             /** @description Bad Request */
@@ -44390,15 +44430,6 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -44424,8 +44455,64 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
-            /** @description Service Unavailable */
-            503: {
+        };
+    };
+    resolveWorkerPlacement: {
+        parameters: {
+            query?: {
+                /** @description Project of the session; omitted for a standalone session. */
+                projectId?: string;
+                /** @description Session kind; omitted is worker. */
+                kind?: "worker" | "orchestrator";
+                /** @description Requested deliverable; omitted is code and a PR. */
+                requestedOutput?: "artifact" | "onboarding";
+                /** @description Override: "local" or a server name. */
+                workerHost?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpawnPlacement"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

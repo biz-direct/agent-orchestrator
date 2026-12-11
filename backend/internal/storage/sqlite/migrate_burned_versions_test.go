@@ -343,6 +343,10 @@ var shippedMigrations = map[int64]string{
 	20261208193803682: "20261208193803682_usage_bindings_cdc_state_guard.sql",
 	20261209230000000: "20261209230000000_fork_suggest_next_message.sql",
 	20261209231000000: "20261209231000000_fork_pipeline_fk_indexes.sql",
+	20261210195822798: "20261210195822798_fork_worker_hosts.sql",
+	20261210201154555: "20261210201154555_fork_remote_worker_mirror.sql",
+	20261210212410791: "20261210212410791_fork_worker_host_protocol_version.sql",
+	20261211041728866: "20261211041728866_fork_worker_host_placement.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

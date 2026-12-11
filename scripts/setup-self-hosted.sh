@@ -4,15 +4,17 @@
 set -euo pipefail
 
 usage() {
-	printf '%s\n' 'Usage: setup-self-hosted.sh [--nightly | --bundle PATH] [--tunnel] [--install-only | --upgrade]'
+	printf '%s\n' 'Usage: setup-self-hosted.sh [--nightly | --bundle PATH] [--tunnel | --lan] [--install-only | --upgrade]'
 	printf '%s\n' 'Installs Orchestrator under ~/.ao/host, starts a user service, and links it to your Orchestrator account (or prints pairing details).'
 	printf '%s\n' 'Downloads stable by default; --nightly downloads the newest published nightly.'
 	printf '%s\n' '--upgrade replaces the release of an installed systemd or launchd host and restarts it, keeping its service, access and pairing.'
+	printf '%s\n' '--lan serves the authenticated listener on the local network (the default for a new install); with --upgrade it moves a loopback-only listener to the LAN and prints new pairing details.'
 }
 
 bundle=""
 nightly=false
 tunnel=false
+lan=false
 install_only=false
 upgrade=false
 while (($#)); do
@@ -20,6 +22,7 @@ while (($#)); do
 		--nightly) nightly=true; shift ;;
 		--bundle) bundle="${2:?--bundle needs a path}"; shift 2 ;;
 		--tunnel) tunnel=true; shift ;;
+		--lan) lan=true; shift ;;
 		--install-only) install_only=true; shift ;;
 		--upgrade) upgrade=true; shift ;;
 		-h|--help) usage; exit 0 ;;
@@ -28,6 +31,9 @@ while (($#)); do
 done
 if "$nightly" && [[ -n "$bundle" ]]; then
 	printf '%s\n' '--nightly cannot be combined with --bundle.' >&2; exit 2
+fi
+if "$lan" && { "$tunnel" || "$install_only"; }; then
+	printf '%s\n' '--lan cannot be combined with --tunnel or --install-only.' >&2; exit 2
 fi
 if "$upgrade" && { "$install_only" || "$tunnel"; }; then
 	printf '%s\n' '--upgrade cannot be combined with --install-only or --tunnel.' >&2; exit 2
@@ -187,11 +193,13 @@ if "$ao" remote --help >/dev/null 2>&1; then
 	status=(remote)
 	pair=(remote pair)
 	share=(remote on --lan-only)
+	off=(remote off)
 	login=(remote on)
 elif "$ao" remote-host --help >/dev/null; then
 	status=(remote-host status)
 	pair=(remote-host pair)
 	share=(remote-host enable)
+	off=(remote-host disable)
 	login=(remote-host link)
 else
 	printf '%s\n' 'This Orchestrator build predates self-hosted remote support; use --bundle from this PR.' >&2
@@ -376,11 +384,35 @@ done
 	printf '%s\n' 'Orchestrator service did not become ready; inspect the service logs.' >&2
 	exit 1
 }
+# listener_mode prints off, loopback or lan for the authenticated listener,
+# read from the daemon's own loopback status API.
+listener_mode() {
+	local port
+	port="$("$host_root/current/resources/daemon/ao" status --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("port", ""))')"
+	[[ "$port" =~ ^[0-9]+$ ]] || { printf '%s\n' 'Could not read the daemon port.' >&2; return 1; }
+	python3 - "$port" <<'PY'
+import json, sys, urllib.request
+with urllib.request.urlopen(f"http://127.0.0.1:{sys.argv[1]}/api/v1/mobile/status", timeout=10) as response:
+    status = json.load(response)
+print("off" if not status.get("enabled") else "loopback" if status.get("loopbackOnly") else "lan")
+PY
+}
+
 if "$upgrade"; then
 	install_cli_link
 	prune_old_releases
 	printf 'Updated Orchestrator host to %s\n' "$("$host_root/current/resources/daemon/ao" version)"
-	exit 0
+	"$lan" || exit 0
+	mode="$(listener_mode)"
+	if [[ "$mode" == lan ]]; then
+		printf '%s\n' 'The authenticated listener is already on the local network.'
+		exit 0
+	fi
+	if [[ "$mode" == loopback ]]; then
+		# A running loopback listener cannot change bind mode in place.
+		printf '%s\n' 'Moving the authenticated listener from loopback to the local network.'
+		"$host_root/current/resources/daemon/ao" "${off[@]}" >/dev/null
+	fi
 fi
 
 args=("${share[@]}")
@@ -466,3 +498,6 @@ else
 	printf '\nPassword: %s\n\n' "$password"
 fi
 printf 'On your laptop: Settings → Remote hosts → Add host.\n'
+if ! "$tunnel"; then
+	printf 'To use it as a server for workers: ao worker-host add <name> --url <LAN address and port>\n'
+fi

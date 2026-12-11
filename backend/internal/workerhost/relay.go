@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type remoteReport struct {
@@ -21,16 +24,37 @@ type remoteReport struct {
 	} `json:"outputs"`
 }
 
-// Run relays worker reports from every paired host until ctx ends.
+// Run checks every paired host's health and relays worker reports until ctx
+// ends.
 func (s *Service) Run(ctx context.Context) {
-	ticker := time.NewTicker(relayInterval)
+	// Health and relay run apart, so a stalled report listing cannot hold the
+	// health checks back, nor a slow sign-in check the reports. Each loop runs
+	// its passes one at a time.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		s.CheckAll(ctx)
+		every(ctx, healthInterval, s.CheckAll)
+	}()
+	go func() {
+		defer wg.Done()
+		every(ctx, relayInterval, s.RelayOnce)
+	}()
+	wg.Wait()
+}
+
+// every runs pass each interval until ctx ends. A pass that overruns the
+// interval delays the next one instead of overlapping it.
+func every(ctx context.Context, interval time.Duration, pass func(context.Context)) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			s.RelayOnce(ctx)
+			pass(ctx)
 		}
 	}
 }
@@ -39,50 +63,82 @@ func (s *Service) Run(ctx context.Context) {
 // started, to the live orchestrator of the matching local project. A report
 // stays pending while that project has no orchestrator or the host is offline.
 func (s *Service) RelayOnce(ctx context.Context) {
-	st, err := s.store.read()
+	hosts, err := s.registry.ListWorkerHosts(ctx)
 	if err != nil {
-		s.log.Warn("worker hosts: read state", "error", err)
+		s.log.Warn("worker hosts: list hosts", "error", err)
 		return
+	}
+	links, err := s.registry.ListWorkerHostProjects(ctx)
+	if err != nil {
+		s.log.Warn("worker hosts: list project links", "error", err)
+		return
+	}
+	workers, err := s.registry.ListRemoteWorkers(ctx)
+	if err != nil {
+		s.log.Warn("worker hosts: list remote workers", "error", err)
+		return
+	}
+	byName := map[string]domain.WorkerHost{}
+	for _, h := range hosts {
+		byName[h.Name] = h
+	}
+	owned := map[string]map[string]domain.RemoteWorker{}
+	for _, w := range workers {
+		if owned[w.Host] == nil {
+			owned[w.Host] = map[string]domain.RemoteWorker{}
+		}
+		owned[w.Host][w.SessionID] = w
 	}
 	// listed collects, per host, every report id the host returned this pass;
 	// a host whose listing failed for any project is left out of pruning.
 	listed := map[string]map[string]bool{}
 	incomplete := map[string]bool{}
 	relayed := map[string]map[string]bool{}
-	for name, ids := range st.RelayedReports {
-		relayed[name] = make(map[string]bool, len(ids))
-		for _, id := range ids {
-			relayed[name][id] = true
-		}
-	}
-	for _, link := range st.Projects {
-		host, ok := st.host(link.Host)
+	for _, link := range relaySources(links, workers) {
+		host, ok := byName[link.Host]
 		if !ok {
 			continue
+		}
+		if relayed[host.Name] == nil {
+			ids, err := s.registry.ListRelayedWorkerHostReports(ctx, host.Name)
+			if err != nil {
+				s.log.Warn("worker hosts: list relayed reports", "host", host.Name, "error", err)
+				incomplete[host.Name] = true
+				continue
+			}
+			relayed[host.Name] = make(map[string]bool, len(ids))
+			for _, id := range ids {
+				relayed[host.Name][id] = true
+			}
 		}
 		if listed[host.Name] == nil {
 			listed[host.Name] = map[string]bool{}
 		}
-		if relayed[host.Name] == nil {
-			relayed[host.Name] = map[string]bool{}
+		token, err := s.credentials.get(host.Name)
+		if err != nil || token == "" {
+			incomplete[host.Name] = true
+			continue
 		}
-		c := &client{http: s.http, base: host.URL, bearer: host.Token, hostID: host.HostID}
+		c := s.authed(host, token)
 		path := "/api/v1/reports?projectId=" + url.QueryEscape(link.RemoteProjectID)
 		// blocked stops delivery (not reading) after the first undelivered
 		// report, so later reports wait behind it and the listing stays whole.
 		blocked := false
-		err := c.streamReports(ctx, path, func(report remoteReport) error {
+		err = c.streamReports(ctx, path, func(report remoteReport) error {
 			listed[host.Name][report.ID] = true
 			if blocked {
 				return nil
 			}
-			session, owned := st.session(host.Name, report.SessionID)
-			if !owned || relayed[host.Name][report.ID] {
+			worker, isOwned := owned[host.Name][report.SessionID]
+			// Two local projects can share one host project (separate clones of
+			// the same origin), so each link's listing holds both projects'
+			// workers: a report goes only to the project its worker was spawned for.
+			if !isOwned || worker.LocalProjectID != link.LocalProjectID || relayed[host.Name][report.ID] {
 				return nil
 			}
 			// A failed delivery or record is logged and blocks this project's
 			// later reports; it does not stop reading the listing.
-			blocked = !s.relayReport(ctx, host.Name, link.LocalProjectID, session, report)
+			blocked = !s.relayReport(ctx, link.LocalProjectID, worker, report)
 			if !blocked {
 				relayed[host.Name][report.ID] = true
 			}
@@ -93,25 +149,43 @@ func (s *Service) RelayOnce(ctx context.Context) {
 			incomplete[host.Name] = true
 		}
 	}
-	s.pruneRelayed(listed, incomplete)
+	s.pruneRelayed(ctx, relayed, listed, incomplete)
+}
+
+// relaySources returns each host project whose reports are relayed: every
+// linked project, and every project that still holds workers this daemon
+// placed, such as the project a link pointed at before it was replaced.
+func relaySources(links []domain.WorkerHostProject, workers []domain.RemoteWorker) []domain.WorkerHostProject {
+	seen := map[domain.WorkerHostProject]bool{}
+	out := make([]domain.WorkerHostProject, 0, len(links))
+	add := func(link domain.WorkerHostProject) {
+		if !seen[link] {
+			seen[link] = true
+			out = append(out, link)
+		}
+	}
+	for _, link := range links {
+		add(link)
+	}
+	for _, w := range workers {
+		add(domain.WorkerHostProject{Host: w.Host, LocalProjectID: w.LocalProjectID, RemoteProjectID: w.RemoteProjectID})
+	}
+	return out
 }
 
 // relayReport delivers one report to the local orchestrator and records it as
 // relayed. It reports whether both succeeded.
-func (s *Service) relayReport(ctx context.Context, hostName, localProjectID string, session RemoteSession, report remoteReport) bool {
-	delivered, err := s.orchestrators.DeliverToOrchestrator(ctx, localProjectID, formatReport(session, report))
+func (s *Service) relayReport(ctx context.Context, localProjectID string, worker domain.RemoteWorker, report remoteReport) bool {
+	delivered, err := s.orchestrators.DeliverToOrchestrator(ctx, localProjectID, formatReport(worker, report))
 	if err != nil {
-		s.log.Warn("worker hosts: deliver report", "host", hostName, "report", report.ID, "error", err)
+		s.log.Warn("worker hosts: deliver report", "host", worker.Host, "report", report.ID, "error", err)
 		return false
 	}
 	if !delivered {
 		return false
 	}
-	if err := s.store.update(func(next *state) error {
-		next.markRelayed(hostName, report.ID)
-		return nil
-	}); err != nil {
-		s.log.Warn("worker hosts: record relayed report", "host", hostName, "report", report.ID, "error", err)
+	if err := s.registry.MarkWorkerHostReportRelayed(ctx, worker.Host, report.ID); err != nil {
+		s.log.Warn("worker hosts: record relayed report", "host", worker.Host, "report", report.ID, "error", err)
 		return false
 	}
 	return true
@@ -119,56 +193,25 @@ func (s *Service) relayReport(ctx context.Context, hostName, localProjectID stri
 
 // pruneRelayed keeps a host's delivered-report memory equal to what the host
 // still lists, so it stays bounded without ever forgetting a report the host
-// can return again. Memory for removed hosts is dropped; a host whose listing
-// failed this pass is left as is.
-func (s *Service) pruneRelayed(listed map[string]map[string]bool, incomplete map[string]bool) {
-	stale := func(st state) bool {
-		for name, ids := range st.RelayedReports {
-			if _, ok := st.host(name); !ok {
-				return true
-			}
-			if incomplete[name] {
-				continue
-			}
-			for _, id := range ids {
-				if !listed[name][id] {
-					return true
-				}
+// can return again. A host whose listing failed this pass is left as is.
+func (s *Service) pruneRelayed(ctx context.Context, relayed, listed map[string]map[string]bool, incomplete map[string]bool) {
+	for host, ids := range relayed {
+		if incomplete[host] {
+			continue
+		}
+		var gone []string
+		for id := range ids {
+			if !listed[host][id] {
+				gone = append(gone, id)
 			}
 		}
-		return false
-	}
-	if st, err := s.store.read(); err != nil || !stale(st) {
-		return
-	}
-	if err := s.store.update(func(next *state) error {
-		for name, ids := range next.RelayedReports {
-			if _, ok := next.host(name); !ok {
-				delete(next.RelayedReports, name)
-				continue
-			}
-			if incomplete[name] {
-				continue
-			}
-			kept := ids[:0]
-			for _, id := range ids {
-				if listed[name][id] {
-					kept = append(kept, id)
-				}
-			}
-			if len(kept) == 0 {
-				delete(next.RelayedReports, name)
-			} else {
-				next.RelayedReports[name] = kept
-			}
+		if err := s.registry.ForgetWorkerHostRelayedReports(ctx, host, gone); err != nil {
+			s.log.Warn("worker hosts: prune relayed reports", "host", host, "error", err)
 		}
-		return nil
-	}); err != nil {
-		s.log.Warn("worker hosts: prune relayed reports", "error", err)
 	}
 }
 
-func formatReport(session RemoteSession, report remoteReport) string {
+func formatReport(session domain.RemoteWorker, report remoteReport) string {
 	var b strings.Builder
 	name := session.SessionID
 	if session.DisplayName != "" {
@@ -183,6 +226,6 @@ func formatReport(session RemoteSession, report remoteReport) string {
 	for _, output := range report.Outputs {
 		fmt.Fprintf(&b, "\nOutput (%s): %s", output.Kind, output.Reference)
 	}
-	fmt.Fprintf(&b, "\nReply with: ao worker-host send %s %s --message \"...\"", session.Host, session.SessionID)
+	fmt.Fprintf(&b, "\nReply with: ao send --session %s --message \"...\"", session.SessionID)
 	return b.String()
 }

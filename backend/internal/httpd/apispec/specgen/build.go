@@ -869,18 +869,19 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersBotRepoSetupEnvelope":      "BotRepoSetupEnvelope",
 	"ControllersBotRepoSetupStreamEvent":   "BotRepoSetupStreamEvent",
 	// httpd/controllers — worker host wire envelopes
-	"ControllersWorkerHostNameParam":            "WorkerHostNameParam",
-	"ControllersWorkerHostSessionParam":         "WorkerHostSessionParam",
-	"ControllersWorkerHostView":                 "WorkerHostView",
-	"ControllersListWorkerHostsResponse":        "ListWorkerHostsResponse",
-	"ControllersPairWorkerHostRequest":          "PairWorkerHostRequest",
-	"ControllersWorkerHostResponse":             "WorkerHostResponse",
-	"ControllersSpawnWorkerHostSessionRequest":  "SpawnWorkerHostSessionRequest",
-	"ControllersWorkerHostSessionView":          "WorkerHostSessionView",
-	"ControllersWorkerHostSessionResponse":      "WorkerHostSessionResponse",
-	"ControllersListWorkerHostSessionsResponse": "ListWorkerHostSessionsResponse",
-	"ControllersSendWorkerHostMessageRequest":   "SendWorkerHostMessageRequest",
-	"ControllersWorkerHostActionResponse":       "WorkerHostActionResponse",
+	"ControllersSessionWorkerHost":           "SessionWorkerHost",
+	"ControllersWorkerHostNameParam":         "WorkerHostNameParam",
+	"ControllersWorkerHostView":              "WorkerHostView",
+	"ControllersListWorkerHostsResponse":     "ListWorkerHostsResponse",
+	"ControllersPairWorkerHostRequest":       "PairWorkerHostRequest",
+	"ControllersUpdateWorkerHostRequest":     "UpdateWorkerHostRequest",
+	"ControllersWorkerHostResponse":          "WorkerHostResponse",
+	"ControllersWorkerPlacementView":         "WorkerPlacementView",
+	"ControllersProjectWorkerPlacement":      "ProjectWorkerPlacement",
+	"ControllersSetWorkerPlacementRequest":   "SetWorkerPlacementRequest",
+	"ControllersWorkerPlacementProjectParam": "WorkerPlacementProjectParam",
+	"ControllersResolveWorkerPlacementQuery": "ResolveWorkerPlacementQuery",
+	"ControllersSpawnPlacement":              "SpawnPlacement",
 	// httpd/controllers — PR wire envelopes
 	"ControllersMergePRRequest":             "MergePRRequest",
 	"ControllersPRStackLayerResponse":       "PRStackLayerResponse",
@@ -1170,6 +1171,7 @@ func operations() []operation {
 	ops = append(ops, botFolderOperations()...)
 	ops = append(ops, connectorOperations()...)
 	ops = append(ops, workerHostOperations()...)
+	ops = append(ops, workerPlacementOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, computerUseOperations()...)
 	ops = append(ops, remoteComputerUseOperations()...)
@@ -1417,20 +1419,10 @@ func workerHostOperations() []operation {
 		{http.StatusServiceUnavailable, envelope.APIError{}},
 	}
 	with := func(ok respUnit) []respUnit { return append([]respUnit{ok}, failures...) }
-	action := func(name, summary string) operation {
-		return operation{
-			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/sessions/{sessionId}/" + name,
-			id: name + "WorkerHostSession", tag: "worker-hosts", summary: summary,
-			pathParams: []any{controllers.WorkerHostSessionParam{}},
-			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostActionResponse{}}),
-		}
-	}
-	send := action("send", "Send a message to a worker session on a worker host")
-	send.reqBody = controllers.SendWorkerHostMessageRequest{}
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/worker-hosts", id: "listWorkerHosts", tag: "worker-hosts",
-			summary: "List paired worker hosts",
+			summary: "List paired worker hosts with their settings and last known state",
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListWorkerHostsResponse{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
@@ -1445,6 +1437,30 @@ func workerHostOperations() []operation {
 				respUnit{http.StatusForbidden, envelope.APIError{}}),
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/worker-hosts/{name}", id: "getWorkerHost", tag: "worker-hosts",
+			summary:    "Read a worker host's settings and last known state",
+			pathParams: []any{controllers.WorkerHostNameParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.WorkerHostResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/worker-hosts/{name}", id: "updateWorkerHost", tag: "worker-hosts",
+			summary:    "Change a worker host's worker limit, retention period or idle-notice period",
+			pathParams: []any{controllers.WorkerHostNameParam{}},
+			reqBody:    controllers.UpdateWorkerHostRequest{},
+			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostResponse{}}),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/check", id: "checkWorkerHost", tag: "worker-hosts",
+			summary:    "Check a worker host's state now",
+			pathParams: []any{controllers.WorkerHostNameParam{}},
+			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostResponse{}}),
+		},
+		{
 			method: http.MethodDelete, path: "/api/v1/worker-hosts/{name}", id: "removeWorkerHost", tag: "worker-hosts",
 			summary:    "Forget a worker host without contacting it",
 			pathParams: []any{controllers.WorkerHostNameParam{}},
@@ -1455,22 +1471,6 @@ func workerHostOperations() []operation {
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
-		{
-			method: http.MethodGet, path: "/api/v1/worker-hosts/{name}/sessions", id: "listWorkerHostSessions", tag: "worker-hosts",
-			summary:    "List the sessions this daemon started on a worker host",
-			pathParams: []any{controllers.WorkerHostNameParam{}},
-			resps:      with(respUnit{http.StatusOK, controllers.ListWorkerHostSessionsResponse{}}),
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/sessions", id: "spawnWorkerHostSession", tag: "worker-hosts",
-			summary:    "Start a worker session on a worker host for a local project",
-			pathParams: []any{controllers.WorkerHostNameParam{}},
-			reqBody:    controllers.SpawnWorkerHostSessionRequest{},
-			resps:      with(respUnit{http.StatusCreated, controllers.WorkerHostSessionResponse{}}),
-		},
-		send,
-		action("kill", "Terminate a worker session on a worker host"),
-		action("restore", "Restore a terminated worker session on a worker host"),
 	}
 }
 
@@ -6518,6 +6518,54 @@ func botOperations() []operation {
 			reqBody:    controllers.SetBotObjectiveRequest{},
 			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
 				errs(http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+	}
+}
+
+// workerPlacementOperations declares the loopback-only routes that choose
+// where development work runs.
+func workerPlacementOperations() []operation {
+	settings := []respUnit{
+		{http.StatusOK, controllers.WorkerPlacementView{}},
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/worker-placement", id: "getWorkerPlacement", tag: "worker-hosts",
+			summary: "Read where development work runs, globally and per project",
+			resps: []respUnit{
+				{http.StatusOK, controllers.WorkerPlacementView{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/worker-placement/default", id: "setDefaultWorkerPlacement", tag: "worker-hosts",
+			summary: "Set where development work runs for projects without a choice of their own",
+			reqBody: controllers.SetWorkerPlacementRequest{},
+			resps:   settings,
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/worker-placement/projects/{projectId}", id: "setProjectWorkerPlacement", tag: "worker-hosts",
+			summary:    "Set where a project's development work runs",
+			pathParams: []any{controllers.WorkerPlacementProjectParam{}},
+			reqBody:    controllers.SetWorkerPlacementRequest{},
+			resps:      settings,
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/worker-placement/resolve", id: "resolveWorkerPlacement", tag: "worker-hosts",
+			summary:    "Say where a session would run without starting it",
+			pathParams: []any{controllers.ResolveWorkerPlacementQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SpawnPlacement{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
 		},
 	}
 }

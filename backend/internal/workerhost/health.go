@@ -1,0 +1,204 @@
+package workerhost
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
+
+// Variables so tests can shorten them.
+var (
+	// healthTimeout bounds each call of a health check.
+	healthTimeout = 10 * time.Second
+	// readinessTimeout bounds the host's agent sign-in check, which may run
+	// the agents' own checks when its cached results are stale.
+	readinessTimeout = 45 * time.Second
+)
+
+// CheckAll checks every paired host and records the result.
+func (s *Service) CheckAll(ctx context.Context) {
+	hosts, err := s.registry.ListWorkerHosts(ctx)
+	if err != nil {
+		s.log.Warn("worker hosts: list hosts", "error", err)
+		return
+	}
+	for _, host := range hosts {
+		if ctx.Err() != nil {
+			return
+		}
+		s.recordHealth(ctx, host, s.checkHealth(ctx, host))
+	}
+}
+
+// Check checks one host now and returns it with the result.
+func (s *Service) Check(ctx context.Context, name string) (HostView, error) {
+	host, err := s.host(ctx, name)
+	if err != nil {
+		return HostView{}, err
+	}
+	host.Health = s.checkHealth(ctx, host)
+	if err := s.registry.RecordWorkerHostHealth(ctx, host.Name, host.Health); err != nil {
+		return HostView{}, err
+	}
+	return s.view(host), nil
+}
+
+func (s *Service) recordHealth(ctx context.Context, host domain.WorkerHost, health domain.WorkerHostHealth) {
+	if health.State != host.Health.State {
+		s.log.Info("worker hosts: state changed", "host", host.Name, "from", host.Health.State, "to", health.State, "reason", health.Reason)
+	}
+	if err := s.registry.RecordWorkerHostHealth(ctx, host.Name, health); err != nil {
+		s.log.Warn("worker hosts: record health", "host", host.Name, "error", err)
+	}
+}
+
+// checkHealth asks the host who it is, whether it still accepts this
+// computer's credential, how many live workers it runs, whether it speaks a
+// supported worker-host protocol, and whether GitHub and a coding agent are
+// signed in on it.
+func (s *Service) checkHealth(ctx context.Context, host domain.WorkerHost) domain.WorkerHostHealth {
+	checkedAt := s.now().UTC()
+	health := domain.WorkerHostHealth{State: domain.WorkerHostStateUnreachable, LiveWorkers: host.Health.LiveWorkers, CheckedAt: &checkedAt}
+
+	var identity identityResponse
+	probe := &client{http: s.http, base: host.URL, timeout: healthTimeout}
+	if err := probe.do(ctx, http.MethodGet, "/api/v1/identity", nil, nil, &identity); err != nil {
+		health.Reason = "Could not reach the server at " + host.URL
+		return health
+	}
+	if identity.HostID != host.HostID {
+		health.Reason = "A different AO installation answers at " + host.URL + "; pair the server again at its current address"
+		return health
+	}
+	token, err := s.credentials.get(host.Name)
+	if err != nil || token == "" {
+		health.Reason = "This computer has no credential for the server; pair it again"
+		return health
+	}
+	c := &client{http: s.http, base: host.URL, bearer: token, hostID: host.HostID, timeout: healthTimeout}
+
+	var workers struct {
+		Sessions []struct {
+			ID string `json:"id"`
+		} `json:"sessions"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/v1/sessions?kind=worker&active=true", nil, nil, &workers); err != nil {
+		var remote *RemoteError
+		if errors.As(err, &remote) && (remote.Status == http.StatusUnauthorized || remote.Status == http.StatusForbidden) {
+			health.Reason = "The server no longer accepts this computer's credential (it may have been paired from another computer); pair it again"
+			return health
+		}
+		health.Reason = "The server did not answer: " + err.Error()
+		return health
+	}
+	health.LiveWorkers = len(workers.Sessions)
+
+	// A host on a protocol this computer does not speak takes no new workers;
+	// that comes before any missing sign-in, which it cannot act on anyway.
+	health.ProtocolVersion = identity.WorkerHostProtocol
+	if !ProtocolSupported(identity.WorkerHostProtocol) {
+		health.State = domain.WorkerHostStateNeedsUpdate
+		health.Reason = needsUpdateReason(identity.WorkerHostProtocol)
+		return health
+	}
+
+	var missing, unconfirmed []string
+	for _, check := range []struct {
+		name   string
+		result signInResult
+	}{
+		{"GitHub", s.githubSignIn(ctx, c)},
+		{"a coding agent", s.agentSignIn(ctx, c)},
+	} {
+		switch check.result {
+		case signedOut:
+			missing = append(missing, check.name)
+		case signInUnconfirmed:
+			unconfirmed = append(unconfirmed, check.name)
+		}
+	}
+	switch {
+	case len(missing) > 0:
+		health.State = domain.WorkerHostStateNeedsSignIn
+		health.Reason = "Sign in to " + strings.Join(missing, " and ") + " on the server"
+	case len(unconfirmed) > 0:
+		// A failed or inconclusive check proves nothing: keep the last sign-in
+		// observation rather than promote the host to connected.
+		if host.Health.State == domain.WorkerHostStateConnected || host.Health.State == domain.WorkerHostStateNeedsSignIn {
+			health.State = host.Health.State
+			health.Reason = host.Health.Reason
+		} else {
+			health.State = domain.WorkerHostStateUnknown
+			health.Reason = "Could not confirm the sign-in to " + strings.Join(unconfirmed, " and ") + " on the server"
+		}
+	default:
+		health.State = domain.WorkerHostStateConnected
+		health.Reason = ""
+	}
+	return health
+}
+
+// signInResult is what a sign-in check observed on the host.
+type signInResult int
+
+const (
+	// signInUnconfirmed means the check failed or the host could not tell.
+	signInUnconfirmed signInResult = iota
+	signedIn
+	signedOut
+)
+
+// githubSignIn checks GitHub on the host. connected means a stored token;
+// login is also resolved from the gh CLI.
+func (s *Service) githubSignIn(ctx context.Context, c *client) signInResult {
+	var github struct {
+		Connected bool   `json:"connected"`
+		Login     string `json:"login"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/v1/github/status", nil, nil, &github); err != nil {
+		s.log.Debug("worker hosts: github status", "host", c.base, "error", err)
+		return signInUnconfirmed
+	}
+	if github.Connected || github.Login != "" {
+		return signedIn
+	}
+	return signedOut
+}
+
+// agentSignIn checks the coding agents on the host with the same rules as
+// domain.EffectiveAgentReadiness: one ready agent is enough, an agent whose
+// readiness is unknown (including a configured but unverified credential)
+// leaves the answer open, and otherwise none is signed in.
+func (s *Service) agentSignIn(ctx context.Context, c *client) signInResult {
+	slow := *c
+	slow.timeout = readinessTimeout
+	var readiness struct {
+		Agents []struct {
+			Installation struct {
+				State string `json:"state"`
+			} `json:"installation"`
+			Authentication struct {
+				State string `json:"state"`
+			} `json:"authentication"`
+		} `json:"agents"`
+	}
+	body := map[string]any{"purpose": string(domain.AgentReadinessPurposeDisplay)}
+	if err := slow.do(ctx, http.MethodPost, "/api/v1/agents/readiness/ensure", nil, body, &readiness); err != nil {
+		s.log.Debug("worker hosts: agent readiness", "host", c.base, "error", err)
+		return signInUnconfirmed
+	}
+	result := signedOut
+	for _, agent := range readiness.Agents {
+		switch domain.EffectiveAgentReadiness(domain.AgentInstallationState(agent.Installation.State), domain.AgentAuthenticationState(agent.Authentication.State)) {
+		case domain.AgentReadinessReady:
+			return signedIn
+		case domain.AgentReadinessUnknown:
+			result = signInUnconfirmed
+		}
+	}
+	return result
+}

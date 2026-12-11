@@ -250,23 +250,82 @@ The steps above move a whole project to the host. `ao worker-host` instead keeps
 the orchestrator on this computer and runs only worker sessions on the host. It
 is CLI-only and needs no AO Cloud account.
 
-On the host, enable remote access and read the address and password with
-`ao remote-host status`. Then, on this computer:
+### Install or update a server
+
+Every fork release carries the Linux x64 worker host package
+(`ao-host-linux-x64.tar.gz`) and its `.sha256`, for the same version as the Mac
+app. On the server (Linux x64 with glibc as new as Ubuntu 22.04, systemd user
+services, `git`, `curl` and `python3`), as the user who will own the sessions,
+run one command, naming the version your Mac runs:
 
 ```sh
-ao worker-host add vm --url http://<host-address>:3011 --password-stdin
-ao worker-host spawn vm --project <project-id> --name "task" --prompt "..."
-ao worker-host sessions vm
-ao worker-host send vm <session> --message "..."
-ao worker-host kill vm <session>      # the branch is kept on the host
-ao worker-host restore vm <session>
+curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- --version <version>
+```
+
+- It downloads the package from that release of
+  `github.com/biz-direct/agent-orchestrator`, checks its SHA-256 and refuses a
+  mismatch or a release without a checksum, then installs it with
+  `scripts/setup-self-hosted.sh` from the same release tag. Nothing is built on
+  the server. Without `--version` it installs the latest release.
+- On a new server it installs AO under `~/.ao/host`, the
+  `ao-self-hosted.service` user service and remote access.
+- On a server that already runs AO from that installer, the same command
+  updates it in place: the service restarts on the new release (and goes back
+  to the old one if the daemon does not come up), and running sessions are kept.
+  If that version is already installed it does nothing; `--force` reinstalls.
+- Arguments after `--` go to `setup-self-hosted.sh`.
+- For a package you built yourself (`scripts/build-host-package.sh` on a
+  Linux x64 machine), use `scripts/setup-self-hosted.sh --bundle <package>`
+  (add `--upgrade` on an installed server).
+
+### Pair and use a server
+
+The host serves its authenticated listener on the local network. A new install
+does this by default; to move an installed host whose listener is bound to
+loopback (a `--tunnel` install), re-run the installer on it with `--upgrade --lan`
+(through `install-worker-host.sh`, add `-- --lan`). That rotates the pairing
+password and prints the host's LAN address; running sessions are kept. On the
+host, `ao remote --show-password` (`ao remote-host status --show-password` on
+older releases) prints the password. Then, on this computer:
+
+```sh
+ao worker-host add vm --url 192.168.1.20:3011 --password-stdin   # --worker-limit 3 by default
+ao worker-host ls                     # state, live workers / limit, and why
+ao worker-host show vm
+ao worker-host check vm               # check the state now
+ao worker-host set vm --worker-limit 2 --retention-days 30 --idle-notice 2h
+ao spawn --worker-host vm --project <project-id> --name "task" --prompt "..."
+ao session ls                         # remote workers show their server in HOST
+ao send --session <session> --message "..."
+ao session kill <session>             # the branch is kept on the host
+ao session restore <session>
 ao worker-host rm vm                  # forgets the host; its sessions keep running
 ```
 
-- The password is exchanged for a scoped credential stored in
-  `worker-hosts.json` in the AO data directory with owner-only access; the
-  password itself is not stored. A host holds one scoped credential at a time,
-  so pairing it from another computer or account replaces this one.
+- AO connects straight to the host's LAN address; no tunnel is needed. Pairing
+  pins the host's identity, every call checks it, and pairing this computer's
+  own daemon is refused.
+- Each host has a state, checked about every 30 seconds: **connected**,
+  **unreachable** (no answer, a different machine at that address, or the host
+  no longer accepts this computer's credential), **needs update** (see below),
+  or **needs sign-in** (GitHub or a coding agent is not signed in on the host). `ls` also shows how many live
+  worker sessions the host runs, whoever started them.
+- Each host keeps a worker limit (default 3), a retention period (default 30
+  days) and an idle-notice period (default 2 hours). Later releases enforce them.
+- Hosts live in the AO database. The password is exchanged for a scoped
+  credential kept in `worker-host-credentials.json` in the AO data directory
+  with owner-only access; it is never in the database, an API response or a log
+  line, and the password itself is not stored. A host holds one scoped
+  credential at a time, so pairing it from another computer or account replaces
+  this one and this computer then sees it as unreachable. Hosts paired with the
+  earlier `worker-hosts.json` are carried over on the first start; pair one
+  again at its LAN address if it was reached through an SSH tunnel.
+- A remote worker is an ordinary session: `ao send`, `ao session ls`,
+  `ao session kill` and `ao session restore` work on its id, which is unique
+  across this computer and every host (the host's project is named
+  `<host>-<project-id>`). Only workers this computer started on a host can be
+  reached through it. While a host cannot be reached, its workers are listed as
+  unreachable with their last known status.
 - The first spawn for a project clones its `origin` repository on the host under
   `~/ao-projects`. The host needs its own Git credentials and a signed-in agent.
   A remote worker branches from `origin`: commits that exist only on this
@@ -275,11 +334,20 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   seconds, as a message to the project's newest live orchestrator on this
   computer. They wait while the project has no orchestrator or the host is
   unreachable.
+- A host announces a worker-host protocol version, which changes only when
+  the contract between this computer and its hosts changes, not with every
+  release. A host on a version this computer does not support, or on a release
+  from before protocol versions, is marked "needs update": new workers and
+  restores there are refused with `WORKER_HOST_NEEDS_UPDATE`, while workers
+  already running there can still be listed, messaged and killed. A host on an
+  older version is given the command to run on it. A host on a newer version is
+  given none, because installing this computer's release there would downgrade
+  it: update AO on this computer instead.
 - Remote workers do not appear in the desktop app, are not destroyed
   automatically, and are only placed on a host when named explicitly.
-- For a host whose listener is bound to loopback (`enable --tunnel-only`), forward
-  it over SSH and pair with the forwarded address:
-  `ssh -N -L 127.0.0.1:3911:127.0.0.1:3011 <host>`, then `--url http://127.0.0.1:3911`.
+- The `/api/v1/worker-hosts` routes are served on this computer's loopback
+  listener only. The decision is recorded in
+  [ADR 0009](adr/0009-controller-and-worker-host.md).
 
 ## Security and limits
 

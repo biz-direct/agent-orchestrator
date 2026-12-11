@@ -5,6 +5,10 @@ name: Fork release
 # the Apple secrets are set, else unsigned with a warning; docs/macos-signing.md)
 # and Linux x64 desktop apps (via build-artifacts.yml) and attach them, sha256 digests and the updater
 # feed files (latest-mac.yml / latest-linux.yml) to a GitHub Release on this repo.
+# It also builds the Linux x64 worker host package (ao-host-linux-x64.tar.gz and
+# its .sha256) for the same version, on a Linux runner only, with
+# scripts/build-host-package.sh; servers install it with
+# scripts/install-worker-host.sh (docs/self-hosted-remote.md).
 # Replaces the external release conductor.
 #
 # Three entry points:
@@ -101,7 +105,7 @@ jobs:
               # Skip only a complete, published release. A draft or one missing
               # assets is a broken release and must fail loudly, not be ignored.
               complete="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
-                --jq '(.isDraft | not) and ([.assets[].name] as $n | all("agent-orchestrator-'"$version"'-darwin-arm64.zip", "agent-orchestrator-'"$version"'-linux-x64.AppImage", "latest-mac.yml", "latest-linux.yml", "digests.json", "SHA256SUMS.txt"; . as $f | $n | index($f) != null))')"
+                --jq '(.isDraft | not) and ([.assets[].name] as $n | all("agent-orchestrator-'"$version"'-darwin-arm64.zip", "agent-orchestrator-'"$version"'-linux-x64.AppImage", "ao-host-linux-x64.tar.gz", "ao-host-linux-x64.tar.gz.sha256", "latest-mac.yml", "latest-linux.yml", "digests.json", "SHA256SUMS.txt"; . as $f | $n | index($f) != null))')"
               if [ "$complete" = true ]; then
                 echo "Release $tag already exists and is complete; nothing to do."
                 echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -141,8 +145,49 @@ jobs:
       APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
       APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
 
+  # The worker host package for servers. Linux only: it adds no macOS minutes.
+  # ubuntu-22.04 is the glibc baseline the desktop Linux build also uses.
+  host-package:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bison pkg-config xz-utils
+      # The same script a local build runs: it fetches its pinned Go and Node,
+      # stamps the version into `ao version` and checks the package reports it.
+      - name: Build worker host package
+        env:
+          AO_PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+          # Baked into the daemon, so `ao login` on a server uses this app's WorkOS client.
+          VITE_WORKOS_CLIENT_ID: ${{ vars.VITE_WORKOS_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VITE_WORKOS_CLIENT_ID" ]; then
+            echo "::error::Repository variable VITE_WORKOS_CLIENT_ID is required for release artifacts." >&2
+            exit 1
+          fi
+          scripts/build-host-package.sh
+      # upstream's installer test against the package just built: fresh install,
+      # upgrade, daemon start and stop, checksum refusal, in a throwaway HOME.
+      - name: Test the package with install.sh
+        run: bash scripts/install.test.sh frontend/dist-host/ao-host-linux-x64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-host
+          path: frontend/dist-host/ao-host-linux-x64.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
   publish:
-    needs: [prepare, build]
+    needs: [prepare, build, host-package]
     if: needs.prepare.outputs.skip != 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -165,7 +210,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: release-dist
-          pattern: "{mac-arm64,linux}"
+          pattern: "{mac-arm64,linux,linux-host}"
           merge-multiple: true
       - name: Version file names, generate updater feeds and digests
         shell: bash
@@ -182,7 +227,9 @@ jobs:
           test -s latest-mac.yml && test -s latest-linux.yml
           # Blockmap sidecars are not published (see frontend/scripts/feed.mjs).
           rm -f ./*.blockmap
-          sha256sum agent-orchestrator-* > SHA256SUMS.txt
+          test -s ao-host-linux-x64.tar.gz
+          sha256sum ao-host-linux-x64.tar.gz > ao-host-linux-x64.tar.gz.sha256
+          sha256sum agent-orchestrator-* ao-host-linux-x64.tar.gz > SHA256SUMS.txt
           jq -Rn '[inputs | split("  ") | {(.[1]): .[0]}] | add' SHA256SUMS.txt > digests.json
           ls -l
           { echo '### Release assets'; echo '```'; cat SHA256SUMS.txt latest-mac.yml latest-linux.yml; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -204,6 +251,8 @@ jobs:
           gh release create "$TAG" \
             "release-dist/agent-orchestrator-$VERSION-darwin-arm64.zip" \
             "release-dist/agent-orchestrator-$VERSION-linux-x64.AppImage" \
+            release-dist/ao-host-linux-x64.tar.gz \
+            release-dist/ao-host-linux-x64.tar.gz.sha256 \
             release-dist/latest-mac.yml \
             release-dist/latest-linux.yml \
             release-dist/digests.json \
