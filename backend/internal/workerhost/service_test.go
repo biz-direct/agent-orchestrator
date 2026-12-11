@@ -683,13 +683,13 @@ func TestRemoveForgetsHost(t *testing.T) {
 	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Remove(ctx, "vm"); err != nil {
+	if err := svc.Remove(ctx, "vm", false); err != nil {
 		t.Fatal(err)
 	}
 	if hosts, _ := svc.List(ctx); len(hosts) != 0 {
 		t.Fatalf("host must be gone: %+v", hosts)
 	}
-	if err := svc.Remove(ctx, "vm"); apiCode(err) != "WORKER_HOST_NOT_FOUND" {
+	if err := svc.Remove(ctx, "vm", false); apiCode(err) != "WORKER_HOST_NOT_FOUND" {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -824,5 +824,29 @@ func TestSameRepo(t *testing.T) {
 		if got := sameRepo(tc.a, tc.b); got != tc.want {
 			t.Errorf("sameRepo(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
 		}
+	}
+}
+
+// A server that fails one health check and answers on the next is not gone:
+// forget checks again before deciding.
+func TestForgetChecksAgainBeforeCallingAServerGone(t *testing.T) {
+	ctx := context.Background()
+	svc, fake, _, url, _ := newTestService(t, "https://github.com/acme/app")
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	delay := forgetRecheckDelay
+	forgetRecheckDelay = 300 * time.Millisecond
+	t.Cleanup(func() { forgetRecheckDelay = delay })
+	fake.set(func(h *fakeHost) { h.identity = "h_someone_else" })
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		fake.set(func(h *fakeHost) { h.identity = testHostID })
+	}()
+	if err := svc.Remove(ctx, "vm", true); apiCode(err) != "WORKER_HOST_REACHABLE" {
+		t.Fatalf("a server back on the second check must not be forgotten: %v", err)
+	}
+	if hosts, _ := svc.List(ctx); len(hosts) != 1 {
+		t.Fatalf("the server must be kept: %+v", hosts)
 	}
 }

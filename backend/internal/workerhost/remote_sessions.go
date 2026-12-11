@@ -59,6 +59,7 @@ type RemoteSession struct {
 type sessionFacts struct {
 	ID           string             `json:"id"`
 	Kind         domain.SessionKind `json:"kind"`
+	DisplayName  string             `json:"displayName"`
 	IsTerminated bool               `json:"isTerminated"`
 }
 
