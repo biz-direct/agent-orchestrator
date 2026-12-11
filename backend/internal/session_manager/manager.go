@@ -6636,12 +6636,12 @@ func (m *Manager) StopTUITurn(ctx context.Context, id domain.SessionID) error {
 // retries. Ordinary callers leave it empty; the outbox preserves the key across
 // restart, rollback, and even a second overlapping handoff.
 func (m *Manager) send(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) error {
-	notice, err := m.wakeForDelivery(ctx, id, message)
+	woken, err := m.wakeForDelivery(ctx, id, parkedDelivery{text: message, clientMessageID: clientMessageID, options: options})
 	if err != nil {
 		return errors.Errorf("send %s: %w", id, err)
 	}
-	if notice != "" {
-		message = notice + "\n\n" + message
+	if woken {
+		return nil
 	}
 	return m.sendWithConfirmationStop(ctx, id, message, clientMessageID, options, nil)
 }

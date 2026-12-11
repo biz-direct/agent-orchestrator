@@ -225,6 +225,75 @@ func TestFailedWakeStaysParkedAndKeepsTheMessage(t *testing.T) {
 	}
 }
 
+// relaunchedLCM changes a session the moment its agent is launched again, to
+// play an agent that fails after a successful resume.
+type relaunchedLCM struct {
+	*fakeLCM
+	after func(*domain.SessionRecord)
+}
+
+func (l relaunchedLCM) MarkSpawned(ctx context.Context, id domain.SessionID, metadata domain.SessionMetadata) error {
+	if err := l.fakeLCM.MarkSpawned(ctx, id, metadata); err != nil {
+		return err
+	}
+	rec := l.store.sessions[id]
+	l.after(&rec)
+	l.store.sessions[id] = rec
+	return nil
+}
+
+func TestWakeThatFailsAfterTheResumeStaysParked(t *testing.T) {
+	cases := []struct {
+		name  string
+		after func(*domain.SessionRecord)
+		fail  func(*fakeMessenger)
+	}{
+		{name: "agent exits before its first hook", after: func(rec *domain.SessionRecord) {
+			rec.FirstSignalAt = time.Time{}
+			rec.Activity.State = domain.ActivityExited
+		}},
+		{name: "agent never reports ready", after: func(rec *domain.SessionRecord) {
+			rec.FirstSignalAt = time.Time{}
+		}},
+		{name: "delivery fails", after: func(*domain.SessionRecord) {}, fail: func(msg *fakeMessenger) {
+			msg.err = errors.New("pane write failed")
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			limit := parkWakeReadyLimit
+			parkWakeReadyLimit = 300 * time.Millisecond
+			t.Cleanup(func() { parkWakeReadyLimit = limit })
+			m, st, _, msg := newParkingTerminalManager(t)
+			ctx := context.Background()
+			if _, err := m.Park(ctx, "mer-1", domain.ParkReasonManual, ""); err != nil {
+				t.Fatal(err)
+			}
+			kept := st.parkings["mer-1"]
+			kept.PendingMessages = []string{"kept from before"}
+			st.parkings["mer-1"] = kept
+			m.lcm = relaunchedLCM{fakeLCM: &fakeLCM{store: st}, after: tc.after}
+			if tc.fail != nil {
+				tc.fail(msg)
+			}
+
+			if err := m.Send(ctx, "mer-1", "new message", nil); !errors.Is(err, ErrWakeFailed) {
+				t.Fatalf("send = %v, want ErrWakeFailed", err)
+			}
+			fact, ok := st.parkings["mer-1"]
+			if !ok || fact.WakeFailedAt == nil || fact.WakeError == "" {
+				t.Fatalf("parked fact after a failed wake = %+v (found %t)", fact, ok)
+			}
+			if got := strings.Join(fact.PendingMessages, "|"); got != "kept from before|new message" {
+				t.Fatalf("kept messages = %q, want the earlier one and the new one", got)
+			}
+			if parked, _ := m.IsParked(ctx, "mer-1"); !parked {
+				t.Fatal("a wake that failed after the resume must leave the session parked")
+			}
+		})
+	}
+}
+
 func TestSendToAnExitedAgentThatIsNotParkedStillFails(t *testing.T) {
 	m, st, _, msg := newParkingTerminalManager(t)
 	rec := st.sessions["mer-1"]
