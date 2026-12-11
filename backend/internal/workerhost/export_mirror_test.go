@@ -63,3 +63,12 @@ func (f *FakeHost) FailSession(id string) {
 		h.failing[id] = true
 	})
 }
+
+// TerminateSession ends a session on the fake host without telling anyone.
+func (f *FakeHost) TerminateSession(id string) {
+	f.host.set(func(h *fakeHost) {
+		if session := h.session(id); session != nil {
+			session["isTerminated"], session["status"] = true, "terminated"
+		}
+	})
+}

@@ -7,6 +7,7 @@ import type { components } from "../../../api/schema";
 import { apiClient, apiErrorCode, apiErrorDetails } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { CopyButton } from "../chat/CopyButton";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
 import {
 	Dialog,
@@ -23,7 +24,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
-import { GlobalWorkerPlacementSection } from "../WorkerPlacement";
+import { GlobalWorkerPlacementSection, workerPlacementQueryKey } from "../WorkerPlacement";
 
 /**
  * Settings › Servers: the worker hosts this computer is paired with, talked to
@@ -64,6 +65,7 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 	const servers = useServersQuery();
 	const [adding, setAdding] = useState(false);
 	const [editing, setEditing] = useState<WorkerHost | null>(null);
+	const [removing, setRemoving] = useState<WorkerHost | null>(null);
 	const hosts = servers.data ?? [];
 
 	return (
@@ -89,12 +91,13 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 				) : hosts.length === 0 ? (
 					<div className="settings-row-bar text-sm text-settings-muted" data-testid="servers-empty">{t("settings.servers.empty")}</div>
 				) : (
-					hosts.map((host) => <ServerRow key={host.name} host={host} onEdit={() => setEditing(host)} />)
+					hosts.map((host) => <ServerRow key={host.name} host={host} onEdit={() => setEditing(host)} onRemove={() => setRemoving(host)} />)
 				)}
 			</SettingsSection>
 			<GlobalWorkerPlacementSection hosts={hosts} />
 			{adding ? <AddServerDialog onClose={() => setAdding(false)} /> : null}
 			{editing ? <EditServerDialog host={editing} onClose={() => setEditing(null)} /> : null}
+			{removing ? <RemoveServerDialog host={removing} onClose={() => setRemoving(null)} /> : null}
 		</>
 	);
 }
@@ -146,7 +149,7 @@ export function serverStateDetail(host: WorkerHost, t: TFunction): string | null
 	}
 }
 
-function ServerRow({ host, onEdit }: { host: WorkerHost; onEdit: () => void }) {
+function ServerRow({ host, onEdit, onRemove }: { host: WorkerHost; onEdit: () => void; onRemove: () => void }) {
 	const { t } = useTranslation();
 	const detail = serverStateDetail(host, t);
 	const command = host.state === "needs_update" ? host.updateCommand : undefined;
@@ -183,6 +186,9 @@ function ServerRow({ host, onEdit }: { host: WorkerHost; onEdit: () => void }) {
 		>
 			<Button aria-label={t("settings.servers.editLabel", { name: host.name })} onClick={onEdit} size="sm" type="button" variant="quiet">
 				{t("settings.servers.edit")}
+			</Button>
+			<Button aria-label={t("settings.servers.removeLabel", { name: host.name })} onClick={onRemove} size="sm" type="button" variant="destructive-ghost">
+				{t("settings.servers.remove")}
 			</Button>
 		</SettingsRow>
 	);
@@ -386,6 +392,92 @@ function EditServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => 
 				</div>
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+/** A live worker that keeps a server from being removed, as the daemon lists it. */
+type LiveWorker = { id: string; name?: string; projectId?: string };
+
+/** Why the daemon refused the removal: the server still runs workers started from here. */
+type LiveWorkersRefusal = { workers: LiveWorker[]; starting: number; unreachable: boolean };
+
+export function liveWorkersRefusal(error: Error): LiveWorkersRefusal | null {
+	if (apiErrorCode(error.cause) !== "WORKER_HOST_HAS_LIVE_WORKERS") return null;
+	const details = apiErrorDetails(error.cause) ?? {};
+	const workers = Array.isArray(details.workers)
+		? details.workers.filter((worker): worker is LiveWorker => typeof worker === "object" && worker !== null && typeof (worker as LiveWorker).id === "string")
+		: [];
+	return {
+		workers,
+		starting: typeof details.starting === "number" ? details.starting : 0,
+		unreachable: details.unreachable === true,
+	};
+}
+
+/**
+ * Removing a server forgets it and its credential, and sends what ran on it
+ * back to this computer. The daemon refuses while the server still runs
+ * workers started from here; the dialog then lists them so they can be
+ * stopped first, and Remove tries again.
+ */
+function RemoveServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => void }) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const [refusal, setRefusal] = useState<LiveWorkersRefusal | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	const remove = useMutation({
+		mutationFn: async () => {
+			const { error } = await apiClient.DELETE("/api/v1/worker-hosts/{name}", { params: { path: { name: host.name } } });
+			if (error) throw apiErrorException(error);
+		},
+		onSuccess: async () => {
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: serversQueryKey }),
+				queryClient.invalidateQueries({ queryKey: workerPlacementQueryKey }),
+			]);
+			onClose();
+		},
+		onError: (caught) => {
+			const live = liveWorkersRefusal(caught);
+			setRefusal(live);
+			setError(live ? null : caught.message || t("settings.servers.removeFailed"));
+		},
+	});
+	const busy = remove.isPending;
+	return (
+		<ConfirmDialog
+			open
+			onOpenChange={(open) => !open && !busy && onClose()}
+			title={t("settings.servers.removeTitle", { name: host.name })}
+			description={t("settings.servers.removeDescription")}
+			confirmLabel={t("settings.servers.remove")}
+			destructive
+			busy={busy}
+			busyLabel={t("settings.servers.removing")}
+			error={error}
+			onConfirm={() => {
+				setError(null);
+				remove.mutate();
+			}}
+		>
+			{refusal ? (
+				<div className="grid gap-1.5" data-testid="server-live-workers" role="alert">
+					<p className="text-xs text-error">{t("settings.servers.liveWorkers", { name: host.name })}</p>
+					{refusal.workers.length > 0 ? (
+						<ul className="grid gap-1 text-xs">
+							{refusal.workers.map((worker) => (
+								<li key={worker.id}>
+									<span className="font-mono">{worker.id}</span>
+									{worker.name ? <span className="text-settings-muted">{` · ${worker.name}`}</span> : null}
+								</li>
+							))}
+						</ul>
+					) : null}
+					{refusal.starting > 0 ? <p className="text-xs text-settings-muted">{t("settings.servers.liveWorkersStarting", { count: refusal.starting })}</p> : null}
+					{refusal.unreachable ? <p className="text-xs text-settings-muted">{t("settings.servers.liveWorkersUnreachable")}</p> : null}
+				</div>
+			) : null}
+		</ConfirmDialog>
 	);
 }
 

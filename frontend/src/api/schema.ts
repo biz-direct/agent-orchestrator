@@ -7707,7 +7707,7 @@ export interface paths {
         get: operations["getWorkerHost"];
         put?: never;
         post?: never;
-        /** Forget a worker host without contacting it */
+        /** Forget a worker host and its credential, refused with WORKER_HOST_HAS_LIVE_WORKERS (listing them) while it has live workers */
         delete: operations["removeWorkerHost"];
         options?: never;
         head?: never;
@@ -44306,6 +44306,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

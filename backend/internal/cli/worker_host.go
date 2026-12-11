@@ -141,7 +141,12 @@ func newWorkerHostCommand(ctx *commandContext) *cobra.Command {
 	root.AddCommand(newWorkerHostSetCommand(ctx))
 	root.AddCommand(newWorkerHostPlacementCommand(ctx))
 	root.AddCommand(&cobra.Command{
-		Use: "rm <name>", Short: "Forget a worker host (its sessions keep running there)", Args: usageArgs(cobra.ExactArgs(1)),
+		Use: "rm <name>", Short: "Forget a worker host that has no live workers",
+		Long: "Forget a worker host: its registry entry and stored credential. It is refused while the host has live workers\n" +
+			"started from this computer; the refusal lists them, so stop each one (ao session kill <id>) or let it finish first.\n" +
+			"Projects and the global default that named the host fall back to this computer. Destroyed workers do not block\n" +
+			"removal; their conversation and branch stay on the host, but this computer no longer lists or revives them.",
+		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := ctx.deleteJSON(cmd.Context(), "worker-hosts/"+url.PathEscape(args[0]), nil); err != nil {
 				return err

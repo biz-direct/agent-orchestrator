@@ -115,6 +115,11 @@ func (s *Service) claimSlot(ctx context.Context, c *client, host domain.WorkerHo
 	claims := s.slots.of(host.Name)
 	claims.mu.Lock()
 	defer claims.mu.Unlock()
+	// Remove takes this lock too and refuses while a claim is pending, so a
+	// host still registered here stays registered until the claim is released.
+	if _, err := s.host(ctx, host.Name); err != nil {
+		return nil, err
+	}
 	holders, err := s.liveWorkersOn(ctx, c)
 	if err != nil {
 		return nil, apierr.Unavailable("WORKER_HOST_UNREACHABLE", "Could not count the workers on server "+host.Name+": "+err.Error())

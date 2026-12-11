@@ -160,3 +160,33 @@ func TestWorkerHostCLIShowsNeedsUpdate(t *testing.T) {
 		t.Fatalf("spawn on a host that needs an update: err = %v, exit = %d", err, ExitCode(err))
 	}
 }
+
+func TestWorkerHostCLIRmShowsLiveWorkersRefusal(t *testing.T) {
+	cfg := setConfigEnv(t)
+	const refusal = `Server vm still has 2 live workers: vm-app-1 \"task\", vm-app-2. Removing it would leave them running with nothing on this computer tracking them. Stop each worker (ao session kill <id>) or wait for it to finish, then remove the server.`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method+" "+r.URL.Path != "DELETE /api/v1/worker-hosts/vm" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":"conflict","code":"WORKER_HOST_HAS_LIVE_WORKERS","message":"`+refusal+`","details":{"host":"vm","liveWorkers":2}}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, _, err := executeCLI(t, deps, "worker-host", "rm", "vm")
+	if err == nil || ExitCode(err) != 1 {
+		t.Fatalf("rm of a server with live workers: err = %v, exit = %d", err, ExitCode(err))
+	}
+	for _, want := range []string{`vm-app-1 "task"`, "vm-app-2", "ao session kill", "WORKER_HOST_HAS_LIVE_WORKERS"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("refusal %q is missing %q", err.Error(), want)
+		}
+	}
+	if strings.Contains(out, "Removed") {
+		t.Fatalf("a refused removal must not report success: %q", out)
+	}
+}
