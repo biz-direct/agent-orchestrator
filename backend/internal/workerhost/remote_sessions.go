@@ -3,6 +3,7 @@ package workerhost
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -476,16 +477,17 @@ func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host domai
 
 	var existing struct {
 		Project struct {
-			ID   string `json:"id"`
-			Repo string `json:"repo"`
+			ID              string `json:"id"`
+			Repo            string `json:"repo"`
+			CanonicalRepoID int64  `json:"canonicalRepoId"`
 		} `json:"project"`
 	}
 	err = c.do(ctx, http.MethodGet, "/api/v1/projects/"+url.PathEscape(remoteID), nil, nil, &existing)
 	var remote *RemoteError
 	switch {
 	case err == nil && existing.Project.ID == remoteID:
-		if !sameRepo(existing.Project.Repo, local.Repo) {
-			return "", apierr.Conflict("WORKER_HOST_PROJECT_MISMATCH", "The server already has a project "+remoteID+" for a different repository", nil)
+		if err := s.checkHostProjectRepo(ctx, host.Name, remoteID, existing.Project.Repo, existing.Project.CanonicalRepoID, local); err != nil {
+			return "", err
 		}
 	case err == nil || (errors.As(err, &remote) && remote.Status == http.StatusNotFound):
 		if err := s.cloneOnHost(ctx, c, host, remoteID, local); err != nil {
@@ -514,6 +516,30 @@ func (s *Service) ensureRemoteProject(ctx context.Context, c *client, host domai
 		return "", err
 	}
 	return remoteID, nil
+}
+
+// checkHostProjectRepo accepts the host's existing project for a local
+// project when it is a clone of the same repository as the current origin:
+// the same URL in any transport, or, on GitHub, the same repository id, which
+// a rename or transfer keeps (the host's clone still reaches it through
+// GitHub's redirect). Anything else is refused, naming both URLs and how to
+// recover, since workers would otherwise push to the wrong repository.
+func (s *Service) checkHostProjectRepo(ctx context.Context, hostName, remoteID, hostRepo string, hostRepoID int64, local LocalProject) error {
+	if sameRepo(hostRepo, local.Repo) {
+		return nil
+	}
+	if identities, ok := s.projects.(RepoIdentities); ok && hostRepoID != 0 {
+		if id := identities.GitHubRepoID(ctx, local.Repo); id == hostRepoID {
+			s.log.Info("worker hosts: origin moved to the same GitHub repository; using the host project", "host", hostName, "project", remoteID, "hostRepo", hostRepo, "origin", local.Repo)
+			return nil
+		}
+	}
+	return apierr.Conflict("WORKER_HOST_PROJECT_MISMATCH",
+		fmt.Sprintf("Server %s already has project %s cloned from %s, but this project's origin is now %s, and AO cannot tell they are the same repository. "+
+			"If the origin change was a mistake, set it back (git remote set-url origin %s). "+
+			"Otherwise, once no worker of this project runs on %s, remove the server's copy so the next spawn clones the new origin: on the server run ao project rm %s -y, then rm -rf %s/%s.",
+			hostName, remoteID, hostRepo, local.Repo, hostRepo, hostName, remoteID, RemoteProjectsDir, remoteID),
+		map[string]any{"host": hostName, "projectId": local.ID, "hostProjectId": remoteID, "hostRepo": hostRepo, "origin": local.Repo})
 }
 
 // cloneOnHost clones a local project's origin as the host's project remoteID,

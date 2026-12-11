@@ -348,13 +348,22 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   another server needs an SSH key on the host. A failed clone names each URL
   tried with git's reason, with credentials removed, and a hint at the fix; it
   leaves no folder on the host and no project link, so the spawn can simply
-  be retried.
+  be retried. A plain user name in an https origin (Bitbucket's and Azure
+  DevOps' clone URLs) is dropped; the host's credential helper logs in.
+- Once a host has cloned a project, a changed `origin` is accepted when it is
+  the same repository: the same URL over another transport, or on GitHub the
+  same repository id (a rename or transfer; the host's clone still reaches it
+  through GitHub's redirect). Any other origin is refused with
+  `WORKER_HOST_PROJECT_MISMATCH`, naming both URLs: set origin back, or, once
+  no worker of the project runs there, run `ao project rm <host>-<project> -y`
+  and `rm -rf ~/ao-projects/<host>-<project>` on the host, and the next spawn
+  clones the new origin.
 - Before a remote spawn AO checks what would otherwise fail later, and refuses
   with its own code and nothing started: `WORKER_HOST_UNREACHABLE` (the host
   does not answer), `WORKER_HOST_NEEDS_SIGN_IN` (naming GitHub or a coding
   agent), `WORKER_HOST_NEEDS_UPDATE`, `WORKER_HOST_PROJECT_HAS_NO_REMOTE` (the
   project has no `origin`), `WORKER_HOST_ORIGIN_HAS_CREDENTIALS` (the `origin`
-  URL carries a user or token, which AO never sends to a host), and `WORKER_HOST_BRANCH_NOT_PUSHED` (the start
+  URL carries a password or token, which AO never sends to a host), and `WORKER_HOST_BRANCH_NOT_PUSHED` (the start
   branch is not on `origin` or has commits `origin/<branch>` lacks, or an
   existing worker branch has commits on no `origin` branch; push it yourself,
   AO pushes nothing). A host last seen unreachable or signed

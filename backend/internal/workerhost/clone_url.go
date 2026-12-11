@@ -58,7 +58,7 @@ func cloneURLs(origin string) []string {
 	if https := forgeHTTPSURL(origin); https != "" {
 		return []string{https, origin}
 	}
-	return []string{origin}
+	return []string{withoutHTTPUser(origin)}
 }
 
 // forgeHTTPSURL returns the https URL of an SSH origin on a known forge, or ""
@@ -102,19 +102,40 @@ func isSSHURL(raw string) bool {
 	return scpOrigin.MatchString(raw)
 }
 
-// originHasCredentials reports whether an http(s) origin carries a user or
-// password, which a host must never be sent.
+// tokenUsername matches a forge access token put where a URL's user goes.
+var tokenUsername = regexp.MustCompile(`^(?:gh[pousr]_|github_pat_|glpat-)`)
+
+// originHasCredentials reports whether an http(s) origin carries a secret: a
+// password, or a token in place of the user. A plain user name, as in
+// Bitbucket's and Azure DevOps' https clone URLs, is not one.
 func originHasCredentials(origin string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(origin))
-	if err != nil {
+	if err != nil || parsed.User == nil {
 		return false
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "http" && scheme != "https" {
 		return false
 	}
-	_, hasPassword := parsed.User.Password()
-	return parsed.User != nil && (parsed.User.Username() != "" || hasPassword)
+	if _, hasPassword := parsed.User.Password(); hasPassword {
+		return true
+	}
+	return tokenUsername.MatchString(parsed.User.Username())
+}
+
+// withoutHTTPUser drops a plain user name from an http(s) URL. The host
+// refuses a clone URL with a user in it and its credential helper supplies
+// the login, as for any https URL.
+func withoutHTTPUser(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.User == nil {
+		return raw
+	}
+	if scheme := strings.ToLower(parsed.Scheme); scheme != "http" && scheme != "https" {
+		return raw
+	}
+	parsed.User = nil
+	return parsed.String()
 }
 
 // cloneFailureHint adds what the controller knows about a failed clone that

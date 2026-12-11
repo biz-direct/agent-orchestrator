@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -186,7 +187,11 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		defer f.mu.Unlock()
 		for _, p := range f.projects {
 			if p["id"] == r.PathValue("id") {
-				write(w, http.StatusOK, map[string]any{"status": "ok", "project": map[string]any{"id": p["id"], "repo": p["repo"], "kind": "single_repo"}})
+				project := map[string]any{"id": p["id"], "repo": p["repo"], "kind": "single_repo"}
+				if id, err := strconv.ParseInt(p["canonicalRepoId"], 10, 64); err == nil {
+					project["canonicalRepoId"] = id
+				}
+				write(w, http.StatusOK, map[string]any{"status": "ok", "project": project})
 				return
 			}
 		}
@@ -366,7 +371,13 @@ func (f *fakeHost) session(id string) map[string]any {
 
 // fakeProjects knows one local project, "app". Without a path it has no
 // folder on this computer, so the unpushed-commit check has nothing to read.
-type fakeProjects struct{ repo, path, defaultBranch string }
+type fakeProjects struct {
+	repo, path, defaultBranch string
+	// repoIDs are GitHub's ids for origin URLs, as RepoIdentities resolves them.
+	repoIDs map[string]int64
+}
+
+func (p fakeProjects) GitHubRepoID(_ context.Context, origin string) int64 { return p.repoIDs[origin] }
 
 func (p fakeProjects) WorkerHostProject(_ context.Context, id string) (LocalProject, error) {
 	if id != "app" && id != "app-a" && id != "app-b" {

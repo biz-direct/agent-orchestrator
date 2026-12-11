@@ -249,6 +249,13 @@ func (m *Service) WarmCanonicalRepos(ctx context.Context) {
 	}
 }
 
+// CanonicalGitHubRepoID returns GitHub's id for a github.com origin, which
+// survives renames and transfers, or 0 for any other origin or a failed
+// lookup.
+func (m *Service) CanonicalGitHubRepoID(ctx context.Context, origin string) int64 {
+	return m.canonicalGitHubRepo(ctx, origin).ID
+}
+
 // canonicalRepoWait bounds how long Get waits for GitHub on a cold cache. A
 // slower lookup keeps running and fills the cache for the next read.
 const canonicalRepoWait = 2 * time.Second

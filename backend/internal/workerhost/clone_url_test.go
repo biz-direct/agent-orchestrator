@@ -29,6 +29,9 @@ func TestCloneURLsPreferHTTPSForAnSSHOriginOnAKnownForge(t *testing.T) {
 		{"git@github.com:app.git", []string{"git@github.com:app.git"}},
 		{"git@github.com:acme/../app.git", []string{"git@github.com:acme/../app.git"}},
 		{"/srv/git/app.git", []string{"/srv/git/app.git"}},
+		// A plain user name is dropped: the host's credential helper logs in.
+		{"https://octo@bitbucket.org/team/app.git", []string{"https://bitbucket.org/team/app.git"}},
+		{"https://org@dev.azure.com/org/proj/_git/app", []string{"https://dev.azure.com/org/proj/_git/app"}},
 	} {
 		if got := cloneURLs(tt.origin); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("cloneURLs(%q) = %q, want %q", tt.origin, got, tt.want)
@@ -40,7 +43,11 @@ func TestOriginHasCredentials(t *testing.T) {
 	t.Parallel()
 	for origin, want := range map[string]bool{
 		"https://x-access-token:ghp_secret@github.com/acme/app.git": true,
-		"https://octo@github.com/acme/app.git":                      true,
+		"https://ghp_abcdefghijklmnop@github.com/acme/app.git":      true,
+		"https://glpat-abcdefghijklmnop@gitlab.com/acme/app.git":    true,
+		"https://oauth2:secret@gitlab.com/acme/app.git":             true,
+		"https://octo@bitbucket.org/team/app.git":                   false,
+		"https://org@dev.azure.com/org/proj/_git/app":               false,
 		"https://github.com/acme/app.git":                           false,
 		"git@github.com:acme/app.git":                               false,
 		"ssh://git@github.com/acme/app.git":                         false,
@@ -163,4 +170,78 @@ func TestSpawnRefusesAnOriginWithCredentialsBeforeCloningAnything(t *testing.T) 
 		t.Fatalf("clone attempts = %q", host.cloneAttempts)
 	}
 	assertNothingStarted(t, svc, host)
+}
+
+func TestSpawnClonesABitbucketOriginWithAUserNameWithoutIt(t *testing.T) {
+	ctx := context.Background()
+	svc, host, _ := pairedWithOrigin(t, "https://octo@bitbucket.org/team/app.git")
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+		t.Fatalf("a user name is not a credential: %v", err)
+	}
+	if want := []string{"https://bitbucket.org/team/app.git"}; !reflect.DeepEqual(host.cloneAttempts, want) {
+		t.Fatalf("clone attempts = %q, want %q", host.cloneAttempts, want)
+	}
+}
+
+// linkedThenMoved spawns once so the host project vm-app is linked from
+// acme/app, then moves the checkout's origin to moved.
+func linkedThenMoved(t *testing.T, moved string, repoIDs map[string]int64) (*Service, *fakeHost) {
+	t.Helper()
+	ctx := context.Background()
+	svc, host, clone := pairedWithOrigin(t, "https://github.com/acme/app.git")
+	if _, err := svc.UpdateSettings(ctx, "vm", SettingsChange{WorkerLimit: roomy()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	host.set(func(f *fakeHost) { f.projects[0]["canonicalRepoId"] = "42" })
+	svc.projects = fakeProjects{repo: "https://github.com/acme/registered.git", path: clone, defaultBranch: "main", repoIDs: repoIDs}
+	gitIn(t, clone, "remote", "set-url", "origin", moved)
+	return svc, host
+}
+
+func TestSpawnKeepsTheHostProjectWhenOriginMovedToTheSameGitHubRepository(t *testing.T) {
+	ctx := context.Background()
+	// A rename keeps GitHub's repository id.
+	svc, host := linkedThenMoved(t, "git@github.com:acme/renamed.git", map[string]int64{"git@github.com:acme/renamed.git": 42})
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+		t.Fatalf("a renamed repository must keep its host project: %v", err)
+	}
+	if len(host.cloneAttempts) != 1 || len(host.spawned) != 2 {
+		t.Fatalf("no second clone, two workers: %q, %d", host.cloneAttempts, len(host.spawned))
+	}
+}
+
+func TestSpawnRefusesAnOriginMovedToAnotherRepositoryNamingBothAndHowToRecover(t *testing.T) {
+	ctx := context.Background()
+	// A fork has an id of its own; an unresolvable origin has none.
+	for _, ids := range []map[string]int64{{"https://github.com/fork/app.git": 7}, nil} {
+		svc, host := linkedThenMoved(t, "https://github.com/fork/app.git", ids)
+		_, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
+		if apiCode(err) != "WORKER_HOST_PROJECT_MISMATCH" {
+			t.Fatalf("got %v", err)
+		}
+		msg := apiMessage(err)
+		for _, want := range []string{
+			"cloned from https://github.com/acme/app.git", "origin is now https://github.com/fork/app.git",
+			"git remote set-url origin https://github.com/acme/app.git", "ao project rm vm-app -y", "rm -rf ~/ao-projects/vm-app",
+		} {
+			if !strings.Contains(msg, want) {
+				t.Fatalf("message %q lacks %q", msg, want)
+			}
+		}
+		if len(host.spawned) != 1 {
+			t.Fatalf("a refused spawn starts nothing: %d", len(host.spawned))
+		}
+
+		// The recovery: the server's copy removed, the next spawn clones the new origin.
+		host.set(func(f *fakeHost) { f.projects = nil })
+		if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+			t.Fatalf("after removing the server's copy the spawn must clone: %v", err)
+		}
+		if got := host.cloneAttempts[len(host.cloneAttempts)-1]; got != "https://github.com/fork/app.git" {
+			t.Fatalf("re-cloned %q", got)
+		}
+	}
 }
