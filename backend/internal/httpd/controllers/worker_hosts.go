@@ -65,7 +65,7 @@ type ListWorkerHostsResponse struct {
 }
 
 // PairWorkerHostRequest pairs this computer with a worker host. Password is the
-// connection password the host prints with `ao remote-host status`; it is
+// connection password the host prints with `ao remote --show-password`; it is
 // exchanged for a scoped credential and not stored.
 type PairWorkerHostRequest struct {
 	Name     string `json:"name" minLength:"1" maxLength:"32"`
