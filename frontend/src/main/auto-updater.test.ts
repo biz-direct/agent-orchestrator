@@ -5688,8 +5688,60 @@ describe("single-flight install guard (#134)", () => {
       await module.quitAndInstallUpdate();
       await module.quitAndInstallUpdate();
       expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
-      expect(appQuit).toHaveBeenCalledOnce();
+      expect(appQuit).toHaveBeenCalledTimes(2);
       expect(existsSync(lockFile())).toBe(true);
+    } finally {
+      restore();
+      vi.restoreAllMocks();
+      rmSync(bundle.root, { recursive: true, force: true });
+    }
+  });
+
+  it("drops 'quit to install' within seconds once the earlier ShipIt exits", async () => {
+    vi.useFakeTimers();
+    const bundle = makeBundle();
+    const restore = stubProcess("darwin", bundle.execPath);
+    vi.spyOn(os, "homedir").mockReturnValue(bundle.root);
+    try {
+      writeLock("2.0.0");
+      let shipItRunning = true;
+      const { module, statusMessages } = await importAutoUpdater();
+      module.__setInstallProbesForTesting({ shipItRunning: async () => shipItRunning, clearStaging: () => [] });
+      await module.startAutoUpdates(stateDir);
+      expect(module.getUpdateStatus().installPending).toEqual({ version: "2.0.0" });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(module.getUpdateStatus().installPending).toEqual({ version: "2.0.0" });
+
+      shipItRunning = false;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(module.getUpdateStatus().installPending).toBeUndefined();
+      expect(statusMessages().at(-1)?.payload).not.toHaveProperty("installPending");
+      expect(existsSync(lockFile())).toBe(false);
+      expect(diagnostics()).toContainEqual(expect.objectContaining({ event: "pending-install-cleared" }));
+    } finally {
+      restore();
+      vi.restoreAllMocks();
+      rmSync(bundle.root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not quit or start an unconfirmed install when Quit arrives after the earlier ShipIt exited", async () => {
+    const bundle = makeBundle();
+    const restore = stubProcess("darwin", bundle.execPath);
+    vi.spyOn(os, "homedir").mockReturnValue(bundle.root);
+    try {
+      writeLock("2.0.0");
+      let shipItRunning = true;
+      const { module, autoUpdater, appQuit, statusMessages } = await importAutoUpdater();
+      module.__setInstallProbesForTesting({ shipItRunning: async () => shipItRunning, clearStaging: () => [] });
+      await module.startAutoUpdates(stateDir);
+      shipItRunning = false;
+
+      await expect(module.quitAndInstallUpdate()).resolves.toBeUndefined();
+      expect(appQuit).not.toHaveBeenCalled();
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+      expect(module.isUpdateRestartRequested()).toBe(false);
+      expect(statusMessages().at(-1)?.payload).not.toHaveProperty("installPending");
     } finally {
       restore();
       vi.restoreAllMocks();

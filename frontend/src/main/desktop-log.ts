@@ -29,8 +29,8 @@ export type DaemonLogLevel = "debug" | "info" | "warn" | "error";
 export function daemonLineLevel(line: string, stream: "stdout" | "stderr"): DaemonLogLevel {
 	const level = /(?:^|\s)level=(DEBUG|INFO|WARN|ERROR)(?:[+-]\d+)?(?:\s|$)/.exec(line)?.[1];
 	if (level) return level.toLowerCase() as DaemonLogLevel;
-	if (stream === "stderr" && /^(?:panic:|fatal error:|goroutine \d+ \[)/.test(line.trimStart())) return "error";
-	return "info";
+	if (stream === "stdout") return "info";
+	return /^(?:panic:|fatal error:|goroutine \d+ \[)/.test(line.trimStart()) ? "error" : "warn";
 }
 
 let recordDesktopLog: ((level: string, args: unknown[]) => void) | undefined;

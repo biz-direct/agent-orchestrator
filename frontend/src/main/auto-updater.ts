@@ -557,6 +557,9 @@ const OTHER_INSTANCE_RUNNING_MESSAGE =
   "Another copy of Orchestrator is still running, so macOS would cancel the install. Quit it, then try again.";
 
 let pendingForeignInstall: { version?: string } | undefined;
+const PENDING_INSTALL_POLL_MS = 5000;
+let pendingInstallPoll: ReturnType<typeof setInterval> | undefined;
+let pendingInstallPollInFlight = false;
 
 function shipItCacheDir(): string {
   return path.join(os.homedir(), "Library", "Caches", `${AO_BUNDLE_ID}.ShipIt`);
@@ -580,6 +583,42 @@ export function __setInstallProbesForTesting(probes: Partial<typeof installProbe
 
 export function __resetPendingInstallForTesting(): void {
   pendingForeignInstall = undefined;
+  stopPendingInstallPoll();
+}
+
+function startPendingInstallPoll(stateDir: string): void {
+  if (pendingInstallPoll !== undefined) return;
+  pendingInstallPoll = setInterval(() => void pollPendingInstall(stateDir), PENDING_INSTALL_POLL_MS);
+  pendingInstallPoll.unref?.();
+}
+
+function stopPendingInstallPoll(): void {
+  if (pendingInstallPoll !== undefined) clearInterval(pendingInstallPoll);
+  pendingInstallPoll = undefined;
+}
+
+async function pollPendingInstall(stateDir: string): Promise<void> {
+  if (!pendingForeignInstall) {
+    stopPendingInstallPoll();
+    return;
+  }
+  if (pendingInstallPollInFlight) return;
+  pendingInstallPollInFlight = true;
+  try {
+    if (await installProbes.shipItRunning()) return;
+    await reconcileInstallAttempt(stateDir);
+  } catch (error) {
+    recordUpdateDiagnostic("pending-install-poll-failed", {}, error);
+  } finally {
+    pendingInstallPollInFlight = false;
+  }
+}
+
+function announcePendingInstallCleared(): void {
+  stopPendingInstallPoll();
+  const { installPending: _cleared, ...status } = lastStatus;
+  recordUpdateDiagnostic("pending-install-cleared", { state: status.state });
+  broadcast(status);
 }
 
 function processAlive(pid: number): boolean {
@@ -621,6 +660,7 @@ function installAttemptNeedsAssessment(stateDir: string): boolean {
 }
 
 export async function reconcileInstallAttempt(stateDir: string): Promise<PendingInstallAssessment> {
+  const wasPending = pendingForeignInstall !== undefined;
   const lock = readInstallLock(stateDir);
   const shipItRunning = await installProbes.shipItRunning();
   const shipItRequestPresent = installProbes.shipItRequestPresent();
@@ -636,6 +676,7 @@ export async function reconcileInstallAttempt(stateDir: string): Promise<Pending
   } else if (assessment.kind === "in-progress") {
     pendingForeignInstall = { version: assessment.version ?? stagedVersion };
     applyInstallOnQuitPolicy();
+    startPendingInstallPoll(stateDir);
   } else if (assessment.kind === "failed") {
     pendingForeignInstall = undefined;
     let removed: string[] = [];
@@ -650,6 +691,7 @@ export async function reconcileInstallAttempt(stateDir: string): Promise<Pending
     });
     applyInstallOnQuitPolicy();
   }
+  if (wasPending && !pendingForeignInstall) announcePendingInstallCleared();
   return assessment;
 }
 
@@ -697,8 +739,9 @@ async function assertSoleAppInstance(): Promise<void> {
 }
 
 function quitForPendingInstall(): void {
-  if (updateRestartRequested) return;
-  recordUpdateDiagnostic("quit-for-pending-install", { pendingVersion: pendingForeignInstall?.version });
+  if (!updateRestartRequested) {
+    recordUpdateDiagnostic("quit-for-pending-install", { pendingVersion: pendingForeignInstall?.version });
+  }
   updateRestartRequested = true;
   app.quit();
 }
@@ -3276,8 +3319,8 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
   if (blocker !== undefined) {
     throw new Error(blocker);
   }
-  if (pendingForeignInstall && await holdForPendingInstall(escalationStateDir)) {
-    quitForPendingInstall();
+  if (pendingForeignInstall) {
+    if (escalationStateDir === undefined || await holdForPendingInstall(escalationStateDir)) quitForPendingInstall();
     return;
   }
   if (process.platform !== "darwin") {
