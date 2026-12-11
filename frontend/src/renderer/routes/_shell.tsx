@@ -64,7 +64,7 @@ import { preloadXtermTerminal, TerminalCacheProvider } from "../components/Termi
 import { scheduleIdle } from "../lib/idle";
 import { LazyChunkBoundary, LazyChunkErrorPanel } from "../components/LazyChunkBoundary";
 import { loadedSessionView, loadSessionView } from "../lib/session-view-chunk";
-import type { SessionView as LoadedSessionView } from "../components/SessionView";
+import type { SessionRouteView as LoadedSessionRouteView } from "../components/SessionView";
 import { agentModelsQueryOptions } from "../hooks/useAgentModelsQuery";
 import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
@@ -152,13 +152,13 @@ const EMPTY_PAUSE_PROJECTS: never[] = [];
 function preloadOrchestratorStartingChat(): void {
 	void loadOrchestratorStartingChat().catch(() => undefined);
 }
-const LazySessionView = lazy(() => loadSessionView().then((module) => ({ default: module.SessionView })));
 // React.lazy suspends on its first render even when the code has already loaded,
 // which drew a blank pane on the first session open (the hand-off from the new
 // chat page flickered once). Once loaded, the component renders directly.
-function SessionView(props: ComponentProps<typeof LoadedSessionView>) {
-	const [Loaded] = useState(() => loadedSessionView()?.SessionView);
-	return Loaded ? <Loaded {...props} /> : <LazySessionView {...props} />;
+const LazySessionRouteView = lazy(() => loadSessionView().then((module) => ({ default: module.SessionRouteView })));
+function SessionRouteView(props: ComponentProps<typeof LoadedSessionRouteView>) {
+	const [Loaded] = useState(() => loadedSessionView()?.SessionRouteView);
+	return Loaded ? <Loaded {...props} /> : <LazySessionRouteView {...props} />;
 }
 function preloadSessionView(): void {
 	void loadSessionView().catch(() => undefined);
@@ -277,7 +277,7 @@ function LocalSessionHost() {
 	const { sessionId, projectId } = useHeldSession(liveSessionId, liveProjectId, historyPending);
 	useSessionOpenTiming(liveSessionId, sessionId);
 	const view = useMemo(
-		() => (sessionId ? <SessionView cloudOrgId={cloudOrgId} projectId={projectId} sessionId={sessionId} /> : null),
+		() => (sessionId ? <SessionRouteView cloudOrgId={cloudOrgId} projectId={projectId} sessionId={sessionId} /> : null),
 		[cloudOrgId, projectId, sessionId],
 	);
 	if (!sessionId) return null;

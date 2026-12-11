@@ -198,7 +198,7 @@ func viewOf(h domain.WorkerHost) HostView {
 }
 
 // PairInput is one pairing request: the host's LAN address and the connection
-// password its `ao remote-host status` prints.
+// password its `ao remote --show-password` prints.
 type PairInput struct {
 	Name     string
 	URL      string
@@ -245,6 +245,12 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 	var identity identityResponse
 	probe := &client{http: s.http, base: base, timeout: requestTimeout}
 	if err := probe.do(ctx, http.MethodGet, "/api/v1/identity", nil, nil, &identity); err != nil {
+		var remote *RemoteError
+		if errors.As(err, &remote) {
+			// Something answered: report its refusal, not an unreachable host.
+			return HostView{}, apierr.New(apierr.KindUnavailable, "WORKER_HOST_PAIRING_FAILED",
+				"Pairing failed: the identity check got "+remote.Error(), remoteDetails(remote))
+		}
 		return HostView{}, apierr.Unavailable("WORKER_HOST_UNREACHABLE", "Could not reach an AO daemon at that address: "+err.Error())
 	}
 	if identity.HostID == "" || identity.APIVersion != 1 {
@@ -280,11 +286,7 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 	pairing := &client{http: s.http, base: base, bearer: in.Password, hostID: identity.HostID, timeout: requestTimeout}
 	headers := map[string]string{"X-AO-Account-ID": "controller:" + s.localHostID}
 	if err := pairing.do(ctx, http.MethodPost, "/api/v1/remote-host/account-token", headers, nil, &issued); err != nil {
-		var remote *RemoteError
-		if errors.As(err, &remote) && (remote.Status == http.StatusUnauthorized || remote.Status == http.StatusForbidden) {
-			return HostView{}, apierr.Forbidden("WORKER_HOST_PASSWORD_REJECTED", "The host rejected the connection password")
-		}
-		return HostView{}, apierr.Unavailable("WORKER_HOST_PAIRING_FAILED", "Pairing failed: "+err.Error())
+		return HostView{}, pairingRefusal(err)
 	}
 	if issued.HostID != identity.HostID || !tokenPattern.MatchString(issued.Token) {
 		return HostView{}, apierr.Unavailable("WORKER_HOST_PAIRING_FAILED", "The host returned an invalid credential")
@@ -325,6 +327,41 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 		return HostView{}, err
 	}
 	return s.view(host), nil
+}
+
+// pairingRefusal maps a failed account-token exchange to the error the user
+// sees. Only the host's own wrong-password answer (401 BAD_PASSWORD from its
+// authenticated listener) means the password was wrong; it is reported as a
+// bad input, never 403, so it cannot be mistaken for a local guard refusing
+// the request. Every other refusal (password login turned off, lockout, a 403
+// from the token issuer) keeps the host's status, code and reason. The steps
+// after a successful exchange never report a rejected password: a host that
+// refuses the new credential's health check is saved with that reason, and
+// an invalid credential is WORKER_HOST_PAIRING_FAILED.
+func pairingRefusal(err error) error {
+	var remote *RemoteError
+	if !errors.As(err, &remote) {
+		return apierr.Unavailable("WORKER_HOST_PAIRING_FAILED", "Pairing failed: "+err.Error())
+	}
+	details := remoteDetails(remote)
+	if remote.Status == http.StatusUnauthorized && (remote.Code == "" || remote.Code == "BAD_PASSWORD") {
+		details["field"] = "password"
+		return apierr.Invalid("WORKER_HOST_PASSWORD_REJECTED",
+			"The host rejected the connection password. Use the Password line `ao remote --show-password` prints on the host; a pairing code does not work here", details)
+	}
+	message := "Pairing failed: " + remote.Error()
+	if remote.Status == http.StatusTooManyRequests {
+		return apierr.New(apierr.KindTooManyRequests, "WORKER_HOST_PAIRING_FAILED", message, details)
+	}
+	return apierr.New(apierr.KindUnavailable, "WORKER_HOST_PAIRING_FAILED", message, details)
+}
+
+func remoteDetails(remote *RemoteError) map[string]any {
+	details := map[string]any{"hostStatus": remote.Status}
+	if remote.Code != "" {
+		details["hostCode"] = remote.Code
+	}
+	return details
 }
 
 // normalizeHostURL accepts a LAN address with or without a scheme

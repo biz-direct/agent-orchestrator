@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createUpdateDiagnostics, UPDATE_DIAGNOSTICS_FILE, UPDATE_DIAGNOSTICS_MAX_BYTES } from "./update-diagnostics";
+import { createUpdateDiagnostics, rotateLogGenerations, UPDATE_DIAGNOSTICS_FILE, UPDATE_DIAGNOSTICS_GENERATIONS, UPDATE_DIAGNOSTICS_MAX_BYTES } from "./update-diagnostics";
 
 let stateDir: string;
 beforeEach(() => { stateDir = mkdtempSync(path.join(os.tmpdir(), "ao-update-diagnostics-")); });
@@ -35,11 +35,13 @@ it("retains native error detail and cause while redacting network credentials", 
 
 it("rotates bounded JSONL files without losing the newest failure", () => {
   const record = createUpdateDiagnostics(stateDir, "1.0.0");
-  for (let i = 0; i < 600; i++) record("native-error", { sample: "x".repeat(4096), sequence: i });
+  for (let i = 0; i < 1300; i++) record("native-error", { sample: "x".repeat(4096), sequence: i });
   record("latest-failure", {}, new Error("last failure"));
-  expect(readdirSync(path.dirname(logFile())).sort()).toEqual([UPDATE_DIAGNOSTICS_FILE, `${UPDATE_DIAGNOSTICS_FILE}.1`]);
-  expect(statSync(logFile()).size).toBeLessThanOrEqual(UPDATE_DIAGNOSTICS_MAX_BYTES);
-  expect(statSync(`${logFile()}.1`).size).toBeLessThanOrEqual(UPDATE_DIAGNOSTICS_MAX_BYTES);
+  const generations = Array.from({ length: UPDATE_DIAGNOSTICS_GENERATIONS }, (_, index) => `${UPDATE_DIAGNOSTICS_FILE}.${index + 1}`);
+  expect(readdirSync(path.dirname(logFile())).sort()).toEqual([UPDATE_DIAGNOSTICS_FILE, ...generations]);
+  for (const name of [UPDATE_DIAGNOSTICS_FILE, ...generations]) {
+    expect(statSync(path.join(path.dirname(logFile()), name)).size).toBeLessThanOrEqual(UPDATE_DIAGNOSTICS_MAX_BYTES);
+  }
   expect(readRecords().at(-1)).toMatchObject({ event: "latest-failure", error: { message: "last failure" } });
   for (const line of readFileSync(`${logFile()}.1`, "utf8").trim().split("\n")) expect(() => JSON.parse(line)).not.toThrow();
 });
@@ -56,4 +58,14 @@ it.skipIf(process.platform === "win32")("does not follow a log symlink", () => {
   symlinkSync(target, logFile());
   createUpdateDiagnostics(stateDir, "1.0.0")("native-error");
   expect(readFileSync(target, "utf8")).toBe("untouched");
+});
+
+it("shifts rotated generations oldest-out and keeps the newest records across restarts", () => {
+  const file = path.join(stateDir, "updater.jsonl");
+  for (const label of ["first", "second", "third", "fourth", "fifth"]) {
+    writeFileSync(file, label);
+    rotateLogGenerations(file, 3);
+  }
+  expect(readdirSync(stateDir).sort()).toEqual(["updater.jsonl.1", "updater.jsonl.2", "updater.jsonl.3"]);
+  expect([1, 2, 3].map(index => readFileSync(`${file}.${index}`, "utf8"))).toEqual(["fifth", "fourth", "third"]);
 });

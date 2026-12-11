@@ -61,11 +61,12 @@ async function fetchServers(): Promise<WorkerHost[]> {
 }
 
 /** The registered servers, refreshed while shown; shared with the placement controls. */
-export function useServersQuery() {
+export function useServersQuery(enabled = true) {
 	return useQuery({
 		queryKey: serversQueryKey,
 		queryFn: fetchServers,
 		refetchInterval: (query) => (query.state.data?.some((host) => host.update?.state === "updating") ? UPDATE_REFRESH_MS : REFRESH_MS),
+		enabled,
 	});
 }
 
@@ -287,7 +288,11 @@ function ServerRow({ host, onEdit, onRemove, onForget, onUpdate }: { host: Worke
 
 type FieldErrors = Partial<Record<"name" | "url" | "password" | LimitField | "form", string>>;
 
-/** Puts a refused pairing next to the field it is about, in words that say what to do. */
+/**
+ * Puts a refused pairing next to the field it is about, in words that say what
+ * to do. Only the host's own wrong-password answer reads as a rejected
+ * password; any other refusal shows the daemon's reason with its code.
+ */
 export function pairErrorFor(error: Error, t: TFunction): FieldErrors {
 	const cause = error.cause;
 	const code = apiErrorCode(cause);
@@ -309,7 +314,8 @@ export function pairErrorFor(error: Error, t: TFunction): FieldErrors {
 		case "WORKER_HOST_SETTINGS_INVALID":
 			return limitErrorFor(error);
 		default:
-			return { form: message || t("settings.servers.errors.pairFailed") };
+			if (!message) return { form: t("settings.servers.errors.pairFailed") };
+			return { form: code ? t("settings.servers.errors.refused", { message, code }) : message };
 	}
 }
 

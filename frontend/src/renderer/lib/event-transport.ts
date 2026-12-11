@@ -16,7 +16,7 @@ import { sessionUsageQueryRoot } from "../hooks/useSessionUsageSummaries";
 import { backgroundTasksQueryRoot } from "../hooks/useBackgroundTasks";
 import { editorHandoffQueryKey, editorHandoffQueryRoot } from "../hooks/useEditorHandoff";
 import { shellTerminalsQueryKey, shellTerminalsQueryKeyForHost } from "../hooks/useShellTerminals";
-import { baseUrlForHost, connectedHosts, subscribeConnectedHosts } from "./host-clients";
+import { baseUrlForHost, streamedHosts, subscribeConnectedHosts } from "./host-clients";
 import { probeRemoteSse } from "./remote-sse-probe";
 import { persistLocalChats } from "./local-chat-cache";
 import { persistRemoteCache } from "./remote-chat-cache";
@@ -347,7 +347,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				openStream();
 			};
 			const syncRemoteSources = () => {
-				const active = new Set(connectedHosts());
+				const active = new Set(streamedHosts());
 				for (const [hostId, connection] of remoteSources) {
 					if (active.has(hostId) && connection.base === baseUrlForHost(hostId)) continue;
 					connection.close?.();

@@ -69,6 +69,8 @@ export interface UpdateStatus {
 	/** ready=false means native preparation is outstanding, including restored provenance. */
 	/** releaseNotes are the staged build's own; the top-level field follows `version`. */
 	staged?: { version?: string; stagedAt: number; escalated: boolean; ready?: boolean; releaseNotes?: string };
+	/** An installer from an earlier launch owns the update; quitting lets it finish. */
+	installPending?: { version?: string };
 	// Present when automatic update checks have failed several times in a row
 	// with Chromium network-stack errors (net::ERR_*) — the app's network stack
 	// is wedged and restarting the app usually fixes it (#3526).

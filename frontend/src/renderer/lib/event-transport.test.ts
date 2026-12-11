@@ -44,6 +44,7 @@ vi.mock("./api-client", () => ({
 }));
 vi.mock("./host-clients", () => ({
 	connectedHosts: connectedHostsMock,
+	streamedHosts: connectedHostsMock,
 	baseUrlForHost: baseUrlForHostMock,
 	subscribeConnectedHosts: subscribeConnectedHostsMock,
 	clientForSessionHost: () => ({ GET: remoteGetMock }),

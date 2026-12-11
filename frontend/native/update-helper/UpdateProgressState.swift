@@ -5,10 +5,17 @@ struct UpdateRequest: Codable, Equatable {
     let appPath: String
     let parentPID: Int32
     let startedAt: Double
+    var shipItLog: String? = nil
 
     var valid: Bool {
         !version.isEmpty && appPath.hasPrefix("/") && appPath.hasSuffix(".app") &&
-        parentPID > 0 && startedAt.isFinite && startedAt > 0
+        parentPID > 0 && startedAt.isFinite && startedAt > 0 &&
+        (shipItLog.map(Self.acceptableShipItLog) ?? true)
+    }
+
+    static func acceptableShipItLog(_ path: String) -> Bool {
+        path.hasPrefix("/") && !path.contains("/../") &&
+        path.hasSuffix(".ShipIt/ShipIt_stderr.log") && path.contains("/Library/Caches/")
     }
 }
 

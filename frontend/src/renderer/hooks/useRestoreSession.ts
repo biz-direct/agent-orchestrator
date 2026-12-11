@@ -1,8 +1,8 @@
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
-import { clientForHost } from "../lib/host-clients";
+import { apiErrorMessage } from "../lib/api-client";
+import { lifecycleClientForHost } from "../lib/host-clients";
 import { aoBridge } from "../lib/bridge";
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
 import { describeCloudError } from "../lib/cloud-error-copy";
@@ -103,7 +103,7 @@ export function useRestoreSession(): (sessionId: string, hostId?: string) => Pro
 			}
 
 			try {
-				const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).POST("/api/v1/sessions/{sessionId}/restore", {
+				const { data, error } = await lifecycleClientForHost(hostId).POST("/api/v1/sessions/{sessionId}/restore", {
 					params: { path: { sessionId } },
 				});
 				if (error) {

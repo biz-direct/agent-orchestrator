@@ -55,6 +55,14 @@ type fakeHost struct {
 	// from before protocol versions does.
 	protocol *int
 	legacy   bool
+	// tokenRefusal, when set, is how the host refuses the account-token
+	// exchange whatever password is presented.
+	tokenRefusal *RemoteError
+	// identityRefusal, when set, is how the host answers the identity probe.
+	identityRefusal *RemoteError
+	// badCredential makes the account-token exchange answer 200 with a
+	// credential this computer must not accept.
+	badCredential bool
 	// githubFails and readinessFails make those checks answer 500.
 	githubFails    bool
 	readinessFails bool
@@ -126,8 +134,12 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 	}
 	mux.HandleFunc("GET /api/v1/identity", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
-		id, protocol, legacy := f.identity, f.protocol, f.legacy
+		id, protocol, legacy, refusal := f.identity, f.protocol, f.legacy, f.identityRefusal
 		f.mu.Unlock()
+		if refusal != nil {
+			write(w, refusal.Status, map[string]any{"code": refusal.Code, "message": refusal.Message})
+			return
+		}
 		if id == "" {
 			id = testHostID
 		}
@@ -179,8 +191,28 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		}})
 	}))
 	mux.HandleFunc("POST /api/v1/remote-host/account-token", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+testPassword || r.Header.Get("X-AO-Account-ID") != "controller:h_local" {
+		f.mu.Lock()
+		refusal := f.tokenRefusal
+		f.mu.Unlock()
+		if refusal != nil {
+			write(w, refusal.Status, map[string]any{"code": refusal.Code, "message": refusal.Message})
+			return
+		}
+		// The real host's authenticated listener refuses a wrong password
+		// with 401 BAD_PASSWORD before the request reaches the token issuer.
+		if r.Header.Get("Authorization") != "Bearer "+testPassword {
+			write(w, http.StatusUnauthorized, map[string]any{"code": "BAD_PASSWORD", "message": "missing or invalid connection password"})
+			return
+		}
+		if r.Header.Get("X-AO-Account-ID") != "controller:h_local" {
 			write(w, http.StatusForbidden, map[string]any{"code": "REMOTE_HOST_ACCOUNT_TOKEN", "message": "connection password required"})
+			return
+		}
+		f.mu.Lock()
+		bad := f.badCredential
+		f.mu.Unlock()
+		if bad {
+			write(w, http.StatusOK, map[string]any{"hostId": testHostID, "token": "short"})
 			return
 		}
 		write(w, http.StatusOK, map[string]any{"hostId": testHostID, "token": testToken})
@@ -385,6 +417,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			}
 		}
 	}))
+	liveRoutes(mux, authed)
 	mux.HandleFunc("GET /api/v1/reports", authed(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		stall, asked := f.reportsStall, f.reportsAsked
@@ -561,6 +594,93 @@ func TestPairRejectsBadInput(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Only the host's wrong-password answer reads as a rejected password; every
+// other refusal keeps the host's status, code and reason (#135).
+func TestPairMapsHostRefusals(t *testing.T) {
+	cases := []struct {
+		name       string
+		refusal    *RemoteError
+		password   string
+		kind       apierr.Kind
+		code       string
+		hostCode   string
+		wantInText string
+	}{
+		{"wrong password", nil, "nope", apierr.KindInvalid, "WORKER_HOST_PASSWORD_REJECTED", "BAD_PASSWORD", "ao remote --show-password"},
+		{"401 without a code", &RemoteError{Status: http.StatusUnauthorized}, testPassword, apierr.KindInvalid, "WORKER_HOST_PASSWORD_REJECTED", "", "pairing code"},
+		{"password login off", &RemoteError{Status: http.StatusUnauthorized, Code: "DEVICE_CREDENTIAL_REQUIRED", Message: "this host no longer accepts the pairing password; pair this device again"},
+			testPassword, apierr.KindUnavailable, "WORKER_HOST_PAIRING_FAILED", "DEVICE_CREDENTIAL_REQUIRED", "401 DEVICE_CREDENTIAL_REQUIRED: this host no longer accepts"},
+		{"issuer refused", &RemoteError{Status: http.StatusForbidden, Code: "REMOTE_HOST_ACCOUNT_TOKEN", Message: "connection password required"},
+			testPassword, apierr.KindUnavailable, "WORKER_HOST_PAIRING_FAILED", "REMOTE_HOST_ACCOUNT_TOKEN", "403 REMOTE_HOST_ACCOUNT_TOKEN"},
+		{"locked out", &RemoteError{Status: http.StatusTooManyRequests, Code: "LOCKED_OUT", Message: "too many failed attempts; try again shortly"},
+			testPassword, apierr.KindTooManyRequests, "WORKER_HOST_PAIRING_FAILED", "LOCKED_OUT", "429 LOCKED_OUT"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
+			host.tokenRefusal = tc.refusal
+			_, err := svc.Pair(context.Background(), PairInput{Name: "vm", URL: url, Password: tc.password})
+			var api *apierr.Error
+			if !errors.As(err, &api) {
+				t.Fatalf("Pair error = %v, want an API error", err)
+			}
+			if api.Kind != tc.kind || api.Code != tc.code || !strings.Contains(api.Message, tc.wantInText) {
+				t.Fatalf("Pair error = kind %v code %s %q, want kind %v code %s containing %q", api.Kind, api.Code, api.Message, tc.kind, tc.code, tc.wantInText)
+			}
+			wantStatus := http.StatusUnauthorized
+			if tc.refusal != nil {
+				wantStatus = tc.refusal.Status
+			}
+			if api.Details["hostStatus"] != wantStatus {
+				t.Fatalf("details = %v, want hostStatus %d", api.Details, wantStatus)
+			}
+			if got, _ := api.Details["hostCode"].(string); got != tc.hostCode {
+				t.Fatalf("details = %v, want hostCode %q", api.Details, tc.hostCode)
+			}
+			if hosts, err := svc.List(context.Background()); err != nil || len(hosts) != 0 {
+				t.Fatalf("a refused pairing must save nothing: %+v, %v", hosts, err)
+			}
+		})
+	}
+}
+
+// A refusal before or after the password is accepted is never reported as
+// a rejected password (#135: the host logged account-token 200, yet the
+// dialog said the password was rejected).
+func TestPairNeverReportsARejectedPasswordOutsideTheExchange(t *testing.T) {
+	ctx := context.Background()
+	t.Run("identity probe refused", func(t *testing.T) {
+		svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
+		host.identityRefusal = &RemoteError{Status: http.StatusForbidden, Code: "ORIGIN_FORBIDDEN", Message: "Origin is not allowed to access this daemon"}
+		_, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword})
+		var api *apierr.Error
+		if !errors.As(err, &api) || api.Code != "WORKER_HOST_PAIRING_FAILED" || api.Details["hostStatus"] != http.StatusForbidden ||
+			api.Details["hostCode"] != "ORIGIN_FORBIDDEN" || !strings.Contains(api.Message, "403 ORIGIN_FORBIDDEN") {
+			t.Fatalf("Pair error = %v (%+v), want WORKER_HOST_PAIRING_FAILED naming the host's 403", err, api)
+		}
+	})
+	t.Run("password accepted, credential then refused", func(t *testing.T) {
+		svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
+		// The exchange succeeds; every authenticated call after it gets 401.
+		host.revoked = true
+		view, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword})
+		if err != nil {
+			t.Fatalf("Pair = %v, want the host saved with the refusal as its state reason", err)
+		}
+		if view.State == domain.WorkerHostStateConnected || !strings.Contains(view.StateReason, "no longer accepts this computer's credential") {
+			t.Fatalf("view = %+v, want a not-connected host that says its credential was refused", view)
+		}
+	})
+	t.Run("password accepted, invalid credential", func(t *testing.T) {
+		svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
+		host.badCredential = true
+		_, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword})
+		if apiCode(err) != "WORKER_HOST_PAIRING_FAILED" {
+			t.Fatalf("Pair error = %v, want WORKER_HOST_PAIRING_FAILED", err)
+		}
+	})
 }
 
 func TestSpawnClonesOnceUnderAHostNamedProjectThenForwardsSessionCalls(t *testing.T) {

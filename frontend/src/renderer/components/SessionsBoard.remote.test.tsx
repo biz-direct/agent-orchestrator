@@ -64,6 +64,9 @@ vi.mock("../lib/host-clients", () => ({
 		GET: (...args: unknown[]) => mocks.remoteGet(hostId, ...args),
 		POST: (...args: unknown[]) => mocks.remotePost(hostId, ...args),
 	}),
+	lifecycleClientForHost: (hostId?: string) => hostId
+		? { GET: (...args: unknown[]) => mocks.remoteGet(hostId, ...args), POST: (...args: unknown[]) => mocks.remotePost(hostId, ...args) }
+		: { GET: mocks.localGet, POST: mocks.localPost },
 	connectedHosts: () => mocks.connected,
 	labelForHost: (hostId: string) => mocks.connected.includes(hostId) ? `Host ${hostId}` : undefined,
 	subscribeConnectedHosts: () => () => undefined,

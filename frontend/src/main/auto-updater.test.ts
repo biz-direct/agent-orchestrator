@@ -365,6 +365,7 @@ async function importAutoUpdater(
   const dialog = {
     showMessageBox: vi.fn(),
   };
+  const appQuit = vi.fn();
   // Records what actually reaches renderers, by channel. Update telemetry rides
   // a channel separate from "updates:status" precisely so that suppressing a UI
   // status never suppresses its telemetry, and only a per-channel view can tell
@@ -396,6 +397,7 @@ async function importAutoUpdater(
     app: {
       isPackaged: options.isPackaged ?? true,
       getVersion: () => options.version ?? "1.0.0",
+      quit: appQuit,
     },
     BrowserWindow,
     dialog,
@@ -442,7 +444,15 @@ async function importAutoUpdater(
   // The real probe reads the host volume, so a nearly full dev disk would trip
   // the staging preflight in tests that have nothing to do with disk space.
   module.__setStagingProbesForTesting({ stagingDiskIsFull: () => false });
+  module.__setInstallProbesForTesting({
+    shipItRunning: async () => false,
+    shipItRequestPresent: () => false,
+    clearStaging: () => [],
+    otherInstances: async () => [],
+    shipItLogPath: () => nodePath.join(stateDir, "no-shipit", "ShipIt_stderr.log"),
+  });
   return {
+    appQuit,
     powerMonitor,
     nativeAutoUpdater,
     startMacUpdateProgress,
@@ -5650,4 +5660,212 @@ it("keeps expected update outages out of handled captures and reports genuine fa
     module.reportUpdateFailure(new Error("Update check timed out. The update service did not respond in time. Try again."), "check");
     expect(sink).toHaveBeenCalledTimes(3);
   } finally { resetMainErrorCaptureForTests(); }
+});
+
+describe("single-flight install guard (#134)", () => {
+  const lockFile = () => nodePath.join(stateDir, "update-install.lock");
+  const writeLock = (version: string, pid = 999_999) =>
+    writeFileSync(lockFile(), JSON.stringify({ version, fromVersion: "1.0.0", pid, startedAt: Date.now() }));
+  const diagnostics = () => readFileSync(nodePath.join(stateDir, "logs", "updater.jsonl"), "utf8")
+    .trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
+
+  it("holds every check, download and install while an earlier ShipIt owns the update, then quits instead", async () => {
+    const bundle = makeBundle();
+    const restore = stubProcess("darwin", bundle.execPath);
+    vi.spyOn(os, "homedir").mockReturnValue(bundle.root);
+    try {
+      writeLock("2.0.0");
+      const { module, autoUpdater, appQuit, statusMessages } = await importAutoUpdater();
+      module.__setInstallProbesForTesting({ shipItRunning: async () => true });
+      await module.startAutoUpdates(stateDir);
+      await module.checkForUpdatesNow(stateDir);
+      await module.downloadUpdateNow();
+      expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+      expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+      expect(module.getUpdateStatus()).toMatchObject({ state: "downloaded", installPending: { version: "2.0.0" } });
+      expect(statusMessages().at(-1)?.payload).toMatchObject({ installPending: { version: "2.0.0" } });
+
+      await module.quitAndInstallUpdate();
+      await module.quitAndInstallUpdate();
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+      expect(appQuit).toHaveBeenCalledTimes(2);
+      expect(existsSync(lockFile())).toBe(true);
+    } finally {
+      restore();
+      vi.restoreAllMocks();
+      rmSync(bundle.root, { recursive: true, force: true });
+    }
+  });
+
+  it("drops 'quit to install' within seconds once the earlier ShipIt exits", async () => {
+    vi.useFakeTimers();
+    const bundle = makeBundle();
+    const restore = stubProcess("darwin", bundle.execPath);
+    vi.spyOn(os, "homedir").mockReturnValue(bundle.root);
+    try {
+      writeLock("2.0.0");
+      let shipItRunning = true;
+      const { module, statusMessages } = await importAutoUpdater();
+      module.__setInstallProbesForTesting({ shipItRunning: async () => shipItRunning, clearStaging: () => [] });
+      await module.startAutoUpdates(stateDir);
+      expect(module.getUpdateStatus().installPending).toEqual({ version: "2.0.0" });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(module.getUpdateStatus().installPending).toEqual({ version: "2.0.0" });
+
+      shipItRunning = false;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(module.getUpdateStatus().installPending).toBeUndefined();
+      expect(statusMessages().at(-1)?.payload).not.toHaveProperty("installPending");
+      expect(existsSync(lockFile())).toBe(false);
+      expect(diagnostics()).toContainEqual(expect.objectContaining({ event: "pending-install-cleared" }));
+    } finally {
+      restore();
+      vi.restoreAllMocks();
+      rmSync(bundle.root, { recursive: true, force: true });
+    }
+  });
+
+  it("clears a lockless pending install once ShipIt finishes, then stops polling without filling the updater log", async () => {
+    vi.useFakeTimers();
+    const bundle = makeBundle();
+    const restore = stubProcess("darwin", bundle.execPath);
+    vi.spyOn(os, "homedir").mockReturnValue(bundle.root);
+    try {
+      let shipItRunning = true;
+      let requestPresent = true;
+      const probe = vi.fn(async () => shipItRunning);
+      const { module, autoUpdater, statusMessages } = await importAutoUpdater();
+      module.__setInstallProbesForTesting({ shipItRunning: probe, shipItRequestPresent: () => requestPresent, clearStaging: () => [] });
+      await module.startAutoUpdates(stateDir);
+      expect(module.getUpdateStatus().installPending).toEqual({});
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      shipItRunning = false;
+      requestPresent = false;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(module.getUpdateStatus().installPending).toBeUndefined();
+      expect(statusMessages().at(-1)?.payload).not.toHaveProperty("installPending");
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
+
+      const probesAfterClear = probe.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(probe.mock.calls.length).toBe(probesAfterClear);
+      const assessed = diagnostics().filter(record => record.event === "install-attempt-assessed");
+      expect(assessed.map(record => record.assessment)).toEqual(["in-progress", "idle"]);
+    } finally {
+      restore();
+      vi.restoreAllMocks();
+      rmSync(bundle.root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not quit or start an unconfirmed install when Quit arrives after the earlier ShipIt exited", async () => {
+    const bundle = makeBundle();
+    const restore = stubProcess("darwin", bundle.execPath);
+    vi.spyOn(os, "homedir").mockReturnValue(bundle.root);
+    try {
+      writeLock("2.0.0");
+      let shipItRunning = true;
+      const { module, autoUpdater, appQuit, statusMessages } = await importAutoUpdater();
+      module.__setInstallProbesForTesting({ shipItRunning: async () => shipItRunning, clearStaging: () => [] });
+      await module.startAutoUpdates(stateDir);
+      shipItRunning = false;
+
+      await expect(module.quitAndInstallUpdate()).resolves.toBeUndefined();
+      expect(appQuit).not.toHaveBeenCalled();
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+      expect(module.isUpdateRestartRequested()).toBe(false);
+      expect(statusMessages().at(-1)?.payload).not.toHaveProperty("installPending");
+    } finally {
+      restore();
+      vi.restoreAllMocks();
+      rmSync(bundle.root, { recursive: true, force: true });
+    }
+  });
+
+  it("re-stages from the verified download when the earlier install failed", async () => {
+    const restore = stubProcess("darwin", process.execPath);
+    try {
+      writeLock("2.0.0");
+      writeFileSync(nodePath.join(stateDir, "staged-update.json"), JSON.stringify({ version: "2.0.0", stagedAt: Date.now() - 1000, channel: "latest" }));
+      const clearStaging = vi.fn(() => ["ShipItState.plist", "update.half-copied"]);
+      const { module, autoUpdater } = await importAutoUpdater();
+      module.__setInstallProbesForTesting({ shipItRunning: async () => false, shipItRequestPresent: () => true, clearStaging });
+      let autoDownloadAtCheck: boolean | undefined;
+      autoUpdater.checkForUpdates.mockImplementation(async () => { autoDownloadAtCheck = autoUpdater.autoDownload; });
+      await module.startAutoUpdates(stateDir);
+      expect(clearStaging).toHaveBeenCalledOnce();
+      expect(existsSync(lockFile())).toBe(false);
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledOnce();
+      expect(autoDownloadAtCheck).toBe(true);
+      expect(module.getUpdateStatus().installPending).toBeUndefined();
+      expect(diagnostics()).toContainEqual(expect.objectContaining({
+        event: "install-failed-restage-from-verified-zip", version: "2.0.0", removed: "ShipItState.plist,update.half-copied",
+      }));
+    } finally { restore(); }
+  });
+
+  it("records a successful install with the ShipIt log the helper mirrored, then clears both", async () => {
+    const restore = stubProcess("darwin", process.execPath);
+    try {
+      writeLock("2.0.0");
+      mkdirSync(nodePath.join(stateDir, "logs"), { recursive: true });
+      writeFileSync(nodePath.join(stateDir, "logs", "shipit-last.log"), "Installation completed successfully\n");
+      const clearStaging = vi.fn(() => []);
+      const { module } = await importAutoUpdater(undefined, { version: "2.0.0" });
+      module.__setInstallProbesForTesting({ clearStaging });
+      await module.startAutoUpdates(stateDir);
+      expect(existsSync(lockFile())).toBe(false);
+      expect(existsSync(nodePath.join(stateDir, "logs", "shipit-last.log"))).toBe(false);
+      expect(clearStaging).not.toHaveBeenCalled();
+      const records = diagnostics();
+      expect(records).toContainEqual(expect.objectContaining({ event: "install-attempt-assessed", assessment: "succeeded", lockVersion: "2.0.0" }));
+      expect(records).toContainEqual(expect.objectContaining({ event: "shipit-log", mirroredTail: "Installation completed successfully\n" }));
+    } finally { restore(); }
+  });
+
+  it("refuses a second install while another live process holds the install lock", async () => {
+    const { module, autoUpdater, updaterEvents } = await importAutoUpdater();
+    await module.startAutoUpdates(stateDir);
+    updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+    writeLock("2.0.0", process.ppid);
+    await expect(module.quitAndInstallUpdate()).rejects.toThrow(/already being installed/);
+    expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+    expect(module.isUpdateRestartRequested()).toBe(false);
+  });
+
+  it("does not hand over to ShipIt while another copy of the app is running", async () => {
+    const bundle = makeBundle();
+    const restore = stubProcess("darwin", bundle.execPath);
+    vi.spyOn(os, "homedir").mockReturnValue(bundle.root);
+    const shipIt = nodePath.join(bundle.root, "Library", "Caches", "dev.agent-orchestrator.desktop.ShipIt");
+    const extracted = nodePath.join(shipIt, "update.fixture", "Agent Orchestrator.app", "Contents");
+    mkdirSync(extracted, { recursive: true });
+    writeFileSync(nodePath.join(shipIt, "ShipItState.plist"), "fixture");
+    writeFileSync(nodePath.join(extracted, "Info.plist"), "fixture");
+    try {
+      const { module, autoUpdater, updaterEvents, nativeAutoUpdater, startMacUpdateProgress } = await importAutoUpdater(undefined, { nativeReadyManually: true });
+      module.__setInstallProbesForTesting({ otherInstances: async () => [4242] });
+      await module.startAutoUpdates(stateDir);
+      updaterEvents.get("update-downloaded")?.({ version: "2.1.0" });
+      nativeAutoUpdater.emit("update-downloaded");
+      await expect(module.quitAndInstallUpdate("2.1.0")).rejects.toThrow(/Another copy of Orchestrator/);
+      expect(startMacUpdateProgress).not.toHaveBeenCalled();
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+      expect(existsSync(lockFile())).toBe(false);
+
+      module.__setInstallProbesForTesting({ otherInstances: async () => [] });
+      await module.quitAndInstallUpdate("2.1.0");
+      expect(autoUpdater.quitAndInstall).toHaveBeenCalledOnce();
+      expect(JSON.parse(readFileSync(lockFile(), "utf8"))).toMatchObject({ version: "2.1.0", pid: process.pid });
+      expect(startMacUpdateProgress).toHaveBeenCalledWith(expect.objectContaining({
+        shipItLog: nodePath.join(stateDir, "no-shipit", "ShipIt_stderr.log"),
+      }));
+    } finally {
+      restore();
+      vi.restoreAllMocks();
+      rmSync(bundle.root, { recursive: true, force: true });
+    }
+  });
 });

@@ -3,8 +3,10 @@ import { afterEach, expect, it, vi } from "vitest";
 
 const remotes = vi.hoisted(() => ({ connect: vi.fn(), disconnect: vi.fn(async () => undefined) }));
 vi.mock("./bridge", () => ({ aoBridge: { remotes } }));
+const local = vi.hoisted(() => ({ client: { GET: vi.fn(), POST: vi.fn() } }));
+vi.mock("./api-client", async (importOriginal) => ({ ...await importOriginal<typeof import("./api-client")>(), apiClient: local.client }));
 
-import { clientForHost, connectHost, connectedHosts, disconnectHost, isQuickTunnelHost, subscribeConnectedHosts } from "./host-clients";
+import { baseUrlForHost, clientForHost, connectHost, connectedHosts, disconnectHost, holdWorkerHost, isQuickTunnelHost, isWorkerHost, lifecycleClientForHost, streamedHosts, subscribeConnectedHosts } from "./host-clients";
 
 afterEach(async () => {
 	for (const hostId of connectedHosts()) await disconnectHost(hostId);
@@ -46,4 +48,51 @@ it("publishes an endpoint change even when its loopback proxy keeps the same bas
 	expect(changed).toHaveBeenCalledOnce();
 	expect(isQuickTunnelHost("h_box")).toBe(true);
 	stop();
+});
+
+const VM = { hostId: "h_vm", label: "vm", url: "http://192.168.1.20:3011", base: "http://127.0.0.1:4317/api/v1/worker-hosts/vm/live", workerHost: "vm" };
+
+it("routes a remote worker's server through the local daemon while held, without listing it as a remote host", () => {
+	const changed = vi.fn();
+	const stop = subscribeConnectedHosts(changed);
+	const release = holdWorkerHost(VM);
+	expect(baseUrlForHost("h_vm")).toBe(VM.base);
+	expect(isWorkerHost("h_vm")).toBe(true);
+	// Its workers are already in the local list; only its events are followed.
+	expect(connectedHosts()).toEqual([]);
+	expect(streamedHosts()).toEqual(["h_vm"]);
+	expect(changed).toHaveBeenCalledOnce();
+	release();
+	expect(baseUrlForHost("h_vm")).toBeUndefined();
+	expect(streamedHosts()).toEqual([]);
+	stop();
+});
+
+it("keeps a server's route until its last holder lets go", () => {
+	const first = holdWorkerHost(VM);
+	const second = holdWorkerHost(VM);
+	first();
+	first();
+	expect(baseUrlForHost("h_vm")).toBe(VM.base);
+	second();
+	expect(baseUrlForHost("h_vm")).toBeUndefined();
+});
+
+it("kills and restores a remote worker through this computer's daemon, and a remote host's session on that host", async () => {
+	const release = holdWorkerHost(VM);
+	expect(lifecycleClientForHost("h_vm")).toBe(local.client);
+	remotes.connect.mockResolvedValue({ hostId: "h_box", label: "Box", url: "http://box:3001", base: "http://127.0.0.1:4000" });
+	await connectHost("http://box:3001");
+	expect(lifecycleClientForHost("h_box")).toBe(clientForHost("h_box"));
+	expect(lifecycleClientForHost(undefined)).toBe(local.client);
+	release();
+});
+
+it("leaves a connected remote host's own route alone when a server with its id is released", async () => {
+	remotes.connect.mockResolvedValue({ hostId: "h_vm", label: "Box", url: "http://box:3001", base: "http://127.0.0.1:4000" });
+	const release = holdWorkerHost(VM);
+	await connectHost("http://box:3001");
+	release();
+	expect(baseUrlForHost("h_vm")).toBe("http://127.0.0.1:4000");
+	expect(isWorkerHost("h_vm")).toBe(false);
 });

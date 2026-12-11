@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiClient } from "../../lib/api-client";
+import { apiClient, setApiBaseUrl } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { TooltipProvider } from "../ui/tooltip";
 import { ServersSection, type WorkerHost } from "./ServersSection";
@@ -142,7 +142,7 @@ describe("ServersSection", () => {
 	});
 
 	it.each([
-		["WORKER_HOST_PASSWORD_REJECTED", "Connection password", "The server rejected this password. Check it with ao remote --show-password on the server."],
+		["WORKER_HOST_PASSWORD_REJECTED", "Connection password", "The server rejected this password. Copy the Password line that ao remote --show-password prints on the server; a pairing code does not work here."],
 		["WORKER_HOST_UNREACHABLE", "Address", "No AO server answered at this address. Check the address and that AO is running there."],
 		["WORKER_HOST_IS_LOCAL", "Address", "This address is this computer. A server must be another machine."],
 	])("shows %s next to the %s field", async (code, field, message) => {
@@ -166,7 +166,15 @@ describe("ServersSection", () => {
 		renderSection();
 		const form = await openAddForm();
 		fireEvent.click(form.getByRole("button", { name: "Add server" }));
-		expect(await form.findByRole("alert")).toHaveTextContent("That server is already saved as lab");
+		expect(await form.findByRole("alert")).toHaveTextContent("That server is already saved as lab (WORKER_HOST_ALREADY_PAIRED)");
+	});
+
+	it("names ao remote --show-password in the password hint", async () => {
+		listing([]);
+		renderSection();
+		const form = await openAddForm();
+		expect(form.getByText("On the server (not this computer), run ao remote --show-password and copy its Password line. A pairing code won't work here.")).toBeInTheDocument();
+		expect(form.queryByText(/remote-host status/)).not.toBeInTheDocument();
 	});
 
 	it("refuses a worker limit out of range before asking the daemon", async () => {
@@ -403,5 +411,80 @@ describe("ServersSection", () => {
 			fireEvent.click(within(dialog).getByRole("button", { name: "Update server" }));
 			expect(await within(dialog).findByText("Server build-box was not installed as a service")).toBeInTheDocument();
 		});
+	});
+});
+
+/**
+ * The request path the Add dialog really takes: the shared API client sends
+ * it through fetch to the daemon, and the daemon's wire answer comes back to
+ * the dialog (#135). Only the network is faked.
+ */
+describe("ServersSection request path", () => {
+	const daemon = "http://127.0.0.1:3712";
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+		setApiBaseUrl(null);
+	});
+
+	function wire(status: number, body: unknown) {
+		return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+	}
+
+	function daemonAnswering(pair: () => Response) {
+		const requests: Request[] = [];
+		const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const request = new Request(input, init);
+			requests.push(request);
+			if (request.method === "GET") return wire(200, { hosts: [] });
+			return pair();
+		});
+		vi.stubGlobal("fetch", fetchMock);
+		setApiBaseUrl(daemon);
+		return requests;
+	}
+
+	async function submit() {
+		renderSection();
+		const form = await openAddForm();
+		fireEvent.click(form.getByRole("button", { name: "Add server" }));
+		return form;
+	}
+
+	it("posts the body the daemon's pair route takes to the local daemon", async () => {
+		const requests = daemonAnswering(() => wire(201, { host: host() }));
+		await submit();
+		await waitFor(() => expect(requests.some((r) => r.method === "POST")).toBe(true));
+		const post = requests.find((r) => r.method === "POST")!;
+		expect(post.url).toBe(`${daemon}/api/v1/worker-hosts`);
+		expect(post.headers.get("Content-Type")).toContain("application/json");
+		// No credential header: the daemon's loopback API takes none, and the
+		// password travels only in the body, as the CLI sends it.
+		expect(post.headers.get("Authorization")).toBeNull();
+		expect(JSON.parse(await post.text())).toEqual({ name: "build-box", url: "192.168.68.90:3011", password: "secret", workerLimit: 3 });
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+	});
+
+	it("shows a rejected password only for the host's own wrong-password answer", async () => {
+		daemonAnswering(() => wire(400, {
+			error: "bad_request", code: "WORKER_HOST_PASSWORD_REJECTED", message: "The host rejected the connection password.",
+			details: { field: "password", hostStatus: 401, hostCode: "BAD_PASSWORD" },
+		}));
+		const form = await submit();
+		expect(await form.findByRole("alert")).toHaveTextContent("The server rejected this password.");
+		expect(form.getByLabelText("Connection password")).toHaveAttribute("aria-invalid", "true");
+	});
+
+	it.each([
+		[503, "Pairing failed: worker host answered 403 REMOTE_HOST_ACCOUNT_TOKEN: connection password required", "unavailable", 403, "REMOTE_HOST_ACCOUNT_TOKEN"],
+		[503, "Pairing failed: worker host answered 401 DEVICE_CREDENTIAL_REQUIRED: this host no longer accepts the pairing password; pair this device again", "unavailable", 401, "DEVICE_CREDENTIAL_REQUIRED"],
+		[429, "Pairing failed: worker host answered 429 LOCKED_OUT: too many failed attempts; try again shortly", "too_many_requests", 429, "LOCKED_OUT"],
+	])("shows any other refusal (%i) with its code and reason, not as a rejected password", async (status, message, kind, hostStatus, hostCode) => {
+		daemonAnswering(() => wire(status, { error: kind, code: "WORKER_HOST_PAIRING_FAILED", message, details: { hostStatus, hostCode } }));
+		const form = await submit();
+		const alert = await form.findByRole("alert");
+		expect(alert).toHaveTextContent(`${message} (WORKER_HOST_PAIRING_FAILED)`);
+		expect(alert).not.toHaveTextContent("rejected this password");
+		expect(form.getByLabelText("Connection password")).not.toHaveAttribute("aria-invalid");
 	});
 });

@@ -23616,12 +23616,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
         "404":
           content:
             application/json:
@@ -23634,6 +23628,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Too Many Requests
         "500":
           content:
             application/json:
@@ -23865,6 +23865,267 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
       summary: Check a worker host's state now
+      tags:
+      - worker-hosts
+  /api/v1/worker-hosts/{name}/live/*:
+    delete:
+      operationId: deleteWorkerHostLive
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Forward a DELETE to a worker host for a remote worker's live view;
+        the host's credential stays in this daemon. UPSTREAM_UNAVAILABLE when the
+        host does not answer
+      tags:
+      - worker-hosts
+    get:
+      operationId: getWorkerHostLive
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Forward a read, an event stream or the terminal WebSocket (/mux) to
+        a worker host for a remote worker's live view; the host's credential stays
+        in this daemon. UPSTREAM_UNAVAILABLE when the host does not answer
+      tags:
+      - worker-hosts
+    patch:
+      operationId: patchWorkerHostLive
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Forward a PATCH to a worker host for a remote worker's live view; the
+        host's credential stays in this daemon. UPSTREAM_UNAVAILABLE when the host
+        does not answer
+      tags:
+      - worker-hosts
+    post:
+      operationId: postWorkerHostLive
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Forward a write (a message, a terminal action) to a worker host for
+        a remote worker's live view; the host's credential stays in this daemon. UPSTREAM_UNAVAILABLE
+        when the host does not answer
+      tags:
+      - worker-hosts
+    put:
+      operationId: putWorkerHostLive
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Forward a PUT to a worker host for a remote worker's live view; the
+        host's credential stays in this daemon. UPSTREAM_UNAVAILABLE when the host
+        does not answer
       tags:
       - worker-hosts
   /api/v1/worker-hosts/{name}/update:

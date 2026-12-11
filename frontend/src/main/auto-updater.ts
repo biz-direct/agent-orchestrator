@@ -8,7 +8,19 @@ import { app, powerMonitor, autoUpdater as nativeAutoUpdater } from "electron";
 import { startMacUpdateProgress } from "./mac-update-progress";
 import { markUpdateRelaunch } from "./update-relaunch-flag";
 import { createUpdateDiagnostics } from "./update-diagnostics";
-import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, readdirSync, statfsSync, writeFileSync } from "node:fs";
+import {
+  SHIPIT_LOG_MIRROR,
+  acquireInstallLock,
+  assessPendingInstall,
+  clearShipItStaging,
+  otherAppInstances,
+  probeShipItRunning,
+  readInstallLock,
+  readLogTail,
+  releaseInstallLock,
+  type PendingInstallAssessment,
+} from "./update-install-guard";
+import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, readdirSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -28,6 +40,7 @@ import {
 } from "./update-settings";
 import { reconcileFeaturePin } from "./feature-builds";
 import { captureMainError, type MainErrorReason } from "./main-error-capture";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { evaluateEscalation } from "./escalation-evaluator";
 import {
   boundPlainReleaseNotes,
@@ -282,8 +295,9 @@ function preparationNow(): number {
 }
 
 // Squirrel.Mac stages into ~/Library/Caches/<bundleId>.ShipIt. This is the OS
-// updater's own working area: AO only READS it (never writes, keeps no AO state
-// there; AO state stays under ~/.ao) and every read fails open to undefined.
+// updater's own working area: AO keeps no AO state there (AO state stays under
+// ~/.ao), reads fail open to undefined, and the only write is
+// clearShipItStaging after a failed install, while no ShipIt is running.
 // The path is our own bundle id, not the first ".ShipIt" that happens to be in
 // the cache: another Electron app's staging dir would give a bogus byte signal
 // that keeps the watchdog alive (or falsely full) while our own stage stalls.
@@ -535,6 +549,212 @@ function beginNativePreparation(version: string, archiveBytes?: number): void {
   }, STAGE_POLL_INTERVAL_MS);
   watchdog.unref?.();
   nativePreparation = preparation;
+}
+
+const INSTALL_ALREADY_RUNNING_MESSAGE =
+  "An update is already being installed. Quit Orchestrator to let it finish.";
+const OTHER_INSTANCE_RUNNING_MESSAGE =
+  "Another copy of Orchestrator is still running, so macOS would cancel the install. Quit it, then try again.";
+
+let pendingForeignInstall: { version?: string } | undefined;
+const PENDING_INSTALL_POLL_MS = 5000;
+let pendingInstallPoll: ReturnType<typeof setInterval> | undefined;
+let pendingInstallPollInFlight = false;
+let lastAssessmentKey: string | undefined;
+
+function shipItCacheDir(): string {
+  return path.join(os.homedir(), "Library", "Caches", `${AO_BUNDLE_ID}.ShipIt`);
+}
+
+function runningAppBundlePath(): string {
+  return path.resolve(process.execPath, "..", "..", "..");
+}
+
+let installProbes = {
+  shipItRunning: () => process.platform === "darwin" ? probeShipItRunning(AO_BUNDLE_ID) : Promise.resolve(false),
+  shipItRequestPresent: () => process.platform === "darwin" && existsSync(path.join(shipItCacheDir(), "ShipItState.plist")),
+  clearStaging: () => process.platform === "darwin" ? clearShipItStaging(shipItCacheDir()) : [],
+  otherInstances: () => process.platform === "darwin" ? otherAppInstances(runningAppBundlePath()) : Promise.resolve([] as number[]),
+  shipItLogPath: () => path.join(shipItCacheDir(), "ShipIt_stderr.log"),
+};
+
+export function __setInstallProbesForTesting(probes: Partial<typeof installProbes>): void {
+  installProbes = { ...installProbes, ...probes };
+}
+
+export function __resetPendingInstallForTesting(): void {
+  pendingForeignInstall = undefined;
+  lastAssessmentKey = undefined;
+  stopPendingInstallPoll();
+}
+
+function startPendingInstallPoll(stateDir: string): void {
+  if (pendingInstallPoll !== undefined) return;
+  pendingInstallPoll = setInterval(() => void pollPendingInstall(stateDir), PENDING_INSTALL_POLL_MS);
+  pendingInstallPoll.unref?.();
+}
+
+function stopPendingInstallPoll(): void {
+  if (pendingInstallPoll !== undefined) clearInterval(pendingInstallPoll);
+  pendingInstallPoll = undefined;
+}
+
+async function pollPendingInstall(stateDir: string): Promise<void> {
+  if (!pendingForeignInstall) {
+    stopPendingInstallPoll();
+    return;
+  }
+  if (pendingInstallPollInFlight) return;
+  pendingInstallPollInFlight = true;
+  try {
+    if (await installProbes.shipItRunning()) return;
+    await reconcileInstallAttempt(stateDir);
+  } catch (error) {
+    recordUpdateDiagnostic("pending-install-poll-failed", {}, error);
+  } finally {
+    pendingInstallPollInFlight = false;
+  }
+}
+
+function announcePendingInstallCleared(): void {
+  stopPendingInstallPoll();
+  const { installPending: _cleared, ...status } = lastStatus;
+  recordUpdateDiagnostic("pending-install-cleared", { state: status.state });
+  broadcast(status);
+}
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function installPendingStamp(): Pick<UpdateStatus, "installPending"> {
+  if (!pendingForeignInstall) return {};
+  return { installPending: pendingForeignInstall.version ? { version: pendingForeignInstall.version } : {} };
+}
+
+function pendingInstallStatus(requestId?: string): UpdateStatus {
+  return {
+    state: "downloaded",
+    ...(pendingForeignInstall?.version ? { version: pendingForeignInstall.version } : {}),
+    ...(requestId === undefined ? {} : { requestId }),
+  };
+}
+
+function recordShipItLogs(stateDir: string): void {
+  const mirror = path.join(stateDir, "logs", SHIPIT_LOG_MIRROR);
+  const mirrored = readLogTail(mirror, 4000);
+  const live = readLogTail(installProbes.shipItLogPath(), 4000);
+  if (mirrored === undefined && live === undefined) return;
+  recordUpdateDiagnostic("shipit-log", { mirroredTail: mirrored, liveTail: live });
+  if (mirrored !== undefined) {
+    try { rmSync(mirror, { force: true }); } catch { /* Read again next launch. */ }
+  }
+}
+
+function installAttemptNeedsAssessment(stateDir: string): boolean {
+  return readInstallLock(stateDir) !== undefined || installProbes.shipItRequestPresent() ||
+    existsSync(path.join(stateDir, "logs", SHIPIT_LOG_MIRROR));
+}
+
+export async function reconcileInstallAttempt(stateDir: string): Promise<PendingInstallAssessment> {
+  const wasPending = pendingForeignInstall !== undefined;
+  const lock = readInstallLock(stateDir);
+  const shipItRunning = await installProbes.shipItRunning();
+  const shipItRequestPresent = installProbes.shipItRequestPresent();
+  const assessment = assessPendingInstall({ lock, runningVersion: app.getVersion(), shipItRunning, shipItRequestPresent });
+  const assessmentKey = [assessment.kind, lock?.version, lock?.pid, shipItRunning, shipItRequestPresent].join(":");
+  if (assessmentKey !== lastAssessmentKey) {
+    lastAssessmentKey = assessmentKey;
+    recordUpdateDiagnostic("install-attempt-assessed", {
+      assessment: assessment.kind, lockVersion: lock?.version, lockFromVersion: lock?.fromVersion,
+      lockAgeMs: lock ? Date.now() - lock.startedAt : undefined, shipItRunning, shipItRequestPresent,
+    });
+  }
+  if (assessment.kind !== "idle") recordShipItLogs(stateDir);
+  if (assessment.kind !== "in-progress") {
+    pendingForeignInstall = undefined;
+    stopPendingInstallPoll();
+  }
+  if (assessment.kind === "idle") {
+    if (wasPending) applyInstallOnQuitPolicy();
+  } else if (assessment.kind === "succeeded") {
+    releaseInstallLock(stateDir);
+    if (wasPending) applyInstallOnQuitPolicy();
+  } else if (assessment.kind === "in-progress") {
+    pendingForeignInstall = { version: assessment.version ?? stagedVersion };
+    applyInstallOnQuitPolicy();
+    startPendingInstallPoll(stateDir);
+  } else if (assessment.kind === "failed") {
+    let removed: string[] = [];
+    try { removed = installProbes.clearStaging(); } catch (error) {
+      recordUpdateDiagnostic("restage-cleanup-failed", {}, error);
+    }
+    releaseInstallLock(stateDir);
+    nativeReadyVersion = undefined;
+    stagedInCurrentProcess = false;
+    recordUpdateDiagnostic("install-failed-restage-from-verified-zip", {
+      version: assessment.version, orphaned: assessment.orphaned, removed: removed.join(","),
+    });
+    applyInstallOnQuitPolicy();
+  }
+  if (wasPending && !pendingForeignInstall) announcePendingInstallCleared();
+  return assessment;
+}
+
+async function holdForPendingInstall(stateDir: string | undefined, requestId?: string): Promise<boolean> {
+  if (!pendingForeignInstall || stateDir === undefined) return false;
+  if (await installProbes.shipItRunning()) {
+    recordUpdateDiagnostic("staging-held-for-pending-install", { pendingVersion: pendingForeignInstall.version });
+    broadcast(pendingInstallStatus(requestId));
+    return true;
+  }
+  await reconcileInstallAttempt(stateDir);
+  if (pendingForeignInstall) {
+    broadcast(pendingInstallStatus(requestId));
+    return true;
+  }
+  return false;
+}
+
+function claimInstallLock(version: string): void {
+  if (!escalationStateDir) return;
+  const result = acquireInstallLock(
+    escalationStateDir,
+    { version, fromVersion: app.getVersion(), pid: process.pid, startedAt: Date.now() },
+    { processAlive },
+  );
+  if (!result.acquired) {
+    recordUpdateDiagnostic("install-lock-busy", { holderPid: result.holder.pid, holderVersion: result.holder.version });
+    throw new AoError("UPDATE_INSTALL_ALREADY_RUNNING", INSTALL_ALREADY_RUNNING_MESSAGE);
+  }
+  recordUpdateDiagnostic("install-lock-acquired", { version });
+}
+
+function releaseOwnInstallLock(): void {
+  if (!escalationStateDir) return;
+  try { releaseInstallLock(escalationStateDir, process.pid); } catch { /* Stale locks expire. */ }
+}
+
+class OtherInstanceRunningError extends Error {}
+
+async function assertSoleAppInstance(): Promise<void> {
+  const others = await installProbes.otherInstances();
+  if (others.length === 0) return;
+  recordUpdateDiagnostic("install-blocked-other-instances", { pids: others.join(",") });
+  throw new OtherInstanceRunningError(OTHER_INSTANCE_RUNNING_MESSAGE);
+}
+
+function quitForPendingInstall(): void {
+  if (!updateRestartRequested) {
+    recordUpdateDiagnostic("quit-for-pending-install", { pendingVersion: pendingForeignInstall?.version });
+  }
+  updateRestartRequested = true;
+  app.quit();
 }
 
 function isNativeInstallReady(): boolean {
@@ -814,6 +1034,7 @@ function broadcast(
   const stamped: UpdateStatus = {
     ...statusWithoutNotes,
     ...stagedStamp(),
+    ...installPendingStamp(),
     ...releaseNotesFor(safeStatus),
     ...checkErrorFields(),
     ...(consecutiveAutomaticNetFailures >= STALE_CHECK_NUDGE_THRESHOLD
@@ -2108,6 +2329,8 @@ function wireUpdaterEvents(): void {
         updateRestartRequested = false;
         macRestartPreparation = undefined;
         stagedInCurrentProcess = false;
+        releaseOwnInstallLock();
+        if (escalationStateDir) recordShipItLogs(escalationStateDir);
         // shortStagingMessage passes an unrecognized failure through verbatim;
         // the person asked to install, so they get the install sentence (#5755).
         const failure = describeUpdateFailure(short, "install");
@@ -2127,6 +2350,7 @@ function wireUpdaterEvents(): void {
   // is acceptable and self-healing: the available / not-available handlers below
   // restore the enriched downloaded status right after.
   autoUpdater.on("checking-for-update", () => {
+    recordUpdateDiagnostic("check-started");
     if (
       activeUpdaterOperation === "automatic-check" &&
       automaticCheckPreviousStatus === undefined
@@ -2142,6 +2366,7 @@ function wireUpdaterEvents(): void {
     broadcastUpdaterStatus({ state: "checking" });
   });
   autoUpdater.on("update-available", (info) => {
+    recordUpdateDiagnostic("update-available", { offeredVersion: info?.version, autoDownload: autoUpdater.autoDownload });
     offeredMacFiles = Array.isArray(info?.files) ? info.files : [];
     offeredUpdateVersion = info?.version;
     selectMacTargetBytes(process.arch === "arm64");
@@ -2186,6 +2411,7 @@ function wireUpdaterEvents(): void {
     clearDownloadStallWatchdog();
   });
   autoUpdater.on("update-not-available", (info) => {
+    recordUpdateDiagnostic("update-not-available", { feedVersion: info?.version });
     emitUpdateOutcome({ event: "ao.renderer.update_check_succeeded", phase: "check", trigger: activeUpdateTrigger() });
     // A successful check proves the network stack is healthy.
     consecutiveAutomaticNetFailures = 0;
@@ -2220,7 +2446,13 @@ function wireUpdaterEvents(): void {
     });
   });
   autoUpdater.on("update-downloaded", (info) => {
-    recordUpdateDiagnostic("archive-downloaded", { targetVersion: info?.version });
+    const verifiedArchive = info?.files?.find(file => /\.zip(?:$|[?#])/i.test(file?.url ?? "")) ?? info?.files?.[0];
+    recordUpdateDiagnostic("archive-downloaded", {
+      targetVersion: info?.version,
+      sha512Verified: typeof verifiedArchive?.sha512 === "string",
+      sha512Prefix: typeof verifiedArchive?.sha512 === "string" ? verifiedArchive.sha512.slice(0, 16) : undefined,
+      archiveBytes: verifiedArchive?.size,
+    });
     clearDownloadStallWatchdog();
     downloadStalled = false;
     emitUpdateOutcome({
@@ -2287,6 +2519,7 @@ function wireUpdaterEvents(): void {
   autoUpdater.on("error", (err) => {
     if (process.platform !== "darwin" && updateRestartRequested) {
       clearUpdateRestartRequest();
+      releaseOwnInstallLock();
       restartFailureHandler?.();
     }
     recordUpdateDiagnostic("electron-updater-error", {}, err);
@@ -2453,6 +2686,7 @@ export function getUpdateStatus(): UpdateStatus {
   return {
     ...statusWithoutNotes,
     ...stagedStamp(),
+    ...installPendingStamp(),
     ...releaseNotesFor(lastStatus),
     ...checkErrorFields(),
     ...(consecutiveAutomaticNetFailures >= STALE_CHECK_NUDGE_THRESHOLD
@@ -2527,6 +2761,7 @@ async function runAutomaticUpdateCheck(
 
       escalationStateDir = stateDir;
       wireUpdaterEvents();
+      if (pendingForeignInstall && await holdForPendingInstall(stateDir)) return;
       applyUpdaterPolicy(settings);
       configureFeed(settings);
       // Discovery is always on for the selected release channel. This preference
@@ -2682,6 +2917,13 @@ export async function startAutoUpdates(stateDir: string): Promise<void> {
   escalationStateDir = stateDir;
   restoreStagedBuild(stateDir);
   recordUpdateDiagnostic("automatic-updates-started", { stagedVersion, stagedAtMs });
+  if (installAttemptNeedsAssessment(stateDir)) {
+    try {
+      await reconcileInstallAttempt(stateDir);
+    } catch (error) {
+      recordUpdateDiagnostic("install-attempt-assessment-failed", {}, error);
+    }
+  }
   startRetirementPollTimer(stateDir);
   const intervalMs = await requestAutomaticUpdateCheck(stateDir);
   if (intervalMs !== undefined)
@@ -2752,6 +2994,7 @@ export async function checkForUpdatesNow(
     });
     return;
   }
+  if (pendingForeignInstall && await holdForPendingInstall(stateDir, options.requestId)) return;
   // Which phase a failure came from. The queue clears global operation state in
   // its own `finally` before this function's catch runs, and a queued operation
   // can reset the module-level phase, so the distinction is captured locally
@@ -2924,6 +3167,7 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
     });
     return;
   }
+  if (pendingForeignInstall && await holdForPendingInstall(escalationStateDir, requestId)) return;
   manualDownloadPending = true;
   broadcast({ state: "downloading", version, requestId });
   try {
@@ -3047,7 +3291,7 @@ export function getMacInstallBlocker(): string | undefined {
 // the staged build wait for a location it can actually install from.
 function applyInstallOnQuitPolicy(): void {
   const blocker = getMacInstallBlocker();
-  autoUpdater.autoInstallOnAppQuit = blocker === undefined && !awaitingStagedReplacement && !nativePreparationBlocked && !stagingDiskShortfall;
+  autoUpdater.autoInstallOnAppQuit = blocker === undefined && !awaitingStagedReplacement && !nativePreparationBlocked && !stagingDiskShortfall && !pendingForeignInstall;
   if (awaitingStagedReplacement) {
     console.info(
       "install-on-quit disabled until the replacement build is staged; the cached one belongs to a channel the user left",
@@ -3086,7 +3330,12 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
   if (blocker !== undefined) {
     throw new Error(blocker);
   }
+  if (pendingForeignInstall) {
+    if (escalationStateDir === undefined || await holdForPendingInstall(escalationStateDir)) quitForPendingInstall();
+    return;
+  }
   if (process.platform !== "darwin") {
+    if (updateRestartRequested) return;
     if (!hasStagedBuild() || lastStatus.state === "downloading" || lastStatus.state === "preparing") {
       throw new Error("The update is not ready to install. Check for updates again.");
     }
@@ -3118,12 +3367,14 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
         new Promise<void>((resolve) => setTimeout(resolve, 750)),
       ]);
     }
+    if (stagedVersion) claimInstallLock(stagedVersion);
     recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });
     updateRestartRequested = true;
     try {
       autoUpdater.quitAndInstall(false, true);
     } catch (error) {
       clearUpdateRestartRequest();
+      releaseOwnInstallLock();
       throw error;
     }
     return;
@@ -3163,14 +3414,19 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
       if (!version) throw new Error("The update is no longer ready to install. Check for updates again.");
       await waitForNativePreparation(version);
       assertInstallActive();
+      await assertSoleAppInstance();
+      assertInstallActive();
+      claimInstallLock(version);
+      assertInstallActive();
       // The helper must acknowledge it is up (its READY handshake) before AO
       // quits. It stays hidden on the normal path and only shows a window if the
       // update stalls or fails.
       progress = await startMacUpdateProgress({
         stateDir: escalationStateDir,
         resourcesPath: process.resourcesPath,
-        appPath: path.resolve(process.execPath, "..", "..", ".."),
+        appPath: runningAppBundlePath(),
         version,
+        shipItLog: installProbes.shipItLogPath(),
       });
       assertInstallActive();
       progress.assertAlive();
@@ -3193,13 +3449,17 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
       if (!updateRestartRequested) throw nativePreparationError ?? new Error("The installer could not restart Orchestrator.");
     } catch (err) {
       if (installAbandoned) {
+        releaseOwnInstallLock();
         await progress?.fail(userFacingUpdateError(err, "install")).catch(() => undefined);
         return;
       }
       recordUpdateDiagnostic("install-preparation-failed", {}, err);
+      releaseOwnInstallLock();
       updateRestartRequested = false;
-      stagedInCurrentProcess = false;
-      nativeReadyVersion = undefined;
+      if (!(err instanceof OtherInstanceRunningError)) {
+        stagedInCurrentProcess = false;
+        nativeReadyVersion = undefined;
+      }
       console.error("failed to prepare update for restart:", err);
       reportUpdateFailure(err, "install", "restart_prep");
       const failure = describeUpdateFailure(err, "install");
