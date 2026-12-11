@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -12,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/spf13/cobra"
 )
 
 type sessionRequestLog struct {
@@ -1730,6 +1733,14 @@ func TestSessionParkWakeAndParkedReads(t *testing.T) {
 	if err != nil || !strings.Contains(out, "parked session demo-1") || !strings.Contains(parkBody, `"note":"waiting on PR #110"`) {
 		t.Fatalf("park: err=%v out=%q stderr=%q body=%s", err, out, errOut, parkBody)
 	}
+	if _, _, err = executeCLI(t, deps, "session", "park", "demo-1", "--wake-at", "30m", "--note", "check CI"); err != nil ||
+		!regexp.MustCompile(`"wakeAt":"[0-9T:.+Z-]+"`).MatchString(parkBody) || !strings.Contains(parkBody, `"note":"check CI"`) {
+		t.Fatalf("park --wake-at: err=%v body=%s", err, parkBody)
+	}
+	parkBody = ""
+	if _, _, err = executeCLI(t, deps, "session", "park", "demo-1", "--wake-at", "soon"); err == nil || !strings.Contains(err.Error(), "invalid --wake-at") || parkBody != "" {
+		t.Fatalf("park --wake-at soon: err=%v body=%s, want refused before the request", err, parkBody)
+	}
 	if _, _, err = executeCLI(t, deps, "session", "park", "demo-2"); err == nil || !strings.Contains(err.Error(), "taking a turn") {
 		t.Fatalf("refused park: err=%v, want the reason", err)
 	}
@@ -1775,5 +1786,59 @@ func TestSessionParkWakeAndParkedReads(t *testing.T) {
 		if row.ID == "demo-1" && (row.Status != "parked" || len(row.Parked) == 0 || row.RSSBytes != nil) {
 			t.Fatalf("top --json parked row = %+v", row)
 		}
+	}
+}
+
+func TestParseWakeAt(t *testing.T) {
+	loc := time.FixedZone("test", -5*3600)
+	now := time.Date(2026, 12, 11, 14, 0, 0, 0, loc)
+	cases := []struct {
+		in   string
+		want time.Time
+		err  string
+	}{
+		{in: "30m", want: now.Add(30 * time.Minute)},
+		{in: "2h", want: now.Add(2 * time.Hour)},
+		{in: "15:30", want: time.Date(2026, 12, 11, 15, 30, 0, 0, loc)},
+		{in: "3:45pm", want: time.Date(2026, 12, 11, 15, 45, 0, 0, loc)},
+		{in: "5PM", want: time.Date(2026, 12, 11, 17, 0, 0, 0, loc)},
+		{in: "2026-12-12T09:00:00Z", want: time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)},
+		{in: "-5m", err: "not in the future"},
+		{in: "0s", err: "not in the future"},
+		{in: "13:59", err: "not in the future"},
+		{in: "2026-12-11T18:00:00Z", err: "not in the future"},
+		{in: "tomorrow", err: "invalid --wake-at"},
+		{in: "", err: "invalid --wake-at"},
+	}
+	for _, tc := range cases {
+		got, err := parseWakeAt(tc.in, now)
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("parseWakeAt(%q) = %v, %v; want error %q", tc.in, got, err, tc.err)
+			}
+			continue
+		}
+		if err != nil || !got.Equal(tc.want) {
+			t.Errorf("parseWakeAt(%q) = %v, %v; want %v", tc.in, got, err, tc.want)
+		}
+	}
+}
+
+func TestParkedSessionShowsItsWakeTime(t *testing.T) {
+	wakeAt := time.Date(2099, 1, 2, 3, 4, 0, 0, time.UTC)
+	sess := sessionDTO{ID: "demo-1", Status: "parked", Parked: &sessionParkedDTO{
+		ParkedAt: wakeAt.Add(-time.Hour), Reason: "manual", Note: "check CI", WakeAt: &wakeAt,
+	}}
+	if got, want := sessionActivityLabel(sess), "parked until "+wakeAt.Local().Format("Jan 2 15:04"); got != want {
+		t.Fatalf("activity label = %q, want %q", got, want)
+	}
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := writeSessionDetails(cmd, sess); err != nil {
+		t.Fatal(err)
+	}
+	if want := "wakes at: " + wakeAt.Local().Format(time.RFC3339); !strings.Contains(out.String(), want) {
+		t.Fatalf("session get lacks %q:\n%s", want, out.String())
 	}
 }
