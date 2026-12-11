@@ -243,7 +243,9 @@ SESSIONS  2 live
 - `SESSIONS` counts the listed sessions whose processes are running.
 
 A reading the platform does not provide (load on Windows, or the swap rate
-before the daemon has an earlier reading) shows `unavailable`, never zero.
+when the daemon has no reading from the last three minutes to compare with)
+shows `unavailable`, never zero. Run the command again a few seconds later to
+get a swap rate.
 The per-session table follows: state, resident memory, process count and idle
 time. `-` means the session's processes could not be measured.
 
