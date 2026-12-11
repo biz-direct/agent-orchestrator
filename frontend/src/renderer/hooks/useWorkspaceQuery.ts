@@ -22,7 +22,7 @@ import { captureRendererEvent } from "../lib/telemetry";
 import { aoBridge } from "../lib/bridge";
 import { withQueryFields } from "../lib/query-result";
 import { refetchWhenOlderThan } from "../lib/refetch-when-older-than";
-import { clientForHost } from "../lib/host-clients";
+import { clientForHost, isWorkerHost } from "../lib/host-clients";
 import { useConnectedHosts } from "./useHostConnection";
 import { requestRemoteHostCheck } from "./useRemoteHosts";
 import { applyOptimisticSessionKills, optimisticSessionKillsVersion, subscribeOptimisticSessionKills } from "./optimistic-session-kills";
@@ -461,7 +461,9 @@ async function fetchRemoteSessions(hostId: string) {
 		...session,
 		artifactFiles: await Promise.all((session.artifactFiles ?? []).map(async (artifact) => ({
 			...artifact,
-			rawUrl: artifact.rawUrl ? await aoBridge.remotes.previewUrl(hostId, session.id, artifact.rawUrl) : undefined,
+			// A remote worker's server has no preview proxy in main: its previews
+			// are out of scope, so its artifacts open no preview.
+			rawUrl: artifact.rawUrl && !isWorkerHost(hostId) ? await aoBridge.remotes.previewUrl(hostId, session.id, artifact.rawUrl) : undefined,
 			// The remote daemon's inline origin is a localhost name, which here
 			// would mean this computer; a remote chat shows no frame anyway.
 			inlineUrl: undefined,

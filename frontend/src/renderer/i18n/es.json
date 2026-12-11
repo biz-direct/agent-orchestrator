@@ -2772,7 +2772,7 @@
 	"workerHost.needsSignIn": "{{host}} necesita iniciar sesión",
 	"workerHost.needsUpdate": "{{host}} necesita una actualización",
 	"workerHost.pane.title": "Este worker se ejecuta en {{host}}",
-	"workerHost.pane.description": "Su conversación y su terminal se quedan en el servidor. Los mensajes que envíes aquí llegan al agente allí.",
+	"workerHost.pane.description": "Ahora no se pueden abrir su conversación y su terminal en directo. Los mensajes que envíes aquí siguen llegando al agente en el servidor.",
 	"workerHost.pane.messageLabel": "Mensaje para el worker",
 	"workerHost.pane.messagePlaceholder": "Pide un cambio o indica el siguiente paso",
 	"workerHost.pane.send": "Enviar",

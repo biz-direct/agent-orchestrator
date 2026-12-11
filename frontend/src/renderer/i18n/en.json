@@ -3180,7 +3180,7 @@
 	"workerHost.needsSignIn": "{{host}} needs sign-in",
 	"workerHost.needsUpdate": "{{host}} needs an update",
 	"workerHost.pane.title": "This worker runs on {{host}}",
-	"workerHost.pane.description": "Its conversation and terminal stay on the server. Messages you send here reach the agent there.",
+	"workerHost.pane.description": "Its live conversation and terminal cannot be opened right now. Messages sent from here still reach the agent on the server.",
 	"workerHost.pane.messageLabel": "Message to the worker",
 	"workerHost.pane.messagePlaceholder": "Ask for a change or give the next step",
 	"workerHost.pane.send": "Send",

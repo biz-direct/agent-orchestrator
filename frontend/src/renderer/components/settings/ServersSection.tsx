@@ -57,8 +57,8 @@ async function fetchServers(): Promise<WorkerHost[]> {
 }
 
 /** The registered servers, refreshed while shown; shared with the placement controls. */
-export function useServersQuery() {
-	return useQuery({ queryKey: serversQueryKey, queryFn: fetchServers, refetchInterval: REFRESH_MS });
+export function useServersQuery(enabled = true) {
+	return useQuery({ queryKey: serversQueryKey, queryFn: fetchServers, refetchInterval: REFRESH_MS, enabled });
 }
 
 export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {

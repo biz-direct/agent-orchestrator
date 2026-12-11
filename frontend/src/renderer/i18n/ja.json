@@ -2717,7 +2717,7 @@
 	"workerHost.needsSignIn": "{{host}} はサインインが必要です",
 	"workerHost.needsUpdate": "{{host}} はアップデートが必要です",
 	"workerHost.pane.title": "このワーカーは {{host}} で実行されています",
-	"workerHost.pane.description": "会話とターミナルはサーバー上にあります。ここから送ったメッセージはそこのエージェントに届きます。",
+	"workerHost.pane.description": "ライブの会話とターミナルは今は開けません。ここから送ったメッセージはサーバー上のエージェントに引き続き届きます。",
 	"workerHost.pane.messageLabel": "ワーカーへのメッセージ",
 	"workerHost.pane.messagePlaceholder": "変更の依頼や次のステップを入力",
 	"workerHost.pane.send": "送信",
