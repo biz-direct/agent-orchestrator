@@ -135,9 +135,10 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 		if err != nil || !ready {
 			return err
 		}
-		sendCtx := ctx
+		noticeID := reviewNoticeClientID(run, run.WorkerNoticeAttempts)
+		sendCtx := withWakeKey(ctx, noticeID)
 		if isChat {
-			sendCtx = ports.WithClientMessageID(ctx, reviewNoticeClientID(run, run.WorkerNoticeAttempts))
+			sendCtx = ports.WithClientMessageID(sendCtx, noticeID)
 		}
 		outcome, err := m.guard.Nudge(sendCtx, id, msg)
 		if outcome == sessionguard.SuppressedWakePending || outcome == sessionguard.SuppressedWakeFailed {

@@ -1192,6 +1192,9 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 		return sendOnceSuppressed, nil
 	}
 	id = target
+	// A parked worker's wake remembers this nudge by its dedup identity, not
+	// its text, which a later observation may rebuild differently.
+	ctx = withWakeKey(ctx, key+"\x00"+sig)
 	defer m.react.lockKey(key)()
 	due, attempts, err := m.nudgeDue(ctx, prURL, key, sig, maxAttempts)
 	if err != nil {

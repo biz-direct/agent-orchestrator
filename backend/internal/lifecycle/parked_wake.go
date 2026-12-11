@@ -54,8 +54,21 @@ func newParkedWakes(sessions ParkedSessions, clock func() time.Time) *parkedWake
 	return &parkedWakes{sessions: sessions, clock: clock, state: map[domain.SessionID]*parkedWakeState{}}
 }
 
+type wakeKeyCtx struct{}
+
+// withWakeKey names the nudge ctx carries by an id that stays the same across
+// observations, such as a dedup key and signature or a review run's notice
+// id. A nudge's text can change between passes (a comment count, a log
+// tail), so the memory of what a wake delivered must not key on it.
+func withWakeKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, wakeKeyCtx{}, key)
+}
+
 func wokenNudgeKey(ctx context.Context, msg string) [sha256.Size]byte {
-	return sha256.Sum256([]byte(ports.ClientMessageIDFromContext(ctx) + "\x00" + msg))
+	if key, _ := ctx.Value(wakeKeyCtx{}).(string); key != "" {
+		return sha256.Sum256([]byte("key\x00" + key))
+	}
+	return sha256.Sum256([]byte("text\x00" + ports.ClientMessageIDFromContext(ctx) + "\x00" + msg))
 }
 
 func parkedWakeBackoff(failures int) time.Duration {

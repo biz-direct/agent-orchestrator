@@ -304,3 +304,67 @@ func TestReviewDoneNotice_ExitedWorkerThatIsNotParkedWaits(t *testing.T) {
 		t.Fatalf("exited worker: pane=%v wakes=%d notice=%q", msg.msgs, parked.wakes, st.notice("run-f"))
 	}
 }
+
+// A review-done notice is rebuilt from the SCM snapshot on every pass, so its
+// text can change between the wake that delivered it and the pass that
+// records it. It is still recorded once, not pasted again.
+func TestReviewDoneNotice_TextChangedAfterTheWakeIsNotPastedAgain(t *testing.T) {
+	m, st, msg := newNoticeManager(t)
+	st.sessions["w-1"] = parkedWorker("w-1")
+	parked := &fakeParked{parked: map[domain.SessionID]bool{"w-1": true}}
+	m.SetParkedSessions(parked)
+	st.runs = []domain.ReviewRun{doneRun("run-1", domain.ReviewRunCompleted, domain.VerdictChangesRequested, "555", "Two issues.")}
+
+	// The posted review is not in the snapshot yet: the wake delivers text A.
+	if err := m.DeliverReviewDoneNotices(ctx, "w-1"); err != nil {
+		t.Fatal(err)
+	}
+	settle(m, st.fakeStore, parked)
+	if len(parked.delivered) != 1 || !strings.Contains(parked.delivered[0], "Inline comments: unknown") {
+		t.Fatalf("wake delivered %q, want the notice without observed comments", parked.delivered)
+	}
+	// Meanwhile the poll stores the review and its comments, so the next pass
+	// builds text B.
+	st.reviews[donePR] = []domain.PullRequestReview{observedReview("555")}
+	st.comments[donePR] = changesRequestedComments()
+	if err := m.DeliverReviewDoneNotices(ctx, "w-1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 0 || len(parked.delivered) != 1 {
+		t.Fatalf("notice pasted again after its text changed: pane=%q woken=%d", msg.msgs, len(parked.delivered))
+	}
+	if got := st.notice("run-1"); got != domain.ReviewWorkerNoticeSent {
+		t.Fatalf("notice = %q, want sent", got)
+	}
+}
+
+// The same holds for a PR nudge whose text a later observation rebuilds: it
+// is remembered by its dedup key and signature.
+func TestPRObservation_NudgeTextChangedAfterTheWakeIsNotPastedAgain(t *testing.T) {
+	m, st, msg, parked := newParkedManager(t)
+	comment := domain.PullRequestComment{ID: "1", Author: "alice", Body: "fix this", AutoInjectReview: true}
+	st.comments["pr1"] = []domain.PullRequestComment{comment}
+	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	settle(m, st, parked)
+	if len(parked.delivered) != 1 {
+		t.Fatalf("wake delivered %q, want the review nudge", parked.delivered)
+	}
+	// The message is rebuilt from what the store holds now.
+	m.guard.SetParkedWaker(textChangingWaker{m.parkedWakes})
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 0 || len(parked.delivered) != 1 {
+		t.Fatalf("nudge pasted again after its text changed: pane=%q woken=%d", msg.msgs, len(parked.delivered))
+	}
+}
+
+// textChangingWaker plays a rebuilt message: same nudge, different text.
+type textChangingWaker struct{ w *parkedWakes }
+
+func (t textChangingWaker) WakeParkedForNudge(ctx context.Context, id domain.SessionID, msg string) (bool, error) {
+	return t.w.WakeParkedForNudge(ctx, id, msg+"\n(rebuilt)")
+}
