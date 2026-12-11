@@ -99,6 +99,19 @@ describe("ServersSection", () => {
 		expect(await screen.findByTestId("server-detail")).toHaveTextContent("Could not reach the server at http://192.168.68.90:3011");
 	});
 
+	it("says why a server is still being checked", async () => {
+		listing([host({ state: "unknown", stateReason: "Could not verify the coding agent sign-in on the server" })]);
+		renderSection();
+		expect(await screen.findByTestId("server-detail")).toHaveTextContent("Could not verify the coding agent sign-in on the server");
+	});
+
+	it("shows no detail for a connected server", async () => {
+		listing([host({ state: "connected" })]);
+		renderSection();
+		await screen.findByTestId("server-row");
+		expect(screen.queryByTestId("server-detail")).not.toBeInTheDocument();
+	});
+
 	it("shows the update command ready to copy", async () => {
 		const command = "curl -fsSL https://example.test/install.sh | bash -s -- --release v0.3.0";
 		listing([host({ state: "needs_update", stateReason: "The server runs an older AO; update it", updateCommand: command, protocolVersion: 0 })]);

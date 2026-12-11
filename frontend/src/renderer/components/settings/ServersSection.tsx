@@ -144,10 +144,9 @@ function stateDetail(host: WorkerHost, t: TFunction): string | null {
 			return host.stateReason || t("settings.servers.signInFallback");
 		case "needs_update":
 			return host.stateReason || t("settings.servers.updateFallback");
-		case "unreachable":
-			return host.stateReason || null;
 		default:
-			return null;
+			// unreachable, and unknown when a sign-in check was inconclusive.
+			return host.stateReason || null;
 	}
 }
 
