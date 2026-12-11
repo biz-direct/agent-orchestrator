@@ -14566,7 +14566,7 @@ export interface components {
             state: "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
             /** @description Why the host is not connected, in words for the user. */
             stateReason?: string;
-            /** @description Only when state is needs_update: the command to run on the host to install this computer's release. */
+            /** @description Only when state is needs_update and the host is on an older protocol than this computer: the command to run on the host to install this computer's release. A host on a newer protocol gets none; update this computer instead. */
             updateCommand?: string;
             /** @description LAN address the host's authenticated listener answers on. */
             url: string;

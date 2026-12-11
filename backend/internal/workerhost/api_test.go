@@ -332,33 +332,43 @@ func TestAPIMarksHostNeedsUpdate(t *testing.T) {
 		paired.Host.ProtocolVersion != workerhost.ProtocolVersion || paired.Host.UpdateCommand != "" {
 		t.Fatalf("a host on the supported protocol is connected: %d %+v", paired.Status, paired.Host)
 	}
-	check := func(wantVersion int) {
+	// hostBehind: the host is older than this computer, so it is given the
+	// command that updates it. A newer host is not: that command would
+	// downgrade it, and this computer is told to update instead.
+	check := func(wantVersion int, hostBehind bool) {
 		t.Helper()
+		wantCommand, wantReason := "", "update AO on this computer"
+		if hostBehind {
+			wantCommand, wantReason = workerhost.UpdateCommand(""), "update the server"
+		}
 		reply := api.call(http.MethodPost, "/worker-hosts/vm/check", nil)
 		host := reply.Host
 		if host.State != "needs_update" || host.ProtocolVersion != wantVersion ||
-			host.UpdateCommand != workerhost.UpdateCommand("") || !strings.Contains(host.StateReason, "update") {
-			t.Fatalf("check = %+v, want needs_update at protocol %d with the update command", host, wantVersion)
+			host.UpdateCommand != wantCommand || !strings.Contains(host.StateReason, wantReason) {
+			t.Fatalf("check = %+v, want needs_update at protocol %d, command %q, reason %q", host, wantVersion, wantCommand, wantReason)
 		}
 		listed := api.call(http.MethodGet, "/worker-hosts", nil)
-		if len(listed.Hosts) != 1 || listed.Hosts[0].State != "needs_update" || listed.Hosts[0].UpdateCommand == "" {
+		if len(listed.Hosts) != 1 || listed.Hosts[0].State != "needs_update" || listed.Hosts[0].UpdateCommand != wantCommand {
 			t.Fatalf("the needs_update state must be kept and listed: %+v", listed.Hosts)
 		}
 		spawn := api.call(http.MethodPost, "/worker-hosts/vm/sessions", map[string]any{"projectId": "app", "displayName": "task"})
 		if spawn.Status != http.StatusConflict || spawn.Code != "WORKER_HOST_NEEDS_UPDATE" ||
-			!strings.Contains(spawn.Message, workerhost.UpdateCommand("")) {
-			t.Fatalf("spawn = %d %s %q, want a WORKER_HOST_NEEDS_UPDATE refusal giving the command", spawn.Status, spawn.Code, spawn.Message)
+			strings.Contains(spawn.Message, "install-worker-host") == !hostBehind ||
+			(hostBehind && !strings.Contains(spawn.Message, wantCommand)) {
+			t.Fatalf("spawn = %d %s %q, want a WORKER_HOST_NEEDS_UPDATE refusal (server command: %v)", spawn.Status, spawn.Code, spawn.Message, hostBehind)
 		}
 	}
 
 	fake.SetProtocol(workerhost.ProtocolVersion + 1)
-	check(workerhost.ProtocolVersion + 1)
+	check(workerhost.ProtocolVersion+1, false)
 	// It comes before a missing sign-in, which would not make the host usable.
 	fake.SetGitHubSignedOut(true)
-	check(workerhost.ProtocolVersion + 1)
+	check(workerhost.ProtocolVersion+1, false)
 	fake.SetGitHubSignedOut(false)
+	fake.SetProtocol(workerhost.ProtocolVersion - 1)
+	check(workerhost.ProtocolVersion-1, true)
 	fake.SetLegacy()
-	check(0)
+	check(0, true)
 
 	fake.SetProtocol(workerhost.ProtocolVersion)
 	if reply := api.call(http.MethodPost, "/worker-hosts/vm/check", nil); reply.Host.State != "connected" || reply.Host.UpdateCommand != "" {

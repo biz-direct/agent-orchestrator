@@ -126,15 +126,17 @@ type HostView struct {
 	// ProtocolVersion is the worker-host protocol the host last announced; 0
 	// for a release from before protocol versions.
 	ProtocolVersion int `json:"protocolVersion"`
-	// UpdateCommand, set only when the host needs an update, is the command to
-	// run on the host to install this computer's release.
+	// UpdateCommand, set only when the host needs an update and is behind this
+	// computer, is the command to run on the host to install this computer's
+	// release. A host on a newer protocol gets none: this computer is the one
+	// to update.
 	UpdateCommand string `json:"updateCommand,omitempty"`
 }
 
-// view is viewOf with the command that updates a host that needs it.
+// view is viewOf with the command that updates a host that is behind.
 func (s *Service) view(h domain.WorkerHost) HostView {
 	v := viewOf(h)
-	if v.State == domain.WorkerHostStateNeedsUpdate {
+	if v.State == domain.WorkerHostStateNeedsUpdate && hostIsBehind(v.ProtocolVersion) {
 		v.UpdateCommand = UpdateCommand(s.version)
 	}
 	return v

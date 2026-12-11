@@ -54,7 +54,7 @@ type WorkerHostView struct {
 	RetentionDays     int        `json:"retentionDays" description:"Days a destroyed worker's conversation and branch are kept on the host."`
 	IdleNoticeMinutes int        `json:"idleNoticeMinutes" description:"Minutes a worker with no PR may stay idle before the orchestrator is told."`
 	ProtocolVersion   int        `json:"protocolVersion" description:"Worker-host protocol the host last announced; 0 for a release from before protocol versions."`
-	UpdateCommand     string     `json:"updateCommand,omitempty" description:"Only when state is needs_update: the command to run on the host to install this computer's release."`
+	UpdateCommand     string     `json:"updateCommand,omitempty" description:"Only when state is needs_update and the host is on an older protocol than this computer: the command to run on the host to install this computer's release. A host on a newer protocol gets none; update this computer instead."`
 }
 
 // UpdateWorkerHostRequest changes some of a worker host's settings. An

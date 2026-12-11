@@ -41393,8 +41393,10 @@ components:
           description: Why the host is not connected, in words for the user.
           type: string
         updateCommand:
-          description: 'Only when state is needs_update: the command to run on the
-            host to install this computer''s release.'
+          description: 'Only when state is needs_update and the host is on an older
+            protocol than this computer: the command to run on the host to install
+            this computer''s release. A host on a newer protocol gets none; update
+            this computer instead.'
           type: string
         url:
           description: LAN address the host's authenticated listener answers on.

@@ -43,22 +43,46 @@ func UpdateCommand(controllerVersion string) string {
 	return command
 }
 
-// needsUpdateReason describes a host whose protocol this controller does not
-// support.
-func needsUpdateReason(hostVersion int) string {
-	if hostVersion == 0 {
-		return "The server runs a release from before worker-host protocol versions; update it to this computer's release"
-	}
-	return fmt.Sprintf("The server speaks worker-host protocol %d and this computer speaks %d; update the server to this computer's release", hostVersion, ProtocolVersion)
+// hostIsBehind reports whether a host whose protocol this controller does not
+// support is the side that is behind, so updating the host is the fix: it
+// announced an older protocol, or none (0). A host on a newer protocol is
+// ahead of this computer; installing this computer's release there would
+// downgrade it, so it gets no update command and this computer is told to
+// update instead.
+func hostIsBehind(hostVersion int) bool {
+	return hostVersion < ProtocolVersion
 }
 
-// needsUpdateError is the refusal of a new worker on a host that needs an
-// update. Running workers there are not affected.
+// needsUpdateReason describes a host whose protocol this controller does not
+// support, naming the side that has to be updated.
+func needsUpdateReason(hostVersion int) string {
+	switch {
+	case hostVersion == 0:
+		return "The server runs a release from before worker-host protocol versions; update the server to this computer's release"
+	case hostIsBehind(hostVersion):
+		return fmt.Sprintf("The server speaks worker-host protocol %d and this computer speaks %d; update the server to this computer's release", hostVersion, ProtocolVersion)
+	default:
+		return fmt.Sprintf("The server speaks worker-host protocol %d, newer than this computer's %d; update AO on this computer", hostVersion, ProtocolVersion)
+	}
+}
+
+// needsUpdateError is the refusal of a new worker on a host whose protocol
+// this controller does not support. Running workers there are not affected.
+// Only a host that is behind is given the command that updates it.
 func needsUpdateError(hostName string, hostVersion int, controllerVersion string) error {
+	details := map[string]any{"host": hostName, "protocolVersion": hostVersion, "supportedProtocolVersion": ProtocolVersion}
+	if !hostIsBehind(hostVersion) {
+		return apierr.Conflict("WORKER_HOST_NEEDS_UPDATE",
+			fmt.Sprintf("Server %s runs a newer release than this computer and cannot take new workers from it. %s.",
+				hostName, needsUpdateReason(hostVersion)),
+			details)
+	}
+	command := UpdateCommand(controllerVersion)
+	details["updateCommand"] = command
 	return apierr.Conflict("WORKER_HOST_NEEDS_UPDATE",
 		fmt.Sprintf("Server %s needs an update before it can take new workers. %s. On the server, run: %s",
-			hostName, needsUpdateReason(hostVersion), UpdateCommand(controllerVersion)),
-		map[string]any{"host": hostName, "protocolVersion": hostVersion, "supportedProtocolVersion": ProtocolVersion, "updateCommand": UpdateCommand(controllerVersion)})
+			hostName, needsUpdateReason(hostVersion), command),
+		details)
 }
 
 // hostProtocol asks a host which worker-host protocol it speaks. A host that

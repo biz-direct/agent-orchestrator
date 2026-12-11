@@ -33,9 +33,13 @@ func TestNeedsUpdateRefusesNewWorkersOnly(t *testing.T) {
 		name    string
 		set     func(*fakeHost)
 		version int
+		// hostBehind: the host is the side to update, so the refusal gives
+		// the command that installs this computer's release there.
+		hostBehind bool
 	}{
-		{"unsupported version", func(f *fakeHost) { f.protocol = intPtr(ProtocolVersion + 1) }, ProtocolVersion + 1},
-		{"missing version", func(f *fakeHost) { f.legacy = true }, 0},
+		{"older version", func(f *fakeHost) { f.protocol = intPtr(ProtocolVersion - 1) }, ProtocolVersion - 1, true},
+		{"newer version", func(f *fakeHost) { f.protocol = intPtr(ProtocolVersion + 1) }, ProtocolVersion + 1, false},
+		{"missing version", func(f *fakeHost) { f.legacy = true }, 0, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,12 +64,22 @@ func TestNeedsUpdateRefusesNewWorkersOnly(t *testing.T) {
 				if !errors.As(err, &api) || api.Code != "WORKER_HOST_NEEDS_UPDATE" || api.Kind != apierr.KindConflict {
 					t.Fatalf("%s: got %v, want a WORKER_HOST_NEEDS_UPDATE conflict", label, err)
 				}
-				want := UpdateCommand("0.3.0")
-				if !strings.Contains(api.Message, "needs an update") || !strings.Contains(api.Message, want) {
-					t.Fatalf("%s: message %q does not say to update or give the command %q", label, api.Message, want)
-				}
-				if api.Details["updateCommand"] != want || api.Details["protocolVersion"] != tc.version {
+				if api.Details["protocolVersion"] != tc.version {
 					t.Fatalf("%s: details = %v", label, api.Details)
+				}
+				want := UpdateCommand("0.3.0")
+				if tc.hostBehind {
+					if !strings.Contains(api.Message, "needs an update") || !strings.Contains(api.Message, want) ||
+						api.Details["updateCommand"] != want {
+						t.Fatalf("%s: %q %v does not say to update the server or give the command %q", label, api.Message, api.Details, want)
+					}
+				} else {
+					// Installing this computer's older release on the server
+					// would downgrade it: say to update this computer instead.
+					if _, ok := api.Details["updateCommand"]; ok || strings.Contains(api.Message, "install-worker-host") ||
+						!strings.Contains(api.Message, "update AO on this computer") {
+						t.Fatalf("%s: %q %v must tell this computer to update and give no server command", label, api.Message, api.Details)
+					}
 				}
 			}
 			host.mu.Lock()
