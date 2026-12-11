@@ -33,6 +33,9 @@ func TestGuard_ParkedSessionIsHandedToTheWaker(t *testing.T) {
 		// The woken agent got the message; counting it as sent keeps the
 		// caller's retry from delivering it twice.
 		{name: "delivery unconfirmed", waker: fakeWaker{handled: true, err: ports.ErrDeliveryUnconfirmed}, want: Sent},
+		// A wake started or running in the background: nothing written now,
+		// no error, and the caller retries.
+		{name: "wake pending", waker: fakeWaker{handled: true, err: ErrWakePending}, want: SuppressedWakePending},
 		{name: "wake failed", waker: fakeWaker{handled: true, err: errWake}, want: SuppressedWakeFailed, wantErr: errWake},
 		// An unreadable parked state fails closed: nothing is written.
 		{name: "parked state unreadable", waker: fakeWaker{err: errWake}, want: SuppressedUnknown, wantErr: errWake},

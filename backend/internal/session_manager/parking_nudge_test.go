@@ -176,3 +176,24 @@ func TestLifecycleNudgeWakesAParkedChatWorker(t *testing.T) {
 		})
 	}
 }
+
+// A nudge wake runs on its own budget: a poll whose deadline has passed must
+// not cut the resume short and mark the worker as failing to wake.
+func TestLifecycleNudgeWakeOutlivesItsCallersDeadline(t *testing.T) {
+	m, st, _, msg := newParkingTerminalManager(t)
+	if _, err := m.Park(context.Background(), "mer-1", domain.ParkReasonManual, ""); err != nil {
+		t.Fatal(err)
+	}
+	pollCtx, cancel := context.WithCancel(ports.WithClientMessageID(context.Background(), "ci:abc"))
+	cancel()
+	woken, err := m.WakeParkedForNudge(pollCtx, "mer-1", "CI is failing on your PR")
+	if !woken || err != nil {
+		t.Fatalf("wake = %t, %v; want a wake that ignores its caller's deadline", woken, err)
+	}
+	if fact, still := st.parkings["mer-1"]; still {
+		t.Fatalf("the worker stayed parked: %+v", fact)
+	}
+	if len(msg.msgs) != 1 || !noticeThen(msg.msgs[0], "CI is failing on your PR") {
+		t.Fatalf("delivered %q, want the nudge after the resume notice", msg.msgs)
+	}
+}

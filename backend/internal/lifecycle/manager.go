@@ -283,8 +283,9 @@ type Manager struct {
 	operationGate    sessionOperationGate
 	// parked is late-bound to Session Manager, which wakes parked workers.
 	// Nil leaves every exited session undeliverable.
-	parkedMu sync.RWMutex
-	parked   ParkedSessions
+	parkedMu    sync.RWMutex
+	parked      ParkedSessions
+	parkedWakes *parkedWakes
 	// dataDir backs ReconcileSessionOutputType's artifact-dir fallback for
 	// sessions rows created before session_output_type/artifact_dir existed.
 	dataDir string
@@ -322,9 +323,9 @@ type Manager struct {
 	// adapter via WithUrgentNudgeGate; the default answers false, so an unknown
 	// harness never takes an urgent write while waiting_input.
 	urgentNudgeWaitingInputSafe func(domain.AgentHarness) bool
-	// reviewNoticeMu serializes "review done" deliveries so the submit path,
+	// reviewNoticeLocks serializes one session's "review done" deliveries so the submit path,
 	// a PR observation, and the sweep can never send the same notice twice.
-	reviewNoticeMu sync.Mutex
+	reviewNoticeLocks reactionState
 }
 
 // New builds a Lifecycle Manager over the session store it writes and the messenger it uses for agent nudges.
@@ -339,6 +340,7 @@ func New(store sessionStore, messenger ports.AgentMessenger, opts ...Option) *Ma
 		window:                      defaultRecentActivityWindow,
 		clock:                       clock,
 		react:                       newReactionState(),
+		reviewNoticeLocks:           newReactionState(),
 		flights:                     map[domain.SessionID]*toolFlight{},
 		steps:                       map[domain.SessionID][]domain.SessionStep{},
 		pendingLaunches:             map[domain.SessionID]pendingLaunch{},
@@ -400,16 +402,22 @@ type ParkedSessions interface {
 }
 
 // SetParkedSessions lets reaction nudges reach parked workers: their delivery
-// gates treat a parked session as deliverable, and the guard wakes it before
-// delivering. A crashed or deliberately exited agent stays undeliverable.
+// gates treat a parked session as deliverable, and the guard starts a
+// background wake that delivers the nudge (see parkedWakes). A crashed or
+// deliberately exited agent stays undeliverable.
 func (m *Manager) SetParkedSessions(parked ParkedSessions) {
+	var wakes *parkedWakes
+	if parked != nil {
+		wakes = newParkedWakes(parked, func() time.Time { return m.clock() })
+	}
 	m.parkedMu.Lock()
 	m.parked = parked
+	m.parkedWakes = wakes
 	m.parkedMu.Unlock()
 	if m.guard != nil {
 		var waker sessionguard.ParkedWaker
-		if parked != nil {
-			waker = parked
+		if wakes != nil {
+			waker = wakes
 		}
 		m.guard.SetParkedWaker(waker)
 	}

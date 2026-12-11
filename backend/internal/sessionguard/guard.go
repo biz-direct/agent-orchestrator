@@ -89,7 +89,16 @@ const (
 	// parked and needs attention; the message was not kept, so the caller
 	// retries it on its next attempt.
 	SuppressedWakeFailed
+	// SuppressedWakePending means the session is parked and a wake that will
+	// deliver the message is running or waiting out a backoff. Nothing was
+	// written now; the caller retries on its next attempt.
+	SuppressedWakePending
 )
+
+// ErrWakePending is what a ParkedWaker returns, with handled true, when it
+// has started a wake (or one is running or backing off) instead of delivering
+// now. The guard reports it as SuppressedWakePending with no error.
+var ErrWakePending = errors.New("a wake of the parked session is pending")
 
 // String names the outcome for logs.
 func (o Outcome) String() string {
@@ -114,6 +123,8 @@ func (o Outcome) String() string {
 		return "suppressed_composer_busy"
 	case SuppressedWakeFailed:
 		return "suppressed_wake_failed"
+	case SuppressedWakePending:
+		return "suppressed_wake_pending"
 	default:
 		return "suppressed_unknown"
 	}
@@ -234,6 +245,10 @@ func (g *Guard) wakeParked(ctx context.Context, id domain.SessionID, msg string)
 			return SuppressedUnknown, true, errors.Errorf("guard %s: read parked state: %w", id, err)
 		}
 		return SuppressedUnknown, false, nil
+	}
+	if errors.Is(err, ErrWakePending) {
+		g.logger.Info("sessionguard: write suppressed", "sessionID", id, "reason", SuppressedWakePending.String())
+		return SuppressedWakePending, true, nil
 	}
 	if errors.Is(err, ports.ErrDeliveryUnconfirmed) {
 		// The woken agent got the message; only its acceptance went unseen.

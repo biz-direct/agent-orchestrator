@@ -15,6 +15,10 @@ import (
 // parkWakeReadyLimit bounds how long a woken terminal may take to accept input.
 var parkWakeReadyLimit = time.Minute
 
+// parkWakeResumeBudget bounds how long a nudge wake may take to start the
+// agent again; the wait for input then has parkWakeReadyLimit on top.
+var parkWakeResumeBudget = 2 * time.Minute
+
 var (
 	// ErrParkingUnsupported reports a store that cannot keep parked facts.
 	ErrParkingUnsupported = errors.New("parking is not supported by this build")
@@ -247,7 +251,12 @@ type parkedDelivery struct {
 // as needing attention but does not keep msg, because lifecycle retries the
 // nudge on its next observation. A client message id carried by ctx travels
 // with the message, so a Chat relay can be settled by it.
+//
+// The wake runs on its own budget, not its caller's: a poll's deadline must
+// not cut a slow resume short and mark the worker as failing to wake.
 func (m *Manager) WakeParkedForNudge(ctx context.Context, id domain.SessionID, msg string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), parkWakeResumeBudget+parkWakeReadyLimit)
+	defer cancel()
 	woken, err := m.wakeForDelivery(ctx, id, parkedDelivery{
 		text:            msg,
 		clientMessageID: ports.ClientMessageIDFromContext(ctx),
