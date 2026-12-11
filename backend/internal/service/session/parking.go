@@ -1,0 +1,125 @@
+package session
+
+import (
+	"context"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+)
+
+// parkCommander keeps parking optional for focused service fakes.
+type parkCommander interface {
+	Park(ctx context.Context, id domain.SessionID, reason domain.ParkReason, note string) (domain.SessionRecord, error)
+	Wake(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error)
+	IsParked(ctx context.Context, id domain.SessionID) (bool, error)
+}
+
+// parkingReader is the optional store read behind the parked read model.
+type parkingReader interface {
+	GetSessionParking(ctx context.Context, id domain.SessionID) (domain.SessionParking, bool, error)
+	ListSessionParkings(ctx context.Context) (map[domain.SessionID]domain.SessionParking, error)
+}
+
+// withParking sets rec.Parked when fact still applies to rec.
+func withParking(rec domain.SessionRecord, fact domain.SessionParking, found bool) domain.SessionRecord {
+	rec.Parked = nil
+	if found && fact.AppliesTo(rec) {
+		parked := fact
+		rec.Parked = &parked
+	}
+	return rec
+}
+
+func (s *Service) sessionParking(ctx context.Context, rec domain.SessionRecord) (domain.SessionRecord, error) {
+	reader, ok := s.store.(parkingReader)
+	if !ok {
+		return rec, nil
+	}
+	fact, found, err := reader.GetSessionParking(ctx, rec.ID)
+	if err != nil {
+		return rec, errors.Errorf("session parking %s: %w", rec.ID, err)
+	}
+	return withParking(rec, fact, found), nil
+}
+
+func (s *Service) listSessionParkings(ctx context.Context) (map[domain.SessionID]domain.SessionParking, error) {
+	reader, ok := s.store.(parkingReader)
+	if !ok {
+		return nil, nil
+	}
+	parkings, err := reader.ListSessionParkings(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list session parkings: %w", err)
+	}
+	return parkings, nil
+}
+
+func (s *Service) parker() (parkCommander, error) {
+	manager, ok := s.manager.(parkCommander)
+	if !ok {
+		return nil, apierr.Conflict("PARKING_UNSUPPORTED", "This build cannot park sessions", nil)
+	}
+	return manager, nil
+}
+
+// Park stops a worker's agent on purpose and records it as parked.
+func (s *Service) Park(ctx context.Context, id domain.SessionID, note string) (domain.Session, error) {
+	manager, err := s.parker()
+	if err != nil {
+		return domain.Session{}, err
+	}
+	rec, err := manager.Park(ctx, id, domain.ParkReasonManual, note)
+	if err != nil {
+		return domain.Session{}, toAPIError(err)
+	}
+	return s.toSession(ctx, rec)
+}
+
+// Wake resumes a parked worker on its exact conversation.
+func (s *Service) Wake(ctx context.Context, id domain.SessionID) (domain.Session, error) {
+	manager, err := s.parker()
+	if err != nil {
+		return domain.Session{}, err
+	}
+	rec, err := manager.Wake(ctx, id)
+	if err != nil {
+		return domain.Session{}, toAPIError(err)
+	}
+	return s.toSession(ctx, rec)
+}
+
+// resumeParked wakes a parked session asked to resume, so a parked worker
+// only ever comes back on its exact conversation.
+func (s *Service) resumeParked(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, bool, error) {
+	manager, ok := s.manager.(parkCommander)
+	if !ok {
+		return ResumeAgentOutcome{}, false, nil
+	}
+	parked, err := manager.IsParked(ctx, id)
+	if err != nil || !parked {
+		return ResumeAgentOutcome{}, false, nil
+	}
+	session, err := s.Wake(ctx, id)
+	if err != nil {
+		return ResumeAgentOutcome{}, true, err
+	}
+	return ResumeAgentOutcome{Session: session, Mode: RestoreModeViewNative}, true, nil
+}
+
+func parkWaitText(reason domain.SessionWaitReason) string {
+	switch reason {
+	case domain.SessionWaitStarting:
+		return "it is still starting"
+	case domain.SessionWaitWorking:
+		return "it is taking a turn"
+	case domain.SessionWaitApproval:
+		return "it is waiting for approval or input"
+	case domain.SessionWaitCommand:
+		return "its terminal is running a command"
+	case domain.SessionWaitResume:
+		return "its conversation cannot be resumed natively"
+	default:
+		return string(reason)
+	}
+}

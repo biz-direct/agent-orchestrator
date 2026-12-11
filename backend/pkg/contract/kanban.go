@@ -308,6 +308,8 @@ const (
 	DisplayBlocked     DisplayStatus = "Blocked"
 	DisplayNeedsInput  DisplayStatus = "Needs input"
 	DisplayExited      DisplayStatus = "Exited"
+	DisplayParked      DisplayStatus = "Parked"
+	DisplayWakeFailed  DisplayStatus = "Wake failed"
 	DisplayNoSignal    DisplayStatus = "No signal"
 	DisplayInterrupted DisplayStatus = "Interrupted"
 	DisplayIdle        DisplayStatus = "Idle"
@@ -456,6 +458,10 @@ func displayStatusInColumn(
 // the column would otherwise say about the PR.
 func workerNeedsAttention(session KanbanSessionFacts, now time.Time, noSignalGrace time.Duration) (DisplayStatus, bool) {
 	switch {
+	case session.Parked && session.WakeFailed:
+		return DisplayWakeFailed, true
+	case session.Parked:
+		return DisplayParked, true
 	case session.Activity == ActivityBlocked:
 		return DisplayBlocked, true
 	case session.Activity == ActivityWaitingInput:

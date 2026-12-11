@@ -136,6 +136,7 @@ var remoteCommandTokens = map[string]struct{}{
 	"open":             {},
 	"orchestrator":     {},
 	"pane":             {},
+	"park":             {},
 	"post-github":      {},
 	"press":            {},
 	"preview":          {},
@@ -192,6 +193,7 @@ var remoteCommandTokens = map[string]struct{}{
 	"update":           {},
 	"version":          {},
 	"wait":             {},
+	"wake":             {},
 	"whoami":           {},
 }
 

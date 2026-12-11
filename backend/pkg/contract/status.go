@@ -35,6 +35,7 @@ const (
 	StatusMerged     SessionStatus = "merged"
 	StatusNeedsInput SessionStatus = "needs_input"
 	StatusExited     SessionStatus = "exited"
+	StatusParked     SessionStatus = "parked"
 	StatusIdle       SessionStatus = "idle"
 	StatusTerminated SessionStatus = "terminated"
 	StatusNoSignal   SessionStatus = "no_signal"
@@ -47,6 +48,10 @@ type SessionFacts struct {
 	HasSignal      bool
 	SignalExpected bool
 	IsTerminated   bool
+	// Parked is a worker AO stopped on purpose; WakeFailed marks a parked
+	// worker whose last wake could not resume its conversation.
+	Parked     bool
+	WakeFailed bool
 }
 
 // CIState is the aggregate CI state of a pull request.
@@ -115,6 +120,9 @@ func DeriveStatus(
 			return StatusMerged
 		}
 		return StatusTerminated
+	}
+	if session.Parked {
+		return StatusParked
 	}
 
 	switch session.Activity {

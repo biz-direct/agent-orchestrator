@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -1679,5 +1680,100 @@ func TestSessionList_IncludeTerminatedCountsTerminatedOrchestratorAsNotLive(t *t
 	}
 	if !strings.Contains(out, "1 terminated orchestrator session hidden. Use --all --include-terminated to show.") {
 		t.Fatalf("hint for the terminated orchestrator missing:\n%s", out)
+	}
+}
+
+func parkedSessionJSON(id string) string {
+	b, _ := json.Marshal(map[string]any{
+		"id": id, "projectId": "demo", "kind": "worker", "harness": "codex",
+		"activity":     map[string]any{"state": "exited", "lastActivityAt": "2026-06-02T12:00:00Z"},
+		"isTerminated": false,
+		"createdAt":    "2026-06-02T11:00:00Z",
+		"updatedAt":    "2026-06-02T12:00:00Z",
+		"status":       "parked",
+		"parked":       map[string]any{"parkedAt": "2026-06-02T12:30:00Z", "reason": "manual", "note": "waiting on PR #110"},
+	})
+	return string(b)
+}
+
+func TestSessionParkWakeAndParkedReads(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var parkBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/demo-1/park":
+			b, _ := io.ReadAll(r.Body)
+			parkBody = string(b)
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-1","session":`+parkedSessionJSON("demo-1")+`}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/demo-2/park":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"conflict","code":"SESSION_NOT_PARKABLE","message":"The session cannot be parked now: it is taking a turn","details":{"reason":"working"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/demo-1/wake":
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-1","session":`+sessionJSON("demo-1", "demo", "worker", "idle", false)+`}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions":
+			_, _ = io.WriteString(w, `{"sessions":[`+parkedSessionJSON("demo-1")+`,`+sessionJSON("demo-2", "demo", "worker", "idle", false)+`]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/demo-1":
+			_, _ = io.WriteString(w, `{"session":`+parkedSessionJSON("demo-1")+`}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/usage/sessions/memory":
+			_, _ = io.WriteString(w, `{"sessions":[{"sessionId":"demo-1","rssBytes":4096,"processCount":1,"sampledAt":"2026-06-02T12:00:00Z"},`+
+				`{"sessionId":"demo-2","rssBytes":1048576,"processCount":3,"sampledAt":"2026-06-02T12:00:00Z"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, errOut, err := executeCLI(t, deps, "session", "park", "demo-1", "--note", "waiting on PR #110")
+	if err != nil || !strings.Contains(out, "parked session demo-1") || !strings.Contains(parkBody, `"note":"waiting on PR #110"`) {
+		t.Fatalf("park: err=%v out=%q stderr=%q body=%s", err, out, errOut, parkBody)
+	}
+	if _, _, err = executeCLI(t, deps, "session", "park", "demo-2"); err == nil || !strings.Contains(err.Error(), "taking a turn") {
+		t.Fatalf("refused park: err=%v, want the reason", err)
+	}
+	out, _, err = executeCLI(t, deps, "session", "wake", "demo-1")
+	if err != nil || !strings.Contains(out, "woke session demo-1") {
+		t.Fatalf("wake: err=%v out=%q", err, out)
+	}
+
+	out, _, err = executeCLI(t, deps, "session", "ls")
+	if err != nil || !regexp.MustCompile(`demo-1\s.*parked`).MatchString(out) {
+		t.Fatalf("ls: err=%v, want demo-1 parked:\n%s", err, out)
+	}
+	out, _, err = executeCLI(t, deps, "session", "ls", "--json")
+	if err != nil || !strings.Contains(out, `"status": "parked"`) || !strings.Contains(out, `"reason": "manual"`) {
+		t.Fatalf("ls --json: err=%v\n%s", err, out)
+	}
+	out, _, err = executeCLI(t, deps, "session", "get", "demo-1")
+	if err != nil || !strings.Contains(out, "status: parked") || !strings.Contains(out, "activity: parked") ||
+		!strings.Contains(out, "parked note: waiting on PR #110") {
+		t.Fatalf("get: err=%v\n%s", err, out)
+	}
+
+	out, _, err = executeCLI(t, deps, "session", "top")
+	if err != nil || !regexp.MustCompile(`demo-1\s+parked\s+-\s+-`).MatchString(out) {
+		t.Fatalf("top: err=%v, want demo-1 parked with no memory:\n%s", err, out)
+	}
+	out, _, err = executeCLI(t, deps, "session", "top", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var top struct {
+		Data []struct {
+			ID       string          `json:"id"`
+			Status   string          `json:"status"`
+			Parked   json.RawMessage `json:"parked"`
+			RSSBytes *uint64         `json:"rssBytes"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &top); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range top.Data {
+		if row.ID == "demo-1" && (row.Status != "parked" || len(row.Parked) == 0 || row.RSSBytes != nil) {
+			t.Fatalf("top --json parked row = %+v", row)
+		}
 	}
 }

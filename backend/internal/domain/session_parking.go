@@ -1,0 +1,47 @@
+package domain
+
+import (
+	"strings"
+	"time"
+)
+
+// ParkReason says why AO parked a worker.
+type ParkReason string
+
+// ParkReasonManual is a worker parked by `ao session park` or the desktop.
+const ParkReasonManual ParkReason = "manual"
+
+// SessionParking is the durable fact that AO stopped a worker's agent on
+// purpose, keeping what it needs to resume the exact conversation.
+type SessionParking struct {
+	ParkedAt time.Time  `json:"parkedAt"`
+	Reason   ParkReason `json:"reason" enum:"manual"`
+	Note     string     `json:"note,omitempty"`
+	// Launch is the terminal runtime launch or Chat controller generation that
+	// was stopped. A session on a later launch is no longer parked.
+	Launch string `json:"-"`
+	// WakeFailedAt is set when the last attempt to resume the exact
+	// conversation failed. The session stays parked and needs attention.
+	WakeFailedAt *time.Time `json:"wakeFailedAt,omitempty"`
+	WakeError    string     `json:"wakeError,omitempty"`
+	// PendingMessages were sent while a wake failed and are delivered, in
+	// order, by the next successful wake.
+	PendingMessages []string `json:"-"`
+}
+
+// ParkingLaunch is the launch a parked fact must name to apply to rec.
+func ParkingLaunch(rec SessionRecord) string {
+	if NormalizeSessionMode(rec.Mode) == SessionModeChat {
+		return strings.TrimSpace(rec.Metadata.ControllerGeneration)
+	}
+	return strings.TrimSpace(rec.Metadata.RuntimeLaunchID)
+}
+
+// AppliesTo reports whether the fact still describes rec: same launch, the
+// session not ended, and its agent stopped (or a wake of it failed).
+func (p SessionParking) AppliesTo(rec SessionRecord) bool {
+	if rec.IsTerminated || p.Launch != ParkingLaunch(rec) {
+		return false
+	}
+	return rec.Activity.State == ActivityExited || rec.HibernatedAt != nil || p.WakeFailedAt != nil
+}

@@ -18310,6 +18310,63 @@ paths:
       summary: Read what one of the session's own terminal tabs shows
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/park:
+    post:
+      operationId: parkSession
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ParkSessionRequest'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParkSessionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Park a worker: stop its agent and keep its exact conversation for
+        a wake'
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/pin:
     delete:
       operationId: unpinSession
@@ -20595,6 +20652,51 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Stop an active turn without ending the session
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/wake:
+    post:
+      operationId: wakeSession
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WakeSessionResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Wake a parked worker on its exact conversation
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/workspace/branches:
@@ -30061,6 +30163,8 @@ components:
           - Blocked
           - Needs input
           - Exited
+          - Parked
+          - Wake failed
           - No signal
           - Interrupted
           - Idle
@@ -30155,6 +30259,8 @@ components:
           type: string
         parentSessionId:
           type: string
+        parked:
+          $ref: '#/components/schemas/SessionParking'
         pinnedAt:
           format: date-time
           type:
@@ -30245,6 +30351,7 @@ components:
           - merged
           - needs_input
           - exited
+          - parked
           - idle
           - terminated
           - no_signal
@@ -34588,6 +34695,26 @@ components:
       - url
       - password
       type: object
+    ParkSessionRequest:
+      properties:
+        note:
+          description: Why the worker is parked; shown to it when it wakes. At most
+            4096 bytes.
+          type: string
+      type: object
+    ParkSessionResponse:
+      properties:
+        ok:
+          type: boolean
+        session:
+          $ref: '#/components/schemas/ControllersSessionView'
+        sessionId:
+          type: string
+      required:
+      - ok
+      - sessionId
+      - session
+      type: object
     PipelineAttemptView:
       properties:
         attemptNo:
@@ -38180,6 +38307,28 @@ components:
       - count
       - links
       type: object
+    SessionParking:
+      properties:
+        note:
+          type: string
+        parkedAt:
+          format: date-time
+          type: string
+        reason:
+          enum:
+          - manual
+          type: string
+        wakeError:
+          type: string
+        wakeFailedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+      required:
+      - parkedAt
+      - reason
+      type: object
     SessionPreviewResponse:
       properties:
         entry:
@@ -41179,6 +41328,19 @@ components:
           type: string
       required:
       - status
+      type: object
+    WakeSessionResponse:
+      properties:
+        ok:
+          type: boolean
+        session:
+          $ref: '#/components/schemas/ControllersSessionView'
+        sessionId:
+          type: string
+      required:
+      - ok
+      - sessionId
+      - session
       type: object
     WebhookResponse:
       properties:

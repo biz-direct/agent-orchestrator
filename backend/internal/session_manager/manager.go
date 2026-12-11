@@ -624,6 +624,7 @@ type Manager struct {
 	terminalInputGate   TerminalInputGate
 	// updateStops holds input gates of terminals stopped for an update.
 	updateStops updateStops
+	parks       parkLocks
 	// versionRetries are sessions a version move could not start again.
 	versionRetries versionRetries
 	// versionMoves bounds the version moves restarting sessions at once.
@@ -6635,6 +6636,13 @@ func (m *Manager) StopTUITurn(ctx context.Context, id domain.SessionID) error {
 // retries. Ordinary callers leave it empty; the outbox preserves the key across
 // restart, rollback, and even a second overlapping handoff.
 func (m *Manager) send(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) error {
+	notice, err := m.wakeForDelivery(ctx, id, message)
+	if err != nil {
+		return errors.Errorf("send %s: %w", id, err)
+	}
+	if notice != "" {
+		message = notice + "\n\n" + message
+	}
 	return m.sendWithConfirmationStop(ctx, id, message, clientMessageID, options, nil)
 }
 

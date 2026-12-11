@@ -1457,6 +1457,28 @@ type ExitAgentResponse struct {
 	Session   SessionView      `json:"session"`
 }
 
+// maxParkNoteBytes bounds the note a parked worker reads when it wakes.
+const maxParkNoteBytes = 4096
+
+// ParkSessionRequest is the body of POST /api/v1/sessions/{sessionId}/park.
+type ParkSessionRequest struct {
+	Note string `json:"note,omitempty" description:"Why the worker is parked; shown to it when it wakes. At most 4096 bytes."`
+}
+
+// ParkSessionResponse is the body of POST /api/v1/sessions/{sessionId}/park.
+type ParkSessionResponse struct {
+	OK        bool             `json:"ok"`
+	SessionID domain.SessionID `json:"sessionId"`
+	Session   SessionView      `json:"session"`
+}
+
+// WakeSessionResponse is the body of POST /api/v1/sessions/{sessionId}/wake.
+type WakeSessionResponse struct {
+	OK        bool             `json:"ok"`
+	SessionID domain.SessionID `json:"sessionId"`
+	Session   SessionView      `json:"session"`
+}
+
 // ResumeAgentResponse is the body of POST /api/v1/sessions/{sessionId}/resume-agent.
 type ResumeAgentResponse struct {
 	OK         bool                       `json:"ok"`

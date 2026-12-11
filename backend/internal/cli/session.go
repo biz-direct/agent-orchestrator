@@ -115,6 +115,26 @@ type sessionDTO struct {
 	// example a model the agent's account cannot use. The session then reads
 	// idle although its request was never answered.
 	LastTurnError string `json:"lastTurnError,omitempty"`
+	// Parked is set while AO has the worker parked: its agent is stopped on
+	// purpose and wakes on its exact conversation when something needs it.
+	Parked *sessionParkedDTO `json:"parked,omitempty"`
+}
+
+// sessionParkedDTO mirrors domain.SessionParking.
+type sessionParkedDTO struct {
+	ParkedAt     time.Time  `json:"parkedAt"`
+	Reason       string     `json:"reason"`
+	Note         string     `json:"note,omitempty"`
+	WakeFailedAt *time.Time `json:"wakeFailedAt,omitempty"`
+	WakeError    string     `json:"wakeError,omitempty"`
+}
+
+// parkedLabel is the activity shown for a parked worker.
+func parkedLabel(parked *sessionParkedDTO) string {
+	if parked.WakeFailedAt != nil {
+		return "parked (wake failed)"
+	}
+	return "parked"
 }
 
 type sessionArtifactDTO struct {
@@ -274,6 +294,7 @@ type sessionListEntry struct {
 	LastTurnError  string `json:"lastTurnError,omitempty"`
 	// WorkerHost is the server a remote worker runs on; absent for a local session.
 	WorkerHost *sessionWorkerHostDTO `json:"workerHost,omitempty"`
+	Parked     *sessionParkedDTO     `json:"parked,omitempty"`
 }
 
 type sessionListPR struct {
@@ -308,6 +329,8 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionRestoreCommand(ctx))
 	cmd.AddCommand(newSessionExitAgentCommand(ctx))
 	cmd.AddCommand(newSessionResumeAgentCommand(ctx))
+	cmd.AddCommand(newSessionParkCommand(ctx))
+	cmd.AddCommand(newSessionWakeCommand(ctx))
 	cmd.AddCommand(newSessionRenameCommand(ctx))
 	cmd.AddCommand(newSessionCleanupCommand(ctx))
 	cmd.AddCommand(newSessionDeleteCommand(ctx))
@@ -1383,6 +1406,10 @@ func filterAndSortSessions(sessions []sessionDTO, includeOrchestrators bool) []s
 func sessionListEntries(sessions []sessionDTO, summaries map[string][]sessionPRSummaryDTO) []sessionListEntry {
 	entries := make([]sessionListEntry, 0, len(sessions))
 	for _, sess := range sessions {
+		activity := sess.Activity.State
+		if sess.Parked != nil {
+			activity = "parked"
+		}
 		var last *time.Time
 		if !sess.Activity.LastActivityAt.IsZero() {
 			activity := sess.Activity.LastActivityAt
@@ -1395,7 +1422,8 @@ func sessionListEntries(sessions []sessionDTO, summaries map[string][]sessionPRS
 			Role:           sessionRole(sess),
 			DisplayName:    sess.DisplayName,
 			Status:         sess.Status,
-			Activity:       sess.Activity.State,
+			Activity:       activity,
+			Parked:         sess.Parked,
 			IssueID:        sess.IssueID,
 			Harness:        sess.Harness,
 			Model:          sess.Model,
@@ -1580,6 +1608,9 @@ func sessionActivityLabel(sess sessionDTO) string {
 	if sess.ProvisionState == "failed" {
 		return "start failed"
 	}
+	if sess.Parked != nil {
+		return parkedLabel(sess.Parked)
+	}
 	// Only where it would otherwise read idle: an exited, working or unknown
 	// ("-") agent keeps its label, and `session get` still shows the error.
 	if sess.LastTurnError != "" && sess.Activity.State == "idle" {
@@ -1642,13 +1673,25 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 			startFailure = "unknown error"
 		}
 	}
+	activity, parkedSince, parkedNote, wakeFailure := sess.Activity.State, "", "", ""
+	if p := sess.Parked; p != nil {
+		activity = parkedLabel(p)
+		parkedSince = fmt.Sprintf("%s (%s)", p.ParkedAt.Format(time.RFC3339), p.Reason)
+		parkedNote = p.Note
+		if p.WakeFailedAt != nil {
+			wakeFailure = fmt.Sprintf("%s: %s", p.WakeFailedAt.Format(time.RFC3339), cmp.Or(p.WakeError, "unknown error"))
+		}
+	}
 	fields := [][2]string{
 		{"id", sess.ID},
 		{"project", sess.ProjectID},
 		{"name", sess.DisplayName},
 		{"role", sessionRole(sess)},
 		{"status", sess.Status},
-		{"activity", sess.Activity.State},
+		{"activity", activity},
+		{"parked", parkedSince},
+		{"parked note", parkedNote},
+		{"wake failed", wakeFailure},
 		{"start failed", startFailure},
 		{"last turn failed", readableTurnError(sess.LastTurnError)},
 		{"harness", sess.Harness},

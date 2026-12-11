@@ -93,7 +93,7 @@ func (c *commandContext) topSessions(ctx context.Context, cmd *cobra.Command, op
 	var total uint64
 	for _, sess := range filterAndSortSessions(list.Sessions, opts.all) {
 		entry := sessionTopEntry{sessionDTO: sess}
-		if reading, ok := bySession[sess.ID]; ok {
+		if reading, ok := bySession[sess.ID]; ok && sess.Parked == nil {
 			rss, procs := reading.RSSBytes, reading.ProcessCount
 			entry.RSSBytes, entry.ProcessCount = &rss, &procs
 			total += rss
@@ -140,7 +140,11 @@ func writeSessionTop(cmd *cobra.Command, entries []sessionTopEntry, total uint64
 		if e.Activity.State != string(domain.ActivityActive) {
 			idle = sessionAge(now, e.Activity.LastActivityAt)
 		}
-		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", e.ID, emptyDash(e.Activity.State), rss, procs, idle); err != nil {
+		state := emptyDash(e.Activity.State)
+		if e.Parked != nil {
+			state = parkedLabel(e.Parked)
+		}
+		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", e.ID, state, rss, procs, idle); err != nil {
 			return err
 		}
 	}
