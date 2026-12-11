@@ -30,6 +30,7 @@ type workerHostView struct {
 	WorkerLimit       int        `json:"workerLimit"`
 	RetentionDays     int        `json:"retentionDays"`
 	IdleNoticeMinutes int        `json:"idleNoticeMinutes"`
+	UpdateCommand     string     `json:"updateCommand,omitempty"`
 }
 
 // workerHostStateLabel is how the CLI names a worker host state.
@@ -53,6 +54,9 @@ func printWorkerHost(out io.Writer, host workerHostView) error {
 	_, _ = fmt.Fprintf(tw, "State:\t%s\n", workerHostStateLabel(host.State))
 	if host.StateReason != "" {
 		_, _ = fmt.Fprintf(tw, "Reason:\t%s\n", host.StateReason)
+	}
+	if host.UpdateCommand != "" {
+		_, _ = fmt.Fprintf(tw, "Update:\trun on the server: %s\n", host.UpdateCommand)
 	}
 	if host.CheckedAt != nil {
 		_, _ = fmt.Fprintf(tw, "Checked:\t%s\n", host.CheckedAt.Local().Format(time.RFC3339))
@@ -106,7 +110,17 @@ func newWorkerHostCommand(ctx *commandContext) *cobra.Command {
 			for _, host := range res.Hosts {
 				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d/%d\t%s\n", host.Name, host.URL, workerHostStateLabel(host.State), host.LiveWorkers, host.WorkerLimit, host.StateReason)
 			}
-			return tw.Flush()
+			if err := tw.Flush(); err != nil {
+				return err
+			}
+			for _, host := range res.Hosts {
+				if host.UpdateCommand != "" {
+					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nUpdate %s by running on it:\n  %s\n", host.Name, host.UpdateCommand); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
 		},
 	})
 	root.AddCommand(&cobra.Command{
