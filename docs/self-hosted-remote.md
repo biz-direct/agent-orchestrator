@@ -69,7 +69,8 @@ its channel. Click **Update** next to the host in **Settings → Remote hosts**
 to install the newest release of the VM's channel and restart its service;
 sessions keep running. Turn on **Auto update remote hosts** there to have the
 desktop start that update by itself whenever a saved host runs an older version
-than this computer. On the VM this runs
+than this computer. On a Linux VM this fork installs the newest release of
+this fork (not upstream's), after checking its SHA-256, with that release's
 `setup-self-hosted.sh --upgrade` in the `ao-self-hosted-update` user unit;
 read its output with
 `journalctl --user -u ao-self-hosted-update.service --no-pager`. On a Mac
@@ -278,6 +279,49 @@ curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/
   Linux x64 machine), use `scripts/setup-self-hosted.sh --bundle <package>`
   (add `--upgrade` on an installed server).
 
+### Update a server from this computer
+
+A paired server can be updated from this computer, with no shell on it:
+
+```sh
+ao worker-host update vm                   # install this computer's release
+ao worker-host update vm --version 0.3.3   # or a named release of this fork
+```
+
+In the desktop app, **Settings → Servers** offers **Update server** in the
+"needs update" notice and on any server whose release is older than this
+computer's. The server row then shows "Updating to <version>…" and the step
+under way, and afterwards the new release, or why the update failed with the
+last lines of the update log. The route is `POST /api/v1/worker-hosts/{name}/update`;
+`GET /api/v1/worker-hosts/{name}` reports progress in `update`.
+
+- This computer tells the server, over the paired channel, to update itself.
+  The server downloads that release's `ao-host-linux-x64.tar.gz` and `.sha256`
+  from `github.com/biz-direct/agent-orchestrator` only (the request names a
+  version, never a URL), refuses a missing or mismatched checksum, and installs
+  it with that release's `setup-self-hosted.sh --upgrade`, the same path as
+  `install-worker-host.sh`. The install runs in the transient
+  `ao-self-hosted-update` systemd user unit, so it outlives the service
+  restart it causes; read it with
+  `journalctl --user -u ao-self-hosted-update.service --no-pager`.
+- The update is in place: the service restarts on the same address, running
+  workers keep going (`KillMode=process`) and the pairing stays. A service
+  whose restart would stop its sessions is refused, listing them; `--force`
+  (**Update anyway** in the app) goes ahead. `--force` also reinstalls the
+  release the server runs, or installs an older one.
+- The restarted service runs with `UMask=0022`: new installs write it into the
+  unit, and an update adds it to an older unit as a drop-in (#138).
+- **A server from before this update route (0.3.2 and older)**: its own update
+  route would install upstream's release, so it is never called. Instead this
+  computer opens a shell terminal on the server over the same paired channel,
+  types one command and closes the terminal. The command starts
+  `install-worker-host.sh --version <version>` from this fork in the
+  `ao-self-hosted-update` unit, which verifies the checksum and updates in
+  place as above. It is written to `~/.ao/host/update-bootstrap.sh` on the
+  server. After that one update the server has the route and is updated
+  through it. A server not installed as a service by the installer cannot be
+  updated from here; the refusal gives the command to run on it.
+
 ### Pair and use a server
 
 The host serves its authenticated listener on the local network. A new install
@@ -379,7 +423,8 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   from before protocol versions, is marked "needs update": new workers and
   restores there are refused with `WORKER_HOST_NEEDS_UPDATE`, while workers
   already running there can still be listed, messaged and killed. A host on an
-  older version is given the command to run on it. A host on a newer version is
+  older version can be updated from here (`ao worker-host update`), and is
+  also given the command to run on it. A host on a newer version is
   given none, because installing this computer's release there would downgrade
   it: update AO on this computer instead.
 - Remote workers do not appear in the desktop app, are not destroyed

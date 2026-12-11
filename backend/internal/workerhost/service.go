@@ -101,6 +101,15 @@ type Service struct {
 
 	mirrorOnce sync.Once
 	mirror     *mirror
+
+	// updateMu guards each server's last update, an update being started
+	// (reserved) and the release each server last reported.
+	updateMu sync.Mutex
+	// updatePoll is how often a running update's progress is read.
+	updatePoll time.Duration
+	updates    map[string]*UpdateView
+	reserved   map[string]bool
+	releases   map[string]string
 }
 
 // New constructs a Service.
@@ -119,6 +128,7 @@ func New(d Deps) *Service {
 	return &Service{
 		registry: d.Registry, credentials: &credentials{path: d.CredentialsPath}, localHostID: d.LocalHostID,
 		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, http: d.HTTP, now: d.Now, log: d.Log,
+		updatePoll: updatePoll,
 	}
 }
 
@@ -144,14 +154,27 @@ type HostView struct {
 	// release. A host on a newer protocol gets none: this computer is the one
 	// to update.
 	UpdateCommand string `json:"updateCommand,omitempty"`
+	// Version is the release the host last reported; empty until it is
+	// checked, or for an unversioned build.
+	Version string `json:"version,omitempty"`
+	// UpdateAvailable says this computer can update the host to its own
+	// release: the host runs an older release, or an older protocol.
+	UpdateAvailable bool `json:"updateAvailable"`
+	// Update is the last update this computer started on the host since it
+	// started, or nil.
+	Update *UpdateView `json:"update,omitempty"`
 }
 
-// view is viewOf with the command that updates a host that is behind.
+// view is viewOf with the command that updates a host that is behind, its
+// release and its last update.
 func (s *Service) view(h domain.WorkerHost) HostView {
 	v := viewOf(h)
 	if v.State == domain.WorkerHostStateNeedsUpdate && hostIsBehind(v.ProtocolVersion) {
 		v.UpdateCommand = UpdateCommand(s.version)
 	}
+	v.Version = s.releaseOf(h.Name)
+	v.UpdateAvailable = s.updateAvailable(v.State, v.ProtocolVersion, v.Version)
+	v.Update = s.updateOf(h.Name)
 	return v
 }
 
@@ -185,6 +208,9 @@ type identityResponse struct {
 	// WorkerHostProtocol is absent (0) on a release from before protocol
 	// versions; see ProtocolSupported.
 	WorkerHostProtocol int `json:"workerHostProtocol"`
+	// WorkerHostUpdate is absent (0) on a host whose update route would not
+	// install this fork's release; see hostupdate.UpdateCapability.
+	WorkerHostUpdate int `json:"workerHostUpdate"`
 }
 
 // Pair verifies the host, exchanges the connection password for a scoped

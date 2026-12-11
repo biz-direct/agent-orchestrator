@@ -1465,6 +1465,13 @@ func workerHostOperations() []operation {
 			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostResponse{}}),
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/update", id: "updateWorkerHostRelease", tag: "worker-hosts",
+			summary:    "Tell a worker host to update itself to a checksum-verified release of this fork (this computer's own by default); the update runs on the host and the host's update field reports it. Refused with WORKER_HOST_UPDATE_WOULD_STOP_WORKERS (listing the sessions) when its restart would stop them, unless forced",
+			pathParams: []any{controllers.WorkerHostNameParam{}},
+			reqBody:    controllers.UpdateWorkerHostReleaseRequest{}, optionalReqBody: true,
+			resps: with(respUnit{http.StatusAccepted, controllers.WorkerHostResponse{}}),
+		},
+		{
 			method: http.MethodDelete, path: "/api/v1/worker-hosts/{name}", id: "removeWorkerHost", tag: "worker-hosts",
 			summary:    "Forget a worker host and its credential, refused with WORKER_HOST_HAS_LIVE_WORKERS (listing them) while it has live workers; forget=true drops an unreachable server with its workers",
 			pathParams: []any{controllers.WorkerHostNameParam{}, controllers.RemoveWorkerHostQuery{}},

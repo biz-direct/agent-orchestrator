@@ -110,6 +110,7 @@ func (s *Service) probeHealth(ctx context.Context, host domain.WorkerHost) (doma
 		return health, credentialMissing
 	}
 	c := &client{http: s.http, base: host.URL, bearer: token, hostID: host.HostID, timeout: healthTimeout}
+	s.probeRelease(ctx, c, host.Name)
 
 	var workers struct {
 		Sessions []struct {
@@ -231,4 +232,15 @@ func (s *Service) agentSignIn(ctx context.Context, c *client) signInResult {
 		}
 	}
 	return result
+}
+
+// probeRelease records the release the host runs, which decides whether this
+// computer offers to update it. A host that does not say keeps the last one.
+func (s *Service) probeRelease(ctx context.Context, c *client, name string) {
+	var status hostUpdateStatus
+	if err := c.do(ctx, http.MethodGet, "/api/v1/remote-host/update", nil, nil, &status); err != nil {
+		s.log.Debug("worker hosts: read release", "host", name, "error", err)
+		return
+	}
+	s.setRelease(name, strings.TrimPrefix(status.Version, "v"))
 }

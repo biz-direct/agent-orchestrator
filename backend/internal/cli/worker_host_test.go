@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
@@ -193,5 +194,62 @@ func TestWorkerHostCLIRmShowsLiveWorkersRefusal(t *testing.T) {
 	}
 	if strings.Contains(out, "Removed") {
 		t.Fatalf("a refused removal must not report success: %q", out)
+	}
+}
+
+func TestWorkerHostCLIUpdate(t *testing.T) {
+	cfg := setConfigEnv(t)
+	old := workerHostUpdatePoll
+	workerHostUpdatePoll = time.Millisecond
+	t.Cleanup(func() { workerHostUpdatePoll = old })
+	const base = `"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote","state":"connected","liveWorkers":1,"workerLimit":3,"retentionDays":30,"idleNoticeMinutes":120`
+	var outcome string
+	var posted map[string]any
+	reads := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/v1/worker-hosts/vm/update":
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &posted)
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"host":{`+base+`,"version":"0.3.2","update":{"state":"updating","from":"0.3.2","to":"0.3.3","path":"bootstrap","message":"Downloading and verifying the release"}}}`)
+		case "GET /api/v1/worker-hosts/vm":
+			reads++
+			update := `{"state":"updating","from":"0.3.2","to":"0.3.3","path":"bootstrap","message":"Waiting for the server to restart"}`
+			if reads > 1 && outcome == "fail" {
+				update = `{"state":"failed","from":"0.3.2","to":"0.3.3","path":"bootstrap","message":"SHA-256 mismatch","logTail":["==> Downloading","error: SHA-256 mismatch"]}`
+			} else if reads > 1 {
+				update = `{"state":"succeeded","from":"0.3.2","to":"0.3.3","path":"bootstrap"}`
+			}
+			_, _ = io.WriteString(w, `{"host":{`+base+`,"update":`+update+`}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, _, err := executeCLI(t, deps, "worker-host", "update", "vm", "--version", "0.3.3", "--force")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Updating server vm to 0.3.3", "Downloading and verifying the release", "Waiting for the server to restart", "Server vm now runs 0.3.3"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output %q is missing %q", out, want)
+		}
+	}
+	if posted["version"] != "0.3.3" || posted["force"] != true {
+		t.Errorf("posted %+v", posted)
+	}
+
+	outcome, reads, posted = "fail", 0, nil
+	out, _, err = executeCLI(t, deps, "worker-host", "update", "vm")
+	if err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") || !strings.Contains(out, "| error: SHA-256 mismatch") {
+		t.Fatalf("failed update: out %q, err %v", out, err)
+	}
+	if len(posted) != 0 {
+		t.Errorf("an update without flags posted %+v", posted)
 	}
 }

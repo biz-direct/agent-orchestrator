@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/hostupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
@@ -91,4 +92,21 @@ func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.R
 	go svc.Run(ctx)
 	go svc.RunMirror(ctx)
 	return svc
+}
+
+// liveSessionIDs lists this host's live sessions, for the host update that
+// refuses to stop them.
+func liveSessionIDs(sessions *sessionsvc.Service) hostupdate.LiveSessions {
+	return func(ctx context.Context) ([]string, error) {
+		active := true
+		live, err := sessions.List(ctx, sessionsvc.ListFilter{Active: &active})
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]string, len(live))
+		for i, session := range live {
+			ids[i] = string(session.ID)
+		}
+		return ids, nil
+	}
 }

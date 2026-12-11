@@ -29,6 +29,7 @@ function host(overrides: Partial<WorkerHost> = {}): WorkerHost {
 		retentionDays: 30,
 		idleNoticeMinutes: 120,
 		protocolVersion: 1,
+		updateAvailable: false,
 		...overrides,
 	};
 }
@@ -302,5 +303,105 @@ describe("ServersSection", () => {
 		expect(await dialog.findByText("This computer has no live workers recorded on this server.")).toBeInTheDocument();
 		fireEvent.click(dialog.getByRole("button", { name: "Forget server" }));
 		expect(await dialog.findByRole("alert")).toHaveTextContent("Server build-box can be reached, so it is not forgotten");
+	});
+
+	describe("Update server", () => {
+		it("offers the update in the needs-update notice", async () => {
+			listing([host({ state: "needs_update", stateReason: "The server speaks an older protocol", protocolVersion: 0, updateAvailable: true, updateCommand: "curl … | bash" })]);
+			renderSection();
+			const row = await screen.findByTestId("server-row");
+			const button = within(row).getByRole("button", { name: "Update server build-box" });
+			// In the notice, below the reason, not among the row actions.
+			expect(within(row).getByTestId("server-detail").parentElement).toContainElement(button);
+			expect(within(row).getAllByRole("button", { name: "Update server build-box" })).toHaveLength(1);
+		});
+
+		it("offers the update to a connected server on an older release, and shows its release", async () => {
+			listing([host({ version: "0.3.2", updateAvailable: true })]);
+			renderSection();
+			const row = await screen.findByTestId("server-row");
+			expect(within(row).getByTestId("server-release")).toHaveTextContent("Release 0.3.2");
+			expect(within(row).getByRole("button", { name: "Update server build-box" })).toBeInTheDocument();
+		});
+
+		it("offers nothing to a server on this computer's release", async () => {
+			listing([host({ version: "0.3.3" })]);
+			renderSection();
+			const row = await screen.findByTestId("server-row");
+			expect(within(row).queryByRole("button", { name: "Update server build-box" })).not.toBeInTheDocument();
+		});
+
+		it("starts the update and shows its progress instead of the button", async () => {
+			const get = listing([host({ version: "0.3.2", updateAvailable: true })]);
+			const post = vi.spyOn(apiClient, "POST").mockImplementation((async () => {
+				get.mockResolvedValue({
+					data: { hosts: [host({ version: "0.3.2", updateAvailable: true, update: { state: "updating", from: "0.3.2", to: "0.3.3", path: "endpoint", message: "Waiting for the server to restart", startedAt: "2026-12-11T22:00:00Z" } })] },
+				} as never);
+				return { data: { host: host() } };
+			}) as never);
+			renderSection();
+			fireEvent.click(await screen.findByRole("button", { name: "Update server build-box" }));
+			const dialog = await screen.findByRole("dialog");
+			expect(within(dialog).getByText("Update build-box?")).toBeInTheDocument();
+			fireEvent.click(within(dialog).getByRole("button", { name: "Update server" }));
+			await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+			expect(post).toHaveBeenCalledWith("/api/v1/worker-hosts/{name}/update", { params: { path: { name: "build-box" } }, body: {} });
+			const note = await screen.findByTestId("server-update");
+			expect(note).toHaveTextContent("Updating to 0.3.3…");
+			expect(note).toHaveTextContent("Waiting for the server to restart");
+			expect(screen.queryByRole("button", { name: "Update server build-box" })).not.toBeInTheDocument();
+		});
+
+		it("shows why an update failed, with the log tail", async () => {
+			listing([
+				host({
+					version: "0.3.2",
+					updateAvailable: true,
+					update: { state: "failed", from: "0.3.2", to: "0.3.3", path: "bootstrap", message: "SHA-256 mismatch", logTail: ["==> Downloading", "error: SHA-256 mismatch"], startedAt: "2026-12-11T22:00:00Z", finishedAt: "2026-12-11T22:01:00Z" },
+				}),
+			]);
+			renderSection();
+			const note = await screen.findByTestId("server-update");
+			expect(note).toHaveAttribute("role", "alert");
+			expect(note).toHaveTextContent("Update to 0.3.3 failed: SHA-256 mismatch");
+			expect(within(note).getByLabelText("Update log for build-box")).toHaveTextContent("error: SHA-256 mismatch");
+			// It can be tried again.
+			expect(screen.getByRole("button", { name: "Update server build-box" })).toBeInTheDocument();
+		});
+
+		it("notes a finished update with the new release", async () => {
+			const finishedAt = new Date().toISOString();
+			listing([host({ version: "0.3.3", update: { state: "succeeded", from: "0.3.2", to: "0.3.3", path: "endpoint", startedAt: finishedAt, finishedAt } })]);
+			renderSection();
+			expect(await screen.findByTestId("server-update")).toHaveTextContent("Updated to 0.3.3");
+		});
+
+		it("lists the sessions a restart would stop and can update anyway", async () => {
+			listing([host({ version: "0.3.2", updateAvailable: true })]);
+			const post = vi
+				.spyOn(apiClient, "POST")
+				.mockResolvedValueOnce(apiError("WORKER_HOST_UPDATE_WOULD_STOP_WORKERS", "Restarting server build-box would stop its running sessions", { sessions: ["build-box-app-1", "build-box-app-2"] }))
+				.mockResolvedValueOnce({ data: { host: host() } } as never);
+			renderSection();
+			fireEvent.click(await screen.findByRole("button", { name: "Update server build-box" }));
+			const dialog = await screen.findByRole("dialog");
+			fireEvent.click(within(dialog).getByRole("button", { name: "Update server" }));
+			const stops = await within(dialog).findByTestId("server-update-stops");
+			expect(stops).toHaveTextContent("build-box-app-1");
+			expect(stops).toHaveTextContent("build-box-app-2");
+			fireEvent.click(within(dialog).getByRole("button", { name: "Update anyway" }));
+			await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+			expect(post).toHaveBeenLastCalledWith("/api/v1/worker-hosts/{name}/update", { params: { path: { name: "build-box" } }, body: { force: true } });
+		});
+
+		it("says why the update did not start", async () => {
+			listing([host({ version: "0.3.2", updateAvailable: true })]);
+			vi.spyOn(apiClient, "POST").mockResolvedValue(apiError("WORKER_HOST_UPDATE_UNSUPPORTED", "Server build-box was not installed as a service"));
+			renderSection();
+			fireEvent.click(await screen.findByRole("button", { name: "Update server build-box" }));
+			const dialog = await screen.findByRole("dialog");
+			fireEvent.click(within(dialog).getByRole("button", { name: "Update server" }));
+			expect(await within(dialog).findByText("Server build-box was not installed as a service")).toBeInTheDocument();
+		});
 	});
 });

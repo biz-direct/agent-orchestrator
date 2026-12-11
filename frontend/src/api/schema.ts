@@ -7732,6 +7732,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/worker-hosts/{name}/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tell a worker host to update itself to a checksum-verified release of this fork (this computer's own by default); the update runs on the host and the host's update field reports it. Refused with WORKER_HOST_UPDATE_WOULD_STOP_WORKERS (listing the sessions) when its restart would stop them, unless forced */
+        post: operations["updateWorkerHostRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/worker-placement": {
         parameters: {
             query?: never;
@@ -10203,6 +10220,7 @@ export interface components {
             version: string;
         };
         ControllersRemoteHostUpdateRequest: {
+            force?: boolean;
             version?: string;
         };
         ControllersReplaceAgentAccountAPIKeyRequest: {
@@ -10393,6 +10411,12 @@ export interface components {
         ControllersUpdateGlobalWorkerRulesRequest: {
             globalWorkerRules: null | string;
         };
+        ControllersUpdateWorkerHostReleaseRequest: {
+            /** @description Reinstall the release the host runs, allow an older one, and restart a host whose restart would stop its sessions. */
+            force?: boolean;
+            /** @description The release of this fork to install, such as 0.3.3. Omitted installs this computer's own release. */
+            version?: string;
+        };
         ControllersUsageCloudHour: {
             /** Format: int64 */
             cacheCreationInputTokens: number;
@@ -10426,6 +10450,27 @@ export interface components {
             offset?: number;
             /** @description IANA time zone that days and hours are bucketed in. Defaults to UTC. */
             timeZone?: string;
+        };
+        ControllersWorkerHostUpdateView: {
+            /** Format: date-time */
+            finishedAt?: null | string;
+            /** @description The release the host ran when the update started. */
+            from?: string;
+            /** @description The host's last update log lines. */
+            logTail?: string[];
+            /** @description The step under way, or why the update failed. */
+            message?: string;
+            /**
+             * @description endpoint: the host's own update route. bootstrap: a host from before that route, started through a shell terminal on the paired channel.
+             * @enum {string}
+             */
+            path: "endpoint" | "bootstrap";
+            /** Format: date-time */
+            startedAt: string;
+            /** @enum {string} */
+            state: "updating" | "succeeded" | "failed";
+            /** @description The release being installed. */
+            to: string;
         };
         ConversationAccountPayload: {
             authFailureId?: string;
@@ -11305,6 +11350,8 @@ export interface components {
             apiVersion: number;
             hostId: string;
             workerHostProtocol: number;
+            /** @description 1 when POST /api/v1/remote-host/update installs a named, checksum-verified release of this fork; absent on older hosts. */
+            workerHostUpdate?: number;
         };
         ImportConnectorsRequest: {
             /** @description Candidate IDs to add as connectors. */
@@ -12683,11 +12730,15 @@ export interface components {
         };
         RemoteHostUpdateResponse: {
             error?: string;
+            /** @description The update's last log lines, while it runs or after it failed. */
+            logTail?: string[];
             /** @enum {string} */
             method?: "service" | "app";
             /** @enum {string} */
             state: "idle" | "updating" | "failed";
             supported: boolean;
+            /** @description The release the last self-hosted update installs. */
+            target?: string;
             version: string;
         };
         RemoveProjectResult: {
@@ -14637,10 +14688,16 @@ export interface components {
             state: "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
             /** @description Why the host is not connected, in words for the user. */
             stateReason?: string;
+            /** @description The last update this computer started on the host since this daemon started. */
+            update?: components["schemas"]["ControllersWorkerHostUpdateView"];
+            /** @description This computer can update the host to its own release (POST /api/v1/worker-hosts/{name}/update): the host runs an older release or an older worker-host protocol. */
+            updateAvailable: boolean;
             /** @description Only when state is needs_update and the host is on an older protocol than this computer: the command to run on the host to install this computer's release. A host on a newer protocol gets none; update this computer instead. */
             updateCommand?: string;
             /** @description LAN address the host's authenticated listener answers on. */
             url: string;
+            /** @description The release the host last reported; absent until it is checked, or for an unversioned build. */
+            version?: string;
             /** @description Most live workers the host may run. */
             workerLimit: number;
         };
@@ -44447,6 +44504,87 @@ export interface operations {
         responses: {
             /** @description OK */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateWorkerHostRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ControllersUpdateWorkerHostReleaseRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

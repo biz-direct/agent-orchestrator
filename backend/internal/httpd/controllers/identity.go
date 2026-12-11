@@ -5,6 +5,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/hostupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
@@ -38,5 +39,6 @@ func (c *IdentityController) identity(w http.ResponseWriter, r *http.Request) {
 		HostID:             c.HostID,
 		APIVersion:         MobileAPIVersion,
 		WorkerHostProtocol: workerhost.ProtocolVersion,
+		WorkerHostUpdate:   hostupdate.UpdateCapability,
 	})
 }

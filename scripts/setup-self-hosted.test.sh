@@ -600,6 +600,37 @@ PY
 			! grep -q 'Pair this host' "$tmp/out" || { cat "$tmp/out" >&2; exit 1; }
 		fi
 		;;
-	*) printf 'Usage: %s {release-channels|bootstrap-nightly|release-arm64|bootstrap-arch|bootstrap-dnf|bad-tmux|no-systemd|inactive-systemd|prune|symlinked-home|failed-restarts|failed-first-install|failed-readiness|failed-mac-bootstrap|failed-mac-readiness|failed-mac-first|relative-current|concurrent|interrupted|piped|tunnel-pairing|tunnel-pairing-code|tunnel-pairing-legacy|tunnel-unavailable|tunnel-linked}\n' "$0" >&2; exit 2 ;;
+	service-umask)
+		# FORK (#138): a new unit sets UMask=0022; an upgrade of a unit written without it adds a
+		# drop-in and reloads systemd before the restart, and leaves the unit itself alone.
+		printf '%s\n' '#!/bin/sh' 'echo "$*" >> "$TEST_SYSTEMCTL_LOG"' > "$tmp/bin/systemctl"
+		chmod +x "$tmp/bin/systemctl"
+		COPYFILE_DISABLE=1 tar -czf "$bundle" -C "$tmp/pkg" resources
+		unit="$tmp/home/.config/systemd/user/ao-self-hosted.service"
+		env HOME="$tmp/home" PATH="$tmp/bin" AO_HOST_INSTALL_DIR="$tmp/host" TEST_AO_HOST_ROOT="$tmp/host" \
+			TEST_AO_READY_AFTER_INSTALL=1 TEST_SYSTEMCTL_LOG="$tmp/install.log" \
+			/bin/bash "$script" --bundle "$bundle" --lan > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; exit 1; }
+		[[ $'\n'"$(<"$unit")"$'\n' == *$'\nUMask=0022\n'* && $'\n'"$(<"$unit")"$'\n' == *$'\nKillMode=process\n'* ]] || { printf '%s\n' 'new unit lacks UMask=0022 or KillMode=process' >&2; cat "$unit" >&2; exit 1; }
+		[[ ! -e "$unit.d/umask.conf" ]] || { printf '%s\n' 'new install wrote a drop-in it does not need' >&2; exit 1; }
+		# An older unit, as releases before #138 wrote it.
+		python3 -c 'import sys; p = sys.argv[1]; s = open(p).read().replace("UMask=0022\n", ""); open(p, "w").write(s)' "$unit"
+		cp "$unit" "$tmp/old-unit"
+		env HOME="$tmp/home" PATH="$tmp/bin" AO_HOST_INSTALL_DIR="$tmp/host" TEST_AO_HOST_ROOT="$tmp/host" \
+			TEST_AO_READY_AFTER_INSTALL=1 TEST_SYSTEMCTL_LOG="$tmp/upgrade.log" \
+			/bin/bash "$script" --bundle "$bundle" --upgrade > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; exit 1; }
+		[[ "$(<"$unit.d/umask.conf")" == $'[Service]\nUMask=0022' ]] || { printf '%s\n' 'upgrade did not add the UMask drop-in' >&2; exit 1; }
+		[[ "$(<"$unit")" == "$(<"$tmp/old-unit")" ]] || { printf '%s\n' 'upgrade rewrote the installed unit' >&2; exit 1; }
+		log="$(<"$tmp/upgrade.log")"
+		[[ "$log" == *'--user daemon-reload'*'--user restart ao-self-hosted.service'* ]] || { printf 'upgrade did not reload before restarting:\n%s\n' "$log" >&2; exit 1; }
+		# A unit that already has it gets no drop-in and no reload.
+		rm -r "$unit.d"
+		cp "$tmp/old-unit" "$unit"
+		printf 'UMask=0027\n' >> "$unit"
+		env HOME="$tmp/home" PATH="$tmp/bin" AO_HOST_INSTALL_DIR="$tmp/host" TEST_AO_HOST_ROOT="$tmp/host" \
+			TEST_AO_READY_AFTER_INSTALL=1 TEST_SYSTEMCTL_LOG="$tmp/again.log" \
+			/bin/bash "$script" --bundle "$bundle" --upgrade > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; exit 1; }
+		[[ ! -e "$unit.d" && "$(<"$tmp/again.log")" != *daemon-reload* ]] || { printf '%s\n' 'upgrade overrode a unit that sets its own UMask' >&2; exit 1; }
+		;;
+	*) printf 'Usage: %s {release-channels|bootstrap-nightly|release-arm64|bootstrap-arch|bootstrap-dnf|bad-tmux|no-systemd|inactive-systemd|prune|symlinked-home|failed-restarts|failed-first-install|failed-readiness|failed-mac-bootstrap|failed-mac-readiness|failed-mac-first|relative-current|concurrent|interrupted|piped|tunnel-pairing|tunnel-pairing-code|tunnel-pairing-legacy|tunnel-unavailable|tunnel-linked|service-umask}\n' "$0" >&2; exit 2 ;;
 esac
 printf 'PASS %s\n' "$1"

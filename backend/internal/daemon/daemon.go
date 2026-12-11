@@ -1549,6 +1549,9 @@ func Run(buildVersion string) (retErr error) {
 	// PUT /devices/availability, and only then do new sessions hear of them.
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
 	workerHosts := startWorkerHosts(ctx, cfg.DataDir, store, hostIdentity.HostID, cfg.Telemetry.AppVersion, projectSvc, sessionSvc, log)
+	hostUpdater := hostupdate.New(cfg.Telemetry.AppVersion, cfg.DataDir, browserBroker)
+	// FORK: a host update that would stop live sessions is refused over them.
+	hostUpdater.SetLiveSessions(liveSessionIDs(sessionSvc))
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
@@ -1559,7 +1562,7 @@ func Run(buildVersion string) (retErr error) {
 		ArtifactVersions:   lcStack.ArtifactVersions,
 		HostID:             hostIdentity.HostID,
 		Endpoints:          bs,
-		HostUpdate:         hostupdate.New(cfg.Telemetry.AppVersion, cfg.DataDir, browserBroker),
+		HostUpdate:         hostUpdater,
 		Agents:             agentSvc,
 		CodexAccounts:      agentSvc,
 		AgentAccounts:      freshAccountUsage{agentAccountSvc, usagePipeline},

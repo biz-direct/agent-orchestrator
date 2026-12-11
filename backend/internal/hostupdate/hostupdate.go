@@ -5,6 +5,7 @@ package hostupdate
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,6 +76,10 @@ type Status struct {
 	Method    string
 	State     State
 	Error     string
+	// FORK: Target is the release the last fork update installs, and LogTail
+	// the update's last log lines while it runs or after it failed.
+	Target  string
+	LogTail []string
 }
 
 type runner func(ctx context.Context, name string, args ...string) ([]byte, error)
@@ -94,6 +99,15 @@ type Updater struct {
 	appRunning  bool
 	appErr      string
 	notApplied  string
+
+	// FORK: the fork update (fork_release.go). forkMu guards preparing,
+	// prepErr and target, which Status reads while Start may hold mu.
+	http         *http.Client
+	liveSessions LiveSessions
+	forkMu       sync.Mutex
+	preparing    bool
+	prepErr      string
+	target       string
 }
 
 // New picks how this host updates: through the desktop app that owns this
@@ -117,11 +131,11 @@ func New(version, dataDir string, app AppControl) *Updater {
 	if root == "" || err != nil {
 		return u
 	}
+	// FORK: only Linux x64 services, the one platform fork releases carry a
+	// server package for; a launchd host updates Orchestrator on that Mac.
 	switch {
-	case runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") && exists(filepath.Join(home, ".config", "systemd", "user", serviceUnit)) && onPath("systemd-run"):
+	case runtime.GOOS == "linux" && runtime.GOARCH == "amd64" && exists(filepath.Join(home, ".config", "systemd", "user", serviceUnit)) && onPath("systemd-run"):
 		u.kind = kindSystemd
-	case runtime.GOOS == "darwin" && exists(filepath.Join(home, "Library", "LaunchAgents", launchAgent+".plist")) && onPath("launchctl"):
-		u.kind = kindLaunchd
 	default:
 		return u
 	}
@@ -172,6 +186,7 @@ func (u *Updater) Status(ctx context.Context) Status {
 			status.State = StateFailed
 			status.Error = u.lastLine(ctx)
 		}
+		u.forkStatus(ctx, &status)
 	case kindLaunchd:
 		status.Method = MethodService
 		status.State = u.launchdState(ctx)
@@ -248,8 +263,14 @@ func lastLogLine(path string) string {
 }
 
 // Start begins the update and returns once it is running. A desktop app host
-// installs only version when one is given; a service host ignores it.
+// installs only version when one is given. FORK: a service host installs
+// version (the newest fork release when empty); see StartRelease.
 func (u *Updater) Start(ctx context.Context, version string) error {
+	return u.StartRelease(ctx, version, false)
+}
+
+// startUpstream is upstream's Start, kept for its launchd path and tests.
+func (u *Updater) startUpstream(ctx context.Context, version string) error {
 	switch u.kind {
 	case "":
 		return ErrUnsupported

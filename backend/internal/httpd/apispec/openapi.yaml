@@ -23867,6 +23867,71 @@ paths:
       summary: Check a worker host's state now
       tags:
       - worker-hosts
+  /api/v1/worker-hosts/{name}/update:
+    post:
+      operationId: updateWorkerHostRelease
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersUpdateWorkerHostReleaseRequest'
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Tell a worker host to update itself to a checksum-verified release
+        of this fork (this computer's own by default); the update runs on the host
+        and the host's update field reports it. Refused with WORKER_HOST_UPDATE_WOULD_STOP_WORKERS
+        (listing the sessions) when its restart would stop them, unless forced
+      tags:
+      - worker-hosts
   /api/v1/worker-placement:
     get:
       operationId: getWorkerPlacement
@@ -29955,7 +30020,10 @@ components:
       type: object
     ControllersRemoteHostUpdateRequest:
       properties:
+        force:
+          type: boolean
         version:
+          maxLength: 64
           type: string
       type: object
     ControllersReplaceAgentAccountAPIKeyRequest:
@@ -30502,6 +30570,18 @@ components:
       required:
       - globalWorkerRules
       type: object
+    ControllersUpdateWorkerHostReleaseRequest:
+      properties:
+        force:
+          description: Reinstall the release the host runs, allow an older one, and
+            restart a host whose restart would stop its sessions.
+          type: boolean
+        version:
+          description: The release of this fork to install, such as 0.3.3. Omitted
+            installs this computer's own release.
+          maxLength: 64
+          type: string
+      type: object
     ControllersUsageCloudHour:
       properties:
         cacheCreationInputTokens:
@@ -30577,6 +30657,50 @@ components:
       required:
       - days
       - hours
+      type: object
+    ControllersWorkerHostUpdateView:
+      properties:
+        finishedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        from:
+          description: The release the host ran when the update started.
+          type: string
+        logTail:
+          description: The host's last update log lines.
+          items:
+            type: string
+          type: array
+        message:
+          description: The step under way, or why the update failed.
+          type: string
+        path:
+          description: 'endpoint: the host''s own update route. bootstrap: a host
+            from before that route, started through a shell terminal on the paired
+            channel.'
+          enum:
+          - endpoint
+          - bootstrap
+          type: string
+        startedAt:
+          format: date-time
+          type: string
+        state:
+          enum:
+          - updating
+          - succeeded
+          - failed
+          type: string
+        to:
+          description: The release being installed.
+          type: string
+      required:
+      - state
+      - to
+      - path
+      - startedAt
       type: object
     ConversationAccountPayload:
       properties:
@@ -32919,6 +33043,10 @@ components:
         hostId:
           type: string
         workerHostProtocol:
+          type: integer
+        workerHostUpdate:
+          description: 1 when POST /api/v1/remote-host/update installs a named, checksum-verified
+            release of this fork; absent on older hosts.
           type: integer
       required:
       - hostId
@@ -36533,6 +36661,11 @@ components:
       properties:
         error:
           type: string
+        logTail:
+          description: The update's last log lines, while it runs or after it failed.
+          items:
+            type: string
+          type: array
         method:
           enum:
           - service
@@ -36546,6 +36679,9 @@ components:
           type: string
         supported:
           type: boolean
+        target:
+          description: The release the last self-hosted update installs.
+          type: string
         version:
           type: string
       required:
@@ -41489,6 +41625,15 @@ components:
         stateReason:
           description: Why the host is not connected, in words for the user.
           type: string
+        update:
+          $ref: '#/components/schemas/ControllersWorkerHostUpdateView'
+          description: The last update this computer started on the host since this
+            daemon started.
+        updateAvailable:
+          description: 'This computer can update the host to its own release (POST
+            /api/v1/worker-hosts/{name}/update): the host runs an older release or
+            an older worker-host protocol.'
+          type: boolean
         updateCommand:
           description: 'Only when state is needs_update and the host is on an older
             protocol than this computer: the command to run on the host to install
@@ -41497,6 +41642,10 @@ components:
           type: string
         url:
           description: LAN address the host's authenticated listener answers on.
+          type: string
+        version:
+          description: The release the host last reported; absent until it is checked,
+            or for an unversioned build.
           type: string
         workerLimit:
           description: Most live workers the host may run.
@@ -41512,6 +41661,7 @@ components:
       - retentionDays
       - idleNoticeMinutes
       - protocolVersion
+      - updateAvailable
       type: object
     WorkerPlacementView:
       properties:

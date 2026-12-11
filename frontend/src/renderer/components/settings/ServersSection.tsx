@@ -40,6 +40,10 @@ export const serversQueryKey = ["worker-hosts"] as const;
 
 /** The daemon checks each server every 30 seconds; this keeps the list close behind. */
 const REFRESH_MS = 15_000;
+/** While a server updates, its progress is read this often. */
+const UPDATE_REFRESH_MS = 2_000;
+/** A finished update stays noted on its row this long. */
+const UPDATED_NOTE_MS = 10 * 60_000;
 
 /** The bounds the daemon enforces (domain.MaxWorkerHost*). */
 const LIMITS = {
@@ -58,7 +62,11 @@ async function fetchServers(): Promise<WorkerHost[]> {
 
 /** The registered servers, refreshed while shown; shared with the placement controls. */
 export function useServersQuery() {
-	return useQuery({ queryKey: serversQueryKey, queryFn: fetchServers, refetchInterval: REFRESH_MS });
+	return useQuery({
+		queryKey: serversQueryKey,
+		queryFn: fetchServers,
+		refetchInterval: (query) => (query.state.data?.some((host) => host.update?.state === "updating") ? UPDATE_REFRESH_MS : REFRESH_MS),
+	});
 }
 
 export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
@@ -68,6 +76,7 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 	const [editing, setEditing] = useState<WorkerHost | null>(null);
 	const [removing, setRemoving] = useState<WorkerHost | null>(null);
 	const [forgetting, setForgetting] = useState<WorkerHost | null>(null);
+	const [updating, setUpdating] = useState<WorkerHost | null>(null);
 	const hosts = servers.data ?? [];
 
 	return (
@@ -93,7 +102,16 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 				) : hosts.length === 0 ? (
 					<div className="settings-row-bar text-sm text-settings-muted" data-testid="servers-empty">{t("settings.servers.empty")}</div>
 				) : (
-					hosts.map((host) => <ServerRow key={host.name} host={host} onEdit={() => setEditing(host)} onRemove={() => setRemoving(host)} onForget={() => setForgetting(host)} />)
+					hosts.map((host) => (
+						<ServerRow
+							key={host.name}
+							host={host}
+							onEdit={() => setEditing(host)}
+							onRemove={() => setRemoving(host)}
+							onForget={() => setForgetting(host)}
+							onUpdate={() => setUpdating(host)}
+						/>
+					))
 				)}
 			</SettingsSection>
 			<GlobalWorkerPlacementSection hosts={hosts} />
@@ -101,6 +119,7 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 			{editing ? <EditServerDialog host={editing} onClose={() => setEditing(null)} /> : null}
 			{removing ? <RemoveServerDialog host={removing} onClose={() => setRemoving(null)} /> : null}
 			{forgetting ? <ForgetServerDialog host={forgetting} onClose={() => setForgetting(null)} /> : null}
+			{updating ? <UpdateServerDialog host={updating} onClose={() => setUpdating(null)} /> : null}
 		</>
 	);
 }
@@ -152,10 +171,63 @@ export function serverStateDetail(host: WorkerHost, t: TFunction): string | null
 	}
 }
 
-function ServerRow({ host, onEdit, onRemove, onForget }: { host: WorkerHost; onEdit: () => void; onRemove: () => void; onForget: () => void }) {
+/** Whether this computer offers to update the server now: it is behind and no update is running. */
+export function canUpdateServer(host: WorkerHost): boolean {
+	return host.updateAvailable && host.update?.state !== "updating";
+}
+
+/** The server's last update on its row: progress, the new release, or why it failed with the log tail. */
+function ServerUpdateNote({ host }: { host: WorkerHost }) {
+	const { t } = useTranslation();
+	const update = host.update;
+	if (!update) return null;
+	switch (update.state) {
+		case "updating":
+			return (
+				<span className="mt-1 block" data-testid="server-update" role="status">
+					{t("settings.servers.updating", { version: update.to })}
+					{update.message ? <span className="text-settings-muted">{` · ${update.message}`}</span> : null}
+				</span>
+			);
+		case "failed":
+			return (
+				<span className="mt-1 grid gap-1" data-testid="server-update" role="alert">
+					<span className="text-error">{t("settings.servers.updateFailed", { version: update.to, reason: update.message ?? "" })}</span>
+					{update.logTail?.length ? (
+						<pre
+							aria-label={t("settings.servers.updateLog", { name: host.name })}
+							className="max-h-32 overflow-auto whitespace-pre-wrap rounded-sm bg-muted px-2 py-1 font-mono text-caption text-muted-foreground"
+							data-testid="server-update-log"
+						>
+							{update.logTail.join("\n")}
+						</pre>
+					) : null}
+				</span>
+			);
+		default: {
+			const finished = update.finishedAt ? Date.parse(update.finishedAt) : Number.NaN;
+			if (!Number.isFinite(finished) || Date.now() - finished > UPDATED_NOTE_MS) return null;
+			return (
+				<span className="mt-1 block text-settings-muted" data-testid="server-update" role="status">
+					{t("settings.servers.updated", { version: update.to })}
+				</span>
+			);
+		}
+	}
+}
+
+function ServerRow({ host, onEdit, onRemove, onForget, onUpdate }: { host: WorkerHost; onEdit: () => void; onRemove: () => void; onForget: () => void; onUpdate: () => void }) {
 	const { t } = useTranslation();
 	const detail = serverStateDetail(host, t);
 	const command = host.state === "needs_update" ? host.updateCommand : undefined;
+	const updatable = canUpdateServer(host);
+	// The needs-update notice offers the update itself; any other row that is behind offers it beside Edit.
+	const updateInNotice = updatable && host.state === "needs_update";
+	const updateButton = (
+		<Button aria-label={t("settings.servers.updateLabel", { name: host.name })} data-testid="server-update-button" onClick={onUpdate} size="sm" type="button" variant={updateInNotice ? "secondary" : "quiet"}>
+			{t("settings.servers.update")}
+		</Button>
+	);
 	return (
 		<SettingsRow
 			data-testid="server-row"
@@ -171,7 +243,17 @@ function ServerRow({ host, onEdit, onRemove, onForget }: { host: WorkerHost; onE
 					<span className="tabular-nums" data-testid="server-slots">
 						{t("settings.servers.slots", { used: host.liveWorkers, limit: host.workerLimit })}
 					</span>
+					{host.version ? (
+						<>
+							{" · "}
+							<span className="tabular-nums" data-testid="server-release">
+								{t("settings.servers.release", { version: host.version })}
+							</span>
+						</>
+					) : null}
 					{detail ? <span className="mt-1 block" data-testid="server-detail">{detail}</span> : null}
+					{updateInNotice ? <span className="mt-1.5 flex">{updateButton}</span> : null}
+					<ServerUpdateNote host={host} />
 					{command ? (
 						<span className="mt-1.5 flex items-center gap-2">
 							<Input
@@ -187,6 +269,7 @@ function ServerRow({ host, onEdit, onRemove, onForget }: { host: WorkerHost; onE
 				</>
 			}
 		>
+			{updatable && !updateInNotice ? updateButton : null}
 			<Button aria-label={t("settings.servers.editLabel", { name: host.name })} onClick={onEdit} size="sm" type="button" variant="quiet">
 				{t("settings.servers.edit")}
 			</Button>
@@ -484,6 +567,78 @@ function RemoveServerDialog({ host, onClose }: { host: WorkerHost; onClose: () =
 					) : null}
 					{refusal.starting > 0 ? <p className="text-xs text-settings-muted">{t("settings.servers.liveWorkersStarting", { count: refusal.starting })}</p> : null}
 					{refusal.unreachable ? <p className="text-xs text-settings-muted">{t("settings.servers.liveWorkersUnreachable")}</p> : null}
+				</div>
+			) : null}
+		</ConfirmDialog>
+	);
+}
+
+/** Why the daemon refused the update: restarting the server would stop these sessions. */
+export function updateStopsSessions(error: Error): string[] | null {
+	if (apiErrorCode(error.cause) !== "WORKER_HOST_UPDATE_WOULD_STOP_WORKERS") return null;
+	const sessions = apiErrorDetails(error.cause)?.sessions;
+	return Array.isArray(sessions) ? sessions.filter((id): id is string => typeof id === "string") : [];
+}
+
+/**
+ * Updating a server asks it, over the paired channel, to install this
+ * computer's release and restart its service; running workers keep going and
+ * the pairing stays. When the restart would stop its sessions the daemon
+ * refuses and lists them, and the dialog offers to update anyway.
+ */
+function UpdateServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => void }) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const [stopping, setStopping] = useState<string[] | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	const update = useMutation({
+		mutationFn: async (force: boolean) => {
+			const { data, error } = await apiClient.POST("/api/v1/worker-hosts/{name}/update", {
+				params: { path: { name: host.name } },
+				body: force ? { force: true } : {},
+			});
+			if (error || !data) throw apiErrorException(error);
+			return data.host;
+		},
+		onSuccess: async () => {
+			await queryClient.invalidateQueries({ queryKey: serversQueryKey });
+			onClose();
+		},
+		onError: (caught) => {
+			const sessions = updateStopsSessions(caught);
+			setStopping(sessions);
+			setError(sessions ? null : caught.message || t("settings.servers.updateStartFailed"));
+		},
+	});
+	const busy = update.isPending;
+	return (
+		<ConfirmDialog
+			open
+			onOpenChange={(open) => !open && !busy && onClose()}
+			title={t("settings.servers.updateTitle", { name: host.name })}
+			description={t("settings.servers.updateDescription")}
+			confirmLabel={stopping ? t("settings.servers.updateAnyway") : t("settings.servers.update")}
+			destructive={stopping !== null}
+			busy={busy}
+			busyLabel={t("settings.servers.updateStarting")}
+			error={error}
+			onConfirm={() => {
+				setError(null);
+				update.mutate(stopping !== null);
+			}}
+		>
+			{stopping ? (
+				<div className="grid gap-1.5" data-testid="server-update-stops" role="alert">
+					<p className="text-xs text-error">{t("settings.servers.updateStopsSessions", { name: host.name })}</p>
+					{stopping.length > 0 ? (
+						<ul className="grid gap-1 text-xs">
+							{stopping.map((id) => (
+								<li className="font-mono" key={id}>
+									{id}
+								</li>
+							))}
+						</ul>
+					) : null}
 				</div>
 			) : null}
 		</ConfirmDialog>

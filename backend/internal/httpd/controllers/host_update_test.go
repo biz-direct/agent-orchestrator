@@ -21,6 +21,7 @@ type fakeHostUpdater struct {
 	startErr error
 	started  bool
 	version  string
+	force    bool
 	checked  bool
 	next     string
 	checkErr error
@@ -31,8 +32,8 @@ func (f *fakeHostUpdater) Check(context.Context) (string, error) {
 	f.checked = true
 	return f.next, f.checkErr
 }
-func (f *fakeHostUpdater) Start(_ context.Context, version string) error {
-	f.started, f.version = true, version
+func (f *fakeHostUpdater) StartRelease(_ context.Context, version string, force bool) error {
+	f.started, f.version, f.force = true, version, force
 	if f.startErr == nil {
 		f.status.State = hostupdate.StateUpdating
 	}
@@ -179,5 +180,55 @@ func TestRemoteHostUpdateRefusesABrowserOrigin(t *testing.T) {
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusForbidden || updater.checked {
 		t.Fatalf("cross-origin check = %d, checked %v", res.StatusCode, updater.checked)
+	}
+}
+
+// FORK: a self-hosted host installs a named fork release, forced when asked,
+// and says why it refuses.
+func TestRemoteHostUpdateForkRelease(t *testing.T) {
+	updater := &fakeHostUpdater{status: hostupdate.Status{Version: "0.3.2", Supported: true, Method: hostupdate.MethodService, State: hostupdate.StateIdle, Target: "0.3.3", LogTail: []string{"==> Checksum OK"}}}
+	srv := hostUpdateServer(t, updater)
+	res, err := http.Post(srv.URL+"/api/v1/remote-host/update", "application/json", strings.NewReader(`{"version":"0.3.3","force":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Target  string   `json:"target"`
+		LogTail []string `json:"logTail"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&body)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusAccepted || updater.version != "0.3.3" || !updater.force || body.Target != "0.3.3" || len(body.LogTail) != 1 {
+		t.Fatalf("start = %d %+v, updater %+v", res.StatusCode, body, updater)
+	}
+
+	for startErr, want := range map[error]struct {
+		status int
+		code   string
+	}{
+		hostupdate.ErrInvalidVersion:                                        {http.StatusBadRequest, "HOST_UPDATE_VERSION_INVALID"},
+		hostupdate.ErrCurrent:                                               {http.StatusConflict, "HOST_UPDATE_CURRENT"},
+		hostupdate.ErrReleaseUnavailable:                                    {http.StatusConflict, "HOST_UPDATE_RELEASE_UNAVAILABLE"},
+		&hostupdate.SessionsError{Sessions: []string{"vm-ao-1", "vm-ao-2"}}: {http.StatusConflict, "HOST_UPDATE_WOULD_STOP_SESSIONS"},
+	} {
+		srv := hostUpdateServer(t, &fakeHostUpdater{startErr: startErr})
+		res, err := http.Post(srv.URL+"/api/v1/remote-host/update", "application/json", strings.NewReader(`{"version":"0.3.3"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var refused struct {
+			Code    string `json:"code"`
+			Details struct {
+				Sessions []string `json:"sessions"`
+			} `json:"details"`
+		}
+		_ = json.NewDecoder(res.Body).Decode(&refused)
+		_ = res.Body.Close()
+		if res.StatusCode != want.status || refused.Code != want.code {
+			t.Errorf("%v: got %d %q, want %d %s", startErr, res.StatusCode, refused.Code, want.status, want.code)
+		}
+		if want.code == "HOST_UPDATE_WOULD_STOP_SESSIONS" && len(refused.Details.Sessions) != 2 {
+			t.Errorf("sessions not listed: %+v", refused)
+		}
 	}
 }

@@ -34,6 +34,7 @@ type RemoteError struct {
 	Status  int
 	Code    string
 	Message string
+	Details map[string]any
 }
 
 func (e *RemoteError) Error() string {
@@ -155,11 +156,12 @@ func (c *client) bound(ctx context.Context) (context.Context, context.CancelFunc
 func remoteErrorFrom(status int, raw []byte) error {
 	remote := &RemoteError{Status: status}
 	var envelope struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
+		Code    string         `json:"code"`
+		Message string         `json:"message"`
+		Details map[string]any `json:"details"`
 	}
 	if json.Unmarshal(raw, &envelope) == nil {
-		remote.Code, remote.Message = envelope.Code, envelope.Message
+		remote.Code, remote.Message, remote.Details = envelope.Code, envelope.Message, envelope.Details
 	}
 	return remote
 }

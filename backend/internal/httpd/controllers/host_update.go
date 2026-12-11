@@ -16,7 +16,8 @@ import (
 // HostUpdater is the hostupdate.Updater surface the controller uses.
 type HostUpdater interface {
 	Status(context.Context) hostupdate.Status
-	Start(ctx context.Context, version string) error
+	// FORK: StartRelease replaces upstream's Start; see hostupdate.StartRelease.
+	StartRelease(ctx context.Context, version string, force bool) error
 	Check(context.Context) (string, error)
 }
 
@@ -50,7 +51,16 @@ func (c *HostUpdateController) start(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	switch err := c.Updater.Start(r.Context(), in.Version); {
+	var sessions *hostupdate.SessionsError
+	switch err := c.Updater.StartRelease(r.Context(), in.Version, in.Force); {
+	case errors.Is(err, hostupdate.ErrInvalidVersion):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "HOST_UPDATE_VERSION_INVALID", err.Error(), nil)
+	case errors.Is(err, hostupdate.ErrCurrent):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "HOST_UPDATE_CURRENT", err.Error(), nil)
+	case errors.Is(err, hostupdate.ErrReleaseUnavailable):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "HOST_UPDATE_RELEASE_UNAVAILABLE", err.Error(), nil)
+	case errors.As(err, &sessions):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "HOST_UPDATE_WOULD_STOP_SESSIONS", err.Error(), map[string]any{"sessions": sessions.Sessions})
 	case errors.Is(err, hostupdate.ErrUnsupported):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "HOST_UPDATE_UNSUPPORTED", err.Error(), nil)
 	case errors.Is(err, hostupdate.ErrInProgress):
@@ -80,5 +90,5 @@ func (c *HostUpdateController) check(w http.ResponseWriter, r *http.Request) {
 }
 
 func hostUpdateResponse(status hostupdate.Status) RemoteHostUpdateResponse {
-	return RemoteHostUpdateResponse{Version: status.Version, Supported: status.Supported, Method: status.Method, State: string(status.State), Error: status.Error}
+	return RemoteHostUpdateResponse{Version: status.Version, Supported: status.Supported, Method: status.Method, State: string(status.State), Error: status.Error, Target: status.Target, LogTail: status.LogTail}
 }
