@@ -19,6 +19,7 @@ const (
 // PlacementReason names the input that decided where a session runs.
 type PlacementReason string
 
+// Placement reasons, one per input to the decision.
 const (
 	PlacementOverride        PlacementReason = "override"
 	PlacementNoHosts         PlacementReason = "no_hosts"
