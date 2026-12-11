@@ -20,12 +20,17 @@ type WorkerHostService interface {
 	Get(context.Context, string) (workerhost.HostView, error)
 	UpdateSettings(context.Context, string, workerhost.SettingsChange) (workerhost.HostView, error)
 	Check(context.Context, string) (workerhost.HostView, error)
-	Remove(context.Context, string) error
+	Remove(ctx context.Context, name string, forget bool) error
 }
 
 // WorkerHostNameParam is the {name} path parameter of the worker-host routes.
 type WorkerHostNameParam struct {
 	Name string `path:"name" description:"Name this computer saved the worker host under."`
+}
+
+// RemoveWorkerHostQuery is the query string of DELETE /api/v1/worker-hosts/{name}.
+type RemoveWorkerHostQuery struct {
+	Forget bool `query:"forget,omitempty" description:"Forget a server that cannot be reached now, with its live workers: they are dropped from this computer and anything still running on that machine is left as is. Refused with WORKER_HOST_REACHABLE while the server answers."`
 }
 
 // WorkerHostView is a paired worker host with its settings and last known
@@ -195,7 +200,7 @@ func (c *WorkerHostsController) remove(w http.ResponseWriter, r *http.Request) {
 	if c.unavailable(w, r, "DELETE", "/api/v1/worker-hosts/{name}") {
 		return
 	}
-	if err := c.Svc.Remove(r.Context(), chi.URLParam(r, "name")); err != nil {
+	if err := c.Svc.Remove(r.Context(), chi.URLParam(r, "name"), r.URL.Query().Get("forget") == "true"); err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}

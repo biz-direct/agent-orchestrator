@@ -176,6 +176,15 @@ func (m *Service) cleanupPreparedCloneAfterFailure(ctx context.Context, prepared
 		Path: prepared.Path, PreparationID: prepared.PreparationID,
 	}); err != nil {
 		m.logger.Warn("project: failed to clean up prepared clone", "path", prepared.Path, "error", err)
+		return
+	}
+	removeEmptyDir(prepared.createdParent)
+}
+
+// removeEmptyDir removes a folder this clone created, only while it is empty.
+func removeEmptyDir(path string) {
+	if path != "" {
+		_ = os.Remove(path)
 	}
 }
 
@@ -212,17 +221,25 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, onProgress fu
 		return ClonePreparationResult{}, apierr.Invalid("CLONE_DESTINATION_UNAVAILABLE", "The clone destination could not be inspected.", map[string]any{"path": target})
 	}
 
+	// A destination folder this clone creates is removed again when the clone
+	// fails, so a failed attempt leaves nothing behind and can be retried.
+	createdParent := ""
+	if _, err := os.Lstat(parent); errors.Is(err, os.ErrNotExist) {
+		createdParent = parent
+	}
 	if err := os.MkdirAll(parent, 0o750); err != nil {
 		return ClonePreparationResult{}, apierr.Invalid("CLONE_DESTINATION_UNAVAILABLE", "Orchestrator could not create the destination folder.", nil)
 	}
 	temporaryPath, err := os.MkdirTemp(parent, ".ao-clone-")
 	if err != nil {
+		removeEmptyDir(createdParent)
 		return ClonePreparationResult{}, apierr.Invalid("CLONE_DESTINATION_UNAVAILABLE", "Orchestrator could not prepare the selected clone destination.", nil)
 	}
 	cleanupPath := temporaryPath
 	defer func() {
 		if cleanupPath != "" {
 			_ = os.RemoveAll(cleanupPath)
+			removeEmptyDir(createdParent)
 		}
 	}()
 
@@ -274,7 +291,7 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, onProgress fu
 			}
 			continue
 		}
-		return ClonePreparationResult{}, apierr.Invalid("GIT_CLONE_FAILED", "Could not clone this repository. Check the URL, your Git credentials, and your network connection.", nil)
+		return ClonePreparationResult{}, cloneFailedError(remoteURL, stderr.String())
 	}
 	if ctx.Err() != nil {
 		return ClonePreparationResult{}, apierr.Invalid("GIT_CLONE_CANCELLED", "Repository cloning was cancelled.", nil)
@@ -289,9 +306,8 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, onProgress fu
 	if err := os.Rename(temporaryPath, target); err != nil {
 		return ClonePreparationResult{}, apierr.Conflict("CLONE_DESTINATION_EXISTS", "The clone destination became unavailable before the repository could be created.", map[string]any{"path": target})
 	}
-	cleanupPath = target
 	cleanupPath = ""
-	return ClonePreparationResult{Path: target, RemoteURL: remoteURL, PreparationID: preparationID}, nil
+	return ClonePreparationResult{Path: target, RemoteURL: remoteURL, PreparationID: preparationID, createdParent: createdParent}, nil
 }
 
 // Git may print a URL containing secrets. Inspect bounded output for retry
