@@ -2590,10 +2590,10 @@ type sessionParker interface {
 	Wake(ctx context.Context, id domain.SessionID) (domain.Session, error)
 }
 
-func (c *SessionsController) parker(w http.ResponseWriter, r *http.Request, path string) (sessionParker, bool) {
+func (c *SessionsController) parker(w http.ResponseWriter, r *http.Request, route string) (sessionParker, bool) {
 	parker, ok := c.Svc.(sessionParker)
 	if c.Svc == nil || !ok {
-		apispec.NotImplemented(w, r, "POST", path)
+		apispec.NotImplemented(w, r, "POST", route)
 		return nil, false
 	}
 	return parker, true

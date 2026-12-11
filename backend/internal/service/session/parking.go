@@ -97,7 +97,10 @@ func (s *Service) resumeParked(ctx context.Context, id domain.SessionID) (Resume
 		return ResumeAgentOutcome{}, false, nil
 	}
 	parked, err := manager.IsParked(ctx, id)
-	if err != nil || !parked {
+	if err != nil {
+		return ResumeAgentOutcome{}, true, toAPIError(err)
+	}
+	if !parked {
 		return ResumeAgentOutcome{}, false, nil
 	}
 	session, err := s.Wake(ctx, id)
