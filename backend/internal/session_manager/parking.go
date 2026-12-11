@@ -274,6 +274,9 @@ func (m *Manager) wakeParked(ctx context.Context, rec domain.SessionRecord, fact
 	if err := ps.ClearSessionParking(context.WithoutCancel(ctx), rec.ID); err != nil {
 		m.logger.Warn("woke a parked session but could not clear its parked fact", "sessionID", rec.ID, "error", err)
 	}
+	if err := m.waitForWakeInput(ctx, rec.ID); err != nil {
+		return "", errors.Errorf("wake %s: wait for input: %w", rec.ID, err)
+	}
 	notice := ParkResumeNotice(fact)
 	var errs []error
 	for _, text := range fact.PendingMessages {
@@ -287,20 +290,55 @@ func (m *Manager) wakeParked(ctx context.Context, rec domain.SessionRecord, fact
 	return notice, errors.Join(errs...)
 }
 
+// resumeParked starts rec's agent again on its exact conversation. An agent
+// that is already running, after a wake that failed only once it had
+// started, is left as it is.
 func (m *Manager) resumeParked(ctx context.Context, rec domain.SessionRecord) error {
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		if m.chat == nil {
+			return ErrIncompleteHandle
+		}
 		if err := m.WakeHibernatedChat(ctx, rec.ID); err != nil {
 			return err
 		}
 		return m.chat.DrainChatQueue(ctx, rec.ID)
 	}
 	defer m.updateStops.release(rec.ID)
-	if _, err := m.resumeAgentWithMode(ctx, rec.ID, true, nil); err != nil {
-		return err
+	if rec.Activity.State != domain.ActivityExited {
+		return nil
 	}
-	readyCtx, cancel := context.WithTimeout(ctx, parkWakeReadyLimit)
+	_, err := m.resumeAgentWithMode(ctx, rec.ID, true, nil)
+	return err
+}
+
+// waitForWakeInput waits until a woken terminal accepts input: the session
+// guard refuses a new launch until the agent's first hook has reported.
+func (m *Manager) waitForWakeInput(ctx context.Context, id domain.SessionID) error {
+	ctx, cancel := context.WithTimeout(ctx, parkWakeReadyLimit)
 	defer cancel()
-	return m.WaitForMessageDeliveryReady(readyCtx, rec.ID)
+	ticker := time.NewTicker(messageDeliveryReadyPoll)
+	defer ticker.Stop()
+	for {
+		rec, err := m.getRecord(ctx, id)
+		if err != nil {
+			return err
+		}
+		switch {
+		case rec.IsTerminated:
+			return ErrTerminated
+		case rec.Activity.State == domain.ActivityExited:
+			return ErrAgentExited
+		case domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI,
+			!rec.FirstSignalAt.IsZero(),
+			!m.harnessStartupSignalGatesInput(rec.Harness):
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 // ParkResumeNotice is the one line that precedes the first message a parked
