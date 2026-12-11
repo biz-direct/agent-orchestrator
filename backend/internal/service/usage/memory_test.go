@@ -211,8 +211,8 @@ func TestSystemMemoryDerivesSwapRateFromCounters(t *testing.T) {
 	}
 	// Nothing earlier to measure against: the zero is unknown, and the graph
 	// must be able to tell it from an idle machine.
-	if first.CPUMeasured {
-		t.Fatal("first sample must not claim a measured CPU rate")
+	if first.CPUMeasured || first.SwapMeasured {
+		t.Fatal("first sample must not claim a measured CPU or swap rate")
 	}
 	pages += 1024                   // 4 MiB in 2s
 	busy, idle = busy+300, idle+300 // half the elapsed ticks were busy
@@ -221,8 +221,8 @@ func TestSystemMemoryDerivesSwapRateFromCounters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.SwapBytesPerSec != 2<<20 {
-		t.Fatalf("swap rate = %v, want 2 MiB/s", second.SwapBytesPerSec)
+	if second.SwapBytesPerSec != 2<<20 || !second.SwapMeasured {
+		t.Fatalf("swap rate = %v measured=%v, want 2 MiB/s measured", second.SwapBytesPerSec, second.SwapMeasured)
 	}
 	if second.CPUPercent != 50 || !second.CPUMeasured {
 		t.Fatalf("cpu = %v measured=%v, want 50 measured", second.CPUPercent, second.CPUMeasured)
@@ -487,5 +487,60 @@ func TestSystemMemoryCoalescesConcurrentReads(t *testing.T) {
 	}
 	if got := reads.Load(); got != 1 {
 		t.Fatalf("host read %d times for %d concurrent callers; want one shared read", got, callers)
+	}
+}
+
+// TestSystemMemorySwapRateUnknownWithoutAPageSize: Windows counts no swap
+// traffic, so a second reading still has no swap rate to report, and the
+// zero must not read as "not swapping".
+func TestSystemMemorySwapRateUnknownWithoutAPageSize(t *testing.T) {
+	now := time.Unix(3000, 0)
+	r := NewMemoryReader(MemoryReaderDeps{Store: memStore{}, Runtime: memRuntime{}, Now: func() time.Time { return now }})
+	r.ReadSystem = func() (procmem.System, error) {
+		return procmem.System{TotalBytes: 16 << 30, AvailableBytes: 4 << 30, CPUCount: 8, Load1: -1}, nil
+	}
+	if _, err := r.SystemMemory(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Second)
+	second, err := r.SystemMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.SwapMeasured {
+		t.Fatalf("no page size means no swap rate, got %+v", second)
+	}
+}
+
+// TestSystemMemorySwapRateUnmeasuredAfterALongGap: with nobody polling for an
+// hour, the counter delta is an hour-long average, not the current swapping.
+// It reads as unmeasured, and the next read measures from the new baseline.
+func TestSystemMemorySwapRateUnmeasuredAfterALongGap(t *testing.T) {
+	now := time.Unix(4000, 0)
+	pages := uint64(100)
+	r := NewMemoryReader(MemoryReaderDeps{Store: memStore{}, Runtime: memRuntime{}, Now: func() time.Time { return now }})
+	r.ReadSystem = func() (procmem.System, error) {
+		return procmem.System{TotalBytes: 16 << 30, AvailableBytes: 4 << 30, SwapPages: pages, SwapPageBytes: 4096, CPUCount: 8}, nil
+	}
+	if _, err := r.SystemMemory(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	pages += 1 << 20
+	now = now.Add(time.Hour)
+	late, err := r.SystemMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if late.SwapMeasured || late.SwapBytesPerSec != 0 {
+		t.Fatalf("after an hour the swap rate must be unmeasured, got %v measured=%v", late.SwapBytesPerSec, late.SwapMeasured)
+	}
+	pages += 1024 // 4 MiB in 2s
+	now = now.Add(2 * time.Second)
+	next, err := r.SystemMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !next.SwapMeasured || next.SwapBytesPerSec != 2<<20 {
+		t.Fatalf("next read should measure from the new baseline: %v measured=%v", next.SwapBytesPerSec, next.SwapMeasured)
 	}
 }

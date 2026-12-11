@@ -340,9 +340,11 @@ func (c *UsageController) listMemory(w http.ResponseWriter, r *http.Request) {
 	if sys, sysErr := c.Memory.SystemMemory(r.Context()); sysErr == nil {
 		system = &SystemMemoryResponse{
 			TotalBytes: sys.TotalBytes, AvailableBytes: sys.AvailableBytes,
-			SwapTotalBytes: sys.SwapTotalBytes, SwapUsedBytes: sys.SwapUsedBytes, SwapBytesPerSec: sys.SwapBytesPerSec,
+			SwapTotalBytes: sys.SwapTotalBytes, SwapUsedBytes: sys.SwapUsedBytes,
+			SwapBytesPerSec: sys.SwapBytesPerSec, SwapMeasured: sys.SwapMeasured,
 			CPUCount: sys.CPUCount, Load1: sys.Load1, CPUPercent: sys.CPUPercent, CPUMeasured: sys.CPUMeasured,
 			PressureRaw: sys.PressureRaw, PressureSource: sys.PressureSource,
+			PressureLevel: procmem.PressureLevel(sys.PressureRaw, sys.PressureSource),
 		}
 	}
 	var app *AppMemoryResponse

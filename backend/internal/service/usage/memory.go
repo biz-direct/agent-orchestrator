@@ -204,8 +204,13 @@ func (r *MemoryReader) readSystemMemory(ctx context.Context) (domain.SystemMemor
 		CPUCount: sys.CPUCount, Load1: sys.Load1,
 		PressureRaw: sys.PressureRaw, PressureSource: sys.PressureSource,
 	}
-	if gap := now.Sub(lastAt).Seconds(); !lastAt.IsZero() && gap > 0 && sys.SwapPages >= last.SwapPages {
-		out.SwapBytesPerSec = float64(sys.SwapPages-last.SwapPages) * float64(sys.SwapPageBytes) / gap
+	// Past cpuRateMaxGap the rate would be a long average (a headless daemon
+	// nobody polled for an hour), not the current swapping: report it
+	// unmeasured. This reading is the new baseline either way.
+	if gap := now.Sub(lastAt); !lastAt.IsZero() && gap > 0 && gap <= cpuRateMaxGap && sys.SwapPages >= last.SwapPages {
+		out.SwapBytesPerSec = float64(sys.SwapPages-last.SwapPages) * float64(sys.SwapPageBytes) / gap.Seconds()
+		// A reader that doesn't know its page size counts no swap traffic.
+		out.SwapMeasured = sys.SwapPageBytes > 0
 	}
 	switch {
 	case !lastAt.IsZero() && sys.CPUTotalTicks > last.CPUTotalTicks && sys.CPUBusyTicks >= last.CPUBusyTicks:

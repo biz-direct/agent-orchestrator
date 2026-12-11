@@ -40149,6 +40149,12 @@ components:
         load1:
           format: double
           type: number
+        pressureLevel:
+          enum:
+          - normal
+          - warn
+          - critical
+          type: string
         pressureRaw:
           format: double
           minimum: 0
@@ -40163,6 +40169,8 @@ components:
           format: double
           minimum: 0
           type: number
+        swapMeasured:
+          type: boolean
         swapTotalBytes:
           minimum: 0
           type: integer
@@ -40178,12 +40186,14 @@ components:
       - swapTotalBytes
       - swapUsedBytes
       - swapBytesPerSec
+      - swapMeasured
       - cpuCount
       - load1
       - cpuPercent
       - cpuMeasured
       - pressureRaw
       - pressureSource
+      - pressureLevel
       type: object
     SystemRequirement:
       properties:

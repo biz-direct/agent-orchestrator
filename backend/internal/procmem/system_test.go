@@ -152,3 +152,31 @@ func TestParseLoadavgDividesByItsOwnScale(t *testing.T) {
 		t.Fatalf("a short buffer must read as zero, got %v", got)
 	}
 }
+
+// TestPressureLevelMatchesTheBoardsLight pins the same cut-offs the board's
+// pressure light uses (pressureStateFromRaw in product-ui), per source.
+func TestPressureLevelMatchesTheBoardsLight(t *testing.T) {
+	cases := []struct {
+		raw    float64
+		source string
+		want   string
+	}{
+		{0, PressureSourcePSI, PressureLevelNormal},
+		{4.9, PressureSourcePSI, PressureLevelNormal},
+		{5, PressureSourcePSI, PressureLevelWarn},
+		{20, PressureSourcePSI, PressureLevelWarn},
+		{20.1, PressureSourcePSI, PressureLevelCritical},
+		{1, PressureSourceMemoryStatus, PressureLevelNormal},
+		{2, PressureSourceMemoryStatus, PressureLevelWarn},
+		{4, PressureSourceMemoryStatus, PressureLevelCritical},
+		{75, PressureSourceAvailablePct, PressureLevelNormal},
+		{75.1, PressureSourceAvailablePct, PressureLevelWarn},
+		{90, PressureSourceAvailablePct, PressureLevelWarn},
+		{90.1, PressureSourceAvailablePct, PressureLevelCritical},
+	}
+	for _, c := range cases {
+		if got := PressureLevel(c.raw, c.source); got != c.want {
+			t.Errorf("PressureLevel(%v, %q) = %q, want %q", c.raw, c.source, got, c.want)
+		}
+	}
+}

@@ -58,6 +58,41 @@ const (
 	PressureSourceMemoryStatus = "memorystatus"
 )
 
+// Pressure levels: the board's pressure light shows these three, and the CLI
+// and parking speak the same words.
+const (
+	PressureLevelNormal   = "normal"
+	PressureLevelWarn     = "warn"
+	PressureLevelCritical = "critical"
+)
+
+// PressureLevel turns a raw pressure reading into normal, warn or critical.
+// The thresholds match the board's light (pressureStateFromRaw in
+// packages/product-ui/src/resource-presentation.ts): change both together.
+func PressureLevel(raw float64, source string) string {
+	var warn, critical bool
+	switch source {
+	case PressureSourcePSI:
+		// A few percent of stall time already feels sluggish.
+		warn, critical = raw >= 5, raw > 20
+	case PressureSourceMemoryStatus:
+		// macOS's own kernel verdict: 1 normal, 2 warn, 4 critical.
+		warn, critical = raw >= 2, raw >= 4
+	default:
+		// 100 minus the available percent: the classic 25% and 10% free
+		// cut-offs sit at 75 and 90.
+		warn, critical = raw > 75, raw > 90
+	}
+	switch {
+	case critical:
+		return PressureLevelCritical
+	case warn:
+		return PressureLevelWarn
+	default:
+		return PressureLevelNormal
+	}
+}
+
 // Pressure is the machine's memory-pressure verdict alone, the reading the
 // board's light polls between full samples: cheap on every platform because
 // it walks no process and, on macOS, starts no program.
