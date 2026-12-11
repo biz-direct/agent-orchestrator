@@ -19,7 +19,8 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { terminalTargetBelongsToSession, type TerminalTarget } from "../types/terminal";
-import { sessionAgentExited, sessionIsActive, type WorkspaceSession } from "../types/workspace";
+import { sessionAgentExited, sessionIsActive, sessionParked, type WorkspaceSession } from "../types/workspace";
+import { ParkedSessionNotice } from "./ParkedSessionNotice";
 import { ResumeAgentControl } from "./ResumeAgentControl";
 import { useUiStore, type Theme } from "../stores/ui-store";
 import {
@@ -1496,10 +1497,14 @@ function AttachedTerminal({
 	// as it does locally (for its own organization only: a guest gets no strip).
 	const cloudEnded = Boolean(session?.cloud) && terminalTarget?.kind !== "reviewer" && terminalTarget?.kind !== "shell" &&
 		(sessionAgentExited(session) || (!isSessionActive && !sharedCloudSession));
-	const showEndedState = showEndedStatePreview && (!session?.cloud || cloudEnded) && !isBoxComingUp && !booting && !coverLabel;
+	// A parked worker is resting, not ended: its saved terminal stays readable
+	// under a strip that offers Wake, and nothing resumes it until then.
+	const showParked = terminalTarget?.kind === "worker" && Boolean(session) && sessionParked(session) && !session?.cloud;
+	const showEndedState = showEndedStatePreview && !showParked && (!session?.cloud || cloudEnded) && !isBoxComingUp && !booting && !coverLabel;
 
 	return (
 		<div className="terminal-surface flex h-full min-h-0 flex-col" data-telemetry-surface="terminal" data-testid="session-terminal">
+			{showParked && session ? <ParkedSessionNotice placement="terminal" session={session} /> : null}
 			{showEndedState && (
 				<TerminalEndedStrip
 					canRestore={canRestoreSession}

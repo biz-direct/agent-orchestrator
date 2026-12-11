@@ -58,6 +58,11 @@ export type BoardSessionPresentation = {
 	 * or when every live PR is in one state.
 	 */
 	prMix?: { lead?: string; detail: string };
+	/**
+	 * A muted line after the status phrase when the PR mix has none, such as a
+	 * parked worker's reason and wake time ("Parked · by hand · wakes 14:30").
+	 */
+	statusDetail?: string;
 	statusReadiness?: "checking" | "ready" | "unavailable";
 	/**
 	 * Daemon-confirmed termination fact. `status` can already read "merged"
@@ -311,6 +316,8 @@ export function SessionCardView({
 			? "text-status-exited"
 			: session.displayStatus === "Merged"
 				? "text-status-merged"
+				: session.displayStatus === "Parked"
+				? "text-muted-foreground"
 				// The daemon's phrase decides; `status` only speaks for a daemon too old
 				// to send one (a PR stacked on another session's PR can still read
 				// "mergeable" there while the phrase says it waits on its parent).
@@ -330,7 +337,7 @@ export function SessionCardView({
 					(session.displayStatus ? getDisplayStatusLabel(session.displayStatus, translate) : badge.label));
 	const statusDetail =
 		session.statusReadiness !== "checking" && session.statusReadiness !== "unavailable" && !statusPresentation
-			? session.prMix?.detail
+			? (session.prMix?.detail ?? session.statusDetail)
 			: undefined;
 	// Additive summary footer, not a replacement for renderedStatusLabel: it
 	// only appears once the daemon confirms the session is actually finished
@@ -594,6 +601,7 @@ function boardSessionNeedsAttention(session: BoardSessionPresentation): boolean 
 		case "CI failing":
 		case "Merge conflicts":
 		case "Changes requested":
+		case "Wake failed":
 			return true;
 		case undefined:
 			return (

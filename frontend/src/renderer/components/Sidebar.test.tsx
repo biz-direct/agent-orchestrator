@@ -3135,6 +3135,7 @@ describe("Sidebar", () => {
 			["Copy path", "C"],
 			["Rename", "R"],
 			["Pin session", "P"],
+			["Park", null],
 			["Fork session", "F"],
 			["Move to cloud…", null],
 			["Copy session link", null],

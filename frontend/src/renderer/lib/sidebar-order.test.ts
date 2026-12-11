@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
-import { buildSidebarSessionOrder, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder } from "./sidebar-order";
+import { sessionAttentionZone, sessionNeedsAttention } from "../types/workspace";
+import { buildSidebarSessionOrder, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, orderGroupSessions, pinnedFirst, pruneGroupOrder, sessionWantsAttention, splitGroupOrder } from "./sidebar-order";
 
 function row(id: string, pinnedAt?: string, kind: WorkspaceSession["kind"] = "worker"): WorkspaceSession {
 	return {
@@ -94,5 +95,32 @@ describe("pinnedFirst", () => {
 
 	it("ignores pins for items that are not listed", () => {
 		expect(pinnedFirst(["a", "b"], (id) => id, ["gone"])).toEqual(["a", "b"]);
+	});
+});
+
+describe("a parked worker and attention", () => {
+	const parked = { ...row("parked"), status: "parked" as const, displayStatus: "Parked", parked: { parkedAt: "2026-06-30T00:00:00Z", reason: "manual" as const } };
+	const wakeFailed = {
+		...parked,
+		id: "wake-failed",
+		displayStatus: "Wake failed",
+		parked: { ...parked.parked, wakeFailedAt: "2026-06-30T00:05:00Z", wakeError: "resume failed" },
+	};
+
+	it("leaves a resting parked worker out of the next-attention jump", () => {
+		expect(sessionAttentionZone(parked)).toBe("working");
+		expect(sessionNeedsAttention(parked)).toBe(false);
+		expect(sessionWantsAttention(parked)).toBe(false);
+	});
+
+	it("puts a worker whose wake failed in the next-attention jump", () => {
+		expect(sessionAttentionZone(wakeFailed)).toBe("action");
+		expect(sessionNeedsAttention(wakeFailed)).toBe(true);
+		expect(sessionWantsAttention(wakeFailed)).toBe(true);
+	});
+
+	it("does not ask for attention once a wake-failed worker is terminated", () => {
+		const ended = { ...wakeFailed, status: "terminated" as const, isTerminated: true };
+		expect(sessionNeedsAttention(ended)).toBe(false);
 	});
 });

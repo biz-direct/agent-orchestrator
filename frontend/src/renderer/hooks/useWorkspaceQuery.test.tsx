@@ -964,6 +964,8 @@ describe("useWorkspaceQuery", () => {
 						{ id: "working", projectId: "proj-1", displayName: "Working", harness: "codex", status: "working", updatedAt: "2026-08-01T00:00:00Z" },
 						{ id: "merged", projectId: "proj-1", displayName: "Merged", harness: "codex", status: "merged", updatedAt: "2026-08-01T00:00:00Z" },
 						{ id: "orchestrator", projectId: "proj-1", displayName: "Orchestrator", harness: "codex", kind: "orchestrator", status: "needs_input", updatedAt: "2026-08-01T00:00:00Z" },
+						{ id: "parked", projectId: "proj-1", displayName: "Parked", harness: "codex", status: "parked", displayStatus: "Parked", parked: { parkedAt: "2026-08-01T00:00:00Z", reason: "manual" }, updatedAt: "2026-08-01T00:00:00Z" },
+						{ id: "wake-failed", projectId: "proj-1", displayName: "Wake failed", harness: "codex", status: "parked", displayStatus: "Wake failed", parked: { parkedAt: "2026-08-01T00:00:00Z", reason: "manual", wakeFailedAt: "2026-08-01T00:05:00Z", wakeError: "resume failed" }, updatedAt: "2026-08-01T00:00:00Z" },
 					],
 				},
 				error: undefined,
@@ -975,6 +977,8 @@ describe("useWorkspaceQuery", () => {
 		expect(result.current.data).toEqual([
 			{ projectId: "proj-1", projectName: "my-app", sessionId: "needs-input", title: "Needs input", zone: "action" },
 			{ projectId: "proj-1", projectName: "my-app", sessionId: "mergeable", title: "Mergeable", zone: "merge" },
+			// A parked worker rests out of the tray; one whose wake failed needs action.
+			{ projectId: "proj-1", projectName: "my-app", sessionId: "wake-failed", title: "Wake failed", zone: "action" },
 		]);
 	});
 });

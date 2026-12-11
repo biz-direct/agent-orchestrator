@@ -54,6 +54,40 @@ const progressLabels: BoardPullRequestLabels = {
 };
 
 describe("SessionsBoardView", () => {
+	const cardLabels = { formatTime: () => "now", intakeIssue: (id: string) => id, pr: progressLabels, updatedAt: (at: string) => at };
+
+	it("shows a parked worker as Parked with its reason and wake time, quietly", () => {
+		render(<SessionCardView externalLink={ExternalLink}
+			labels={cardLabels}
+			renderAvatar={() => null}
+			session={{ ...baseSession, status: "parked", activity: { state: "exited", lastActivityAt: "" }, displayStatus: "Parked", statusDetail: "Parked by hand · wakes 14:30" }} />);
+		const status = screen.getByTestId("session-status");
+		expect(status).toHaveTextContent("Parked · Parked by hand · wakes 14:30");
+		expect(status).toHaveClass("text-muted-foreground");
+		expect(status).not.toHaveClass("text-status-needs-you", "text-status-exited");
+		expect(screen.getByTestId("board-session-card")).not.toHaveClass("animate-attention-card-pulse");
+		expect(status.querySelector(".animate-spin")).toBeNull();
+	});
+
+	it("raises attention for a parked worker whose wake failed, with the reason", () => {
+		render(<SessionCardView externalLink={ExternalLink}
+			labels={cardLabels}
+			renderAvatar={() => null}
+			session={{ ...baseSession, status: "parked", displayStatus: "Wake failed", statusDetail: "native resume refused" }} />);
+		const status = screen.getByTestId("session-status");
+		expect(status).toHaveTextContent("Wake failed · native resume refused");
+		expect(status).toHaveClass("text-status-needs-you");
+		expect(screen.getByTestId("board-session-card")).toHaveClass("animate-attention-card-pulse");
+	});
+
+	it("keeps an exited worker as it was", () => {
+		render(<SessionCardView externalLink={ExternalLink}
+			labels={cardLabels}
+			renderAvatar={() => null}
+			session={{ ...baseSession, status: "exited", displayStatus: "Exited" }} />);
+		expect(screen.getByTestId("session-status")).toHaveTextContent(/^Exited$/);
+	});
+
 	it.each(["checking", "unavailable"] as const)("withholds provisional activity while %s", (statusReadiness) => {
 		render(<SessionCardView externalLink={ExternalLink}
 			labels={{ formatTime: () => "now", intakeIssue: (id) => id, pr: progressLabels, updatedAt: (at) => at }}

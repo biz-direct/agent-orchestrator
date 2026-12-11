@@ -1,7 +1,7 @@
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Archive, Cloud, Code2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Link, LogOut, Pencil, Pin, PinOff, Play } from "@/components/app-icons";
+import { Archive, Cloud, Code2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Link, LogOut, Pause, Pencil, Pin, PinOff, Play } from "@/components/app-icons";
 import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { useCanMoveSessionHere } from "../hooks/useCanMoveSessionHere";
@@ -15,6 +15,7 @@ import { isBotSession } from "../lib/bots";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { sessionLink } from "../lib/session-links";
 import { sessionBranchPresentation } from "../lib/session-branch";
+import { canParkSession, canWakeSession, useParkSession, useWakeSession } from "../lib/session-parking";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, primaryPR, sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { MenuEntries, type MenuEntry } from "./menu-model";
@@ -78,6 +79,11 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	// its organization's Cloud can push a session's branch.
 	const canMoveHere = useCanMoveSessionHere(session);
 	const leaveSupported = useLeaveShareSupported();
+	// The menu closes as soon as an item is picked, so the outcome is reported
+	// from the promise; the mutation keeps the wake visible to other surfaces.
+	const parkTarget = { id: session?.id ?? "", hostId: session?.hostId };
+	const { mutateAsync: park } = useParkSession(parkTarget);
+	const { mutateAsync: wake } = useWakeSession(parkTarget);
 	if (!session) return [];
 
 	const branch = sessionBranchPresentation(session).branch;
@@ -132,6 +138,35 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	}
 	if (canResume) {
 		entries.push({ kind: "item", id: "session-resume", icon: <Play aria-hidden="true" />, label: t("command.resumeAgent"), onSelect: resume });
+	}
+	// Park stops a running worker's agent to free memory; a busy one is
+	// refused by the daemon, and the toast says why. Wake brings a parked one
+	// back on its exact conversation, and retries a wake that failed.
+	if (canParkSession(session)) {
+		entries.push({
+			kind: "item",
+			id: "session-park",
+			icon: <Pause aria-hidden="true" />,
+			label: t("parking.park"),
+			onSelect: () => {
+				park(undefined).catch((error: unknown) => {
+					showGlobalToast(t("parking.parkFailed"), error instanceof Error ? error.message : undefined, "error");
+				});
+			},
+		});
+	}
+	if (canWakeSession(session)) {
+		entries.push({
+			kind: "item",
+			id: "session-wake",
+			icon: <Play aria-hidden="true" />,
+			label: session.parked?.wakeFailedAt ? t("parking.retryWake") : t("parking.wake"),
+			onSelect: () => {
+				wake().catch((error: unknown) => {
+					showGlobalToast(t("parking.wakeFailedToast"), error instanceof Error ? error.message : undefined, "error");
+				});
+			},
+		});
 	}
 	// Forks at the latest finished turn; terminal sessions have no turn rows,
 	// so this is their way to fork. A session that can't be forked shows the
