@@ -1152,6 +1152,17 @@ type SessionNumFloor struct {
 	MaxNum   int64
 }
 
+type SessionParking struct {
+	SessionID       string
+	ParkedAt        time.Time
+	Reason          string
+	Note            string
+	Launch          string
+	WakeFailedAt    sql.NullTime
+	WakeError       string
+	PendingMessages string
+}
+
 type SessionPipelineIntent struct {
 	SessionID   string
 	ProjectID   string

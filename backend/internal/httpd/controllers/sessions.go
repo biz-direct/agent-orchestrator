@@ -318,6 +318,8 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/restore", c.restore)
 	r.Post("/sessions/{sessionId}/exit-agent", c.exitAgent)
 	r.Post("/sessions/{sessionId}/resume-agent", c.resumeAgent)
+	r.Post("/sessions/{sessionId}/park", c.park)
+	r.Post("/sessions/{sessionId}/wake", c.wake)
 	r.Get("/sessions/{sessionId}/interface-transition", c.interfaceTransitionStatus)
 	r.Post("/sessions/{sessionId}/interface-transition", c.startInterfaceTransition)
 	r.Delete("/sessions/{sessionId}/interface-transition", c.cancelInterfaceTransition)
@@ -2580,6 +2582,56 @@ func (c *SessionsController) exitAgent(w http.ResponseWriter, r *http.Request) {
 		SessionID: sessionID(r),
 		Session:   sessionView(r, c.HostID, out.Session),
 	})
+}
+
+// sessionParker is the optional parking capability of the sessions service.
+type sessionParker interface {
+	Park(ctx context.Context, id domain.SessionID, note string) (domain.Session, error)
+	Wake(ctx context.Context, id domain.SessionID) (domain.Session, error)
+}
+
+func (c *SessionsController) parker(w http.ResponseWriter, r *http.Request, route string) (sessionParker, bool) {
+	parker, ok := c.Svc.(sessionParker)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "POST", route)
+		return nil, false
+	}
+	return parker, true
+}
+
+func (c *SessionsController) park(w http.ResponseWriter, r *http.Request) {
+	parker, ok := c.parker(w, r, "/api/v1/sessions/{sessionId}/park")
+	if !ok {
+		return
+	}
+	var in ParkSessionRequest
+	if err := decodeJSON(r, &in); err != nil && !errors.Is(err, io.EOF) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if len(in.Note) > maxParkNoteBytes {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "PARK_NOTE_TOO_LONG", "The note is longer than 4096 bytes", nil)
+		return
+	}
+	session, err := parker.Park(r.Context(), sessionID(r), in.Note)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ParkSessionResponse{OK: true, SessionID: sessionID(r), Session: sessionView(r, c.HostID, session)})
+}
+
+func (c *SessionsController) wake(w http.ResponseWriter, r *http.Request) {
+	parker, ok := c.parker(w, r, "/api/v1/sessions/{sessionId}/wake")
+	if !ok {
+		return
+	}
+	session, err := parker.Wake(r.Context(), sessionID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, WakeSessionResponse{OK: true, SessionID: sessionID(r), Session: sessionView(r, c.HostID, session)})
 }
 
 func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {

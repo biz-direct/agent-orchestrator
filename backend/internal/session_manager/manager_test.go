@@ -104,6 +104,7 @@ type fakeStore struct {
 	// UpsertSessionWorktree invocation so ordering tests can compare across fakes.
 	sharedLog    *[]string
 	loginDemands []string
+	parkings     map[domain.SessionID]domain.SessionParking
 }
 
 func (s *fakeStore) RequireSessionLogin(_ context.Context, id domain.SessionID, reason string, _ time.Time) error {

@@ -77,14 +77,17 @@ func (m *Manager) BusyHarnessSessions(ctx context.Context, harness domain.AgentH
 	}
 	var busy []domain.SessionWait
 	for _, rec := range live {
-		if reason, ok := m.updateBlocker(ctx, rec); ok {
+		if reason, ok := m.stopResumeBlocker(ctx, rec); ok {
 			busy = append(busy, domain.SessionWait{SessionID: rec.ID, Reason: reason})
 		}
 	}
 	return busy, nil
 }
 
-func (m *Manager) updateBlocker(ctx context.Context, rec domain.SessionRecord) (domain.SessionWaitReason, bool) {
+// stopResumeBlocker is the one rule for whether a session may be stopped now
+// and resumed later on its own conversation, shared by the harness
+// update-when-idle flow and parking. It names why the session must wait.
+func (m *Manager) stopResumeBlocker(ctx context.Context, rec domain.SessionRecord) (domain.SessionWaitReason, bool) {
 	switch {
 	case rec.ProvisionState.IsProvisioning():
 		return domain.SessionWaitStarting, true
@@ -223,7 +226,7 @@ func (m *Manager) stopForUpdate(ctx context.Context, rec domain.SessionRecord) (
 		err = errors.New("terminal received input")
 	}
 	if err == nil {
-		if _, busy := m.updateBlocker(ctx, current); busy {
+		if _, busy := m.stopResumeBlocker(ctx, current); busy {
 			err = errors.New("terminal became busy")
 		}
 	}

@@ -48,6 +48,8 @@ import (
 )
 
 type fakeSessionService struct {
+	parkedNote            string
+	parkErr               error
 	restorePicks          sessionsvc.RestoreSettings
 	artifactsRegistered   []string
 	artifactsWorkingDir   string
@@ -441,6 +443,28 @@ func (f *fakeSessionService) ExitAgent(_ context.Context, id domain.SessionID) (
 	s.Status = domain.StatusExited
 	f.sessions[id] = s
 	return sessionsvc.ExitAgentOutcome{Session: s}, nil
+}
+
+func (f *fakeSessionService) Park(_ context.Context, id domain.SessionID, note string) (domain.Session, error) {
+	if f.parkErr != nil {
+		return domain.Session{}, f.parkErr
+	}
+	f.parkedNote = note
+	s := f.sessions[id]
+	s.Activity.State = domain.ActivityExited
+	s.Parked = &domain.SessionParking{ParkedAt: time.Now().UTC(), Reason: domain.ParkReasonManual, Note: note}
+	s.Status, s.DisplayStatus = domain.StatusParked, "Parked"
+	f.sessions[id] = s
+	return s, nil
+}
+
+func (f *fakeSessionService) Wake(_ context.Context, id domain.SessionID) (domain.Session, error) {
+	s := f.sessions[id]
+	s.Activity.State = domain.ActivityIdle
+	s.Parked = nil
+	s.Status = domain.StatusIdle
+	f.sessions[id] = s
+	return s, nil
 }
 
 func (f *fakeSessionService) ResumeAgent(_ context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error) {
@@ -6191,5 +6215,46 @@ func TestSessionsAPI_FileRevisionKeepsBoundarySpacesInPath(t *testing.T) {
 	}
 	if svc.workspaceRevisionPath != "notes.txt " {
 		t.Fatalf("revision read %q, want %q", svc.workspaceRevisionPath, "notes.txt ")
+	}
+}
+
+func TestParkAndWakeRoutes(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/park", `{"note":"waiting on PR #110"}`)
+	if status != http.StatusOK {
+		t.Fatalf("park = %d, want 200; body=%s", status, body)
+	}
+	var parked struct {
+		SessionID string `json:"sessionId"`
+		Session   struct {
+			Status string `json:"status"`
+			Parked *struct {
+				Reason string `json:"reason"`
+				Note   string `json:"note"`
+			} `json:"parked"`
+		} `json:"session"`
+	}
+	mustJSON(t, body, &parked)
+	if parked.SessionID != "ao-1" || parked.Session.Status != "parked" || parked.Session.Parked == nil ||
+		parked.Session.Parked.Reason != "manual" || parked.Session.Parked.Note != "waiting on PR #110" {
+		t.Fatalf("park response = %s", body)
+	}
+
+	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/wake", "")
+	if status != http.StatusOK || strings.Contains(string(body), `"parked"`) {
+		t.Fatalf("wake = %d body=%s, want 200 and no parked fact", status, body)
+	}
+
+	svc.parkedNote = ""
+	if _, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/park", `{"note":"`+strings.Repeat("n", 4097)+`"}`); status != http.StatusBadRequest || svc.parkedNote != "" {
+		t.Fatalf("oversized note = %d, want 400 and no park", status)
+	}
+
+	svc.parkErr = apierr.Conflict("SESSION_NOT_PARKABLE", "The session cannot be parked now: it is taking a turn", map[string]any{"reason": "working"})
+	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/park", "")
+	if status != http.StatusConflict || !strings.Contains(string(body), "SESSION_NOT_PARKABLE") || !strings.Contains(string(body), `"working"`) {
+		t.Fatalf("refused park = %d body=%s, want 409 SESSION_NOT_PARKABLE with the reason", status, body)
 	}
 }

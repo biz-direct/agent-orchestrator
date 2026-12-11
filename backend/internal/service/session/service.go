@@ -1337,6 +1337,9 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 // ResumeAgent relaunches an exited agent without restoring a terminated
 // session or recreating its workspace.
 func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error) {
+	if out, parked, err := s.resumeParked(ctx, id); parked {
+		return out, err
+	}
 	res, err := s.manager.ResumeAgentWithMode(ctx, id)
 	if err != nil {
 		// Known conditions (open elsewhere, resume in progress, terminated) keep
@@ -2023,10 +2026,16 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 			return nil, errors.Errorf("list workspace cleanup facts: %w", err)
 		}
 	}
+	parkings, err := s.listSessionParkings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	titles := s.storedTerminalTitles(ctx, ids)
 	turnErrors := s.failedLatestTurns(ctx, filtered)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
+		parking, parked := parkings[rec.ID]
+		rec = withParking(rec, parking, parked)
 		facts, found := cleanupBySession[rec.ID]
 		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
 		if err != nil {
@@ -2249,9 +2258,25 @@ func mapSessionError(err error) error {
 	var relaunchErr *sessionmanager.RelaunchError
 	var importRefusedErr *ports.ImportRefusedError
 	var cleanupRefused *sessionmanager.CleanupRefusedError
+	var parkRefused *sessionmanager.ParkRefusedError
 	switch {
 	case err == nil:
 		return nil
+	case errors.As(err, &parkRefused):
+		return apierr.Conflict("SESSION_NOT_PARKABLE",
+			"The session cannot be parked now: "+parkWaitText(parkRefused.Reason),
+			map[string]any{"reason": string(parkRefused.Reason)})
+	case errors.Is(err, sessionmanager.ErrNotParkable):
+		return apierr.Conflict("SESSION_NOT_PARKABLE", "Only worker sessions can be parked", map[string]any{"reason": "kind"})
+	case errors.Is(err, sessionmanager.ErrAlreadyParked):
+		return apierr.Conflict("SESSION_ALREADY_PARKED", "The session is already parked", nil)
+	case errors.Is(err, sessionmanager.ErrNotParked):
+		return apierr.Conflict("SESSION_NOT_PARKED", "The session is not parked", nil)
+	case errors.Is(err, sessionmanager.ErrWakeFailed):
+		return apierr.Conflict("SESSION_WAKE_FAILED",
+			"The parked session could not resume its conversation. It stays parked and any message was kept; wake it again to retry.", nil)
+	case errors.Is(err, sessionmanager.ErrParkingUnsupported):
+		return apierr.Conflict("PARKING_UNSUPPORTED", "This build cannot park sessions", nil)
 	case errors.Is(err, sessionmanager.ErrNotFound):
 		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	case isRulesFileError(err):
@@ -2604,6 +2629,10 @@ func (s *Service) replayClientRequest(ctx context.Context, id, hash string) (dom
 }
 
 func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (domain.Session, error) {
+	rec, err := s.sessionParking(ctx, rec)
+	if err != nil {
+		return domain.Session{}, err
+	}
 	prs, err := s.store.ListPRFactsForSession(ctx, rec.ID)
 	if err != nil {
 		return domain.Session{}, errors.Errorf("pr facts %s: %w", rec.ID, err)
