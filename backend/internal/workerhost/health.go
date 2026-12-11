@@ -173,6 +173,14 @@ func (s *Service) githubSignIn(ctx context.Context, c *client) signInResult {
 // domain.EffectiveAgentReadiness: one ready agent is enough, an agent whose
 // readiness is unknown (including a configured but unverified credential)
 // leaves the answer open, and otherwise none is signed in.
+//
+// One configured credential counts as signed in: a stored login whose access
+// token has expired but whose refresh token is still valid. The host reads
+// that from the credential's expiry metadata, and the agent renews it on its
+// next run; the host does not renew it itself, because the refresh token is
+// single-use and a check racing a running agent would sign the account out.
+// Without this, a freshly paired host whose agent is signed in reads unknown
+// until a worker has run there.
 func (s *Service) agentSignIn(ctx context.Context, c *client) signInResult {
 	slow := *c
 	slow.timeout = readinessTimeout
@@ -182,7 +190,8 @@ func (s *Service) agentSignIn(ctx context.Context, c *client) signInResult {
 				State string `json:"state"`
 			} `json:"installation"`
 			Authentication struct {
-				State string `json:"state"`
+				State       string                       `json:"state"`
+				Diagnostics []domain.AgentAuthDiagnostic `json:"diagnostics"`
 			} `json:"authentication"`
 		} `json:"agents"`
 	}
@@ -193,7 +202,13 @@ func (s *Service) agentSignIn(ctx context.Context, c *client) signInResult {
 	}
 	result := signedOut
 	for _, agent := range readiness.Agents {
-		switch domain.EffectiveAgentReadiness(domain.AgentInstallationState(agent.Installation.State), domain.AgentAuthenticationState(agent.Authentication.State)) {
+		installation := domain.AgentInstallationState(agent.Installation.State)
+		authentication := domain.AgentAuthenticationState(agent.Authentication.State)
+		if installation == domain.AgentInstallationInstalled && authentication == domain.AgentAuthenticationConfigured &&
+			domain.AgentAuthRenewalPending(agent.Authentication.Diagnostics) {
+			return signedIn
+		}
+		switch domain.EffectiveAgentReadiness(installation, authentication) {
 		case domain.AgentReadinessReady:
 			return signedIn
 		case domain.AgentReadinessUnknown:
