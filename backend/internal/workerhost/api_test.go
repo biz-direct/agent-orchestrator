@@ -75,7 +75,7 @@ func newControllerAPI(t *testing.T, fake *workerhost.FakeHost, localHostID strin
 		Registry: registry, CredentialsPath: filepath.Join(dataDir, "worker-host-credentials.json"),
 		LocalHostID: localHostID, Projects: noProjects{}, Orchestrators: noOrchestrators{}, HTTP: fake.Client, Log: log,
 	})
-	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{WorkerHosts: svc}, httpd.ControlDeps{})
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{WorkerHosts: svc, RemoteSessions: svc, Sessions: &localSessions{}}, httpd.ControlDeps{})
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	return &controllerAPI{t: t, url: server.URL, svc: svc, dataDir: dataDir, logs: logs}
@@ -350,7 +350,7 @@ func TestAPIMarksHostNeedsUpdate(t *testing.T) {
 		if len(listed.Hosts) != 1 || listed.Hosts[0].State != "needs_update" || listed.Hosts[0].UpdateCommand != wantCommand {
 			t.Fatalf("the needs_update state must be kept and listed: %+v", listed.Hosts)
 		}
-		spawn := api.call(http.MethodPost, "/worker-hosts/vm/sessions", map[string]any{"projectId": "app", "displayName": "task"})
+		spawn := api.call(http.MethodPost, "/sessions", map[string]any{"projectId": "app", "workerHost": "vm", "displayName": "task"})
 		if spawn.Status != http.StatusConflict || spawn.Code != "WORKER_HOST_NEEDS_UPDATE" ||
 			strings.Contains(spawn.Message, "install-worker-host") == !hostBehind ||
 			(hostBehind && !strings.Contains(spawn.Message, wantCommand)) {
