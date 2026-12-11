@@ -58,7 +58,7 @@ func (c *SettingsController) Register(r chi.Router) {
 	r.Patch("/settings/commit-attribution", c.setCommitAttribution)
 	r.Patch("/settings/session-retention", c.setSessionRetention)
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
-	r.Patch("/settings/auto-park", c.setAutoPark)
+	c.registerAutoPark(r)
 	r.Patch("/settings/harness-defaults/{agent}", c.setHarnessDefault)
 }
 
@@ -252,6 +252,10 @@ func (c *SettingsController) setCanvas(w http.ResponseWriter, r *http.Request) {
 // SettingsService so services that predate parking need not implement it.
 type AutoParkSettings interface {
 	SetAutoPark(ctx context.Context, enabled bool, idleMinutes int) (settingssvc.Snapshot, error)
+}
+
+func (c *SettingsController) registerAutoPark(r chi.Router) {
+	r.Patch("/settings/auto-park", c.setAutoPark)
 }
 
 func (c *SettingsController) setAutoPark(w http.ResponseWriter, r *http.Request) {
