@@ -2522,6 +2522,7 @@ func (c *SessionsController) restore(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
+	c.markDelegated(r, sessionID(r))
 	envelope.WriteJSON(w, http.StatusOK, RestoreSessionResponse{OK: true, SessionID: sessionID(r), RestoreMode: out.Mode, Session: sessionView(r, c.HostID, out.Session)})
 }
 
@@ -4097,14 +4098,16 @@ func (c *SessionsController) listKeptArtifacts(w http.ResponseWriter, r *http.Re
 	envelope.WriteJSON(w, http.StatusOK, ListKeptArtifactsResponse{Sets: out})
 }
 
-// markDelegated records a session another AO daemon spawned here through the
-// LAN listener with an account token, as a controller placing a worker on
-// this host does, so automatic parking leaves it to the controller.
+// markDelegated records a session a controller placed on this host: it says
+// so with WorkerPlacementHeader, over the LAN listener with an account token.
+// The header alone decides, because a person's own `ao spawn --host` and
+// desktop remotes use the same token; those workers are parked as usual.
 func (c *SessionsController) markDelegated(r *http.Request, id domain.SessionID) {
 	marker, ok := c.Svc.(interface {
 		MarkDelegated(context.Context, domain.SessionID) error
 	})
-	if !ok || !requestscope.IsLAN(r.Context()) || requestscope.CredentialFrom(r.Context()).Kind != requestscope.CredentialAccount {
+	if !ok || r.Header.Get(domain.WorkerPlacementHeader) != "1" || !requestscope.IsLAN(r.Context()) ||
+		requestscope.CredentialFrom(r.Context()).Kind != requestscope.CredentialAccount {
 		return
 	}
 	if err := marker.MarkDelegated(context.WithoutCancel(r.Context()), id); err != nil {

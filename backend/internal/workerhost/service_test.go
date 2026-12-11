@@ -37,6 +37,8 @@ type fakeHost struct {
 	failing map[string]bool
 	sent    []string
 	actions []string
+	// placed lists the calls that carried the worker-placement header.
+	placed  []string
 	reports []remoteReport
 	// delay holds back the answers to the Setup calls (clone, spawn, restore)
 	// and to the session listing, to exercise the per-call timeouts.
@@ -315,6 +317,9 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.mu.Lock()
 		f.calls = append(f.calls, "spawn")
+		if r.Header.Get(domain.WorkerPlacementHeader) == "1" {
+			f.placed = append(f.placed, "spawn")
+		}
 		early := f.listOnArrival
 		f.mu.Unlock()
 		if !early {
@@ -374,6 +379,9 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			return
 		}
 		f.actions = append(f.actions, r.PathValue("id")+":"+r.PathValue("action"))
+		if r.Header.Get(domain.WorkerPlacementHeader) == "1" {
+			f.placed = append(f.placed, r.PathValue("action"))
+		}
 		f.calls = append(f.calls, r.PathValue("action"))
 		switch r.PathValue("action") {
 		case "send":
@@ -1212,5 +1220,22 @@ func TestForgetChecksAgainBeforeCallingAServerGone(t *testing.T) {
 	}
 	if hosts, _ := svc.List(ctx); len(hosts) != 1 {
 		t.Fatalf("the server must be kept: %+v", hosts)
+	}
+}
+
+func TestRemoteSpawnAndRestoreSayTheWorkerIsPlacedByAController(t *testing.T) {
+	svc, host, _, _ := pairedWithClone(t)
+	ctx := context.Background()
+	spawned, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.RestoreRemoteSession(ctx, spawned.ID, RestoreInput{}); err != nil {
+		t.Fatal(err)
+	}
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if strings.Join(host.placed, ",") != "spawn,restore" {
+		t.Fatalf("calls with the placement header = %q, want spawn and restore", host.placed)
 	}
 }

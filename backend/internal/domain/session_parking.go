@@ -17,6 +17,11 @@ const (
 	ParkReasonDone ParkReason = "done"
 )
 
+// WorkerPlacementHeader marks a spawn or restore that a controller sends to
+// the AO daemon it uses as a worker host, so that daemon leaves the session's
+// parking to the controller.
+const WorkerPlacementHeader = "X-AO-Worker-Placement"
+
 // SessionParking is the durable fact that AO stopped a worker's agent on
 // purpose, keeping what it needs to resume the exact conversation.
 type SessionParking struct {
