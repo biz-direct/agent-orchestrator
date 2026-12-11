@@ -41,6 +41,11 @@ func (c *SessionsController) remoteSessionID(w http.ResponseWriter, r *http.Requ
 	if c.Remote == nil {
 		return false, false
 	}
+	// A session this computer runs is always served here, even when a worker
+	// recorded before host projects carried the host's name has the same id.
+	if _, err := c.Svc.GetRecord(r.Context(), sessionID(r)); err == nil {
+		return false, false
+	}
 	owned, err := c.Remote.OwnsSession(r.Context(), string(sessionID(r)))
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -96,7 +101,14 @@ func (c *SessionsController) appendRemoteSessions(r *http.Request, filter sessio
 	if err != nil {
 		return
 	}
+	local := make(map[domain.SessionID]bool, len(resp.Sessions))
+	for _, session := range resp.Sessions {
+		local[session.ID] = true
+	}
 	for _, rs := range remote {
+		if local[domain.SessionID(rs.ID)] {
+			continue
+		}
 		resp.Sessions = append(resp.Sessions, c.remoteSessionView(rs))
 	}
 }

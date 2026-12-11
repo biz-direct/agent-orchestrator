@@ -32,9 +32,11 @@ type fakeHost struct {
 	spawned  []map[string]any
 	sessions []map[string]any
 	events   chan string
-	sent     []string
-	actions  []string
-	reports  []remoteReport
+	// failing makes reads of these sessions answer 500.
+	failing map[string]bool
+	sent    []string
+	actions []string
+	reports []remoteReport
 	// delay holds back the answers to the Setup calls (clone, spawn, restore)
 	// and to the session listing, to exercise the per-call timeouts.
 	delay time.Duration
@@ -225,6 +227,10 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.wait()
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.failing[r.PathValue("id")] {
+			write(w, http.StatusInternalServerError, map[string]any{"code": "INTERNAL", "message": "boom"})
+			return
+		}
 		if session := f.session(r.PathValue("id")); session != nil {
 			write(w, http.StatusOK, map[string]any{"session": session})
 			return

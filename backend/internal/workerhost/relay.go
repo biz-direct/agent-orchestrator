@@ -94,7 +94,7 @@ func (s *Service) RelayOnce(ctx context.Context) {
 	listed := map[string]map[string]bool{}
 	incomplete := map[string]bool{}
 	relayed := map[string]map[string]bool{}
-	for _, link := range links {
+	for _, link := range relaySources(links, workers) {
 		host, ok := byName[link.Host]
 		if !ok {
 			continue
@@ -150,6 +150,27 @@ func (s *Service) RelayOnce(ctx context.Context) {
 		}
 	}
 	s.pruneRelayed(ctx, relayed, listed, incomplete)
+}
+
+// relaySources returns each host project whose reports are relayed: every
+// linked project, and every project that still holds workers this daemon
+// placed, such as the project a link pointed at before it was replaced.
+func relaySources(links []domain.WorkerHostProject, workers []domain.RemoteWorker) []domain.WorkerHostProject {
+	seen := map[domain.WorkerHostProject]bool{}
+	out := make([]domain.WorkerHostProject, 0, len(links))
+	add := func(link domain.WorkerHostProject) {
+		if !seen[link] {
+			seen[link] = true
+			out = append(out, link)
+		}
+	}
+	for _, link := range links {
+		add(link)
+	}
+	for _, w := range workers {
+		add(domain.WorkerHostProject{Host: w.Host, LocalProjectID: w.LocalProjectID, RemoteProjectID: w.RemoteProjectID})
+	}
+	return out
 }
 
 // relayReport delivers one report to the local orchestrator and records it as

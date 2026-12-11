@@ -53,3 +53,13 @@ func ShortenMirrorTimings(t *testing.T) {
 		mirrorPollInterval, eventSyncDelay, eventRetryInterval, liveReadTimeout = poll, delay, retry, live
 	})
 }
+
+// FailSession makes reads of a session on the fake host answer 500.
+func (f *FakeHost) FailSession(id string) {
+	f.host.set(func(h *fakeHost) {
+		if h.failing == nil {
+			h.failing = map[string]bool{}
+		}
+		h.failing[id] = true
+	})
+}

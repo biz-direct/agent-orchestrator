@@ -114,24 +114,36 @@ func (s *Service) SyncHost(ctx context.Context, name string, full bool) error {
 		return err
 	}
 	owned := map[string]bool{}
+	for _, worker := range workers {
+		if worker.Host == name && !worker.Mirror.Gone {
+			owned[worker.SessionID] = true
+		}
+	}
+	// The owned set is recorded before any read, so a worker that fails to
+	// read cannot stop the host's events from being followed.
+	m := s.mirrorState()
+	m.mu.Lock()
+	m.owned[name] = owned
+	m.mu.Unlock()
 	now := s.now()
 	for _, worker := range workers {
-		if worker.Host != name || worker.Mirror.Gone {
+		if !owned[worker.SessionID] || worker.Host != name {
 			continue
 		}
-		owned[worker.SessionID] = true
 		recent := worker.Mirror.SyncedAt != nil && now.Sub(*worker.Mirror.SyncedAt) < terminatedRecheckInterval
 		if !full && recent && factsOf(worker.Mirror.Snapshot).IsTerminated {
 			continue
 		}
 		if _, err := s.syncWorker(ctx, c, worker); err != nil {
-			return err
+			// The server answered for this worker alone; the others are still
+			// read. Anything else means the server itself is out of reach.
+			var remote *RemoteError
+			if !errors.As(err, &remote) {
+				return err
+			}
+			s.log.Warn("worker hosts: mirror session", "host", name, "session", worker.SessionID, "error", err)
 		}
 	}
-	m := s.mirrorState()
-	m.mu.Lock()
-	m.owned[name] = owned
-	m.mu.Unlock()
 	return nil
 }
 
@@ -306,14 +318,26 @@ func (s *Service) syncPending(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	workers, err := store.ListMirroredRemoteWorkers(ctx)
+	if err != nil {
+		s.log.Debug("worker hosts: list remote workers", "error", err)
+		return
+	}
+	byHost := map[string]map[string]domain.MirroredRemoteWorker{}
+	for _, worker := range workers {
+		if byHost[worker.Host] == nil {
+			byHost[worker.Host] = map[string]domain.MirroredRemoteWorker{}
+		}
+		byHost[worker.Host][worker.SessionID] = worker
+	}
 	for host, ids := range pending {
 		c, _, err := s.clientFor(ctx, host)
 		if err != nil {
 			continue
 		}
 		for id := range ids {
-			worker, ok, err := store.GetMirroredRemoteWorker(ctx, id)
-			if err != nil || !ok || worker.Host != host {
+			worker, ok := byHost[host][id]
+			if !ok {
 				continue
 			}
 			if _, err := s.syncWorker(ctx, c, worker); err != nil {
