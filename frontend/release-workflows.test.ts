@@ -17,6 +17,50 @@ const releaseMutationPatterns = [
 
 type WorkflowSource = { name: string; contents: string };
 
+// Steps allowed to set continue-on-error. Build, sign and publish steps must
+// never hide a failure; only best-effort cleanup that runs after the job's
+// real work may. Each entry names one step by its exact `name:`.
+const continueOnErrorAllowlist = new Set([
+  // Empties a self-hosted runner's workspace after the build; a leftover file
+  // must not fail (and so skip) the release.
+  "Clean self-hosted workspace",
+]);
+
+// Returns the `name:` of the step holding each continue-on-error key, or
+// "<unnamed step at line N>" when the step has no name.
+function continueOnErrorSteps(contents: string): string[] {
+  const lines = contents.split(/\r?\n/);
+  const indentOf = (line: string) => line.length - line.trimStart().length;
+  const steps: string[] = [];
+  lines.forEach((line, index) => {
+    if (!/^\s*continue-on-error\s*:/.test(line)) return;
+    const keyIndent = indentOf(line);
+    let start = index;
+    while (start >= 0 && !(/^\s*-\s/.test(lines[start]) && indentOf(lines[start]) < keyIndent)) {
+      start -= 1;
+    }
+    if (start < 0) {
+      steps.push(`<no step at line ${index + 1}>`);
+      return;
+    }
+    // The step's own keys sit where its first key starts, right after "- ".
+    const itemIndent = indentOf(lines[start]);
+    const stepKeyIndent = /^\s*-\s+/.exec(lines[start])![0].length;
+    let name: string | undefined;
+    for (let cursor = start; cursor < lines.length; cursor += 1) {
+      const current = cursor === start ? lines[cursor].replace(/-/, " ") : lines[cursor];
+      if (cursor > start && current.trim() !== "" && indentOf(current) <= itemIndent) break;
+      const match = /^\s*name:\s*(.+?)\s*$/.exec(current);
+      if (match && indentOf(current) === stepKeyIndent) {
+        name = match[1].replace(/^(["'])(.*)\1$/, "$2");
+        break;
+      }
+    }
+    steps.push(name ?? `<unnamed step at line ${start + 1}>`);
+  });
+  return steps;
+}
+
 function findReleaseMutationViolations(workflows: WorkflowSource[]) {
   return workflows.flatMap(({ name, contents }) => {
     const logicalCommands = contents.replace(/\\\r?\n[ \t]*/g, " ");
@@ -190,7 +234,34 @@ run: |
     expect(contents).toContain("codesign --verify --deep --strict");
     expect(contents).toContain("spctl --assess --type execute");
     expect(contents).toContain("xcrun stapler validate");
-    expect(contents).not.toContain("continue-on-error");
+    // Only allowlisted cleanup steps may swallow a failure.
+    const steps = continueOnErrorSteps(contents);
+    expect(steps.filter((step) => !continueOnErrorAllowlist.has(step))).toEqual([]);
+    expect(contents.match(/continue-on-error/g)?.length ?? 0).toBe(steps.length);
+  });
+
+  it("finds the step that sets continue-on-error", () => {
+    const workflow = [
+      "jobs:",
+      "  build:",
+      "    steps:",
+      "      - name: Build",
+      "        continue-on-error: true",
+      "        run: make",
+      "      - uses: actions/checkout@v4",
+      "        continue-on-error: true",
+      "      - name: 'Clean self-hosted workspace'",
+      "        if: always()",
+      "        continue-on-error: true",
+      "        with:",
+      "          name: not-the-step",
+    ].join("\n");
+
+    expect(continueOnErrorSteps(workflow)).toEqual([
+      "Build",
+      "<unnamed step at line 7>",
+      "Clean self-hosted workspace",
+    ]);
   });
 
   it("requires the WorkOS client ID for unsigned artifacts", async () => {
