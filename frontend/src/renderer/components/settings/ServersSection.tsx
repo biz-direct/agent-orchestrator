@@ -30,18 +30,7 @@ import { SettingsSection } from "./SettingsSection";
  * With no server added the section is an empty list and nothing else changes.
  */
 
-type WorkerHostView = components["schemas"]["WorkerHostView"];
-
-/**
- * The host view with the version fields #82 adds to the same response: a
- * `needs_update` state and the command to run on the server. Drop the
- * widening once #82's spec is in schema.ts; the shape is agreed with it.
- */
-export type WorkerHost = Omit<WorkerHostView, "state"> & {
-	state: WorkerHostView["state"] | "needs_update";
-	updateCommand?: string;
-	protocolVersion?: number;
-};
+export type WorkerHost = components["schemas"]["WorkerHostView"];
 type WorkerHostState = WorkerHost["state"];
 
 export const serversQueryKey = ["worker-hosts"] as const;

@@ -28,6 +28,7 @@ function host(overrides: Partial<WorkerHost> = {}): WorkerHost {
 		workerLimit: 3,
 		retentionDays: 30,
 		idleNoticeMinutes: 120,
+		protocolVersion: 1,
 		...overrides,
 	};
 }
