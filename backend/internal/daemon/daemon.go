@@ -960,6 +960,14 @@ func Run(buildVersion string) (retErr error) {
 	// The design canvas (Developer mode) gives new chat sessions the canvas tools.
 	sessMgr.SetCanvasEnabled(settingsSvc.CanvasEnabled)
 	lifecycleMessenger.Bind(sessionLifecycleMessenger{sessMgr})
+	// Bound only now: before it, lifecycle's messenger writes to panes, and a
+	// parked worker's pane holds no agent. Session Manager wakes it instead.
+	if parked, ok := sessMgr.(interface {
+		IsParked(context.Context, domain.SessionID) (bool, error)
+		WakeParkedForNudge(context.Context, domain.SessionID, string) (bool, error)
+	}); ok {
+		lcStack.LCM.SetParkedSessions(parked)
+	}
 	lcStack.LCM.SetCompletionTerminator(sessMgr)
 	// Lifecycle reactions deliberately do not hold Session Manager's input
 	// lease: they reach the agent through sessMgr.Send, which leases its own
