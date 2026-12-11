@@ -2786,7 +2786,11 @@ type SystemMemoryResponse struct {
 	// SwapBytesPerSec is how fast pages moved to or from swap since the
 	// previous sample. Sustained non-zero is the frozen-cursor signal.
 	SwapBytesPerSec float64 `json:"swapBytesPerSec" minimum:"0"`
-	CPUCount        int     `json:"cpuCount" minimum:"0"`
+	// SwapMeasured is false when there was no earlier sample to measure
+	// against, or the platform counts no swap traffic (Windows):
+	// swapBytesPerSec is unknown, not zero.
+	SwapMeasured bool `json:"swapMeasured"`
+	CPUCount     int  `json:"cpuCount" minimum:"0"`
 	// Load1 is the one-minute load average; over cpuCount means work is
 	// queueing. -1 on a platform with no such concept (Windows); never
 	// otherwise negative.
@@ -2805,6 +2809,9 @@ type SystemMemoryResponse struct {
 	PressureRaw float64 `json:"pressureRaw" minimum:"0"`
 	// PressureSource says which reading produced pressureRaw.
 	PressureSource string `json:"pressureSource" enum:"psi,available_pct,memorystatus"`
+	// PressureLevel is pressureRaw judged by the same cut-offs as the
+	// board's pressure light.
+	PressureLevel string `json:"pressureLevel" enum:"normal,warn,critical"`
 }
 
 // MemoryPressureResponse is the machine's memory-pressure verdict alone, the

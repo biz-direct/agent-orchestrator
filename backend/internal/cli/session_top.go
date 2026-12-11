@@ -29,6 +29,8 @@ type sessionMemoryDTO struct {
 
 type sessionMemoryListResponse struct {
 	Sessions []sessionMemoryDTO `json:"sessions"`
+	// System is absent where the daemon cannot read the host.
+	System *systemMemoryDTO `json:"system"`
 }
 
 type sessionTopEntry struct {
@@ -45,7 +47,8 @@ type sessionTopEntry struct {
 type sessionTopOutput struct {
 	Data []sessionTopEntry `json:"data"`
 	Meta struct {
-		TotalRSSBytes uint64 `json:"totalRssBytes"`
+		TotalRSSBytes uint64         `json:"totalRssBytes"`
+		Host          sessionTopHost `json:"host"`
 	} `json:"meta"`
 }
 
@@ -53,8 +56,8 @@ func newSessionTopCommand(ctx *commandContext) *cobra.Command {
 	var opts sessionTopOptions
 	cmd := &cobra.Command{
 		Use:   "top",
-		Short: "Show memory used by each live session, largest first",
-		Long:  "Show resident memory of each live session's process tree, largest first. Free memory with `ao session kill <id>` or `ao session cleanup`.",
+		Short: "Show the machine's load and memory used by each live session, largest first",
+		Long:  "Show the machine's memory pressure, available memory, load per core, swap activity and live session count, then the resident memory of each live session's process tree, largest first. Free memory with `ao session kill <id>` or `ao session cleanup`.",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return ctx.topSessions(cmd.Context(), cmd, opts)
@@ -110,10 +113,15 @@ func (c *commandContext) topSessions(ctx context.Context, cmd *cobra.Command, op
 		}
 		return a > b
 	})
+	host := newSessionTopHost(mem.System, entries)
 	if opts.json {
 		out := sessionTopOutput{Data: entries}
 		out.Meta.TotalRSSBytes = total
+		out.Meta.Host = host
 		return writeJSON(cmd.OutOrStdout(), out)
+	}
+	if err := writeSessionTopHost(cmd.OutOrStdout(), host); err != nil {
+		return err
 	}
 	return writeSessionTop(cmd, entries, total, c.deps.Now())
 }
