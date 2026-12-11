@@ -149,6 +149,8 @@ jobs:
             echo "SDKROOT=$SDK"
             echo "GOCACHE=$cache/go-build"
             echo "GOMODCACHE=$cache/go-mod"
+            # Go makes its module cache read-only; keep it deletable.
+            echo "GOFLAGS=-modcacherw"
             echo "npm_config_cache=$cache/npm"
             echo "ELECTRON_CACHE=$cache/electron"
             echo "electron_config_cache=$cache/electron"
@@ -159,7 +161,8 @@ jobs:
         with:
           node-version: 24
           # No restored cache on the self-hosted Mac: its disk is tight.
-          cache: ${{ (runner.os == 'macOS' && runner.environment == 'self-hosted') && '' || 'npm' }}
+          # '' is falsy, so `cond && '' || 'npm'` would always give npm.
+          cache: ${{ !(runner.os == 'macOS' && runner.environment == 'self-hosted') && 'npm' || '' }}
           cache-dependency-path: |
             frontend/package-lock.json
             packages/product-ui/package-lock.json
@@ -420,13 +423,17 @@ jobs:
       # Self-hosted runners keep their workspace between jobs: empty it (the
       # Mac's disk is tight, and the container leaves root-owned files on the
       # VM) and drop the decoded API key.
+      # Never fails the job: a leftover file must not skip the release.
       - name: Clean self-hosted workspace
         if: always() && runner.environment == 'self-hosted'
+        continue-on-error: true
         shell: bash
         working-directory: /
         run: |
-          rm -f "$RUNNER_TEMP/AuthKey.p8"
-          rm -rf "$RUNNER_TEMP/ao-cache"
+          rm -f "$RUNNER_TEMP/AuthKey.p8" || true
+          # Go's module cache can still be read-only (from before -modcacherw).
+          chmod -R u+w "$RUNNER_TEMP/ao-cache" "$GITHUB_WORKSPACE" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/ao-cache" || true
           find "$GITHUB_WORKSPACE" -mindepth 1 -delete || true
 
   # Merge the per-platform digest fragments into one digests.json artifact so

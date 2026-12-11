@@ -190,5 +190,8 @@ jobs:
           if-no-files-found: error
       - name: Clean self-hosted workspace
         if: always() && runner.environment == 'self-hosted'
+        continue-on-error: true
         working-directory: /
-        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete || true
+        run: |
+          chmod -R u+w "$GITHUB_WORKSPACE" 2>/dev/null || true
+          find "$GITHUB_WORKSPACE" -mindepth 1 -delete || true
