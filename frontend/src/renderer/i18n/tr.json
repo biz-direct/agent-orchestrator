@@ -3181,7 +3181,7 @@
 	"workerHost.needsSignIn": "{{host}} oturum açılmasını bekliyor",
 	"workerHost.needsUpdate": "{{host}} güncelleme gerektiriyor",
 	"workerHost.pane.title": "Bu worker {{host}} üzerinde çalışıyor",
-	"workerHost.pane.description": "Konuşması ve terminali sunucuda kalır. Buradan gönderdiğiniz mesajlar oradaki ajana ulaşır.",
+	"workerHost.pane.description": "Canlı konuşması ve terminali şu anda açılamıyor. Buradan gönderdiğiniz mesajlar sunucudaki ajana yine ulaşır.",
 	"workerHost.pane.messageLabel": "Worker'a mesaj",
 	"workerHost.pane.messagePlaceholder": "Bir değişiklik isteyin ya da sonraki adımı söyleyin",
 	"workerHost.pane.send": "Gönder",

@@ -3232,7 +3232,7 @@
 	"workerHost.needsSignIn": "{{host}} требует входа",
 	"workerHost.needsUpdate": "{{host}} требует обновления",
 	"workerHost.pane.title": "Этот воркер работает на {{host}}",
-	"workerHost.pane.description": "Разговор и терминал остаются на сервере. Сообщения отсюда доходят до агента там.",
+	"workerHost.pane.description": "Сейчас не удаётся открыть разговор и терминал в реальном времени. Сообщения отсюда по-прежнему доходят до агента на сервере.",
 	"workerHost.pane.messageLabel": "Сообщение воркеру",
 	"workerHost.pane.messagePlaceholder": "Попросите изменение или укажите следующий шаг",
 	"workerHost.pane.send": "Отправить",

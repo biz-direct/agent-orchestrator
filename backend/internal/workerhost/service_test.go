@@ -417,6 +417,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			}
 		}
 	}))
+	liveRoutes(mux, authed)
 	mux.HandleFunc("GET /api/v1/reports", authed(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		stall, asked := f.reportsStall, f.reportsAsked

@@ -24,6 +24,7 @@ vi.mock("./useCloudCp", () => ({
 }));
 vi.mock("../lib/host-clients", () => ({
 	clientForHost: (hostId: string) => ({ POST: (...args: unknown[]) => remotePostMock(hostId, ...args) }),
+	lifecycleClientForHost: (hostId?: string) => hostId ? { POST: (...args: unknown[]) => remotePostMock(hostId, ...args) } : { POST: postMock },
 }));
 
 vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
