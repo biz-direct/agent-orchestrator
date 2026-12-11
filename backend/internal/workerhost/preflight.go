@@ -1,0 +1,155 @@
+package workerhost
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+)
+
+// gitCheckTimeout bounds each local git command of the check.
+var gitCheckTimeout = 10 * time.Second
+
+// preflightRemoteSpawn refuses a remote spawn that cannot start cleanly: server first, then project.
+func (s *Service) preflightRemoteSpawn(ctx context.Context, c *client, host domain.WorkerHost, in SpawnInput) error {
+	if err := s.refuseHostState(ctx, host); err != nil {
+		return err
+	}
+	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
+		return err
+	}
+	local, err := s.projects.WorkerHostProject(ctx, in.LocalProjectID)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(local.Repo) == "" {
+		return apierr.Invalid("WORKER_HOST_PROJECT_HAS_NO_REMOTE",
+			fmt.Sprintf("%s has no origin repository, so server %s cannot clone it. Add an origin remote and push the project, or run this session on this computer.", projectLabel(local), host.Name),
+			map[string]any{"host": host.Name, "projectId": in.LocalProjectID})
+	}
+	return refuseUnpushed(ctx, host.Name, local, in)
+}
+
+func projectLabel(p LocalProject) string {
+	if strings.TrimSpace(p.Name) != "" {
+		return "Project " + p.Name
+	}
+	if strings.TrimSpace(p.ID) != "" {
+		return "Project " + p.ID
+	}
+	return "The project"
+}
+
+func branchName(name string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(name), "refs/heads/"), "origin/")
+}
+
+// refuseUnpushed refuses a start the server's clone cannot reproduce; it never pushes.
+func refuseUnpushed(ctx context.Context, hostName string, local LocalProject, in SpawnInput) error {
+	if strings.TrimSpace(local.Path) == "" || !isDir(local.Path) || !gitRefExists(ctx, local.Path, "HEAD") {
+		return nil
+	}
+	base := branchName(in.BaseBranch)
+	if base == "" {
+		base = branchName(local.DefaultBranch)
+	}
+	if base != "" {
+		// The server starts from origin/<base>, so that exact branch must be on origin.
+		if !gitRefExists(ctx, local.Path, "refs/remotes/origin/"+base) {
+			return apierr.Conflict("WORKER_HOST_BRANCH_NOT_PUSHED",
+				fmt.Sprintf("Branch %s is not on origin, and a worker on server %s starts from origin/%s. Push %s first (git push origin %s), or fetch if it was pushed elsewhere; AO does not push for you.",
+					base, hostName, base, base, base),
+				map[string]any{"host": hostName, "branch": base, "onOrigin": false})
+		}
+		if err := refuseCommitsBeyond(ctx, hostName, local.Path, base, "refs/remotes/origin/"+base); err != nil {
+			return err
+		}
+	}
+	if worker := branchName(in.Branch); worker != "" && worker != base {
+		return refuseCommitsBeyond(ctx, hostName, local.Path, worker, "--remotes=origin")
+	}
+	return nil
+}
+
+// refuseCommitsBeyond refuses a local branch with commits that upstream does not contain.
+func refuseCommitsBeyond(ctx context.Context, hostName, repo, branch, upstream string) error {
+	count, err := unpushedCommits(ctx, repo, branch, upstream)
+	if err != nil || count == 0 {
+		return nil //nolint:nilerr // a branch git cannot count is not refused
+	}
+	commits := strconv.Itoa(count) + " commits that are"
+	if count == 1 {
+		commits = "a commit that is"
+	}
+	return apierr.Conflict("WORKER_HOST_BRANCH_NOT_PUSHED",
+		fmt.Sprintf("Branch %s has %s not on origin, and a worker on server %s starts from what origin has. Push %s first (git push origin %s); AO does not push for you.",
+			branch, commits, hostName, branch, branch),
+		map[string]any{"host": hostName, "branch": branch, "onOrigin": true, "unpushedCommits": count})
+}
+
+// unpushedCommits counts a local branch's commits that upstream lacks; 0 when the branch is not here.
+func unpushedCommits(ctx context.Context, repo, branch, upstream string) (int, error) {
+	ref := "refs/heads/" + branch
+	if !gitRefExists(ctx, repo, ref) {
+		return 0, nil
+	}
+	out, err := runGit(ctx, repo, "rev-list", "--count", ref, "--not", upstream)
+	if err != nil {
+		return 0, err
+	}
+	count, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return 0, errors.Errorf("read unpushed commit count %q: %w", strings.TrimSpace(string(out)), err)
+	}
+	return count, nil
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+func gitRefExists(ctx context.Context, repo, ref string) bool {
+	_, err := runGit(ctx, repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	return err == nil
+}
+
+func runGit(ctx context.Context, repo string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitCheckTimeout)
+	defer cancel()
+	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
+	out, err := cmd.Output()
+	if err != nil {
+		return out, errors.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	return out, nil
+}
+
+// refuseHostState re-checks a host last seen unreachable or signed out, so a fixed host passes at once.
+func (s *Service) refuseHostState(ctx context.Context, host domain.WorkerHost) error {
+	health := host.Health
+	if health.State == domain.WorkerHostStateUnreachable || health.State == domain.WorkerHostStateNeedsSignIn {
+		health = s.checkHealth(ctx, host)
+		s.recordHealth(ctx, host, health)
+	}
+	details := map[string]any{"host": host.Name, "reason": health.Reason}
+	switch health.State {
+	case domain.WorkerHostStateUnreachable:
+		return apierr.New(apierr.KindUnavailable, "WORKER_HOST_UNREACHABLE",
+			fmt.Sprintf("Server %s cannot be reached right now, so it cannot take new workers. %s.", host.Name, strings.TrimSuffix(health.Reason, ".")),
+			details)
+	case domain.WorkerHostStateNeedsSignIn:
+		return apierr.Conflict("WORKER_HOST_NEEDS_SIGN_IN",
+			fmt.Sprintf("Server %s cannot take new workers until it is signed in. %s, then try again.", host.Name, strings.TrimSuffix(health.Reason, ".")),
+			details)
+	}
+	return nil
+}
