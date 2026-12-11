@@ -1183,6 +1183,11 @@ describe("startRemoteProxy over HTTP/2", () => {
 	let h2upstream: Http2Server | undefined;
 
 	afterEach(async () => {
+		// This hook runs before the file's afterEach closes the proxy, and the
+		// HTTP/2 server's close() waits for every open session: close the proxy
+		// first, which destroys its upstream session.
+		await proxy?.close();
+		proxy = undefined;
 		await new Promise<void>((resolve) => (h2upstream ? h2upstream.close(() => resolve()) : resolve()));
 		h2upstream = undefined;
 	});
