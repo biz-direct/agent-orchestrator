@@ -22,7 +22,11 @@ var liveDialTimeout = 5 * time.Second
 // its own: the default transport, with a short connect timeout and no
 // response deadline (an event stream and a terminal stay open).
 var liveTransport = func() http.RoundTripper {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return http.DefaultTransport
+	}
+	transport := base.Clone()
 	transport.DialContext = (&net.Dialer{Timeout: liveDialTimeout, KeepAlive: 30 * time.Second}).DialContext
 	return transport
 }()

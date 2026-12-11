@@ -62,7 +62,7 @@ function conversationBody(body: Record<string, unknown> = {}) {
 	return { conversationId: "conversation-1", sessionId: SESSION_ID, harness: "claude-code", mode: "chat", controller: "ready", latestSequence: 1, activeBranchId: "branch-root", messages: [], activities: [], ...body };
 }
 
-function renderWorker(queryClient: QueryClient, mode: "chat" | "terminal" = "chat") {
+function renderWorker(queryClient: QueryClient, mode: "chat" | "tui" = "chat") {
 	return render(<QueryClientProvider client={queryClient}>
 		<TooltipProvider><SessionTopbarProvider><PageTopbarSurface notifications>
 			<SessionView hostId="h_vm" sessionId={SESSION_ID} workerSession={{ ...workerSession, mode }} />
@@ -70,7 +70,7 @@ function renderWorker(queryClient: QueryClient, mode: "chat" | "terminal" = "cha
 	</QueryClientProvider>);
 }
 
-type Server = { offline: boolean; mode: "chat" | "terminal"; requests: string[]; posts: string[] };
+type Server = { offline: boolean; mode: "chat" | "tui"; requests: string[]; posts: string[] };
 
 function stubServer(server: Server) {
 	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -139,8 +139,8 @@ it("shows a remote worker's live conversation from its server and sends there, w
 });
 
 it("attaches a terminal-mode worker's terminal on its server", async () => {
-	stubServer({ offline: false, mode: "terminal", requests: [], posts: [] });
-	renderWorker(new QueryClient({ defaultOptions: { queries: { retry: false } } }), "terminal");
+	stubServer({ offline: false, mode: "tui", requests: [], posts: [] });
+	renderWorker(new QueryClient({ defaultOptions: { queries: { retry: false } } }), "tui");
 	const opened: string[] = [];
 	vi.stubGlobal("WebSocket", class {
 		readyState = 0;

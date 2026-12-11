@@ -1423,7 +1423,7 @@ func workerHostOperations() []operation {
 		{http.StatusServiceUnavailable, envelope.APIError{}},
 	}
 	with := func(ok respUnit) []respUnit { return append([]respUnit{ok}, failures...) }
-	ops := []operation{
+	fixed := []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/worker-hosts", id: "listWorkerHosts", tag: "worker-hosts",
 			summary: "List paired worker hosts with their settings and last known state",
@@ -1486,6 +1486,8 @@ func workerHostOperations() []operation {
 		{http.MethodPatch, "patchWorkerHostLive", "Forward a PATCH to a worker host for a remote worker's live view"},
 		{http.MethodDelete, "deleteWorkerHostLive", "Forward a DELETE to a worker host for a remote worker's live view"},
 	}
+	ops := make([]operation, 0, len(fixed)+len(live))
+	ops = append(ops, fixed...)
 	for _, op := range live {
 		ops = append(ops, operation{
 			method: op.method, path: "/api/v1/worker-hosts/{name}/live/*", id: op.id, tag: "worker-hosts",
