@@ -24,6 +24,9 @@ type SessionParking struct {
 	// conversation failed. The session stays parked and needs attention.
 	WakeFailedAt *time.Time `json:"wakeFailedAt,omitempty"`
 	WakeError    string     `json:"wakeError,omitempty"`
+	// WakeAt is when a daemon sweep wakes the session and delivers Note as
+	// its first message. Any earlier wake clears it with the parked fact.
+	WakeAt *time.Time `json:"wakeAt,omitempty"`
 	// PendingMessages were sent while a wake failed and are delivered, in
 	// order, by the next successful wake.
 	PendingMessages []string `json:"-"`

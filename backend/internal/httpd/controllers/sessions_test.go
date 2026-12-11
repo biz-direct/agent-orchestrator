@@ -445,14 +445,14 @@ func (f *fakeSessionService) ExitAgent(_ context.Context, id domain.SessionID) (
 	return sessionsvc.ExitAgentOutcome{Session: s}, nil
 }
 
-func (f *fakeSessionService) Park(_ context.Context, id domain.SessionID, note string) (domain.Session, error) {
+func (f *fakeSessionService) Park(_ context.Context, id domain.SessionID, note string, wakeAt *time.Time) (domain.Session, error) {
 	if f.parkErr != nil {
 		return domain.Session{}, f.parkErr
 	}
 	f.parkedNote = note
 	s := f.sessions[id]
 	s.Activity.State = domain.ActivityExited
-	s.Parked = &domain.SessionParking{ParkedAt: time.Now().UTC(), Reason: domain.ParkReasonManual, Note: note}
+	s.Parked = &domain.SessionParking{ParkedAt: time.Now().UTC(), Reason: domain.ParkReasonManual, Note: note, WakeAt: wakeAt}
 	s.Status, s.DisplayStatus = domain.StatusParked, "Parked"
 	f.sessions[id] = s
 	return s, nil
@@ -6250,6 +6250,19 @@ func TestParkAndWakeRoutes(t *testing.T) {
 	svc.parkedNote = ""
 	if _, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/park", `{"note":"`+strings.Repeat("n", 4097)+`"}`); status != http.StatusBadRequest || svc.parkedNote != "" {
 		t.Fatalf("oversized note = %d, want 400 and no park", status)
+	}
+
+	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/park", `{"note":"check CI","wakeAt":"2099-01-02T03:04:05Z"}`)
+	if status != http.StatusOK || !strings.Contains(string(body), `"wakeAt":"2099-01-02T03:04:05Z"`) {
+		t.Fatalf("park with a wake time = %d body=%s, want 200 and the wake time", status, body)
+	}
+	if _, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/park", `{"wakeAt":"in an hour"}`); status != http.StatusBadRequest {
+		t.Fatalf("malformed wake time = %d, want 400", status)
+	}
+	svc.parkErr = apierr.Invalid("WAKE_AT_NOT_FUTURE", "The wake time must be in the future", nil)
+	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/park", `{"wakeAt":"2000-01-02T03:04:05Z"}`)
+	if status != http.StatusBadRequest || !strings.Contains(string(body), "WAKE_AT_NOT_FUTURE") {
+		t.Fatalf("past wake time = %d body=%s, want 400 WAKE_AT_NOT_FUTURE", status, body)
 	}
 
 	svc.parkErr = apierr.Conflict("SESSION_NOT_PARKABLE", "The session cannot be parked now: it is taking a turn", map[string]any{"reason": "working"})

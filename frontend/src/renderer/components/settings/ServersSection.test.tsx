@@ -209,4 +209,98 @@ describe("ServersSection", () => {
 		expect(await form.findByRole("alert")).toHaveTextContent("retentionDays must be between 1 and 3650");
 		expect(form.getByLabelText("Keep ended workers (days)")).toHaveAttribute("aria-invalid", "true");
 	});
+
+	it("lists the live workers when removing a server is refused", async () => {
+		listing([host()]);
+		const del = vi.spyOn(apiClient, "DELETE").mockResolvedValue(apiError("WORKER_HOST_HAS_LIVE_WORKERS", "Server build-box still has 2 live workers", {
+			host: "build-box",
+			liveWorkers: 2,
+			starting: 1,
+			unreachable: true,
+			workers: [{ id: "build-box-app-1", name: "Fix login", projectId: "app" }, { id: "build-box-app-2", projectId: "app" }],
+		}));
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Remove build-box" }));
+		const dialog = within(await screen.findByRole("dialog"));
+		expect(dialog.getByText("Remove build-box?")).toBeInTheDocument();
+		expect(dialog.getByText(/switch back to This Mac/)).toBeInTheDocument();
+		fireEvent.click(dialog.getByRole("button", { name: "Remove" }));
+		await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/worker-hosts/{name}", { params: { path: { name: "build-box" } } }));
+		const live = await dialog.findByTestId("server-live-workers");
+		expect(live).toHaveTextContent("build-box still runs these workers. Stop each one, or wait for it to finish, then remove the server.");
+		expect(within(live).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["build-box-app-1 · Fix login", "build-box-app-2"]);
+		expect(live).toHaveTextContent("1 more worker is being started.");
+		expect(live).toHaveTextContent("The server cannot be reached right now, so this is what it last reported. If the machine is gone for good, use Forget server instead.");
+		// The dialog stays open so the removal can be tried again once they stop.
+		expect(dialog.getByRole("button", { name: "Remove" })).toBeEnabled();
+		expect(screen.getByTestId("server-row")).toBeInTheDocument();
+	});
+
+	it("removes a server with no live workers", async () => {
+		const get = listing([host({ liveWorkers: 0 })]);
+		const del = vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: undefined, response: new Response(null, { status: 204 }) } as never);
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Remove build-box" }));
+		const dialog = within(await screen.findByRole("dialog"));
+		get.mockResolvedValue({ data: { hosts: [] } } as never);
+		fireEvent.click(dialog.getByRole("button", { name: "Remove" }));
+		await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(await screen.findByTestId("servers-empty")).toBeInTheDocument();
+	});
+
+	it("shows any other removal failure in the daemon's words", async () => {
+		listing([host()]);
+		vi.spyOn(apiClient, "DELETE").mockResolvedValue(apiError("WORKER_HOST_NOT_FOUND", "Unknown worker host"));
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Remove build-box" }));
+		const dialog = within(await screen.findByRole("dialog"));
+		fireEvent.click(dialog.getByRole("button", { name: "Remove" }));
+		expect(await dialog.findByRole("alert")).toHaveTextContent("Unknown worker host");
+		expect(dialog.queryByTestId("server-live-workers")).not.toBeInTheDocument();
+	});
+
+	function listingWithSessions(hosts: WorkerHost[], sessions: unknown[]) {
+		return vi.spyOn(apiClient, "GET").mockImplementation(((path: string) =>
+			Promise.resolve(path === "/api/v1/sessions" ? { data: { sessions } } : { data: { hosts } })) as never);
+	}
+
+	it("offers Forget server only for an unreachable server", async () => {
+		listing([host({ name: "up", state: "connected" }), host({ name: "gone", state: "unreachable" })]);
+		renderSection();
+		await screen.findAllByTestId("server-row");
+		expect(screen.getByRole("button", { name: "Forget gone" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Forget up" })).not.toBeInTheDocument();
+	});
+
+	it("forgets an unreachable server after listing the workers it drops", async () => {
+		const get = listingWithSessions([host({ state: "unreachable" })], [
+			{ id: "build-box-app-1", displayName: "Fix login", workerHost: { name: "build-box", state: "unreachable" } },
+			{ id: "lab-app-1", displayName: "Other", workerHost: { name: "lab", state: "connected" } },
+			{ id: "app-3", displayName: "Local" },
+		]);
+		const del = vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: undefined, response: new Response(null, { status: 204 }) } as never);
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Forget build-box" }));
+		const dialog = within(await screen.findByRole("dialog"));
+		expect(dialog.getByText("Forget build-box?")).toBeInTheDocument();
+		expect(dialog.getByText(/Anything still running on that machine is left as is/)).toBeInTheDocument();
+		const workers = await dialog.findByTestId("server-forget-workers");
+		await waitFor(() => expect(within(workers).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["build-box-app-1 · Fix login"]));
+		expect(get).toHaveBeenCalledWith("/api/v1/sessions", { params: { query: { active: true, kind: "worker" } } });
+		fireEvent.click(dialog.getByRole("button", { name: "Forget server" }));
+		await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/worker-hosts/{name}", { params: { path: { name: "build-box" }, query: { forget: true } } }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+	});
+
+	it("says when the daemon refuses to forget a server that answers", async () => {
+		listingWithSessions([host({ state: "unreachable" })], []);
+		vi.spyOn(apiClient, "DELETE").mockResolvedValue(apiError("WORKER_HOST_REACHABLE", "Server build-box can be reached, so it is not forgotten"));
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Forget build-box" }));
+		const dialog = within(await screen.findByRole("dialog"));
+		expect(await dialog.findByText("This computer has no live workers recorded on this server.")).toBeInTheDocument();
+		fireEvent.click(dialog.getByRole("button", { name: "Forget server" }));
+		expect(await dialog.findByRole("alert")).toHaveTextContent("Server build-box can be reached, so it is not forgotten");
+	});
 });

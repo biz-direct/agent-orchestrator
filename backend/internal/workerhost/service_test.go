@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -59,10 +60,17 @@ type fakeHost struct {
 	readinessFails bool
 	// agentAuth, when set, replaces the installed agent's authentication state.
 	agentAuth string
+	// agentDiagnostics, when set, are the installed agent's auth check codes.
+	agentDiagnostics []string
 	// reportsStall, when set, holds every report listing until it is closed;
 	// reportsAsked receives a value as each listing starts waiting.
 	reportsStall chan struct{}
 	reportsAsked chan struct{}
+	// cloneRefusals makes a clone of these URLs answer 400 GIT_CLONE_FAILED
+	// with the given message, as git refusing it; cloneAttempts records the
+	// URL of every clone request.
+	cloneRefusals map[string]string
+	cloneAttempts []string
 }
 
 // set changes the fake host's state under its lock.
@@ -153,8 +161,12 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		if f.agentAuth != "" {
 			claude = f.agentAuth
 		}
+		diagnostics := make([]map[string]any, 0, len(f.agentDiagnostics))
+		for _, code := range f.agentDiagnostics {
+			diagnostics = append(diagnostics, map[string]any{"method": "provider_validation", "code": code, "source": "credentials-file", "provider": "firstParty"})
+		}
 		write(w, http.StatusOK, map[string]any{"agents": []map[string]any{
-			{"id": "claude-code", "installation": map[string]any{"state": "installed"}, "authentication": map[string]any{"state": claude}},
+			{"id": "claude-code", "installation": map[string]any{"state": "installed"}, "authentication": map[string]any{"state": claude, "diagnostics": diagnostics}},
 			{"id": "codex", "installation": map[string]any{"state": "not_installed"}, "authentication": map[string]any{"state": "unknown"}},
 		}})
 	}))
@@ -181,7 +193,11 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		defer f.mu.Unlock()
 		for _, p := range f.projects {
 			if p["id"] == r.PathValue("id") {
-				write(w, http.StatusOK, map[string]any{"status": "ok", "project": map[string]any{"id": p["id"], "repo": p["repo"], "kind": "single_repo"}})
+				project := map[string]any{"id": p["id"], "repo": p["repo"], "kind": "single_repo"}
+				if id, err := strconv.ParseInt(p["canonicalRepoId"], 10, 64); err == nil {
+					project["canonicalRepoId"] = id
+				}
+				write(w, http.StatusOK, map[string]any{"status": "ok", "project": project})
 				return
 			}
 		}
@@ -208,6 +224,11 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			prefix, _ = config["sessionPrefix"].(string)
 		}
 		remoteURL, _ := body["remoteUrl"].(string)
+		f.cloneAttempts = append(f.cloneAttempts, remoteURL)
+		if message, refused := f.cloneRefusals[remoteURL]; refused {
+			write(w, http.StatusBadRequest, map[string]any{"error": "bad_request", "code": "GIT_CLONE_FAILED", "message": message})
+			return
+		}
 		parent, _ := body["destinationParent"].(string)
 		project := map[string]string{"id": id, "repo": remoteURL, "parent": parent, "sessionPrefix": prefix}
 		f.projects = append(f.projects, project)
@@ -356,7 +377,13 @@ func (f *fakeHost) session(id string) map[string]any {
 
 // fakeProjects knows one local project, "app". Without a path it has no
 // folder on this computer, so the unpushed-commit check has nothing to read.
-type fakeProjects struct{ repo, path, defaultBranch string }
+type fakeProjects struct {
+	repo, path, defaultBranch string
+	// repoIDs are GitHub's ids for origin URLs, as RepoIdentities resolves them.
+	repoIDs map[string]int64
+}
+
+func (p fakeProjects) GitHubRepoID(_ context.Context, origin string) int64 { return p.repoIDs[origin] }
 
 func (p fakeProjects) WorkerHostProject(_ context.Context, id string) (LocalProject, error) {
 	if id != "app" && id != "app-a" && id != "app-b" {
@@ -683,13 +710,13 @@ func TestRemoveForgetsHost(t *testing.T) {
 	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Remove(ctx, "vm"); err != nil {
+	if err := svc.Remove(ctx, "vm", false); err != nil {
 		t.Fatal(err)
 	}
 	if hosts, _ := svc.List(ctx); len(hosts) != 0 {
 		t.Fatalf("host must be gone: %+v", hosts)
 	}
-	if err := svc.Remove(ctx, "vm"); apiCode(err) != "WORKER_HOST_NOT_FOUND" {
+	if err := svc.Remove(ctx, "vm", false); apiCode(err) != "WORKER_HOST_NOT_FOUND" {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -824,5 +851,29 @@ func TestSameRepo(t *testing.T) {
 		if got := sameRepo(tc.a, tc.b); got != tc.want {
 			t.Errorf("sameRepo(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
 		}
+	}
+}
+
+// A server that fails one health check and answers on the next is not gone:
+// forget checks again before deciding.
+func TestForgetChecksAgainBeforeCallingAServerGone(t *testing.T) {
+	ctx := context.Background()
+	svc, fake, _, url, _ := newTestService(t, "https://github.com/acme/app")
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	delay := forgetRecheckDelay
+	forgetRecheckDelay = 300 * time.Millisecond
+	t.Cleanup(func() { forgetRecheckDelay = delay })
+	fake.set(func(h *fakeHost) { h.identity = "h_someone_else" })
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		fake.set(func(h *fakeHost) { h.identity = testHostID })
+	}()
+	if err := svc.Remove(ctx, "vm", true); apiCode(err) != "WORKER_HOST_REACHABLE" {
+		t.Fatalf("a server back on the second check must not be forgotten: %v", err)
+	}
+	if hosts, _ := svc.List(ctx); len(hosts) != 1 {
+		t.Fatalf("the server must be kept: %+v", hosts)
 	}
 }

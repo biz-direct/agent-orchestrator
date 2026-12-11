@@ -23666,6 +23666,17 @@ paths:
         schema:
           description: Name this computer saved the worker host under.
           type: string
+      - description: 'Forget a server that cannot be reached now, with its live workers:
+          they are dropped from this computer and anything still running on that machine
+          is left as is. Refused with WORKER_HOST_REACHABLE while the server answers.'
+        in: query
+        name: forget
+        schema:
+          description: 'Forget a server that cannot be reached now, with its live
+            workers: they are dropped from this computer and anything still running
+            on that machine is left as is. Refused with WORKER_HOST_REACHABLE while
+            the server answers.'
+          type: boolean
       responses:
         "204":
           description: No Content
@@ -23675,6 +23686,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "500":
           content:
             application/json:
@@ -23687,7 +23704,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Forget a worker host without contacting it
+      summary: Forget a worker host and its credential, refused with WORKER_HOST_HAS_LIVE_WORKERS
+        (listing them) while it has live workers; forget=true drops an unreachable
+        server with its workers
       tags:
       - worker-hosts
     get:
@@ -34701,6 +34720,14 @@ components:
           description: Why the worker is parked; shown to it when it wakes. At most
             4096 bytes.
           type: string
+        wakeAt:
+          description: When AO wakes the worker and delivers the note as its first
+            message. Must be in the future. Parking a worker that is parked already
+            with a wake time sets it.
+          format: date-time
+          type:
+          - "null"
+          - string
       type: object
     ParkSessionResponse:
       properties:
@@ -38318,6 +38345,11 @@ components:
           enum:
           - manual
           type: string
+        wakeAt:
+          format: date-time
+          type:
+          - "null"
+          - string
         wakeError:
           type: string
         wakeFailedAt:

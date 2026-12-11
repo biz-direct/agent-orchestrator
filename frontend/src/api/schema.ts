@@ -7707,7 +7707,7 @@ export interface paths {
         get: operations["getWorkerHost"];
         put?: never;
         post?: never;
-        /** Forget a worker host without contacting it */
+        /** Forget a worker host and its credential, refused with WORKER_HOST_HAS_LIVE_WORKERS (listing them) while it has live workers; forget=true drops an unreachable server with its workers */
         delete: operations["removeWorkerHost"];
         options?: never;
         head?: never;
@@ -11974,6 +11974,11 @@ export interface components {
         ParkSessionRequest: {
             /** @description Why the worker is parked; shown to it when it wakes. At most 4096 bytes. */
             note?: string;
+            /**
+             * Format: date-time
+             * @description When AO wakes the worker and delivers the note as its first message. Must be in the future. Parking a worker that is parked already with a wake time sets it.
+             */
+            wakeAt?: null | string;
         };
         ParkSessionResponse: {
             ok: boolean;
@@ -13372,6 +13377,8 @@ export interface components {
             parkedAt: string;
             /** @enum {string} */
             reason: "manual";
+            /** Format: date-time */
+            wakeAt?: null | string;
             wakeError?: string;
             /** Format: date-time */
             wakeFailedAt?: null | string;
@@ -44287,7 +44294,10 @@ export interface operations {
     };
     removeWorkerHost: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Forget a server that cannot be reached now, with its live workers: they are dropped from this computer and anything still running on that machine is left as is. Refused with WORKER_HOST_REACHABLE while the server answers. */
+                forget?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Name this computer saved the worker host under. */
@@ -44306,6 +44316,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
