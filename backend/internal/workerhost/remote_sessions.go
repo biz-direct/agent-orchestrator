@@ -479,15 +479,23 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 }
 
 // refusedBeforeStart reports a session request the server answered with a
-// refusal that is about the server, not the request: no worker exists there.
-// A request that got no answer may have started one, and a refused input
-// would be refused by every server, so neither is.
+// refusal that proves no worker exists there, so another pool server may
+// take it: refused before the spawn was processed (credential, guard,
+// unknown project, rate limit) or a workspace the server rolled back. Any
+// other answer, no answer at all, or a refused input every server would
+// refuse, is reported as it is: the worker may already run there.
 func refusedBeforeStart(err error) bool {
 	var remote *RemoteError
 	if !errors.As(err, &remote) {
 		return false
 	}
-	return remote.Status != http.StatusBadRequest && remote.Status != http.StatusUnprocessableEntity
+	switch remote.Status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests:
+		return true
+	case http.StatusConflict:
+		return remote.Code == "WORKSPACE_CREATE_FAILED" || remote.Code == "WORKSPACE_PROVISION_FAILED"
+	}
+	return false
 }
 
 // claimForSpawn checks the spawn's server and claims a slot there. A full

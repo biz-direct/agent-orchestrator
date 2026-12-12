@@ -304,7 +304,7 @@ func TestPoolFallsThroughAServerThatCannotStartTheWorker(t *testing.T) {
 	}
 
 	hosts["a"].fake.set(func(h *fakeHost) {
-		h.spawnRefusal = &RemoteError{Status: 500, Code: "SPAWN_FAILED", Message: "tmux died"}
+		h.spawnRefusal = &RemoteError{Status: 409, Code: "WORKSPACE_CREATE_FAILED", Message: "worktree exists"}
 	})
 	_, err := svc.SpawnRemoteSession(ctx, SpawnInput{Pool: []string{"a", "b"}, LocalProjectID: "app"})
 	_, servers := poolRefusalOf(t, err)
@@ -312,7 +312,7 @@ func TestPoolFallsThroughAServerThatCannotStartTheWorker(t *testing.T) {
 	for _, skip := range servers {
 		codes[skip.Host] = skip.Code
 	}
-	if len(codes) != 2 || codes["a"] != "SPAWN_FAILED" || codes["b"] == "" {
+	if len(codes) != 2 || codes["a"] != "WORKSPACE_CREATE_FAILED" || codes["b"] == "" {
 		t.Fatalf("every attempt has its reason: %+v", servers)
 	}
 }
@@ -375,5 +375,63 @@ func TestPoolRetryWithTheSameRequestIDStartsOneWorker(t *testing.T) {
 	}
 	if rs := spawnInPool(t, svc, "a", "b"); rs.ID == ids[0] {
 		t.Fatal("a new request id gets a worker of its own")
+	}
+}
+
+// Only answers that prove no worker exists on the server send a pool spawn
+// to the next one.
+func TestPoolRetriesOnlyRefusalsThatProveNothingStarted(t *testing.T) {
+	for _, tc := range []struct {
+		err   error
+		retry bool
+	}{
+		{&RemoteError{Status: 401}, true},
+		{&RemoteError{Status: 403, Code: "FORBIDDEN"}, true},
+		{&RemoteError{Status: 404, Code: "PROJECT_NOT_FOUND"}, true},
+		{&RemoteError{Status: 429, Code: "RATE_LIMITED"}, true},
+		{&RemoteError{Status: 409, Code: "WORKSPACE_CREATE_FAILED"}, true},
+		{&RemoteError{Status: 409, Code: "WORKSPACE_PROVISION_FAILED"}, true},
+		{&RemoteError{Status: 409, Code: "CLIENT_REQUEST_INCOMPLETE"}, false},
+		{&RemoteError{Status: 409, Code: "CLIENT_REQUEST_CONFLICT"}, false},
+		{&RemoteError{Status: 409, Code: "SPAWN_TIMEOUT"}, false},
+		{&RemoteError{Status: 409}, false},
+		{&RemoteError{Status: 400, Code: "UNKNOWN_HARNESS"}, false},
+		{&RemoteError{Status: 422}, false},
+		{&RemoteError{Status: 500, Code: "SPAWN_COMMIT_FAILED"}, false},
+		{&RemoteError{Status: 502}, false},
+		{&RemoteError{Status: 503}, false},
+		{errors.New("context deadline exceeded"), false},
+	} {
+		if got := refusedBeforeStart(tc.err); got != tc.retry {
+			t.Errorf("%v: retry = %v, want %v", tc.err, got, tc.retry)
+		}
+	}
+}
+
+// A server that says the request is already starting there keeps it: the
+// spawn is not sent to another server.
+func TestPoolDoesNotMoveARequestTheServerAlreadyHas(t *testing.T) {
+	svc, hosts := newPool(t, map[string]int{"a": 3, "b": 3})
+	for _, host := range hosts {
+		host.fake.set(func(h *fakeHost) {
+			h.spawnRefusal = &RemoteError{Status: 409, Code: "CLIENT_REQUEST_INCOMPLETE", Message: "still starting"}
+		})
+	}
+	_, err := svc.SpawnRemoteSession(context.Background(), SpawnInput{Pool: []string{"a", "b"}, LocalProjectID: "app", ClientRequestID: "req-2"})
+	if apiCode(err) != "CLIENT_REQUEST_INCOMPLETE" {
+		t.Fatalf("got %v", err)
+	}
+	asked := 0
+	for _, host := range hosts {
+		host.fake.mu.Lock()
+		for _, call := range host.fake.calls {
+			if call == "spawn" {
+				asked++
+			}
+		}
+		host.fake.mu.Unlock()
+	}
+	if asked != 1 {
+		t.Fatalf("the request went to %d servers", asked)
 	}
 }

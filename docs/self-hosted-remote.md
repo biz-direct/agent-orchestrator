@@ -384,10 +384,13 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   the spawn result and the session say which server was chosen and why. When
   no pool server can take the worker the spawn is refused with
   `WORKER_HOST_POOL_UNAVAILABLE`, giving every server's reason. A server
-  that fails to start the worker (it cannot clone the project, take the
-  rules, or start the session) is skipped for the next one and is picked
-  only as a last resort for the next two minutes; a request the server
-  rejects as invalid, or that got no answer, is not retried elsewhere. A
+  that fails before any worker can exist there (it cannot clone the
+  project or take the rules, or refuses the session request with an answer
+  that proves nothing started, such as a rejected credential or a workspace
+  it rolled back) is skipped for the next one and is picked only as a last
+  resort for the next two minutes. Any other failure, including no answer,
+  a server error, or a request the server says is already starting, is
+  reported rather than retried elsewhere, so a worker is never doubled. A
   retried request with the same client request id returns the worker the
   first attempt started, or goes back to the same server. A restore
   always goes back to the server that holds the worker.
