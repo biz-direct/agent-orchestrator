@@ -2,34 +2,142 @@ package workerhost
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
-// liveDialTimeout bounds connecting to a worker host for a live view, so a
-// server that is off answers "unreachable" quickly. A variable so tests can
-// shorten it.
-var liveDialTimeout = 5 * time.Second
+const (
+	defaultLiveDialTimeout = 5 * time.Second
+	// Applies only to plain reads (see liveHeaderTimed): writes such as resume-agent may run for minutes.
+	defaultLiveResponseHeaderTimeout = 30 * time.Second
+)
 
-// liveTransport carries live views when the service was given no client of
-// its own: the default transport, with a short connect timeout and no
-// response deadline (an event stream and a terminal stay open).
-var liveTransport = func() http.RoundTripper {
-	base, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return http.DefaultTransport
+// Drops a pooled connection to a host that vanished without closing it within about 30s.
+var liveKeepAlive = net.KeepAliveConfig{Enable: true, Idle: 15 * time.Second, Interval: 5 * time.Second, Count: 3}
+
+// LiveTimeouts bounds live-view connections to a host; zero fields take the defaults.
+type LiveTimeouts struct {
+	Dial           time.Duration
+	ResponseHeader time.Duration
+}
+
+func (t LiveTimeouts) withDefaults() LiveTimeouts {
+	if t.Dial <= 0 {
+		t.Dial = defaultLiveDialTimeout
 	}
-	transport := base.Clone()
-	transport.DialContext = (&net.Dialer{Timeout: liveDialTimeout, KeepAlive: 30 * time.Second}).DialContext
-	return transport
-}()
+	if t.ResponseHeader <= 0 {
+		t.ResponseHeader = defaultLiveResponseHeaderTimeout
+	}
+	return t
+}
+
+func newLiveTransport(base http.RoundTripper, timeouts LiveTimeouts) http.RoundTripper {
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	std, ok := base.(*http.Transport)
+	if !ok {
+		return base
+	}
+	timeouts = timeouts.withDefaults()
+	untimed := std.Clone()
+	untimed.DialContext = (&net.Dialer{Timeout: timeouts.Dial, KeepAliveConfig: liveKeepAlive}).DialContext
+	timed := untimed.Clone()
+	timed.ResponseHeaderTimeout = timeouts.ResponseHeader
+	return liveRoundTripper{reads: timed, rest: untimed}
+}
+
+type liveRoundTripper struct {
+	reads, rest http.RoundTripper
+}
+
+func (t liveRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if liveHeaderTimed(req) {
+		return t.reads.RoundTrip(req)
+	}
+	return t.rest.RoundTrip(req)
+}
+
+func liveHeaderTimed(req *http.Request) bool {
+	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+		return false
+	}
+	if req.Header.Get("Upgrade") != "" || strings.Contains(req.Header.Get("Accept"), "text/event-stream") {
+		return false
+	}
+	return true
+}
+
+var errLiveHostRemoved = errors.New("worker host removed")
+
+// A cut bumps the host's epoch, so a view that looked the host up before the cut cannot register after it.
+type liveViews struct {
+	mu     sync.Mutex
+	next   uint64
+	epochs map[string]uint64
+	open   map[string]map[uint64]context.CancelCauseFunc
+}
+
+func (l *liveViews) epoch(name string) uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.epochs[name]
+}
+
+func (l *liveViews) track(name string, epoch uint64, cancel context.CancelCauseFunc) (untrack func(), ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.epochs[name] != epoch {
+		return nil, false
+	}
+	if l.open == nil {
+		l.open = map[string]map[uint64]context.CancelCauseFunc{}
+	}
+	if l.open[name] == nil {
+		l.open[name] = map[uint64]context.CancelCauseFunc{}
+	}
+	l.next++
+	id := l.next
+	l.open[name][id] = cancel
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		delete(l.open[name], id)
+		if len(l.open[name]) == 0 {
+			delete(l.open, name)
+		}
+	}, true
+}
+
+func (l *liveViews) cut(name string) int {
+	l.mu.Lock()
+	if l.epochs == nil {
+		l.epochs = map[string]uint64{}
+	}
+	l.epochs[name]++
+	views := l.open[name]
+	delete(l.open, name)
+	l.mu.Unlock()
+	for _, cancel := range views {
+		cancel(errLiveHostRemoved)
+	}
+	return len(views)
+}
+
+func (s *Service) cutLive(name string) {
+	if n := s.live.cut(name); n > 0 {
+		s.log.Info("worker host removed: live views closed", "host", name, "views", n)
+	}
+}
 
 // liveRequestHeaders are dropped from a forwarded request: credentials and
 // browser context meant for this computer's daemon, never for the host.
@@ -63,6 +171,7 @@ func (s *Service) LiveHandler(ctx context.Context, name, target string, fail fun
 	if !livePathAllowed(target) {
 		return nil, apierr.NotFound("WORKER_HOST_LIVE_PATH_REFUSED", "This path is not forwarded to a server")
 	}
+	epoch := s.live.epoch(name)
 	c, host, err := s.clientFor(ctx, name)
 	if err != nil {
 		return nil, err
@@ -71,12 +180,8 @@ func (s *Service) LiveHandler(ctx context.Context, name, target string, fail fun
 	if err != nil || base.Host == "" {
 		return nil, apierr.Conflict("WORKER_HOST_URL_INVALID", "The server's saved address is not valid; pair it again", nil)
 	}
-	transport := s.http.Transport
-	if transport == nil {
-		transport = liveTransport
-	}
 	bearer, hostID := c.bearer, host.HostID
-	return &httputil.ReverseProxy{
+	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = base.Scheme
 			pr.Out.URL.Host = base.Host
@@ -90,7 +195,7 @@ func (s *Service) LiveHandler(ctx context.Context, name, target string, fail fun
 			pr.Out.Header.Set("Authorization", "Bearer "+bearer)
 			pr.Out.Header.Set("X-AO-Expected-Host-ID", hostID)
 		},
-		Transport: transport,
+		Transport: s.liveTransport,
 		// Event streams and terminal output are passed on as they arrive.
 		FlushInterval: -1,
 		ModifyResponse: func(resp *http.Response) error {
@@ -106,6 +211,10 @@ func (s *Service) LiveHandler(ctx context.Context, name, target string, fail fun
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if errors.Is(context.Cause(r.Context()), errLiveHostRemoved) {
+				fail(w, r, liveHostGone())
+				return
+			}
 			if r.Context().Err() != nil {
 				// The desktop went away; nobody is left to answer.
 				return
@@ -113,5 +222,20 @@ func (s *Service) LiveHandler(ctx context.Context, name, target string, fail fun
 			s.log.Debug("worker host live view unreachable", "host", name, "path", target, "err", err)
 			fail(w, r, apierr.Unavailable("UPSTREAM_UNAVAILABLE", "The server "+name+" did not answer"))
 		},
-	}, nil
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithCancelCause(r.Context())
+		defer cancel(nil)
+		untrack, ok := s.live.track(name, epoch, cancel)
+		if !ok {
+			fail(w, r, liveHostGone())
+			return
+		}
+		defer untrack()
+		proxy.ServeHTTP(w, r.WithContext(ctx))
+	}), nil
+}
+
+func liveHostGone() error {
+	return apierr.NotFound("WORKER_HOST_NOT_FOUND", "Unknown worker host")
 }

@@ -40,6 +40,7 @@ type LiveWorker struct {
 // conversation and branch stay on the host, which this computer no longer
 // cleans up. Projects and the global default that named the host fall back to
 // this computer (the placement's host is set to NULL on delete).
+// It also closes the host's open live views (terminals, event streams).
 func (s *Service) Remove(ctx context.Context, name string, forget bool) error {
 	s.pairMu.Lock()
 	defer s.pairMu.Unlock()
@@ -152,6 +153,7 @@ func (s *Service) deleteHost(ctx context.Context, name string) error {
 	if !removed {
 		return apierr.NotFound("WORKER_HOST_NOT_FOUND", "Unknown worker host")
 	}
+	s.cutLive(name)
 	m := s.mirrorState()
 	m.mu.Lock()
 	delete(m.owned, name)

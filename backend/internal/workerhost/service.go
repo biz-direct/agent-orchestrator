@@ -88,6 +88,7 @@ type Deps struct {
 	HTTP                      *http.Client
 	Now                       func() time.Time
 	Log                       *slog.Logger
+	Live                      LiveTimeouts
 }
 
 // Service pairs worker hosts, tracks their health and runs worker sessions on
@@ -122,6 +123,9 @@ type Service struct {
 	updates    map[string]*UpdateView
 	reserved   map[string]bool
 	releases   map[string]string
+
+	liveTransport http.RoundTripper
+	live          liveViews
 }
 
 // New constructs a Service.
@@ -140,7 +144,7 @@ func New(d Deps) *Service {
 	return &Service{
 		registry: d.Registry, credentials: &credentials{path: d.CredentialsPath}, localHostID: d.LocalHostID,
 		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, terminateDefault: d.TerminateOnPRMergeDefault, http: d.HTTP, now: d.Now, log: d.Log,
-		updatePoll: updatePoll,
+		updatePoll: updatePoll, liveTransport: newLiveTransport(d.HTTP.Transport, d.Live),
 	}
 }
 
