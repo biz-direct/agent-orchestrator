@@ -285,6 +285,26 @@ run: |
     expect(contents).toContain("workflow_call:");
   });
 
+  it("splits the runner choice per OS with a linux_runners input", async () => {
+    const builder = await readFile(artifactBuilder, "utf8");
+    const release = await readFile(path.join(workflowsDirectory, forkReleaseWorkflow), "utf8");
+
+    // The input exists on both entry points, defaulting to the old behavior.
+    for (const contents of [builder, release]) {
+      expect(contents).toMatch(/linux_runners:\n\s+description:[^\n]*\n\s+type: choice\n\s+options: \[same-as-runners, self-hosted, github-hosted\]\n\s+default: same-as-runners/);
+    }
+    expect(builder).toMatch(/workflow_call:[\s\S]*linux_runners:[\s\S]*default: ""/);
+    expect(release).toContain("linux_runners: ${{");
+    // The Mac follows only `runners`; Linux (build and host-package) also honors linux_runners.
+    expect(builder).toContain(
+      `os: \${{ (inputs.runners || vars.AO_RUNNERS) == 'github-hosted' && '"macos-latest"'`,
+    );
+    const linuxCondition =
+      "inputs.linux_runners == 'github-hosted' || (inputs.linux_runners != 'self-hosted' && (inputs.runners || vars.AO_RUNNERS) == 'github-hosted')";
+    expect(builder).toContain(linuxCondition);
+    expect(release).toContain(`github.ref_type == 'tag' || ${linuxCondition}`);
+  });
+
   it("limits the fork release publisher to unsigned v* tag builds", async () => {
     const contents = await readFile(
       path.join(workflowsDirectory, forkReleaseWorkflow),
