@@ -47,7 +47,7 @@ const (
 	// POST /api/v1/remote-host/update. A host without it must not be sent
 	// that request: its update installs upstream's newest release instead.
 	UpdateCapability = 1
-	// MinUpdateRelease: older releases' update route installs upstream, so they are never installed.
+	// MinUpdateRelease is the oldest release ever installed: older ones' update route installs upstream.
 	MinUpdateRelease = "0.3.3"
 
 	maxAssetBytes    = 1 << 30
