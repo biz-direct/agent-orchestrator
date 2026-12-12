@@ -24,7 +24,9 @@ name: Fork release
 # Runners (FORK): the builds run on our self-hosted runners by default (the Mac
 # [self-hosted, macOS, ARM64, ao-mac] and the Linux VMs [self-hosted, Linux,
 # X64, vm]); the `runners` input, or the repository variable AO_RUNNERS for
-# push runs, set to github-hosted falls back to GitHub's runners. The small
+# push runs, set to github-hosted falls back to GitHub's runners; the
+# `linux_runners` input (same-as-runners by default) overrides that for the
+# Linux jobs only (Mac on ao-mac, Linux on ubuntu-22.04). The small
 # prepare/publish jobs stay on ubuntu-latest. The org runner group only
 # serves these release workflows from refs/heads/main (it takes no ref
 # wildcards), so a hand-pushed v* tag, which runs the workflow from the tag,
@@ -55,6 +57,11 @@ on:
         type: choice
         options: [self-hosted, github-hosted]
         default: self-hosted
+      linux_runners:
+        description: "Where the Linux builds run (the Mac always follows runners)"
+        type: choice
+        options: [same-as-runners, self-hosted, github-hosted]
+        default: same-as-runners
 
 permissions:
   contents: read
@@ -160,6 +167,7 @@ jobs:
       ref: ${{ needs.prepare.outputs.sha }}
       version: ${{ needs.prepare.outputs.version }}
       runners: ${{ github.ref_type == 'tag' && 'github-hosted' || inputs.runners || vars.AO_RUNNERS || 'self-hosted' }}
+      linux_runners: ${{ github.ref_type == 'tag' && 'same-as-runners' || inputs.linux_runners || 'same-as-runners' }}
     secrets:
       CSC_LINK: ${{ secrets.CSC_LINK }}
       CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -174,7 +182,7 @@ jobs:
   host-package:
     needs: prepare
     if: needs.prepare.outputs.skip != 'true' && github.actor == 'luis-cortina' && github.triggering_actor == 'luis-cortina'
-    runs-on: ${{ fromJSON((github.ref_type == 'tag' || (inputs.runners || vars.AO_RUNNERS) == 'github-hosted') && '"ubuntu-22.04"' || '["self-hosted","Linux","X64","vm"]') }}
+    runs-on: ${{ fromJSON((github.ref_type == 'tag' || inputs.linux_runners == 'github-hosted' || (inputs.linux_runners != 'self-hosted' && (inputs.runners || vars.AO_RUNNERS) == 'github-hosted')) && '"ubuntu-22.04"' || '["self-hosted","Linux","X64","vm"]') }}
     container: ubuntu:22.04
     timeout-minutes: 40
     defaults:

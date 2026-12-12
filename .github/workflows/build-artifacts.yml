@@ -19,6 +19,8 @@ name: Desktop build artifacts
 # Self-hosted: the Mac is [self-hosted, macOS, ARM64, ao-mac] and Linux is
 # [self-hosted, Linux, X64, vm] (org runner group "agent-orchestrator").
 # Unset, it falls back to the repository variable AO_RUNNERS, then self-hosted.
+# `linux_runners` (same-as-runners by default) overrides that for Linux only,
+# e.g. Mac on ao-mac with Linux on GitHub's ubuntu-22.04.
 # Linux always builds inside an ubuntu:22.04 container, so the glibc baseline
 # stays 22.04 whatever distro the VM runs. A self-hosted Mac signs with the
 # Developer ID identity in its own keychain and notarizes with its notarytool
@@ -44,6 +46,11 @@ on:
         type: choice
         options: [self-hosted, github-hosted]
         default: self-hosted
+      linux_runners:
+        description: "Where the Linux build runs (the Mac always follows `runners`)"
+        type: choice
+        options: [same-as-runners, self-hosted, github-hosted]
+        default: same-as-runners
   workflow_call:
     inputs:
       ref:
@@ -54,6 +61,10 @@ on:
         required: true
       runners:
         description: "self-hosted or github-hosted; empty uses vars.AO_RUNNERS, then self-hosted"
+        type: string
+        default: ""
+      linux_runners:
+        description: "same-as-runners (or empty), self-hosted or github-hosted: where the Linux build runs"
         type: string
         default: ""
     secrets:
@@ -98,7 +109,7 @@ jobs:
           # Linux tmux links glibc dynamically (#4616). Build on the oldest
           # supported glibc baseline so the bundle also runs on Ubuntu 22.04:
           # an ubuntu:22.04 container on either kind of runner.
-          - os: ${{ (inputs.runners || vars.AO_RUNNERS) == 'github-hosted' && '"ubuntu-22.04"' || '["self-hosted","Linux","X64","vm"]' }}
+          - os: ${{ (inputs.linux_runners == 'github-hosted' || (inputs.linux_runners != 'self-hosted' && (inputs.runners || vars.AO_RUNNERS) == 'github-hosted')) && '"ubuntu-22.04"' || '["self-hosted","Linux","X64","vm"]' }}
             container: ubuntu:22.04
             platform: linux-x64
             artifact: linux
