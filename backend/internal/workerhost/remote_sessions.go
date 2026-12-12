@@ -422,7 +422,7 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		RestoreMode string          `json:"restoreMode"`
 		Session     json.RawMessage `json:"session"`
 	}
-	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), s.placementHeaders(ctx), body, &restored); err != nil {
+	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), s.placementHeaders(ctx, worker.LocalProjectID), body, &restored); err != nil {
 		var remote *RemoteError
 		if errors.As(err, &remote) && remote.Status == http.StatusNotFound {
 			s.recordGone(ctx, worker)
@@ -478,8 +478,16 @@ func forwardFailure(err error) error {
 
 // placementHeaders mark a call that starts a worker on the host and carry the
 // user's time zone, which the host records for its agent prompts.
-func (s *Service) placementHeaders(ctx context.Context) map[string]string {
+func (s *Service) placementHeaders(ctx context.Context, projectID string) map[string]string {
 	headers := map[string]string{domain.WorkerPlacementHeader: "1"}
+	if finder, ok := s.orchestrators.(interface {
+		ActiveOrchestrator(context.Context, string) (domain.SessionID, error)
+	}); ok {
+		orchestrator, err := finder.ActiveOrchestrator(ctx, projectID)
+		if err == nil && orchestrator != "" {
+			headers[domain.WorkerOrchestratorHeader] = string(orchestrator)
+		}
+	}
 	if s.userTimeZone != nil {
 		if zone := s.userTimeZone(ctx); zone != "" {
 			headers[clienttz.Header] = zone
@@ -582,7 +590,7 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 	if sending != nil {
 		sending()
 	}
-	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", s.placementHeaders(ctx), request, &spawned); err != nil {
+	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", s.placementHeaders(ctx, in.LocalProjectID), request, &spawned); err != nil {
 		return RemoteSession{}, refusedBeforeStart(err), forwardFailure(err)
 	}
 	facts := factsOf(spawned.Session)

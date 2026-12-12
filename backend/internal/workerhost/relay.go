@@ -108,6 +108,7 @@ func (s *Service) RelayOnce(ctx context.Context) {
 	listed := map[string]map[string]bool{}
 	incomplete := map[string]bool{}
 	relayed := map[string]map[string]bool{}
+	polledMessages := map[string]bool{}
 	for _, link := range relaySources(links, workers) {
 		host, ok := byName[link.Host]
 		if !ok {
@@ -134,6 +135,10 @@ func (s *Service) RelayOnce(ctx context.Context) {
 			continue
 		}
 		c := s.authed(host, token)
+		if !polledMessages[host.Name] {
+			polledMessages[host.Name] = true
+			s.relayMessages(ctx, c, owned[host.Name])
+		}
 		path := "/api/v1/reports?projectId=" + url.QueryEscape(link.RemoteProjectID)
 		// blocked stops delivery (not reading) after the first undelivered
 		// report, so later reports wait behind it and the listing stays whole.

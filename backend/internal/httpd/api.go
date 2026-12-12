@@ -32,6 +32,7 @@ import (
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
 // APIDeps bundles every service the API layer's controllers depend on.
@@ -89,7 +90,8 @@ type APIDeps struct {
 	BotFolders     controllers.BotFolderService
 	Connectors     controllers.ConnectorService
 	// WorkerHosts runs worker sessions on paired worker hosts. Nil answers 501.
-	WorkerHosts controllers.WorkerHostService
+	WorkerHosts        controllers.WorkerHostService
+	WorkerMessageRelay *workerhost.MessageRelay
 	// RemoteSessions serves sessions placed on worker hosts through the
 	// session routes. Nil keeps every session local.
 	RemoteSessions controllers.RemoteSessionRouter
@@ -304,6 +306,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			Pipelines:                pipelineSelector(deps.PipelineRuns),
 			Svc:                      deps.Sessions,
 			Remote:                   deps.RemoteSessions,
+			MessageRelay:             deps.WorkerMessageRelay,
 			Projects:                 deps.Projects,
 			Activity:                 deps.Activity,
 			PRRefresh:                deps.PRRefresh,
@@ -330,7 +333,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		prs:           &controllers.PRsController{Svc: deps.PRs},
 		reviews:       &controllers.ReviewsController{Svc: deps.Reviews},
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
-		reports:       &controllers.ReportsController{Svc: deps.Reports},
+		reports:       &controllers.ReportsController{Svc: deps.Reports, MessageRelay: deps.WorkerMessageRelay},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
 		webhook:       &controllers.WebhookController{Svc: deps.Webhook, Owners: sessionOwners(deps.Sessions)},
 		attention:     &controllers.AttentionController{Tracker: deps.Attention},

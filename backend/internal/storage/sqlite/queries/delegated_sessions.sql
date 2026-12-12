@@ -1,5 +1,11 @@
 -- name: MarkSessionDelegated :exec
-INSERT INTO delegated_sessions (session_id) VALUES (sqlc.arg(session_id)) ON CONFLICT (session_id) DO NOTHING;
+INSERT INTO delegated_sessions (session_id, controller_account)
+VALUES (sqlc.arg(session_id), sqlc.arg(controller_account))
+ON CONFLICT (session_id) DO UPDATE SET controller_account = excluded.controller_account
+WHERE delegated_sessions.controller_account = '' AND excluded.controller_account != '';
+
+-- name: DelegatingController :one
+SELECT controller_account FROM delegated_sessions WHERE session_id = sqlc.arg(session_id);
 
 -- name: ListDelegatedSessions :many
 SELECT session_id FROM delegated_sessions ORDER BY session_id;

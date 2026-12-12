@@ -528,7 +528,8 @@ type CrewBatonEvent struct {
 }
 
 type DelegatedSession struct {
-	SessionID string
+	SessionID         string
+	ControllerAccount string
 }
 
 type DeletedSessionAccountUsage struct {

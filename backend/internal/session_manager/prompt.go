@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -42,6 +43,7 @@ type systemPromptConfig struct {
 	Onboarding            bool
 	Project               promptProject
 	OrchestratorSessionID string
+	RemoteWorker          bool
 	// ProjectRules and OrchestratorRules are the project's inline rules; the
 	// matching *File fields hold the rules file's contents.
 	ParentSessionID       string
@@ -58,6 +60,13 @@ type systemPromptConfig struct {
 	// TimeZone is the user's IANA zone name; empty omits the section.
 	TimeZone           string
 	AdditionalSections []string
+}
+
+type remoteWorkerPromptKey struct{}
+
+// WithRemoteWorkerPrompt supplies controller coordination instructions for a delegated worker.
+func WithRemoteWorkerPrompt(ctx context.Context, orchestrator string) context.Context {
+	return context.WithValue(ctx, remoteWorkerPromptKey{}, orchestrator)
 }
 
 // projectRulesConfig loads standing rules text plus an optional repo-relative
@@ -206,7 +215,12 @@ func buildSystemPromptSections(cfg systemPromptConfig) []PromptSection {
 		}
 		orchestratorID := strings.TrimSpace(cfg.OrchestratorSessionID)
 		builtin(workerSystemPrompt(cfg.Project, orchestratorID != "", strings.TrimSpace(cfg.ParentSessionID)))
-		if orchestratorID != "" {
+		if cfg.RemoteWorker {
+			if orchestratorID == "" {
+				orchestratorID = "<controller-session-id>"
+			}
+			builtin(fmt.Sprintf("## Orchestrator Agent Coordination\n\nThis worker runs on a worker host. To message the orchestrator on the controller, use `ao send --session %s --message \"<message>\"`. Use `ao report` for durable progress, blockers, and completion.", orchestratorID))
+		} else if orchestratorID != "" {
 			builtin(workerOrchestratorPrompt(orchestratorID))
 		}
 		if strings.TrimSpace(cfg.Project.Repo) != "" {

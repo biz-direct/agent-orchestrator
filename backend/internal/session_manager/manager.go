@@ -7742,7 +7742,8 @@ func (m *Manager) buildSystemPromptSections(ctx context.Context, kind domain.Ses
 			cfg.GlobalOrchestratorRules = global
 		}
 	case domain.KindWorker:
-		if projectID != "" {
+		cfg.OrchestratorSessionID, cfg.RemoteWorker = ctx.Value(remoteWorkerPromptKey{}).(string)
+		if projectID != "" && !cfg.RemoteWorker {
 			orchestratorID, ok, err := m.activeOrchestratorSessionID(ctx, projectID)
 			if err != nil {
 				return nil, err

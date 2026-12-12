@@ -29,8 +29,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -247,7 +249,8 @@ type SessionsController struct {
 	Placement WorkerPlacementService
 	HostID    string
 	// Remote serves sessions placed on worker hosts; nil keeps every session local.
-	Remote RemoteSessionRouter
+	Remote       RemoteSessionRouter
+	MessageRelay *workerhost.MessageRelay
 }
 
 // Register mounts the session routes on the supplied router.
@@ -501,7 +504,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	// Parking stops an agent and then records it as parked: a client that
 	// hangs up must not cancel it between the two.
 	pressure := c.relieveSpawnPressure(context.WithoutCancel(r.Context()))
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(workerPlacementContext(r), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -2557,7 +2560,7 @@ func (c *SessionsController) restore(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	out, err := c.Svc.RestoreWithSettings(r.Context(), sessionID(r), picks)
+	out, err := c.Svc.RestoreWithSettings(workerPlacementContext(r), sessionID(r), picks)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -2857,6 +2860,10 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	} else {
 		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
 	}
+	var apiErr *apierr.Error
+	if errors.As(err, &apiErr) && apiErr.Code == "SESSION_NOT_FOUND" && c.relayWorkerSend(w, r, in, message) {
+		return
+	}
 	if errors.Is(err, chatsvc.ErrControllerHandoff) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_INTERFACE_TRANSITION",
 			"the session is switching agents or interfaces; send again after the handoff completes", nil)
@@ -2881,6 +2888,27 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		response.URL = sessionLinkURL(c.HostID, rec.ProjectID, rec.ID)
 	}
 	envelope.WriteJSON(w, http.StatusOK, response)
+}
+
+func (c *SessionsController) relayWorkerSend(w http.ResponseWriter, r *http.Request, in SendSessionMessageRequest, message string) bool {
+	ctx := r.Context()
+	sender := caller.From(ctx)
+	if c.MessageRelay == nil || sender == "" || sender != in.SenderSessionID || in.UserAuthored || in.Attachment != nil ||
+		requestscope.IsLAN(ctx) || access.CallerFrom(ctx).Kind == access.CallerToken {
+		return false
+	}
+	result, handled, err := c.MessageRelay.Send(ctx, workerhost.RelayMessage{
+		WorkerID: domain.SessionID(sender), TargetID: sessionID(r), Text: message,
+	})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return true
+	}
+	if handled {
+		link := sessionLinkURL(result.HostID, result.ProjectID, sessionID(r))
+		envelope.WriteJSON(w, http.StatusOK, SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message, URL: link})
+	}
+	return handled
 }
 
 func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request) {
@@ -4186,15 +4214,37 @@ func (c *SessionsController) relieveSpawnPressure(ctx context.Context) *SpawnPre
 	return out
 }
 
+func isWorkerPlacement(r *http.Request) bool {
+	return r.Header.Get(domain.WorkerPlacementHeader) == "1" && requestscope.IsLAN(r.Context()) &&
+		requestscope.CredentialFrom(r.Context()).Kind == requestscope.CredentialAccount
+}
+
+func workerPlacementContext(r *http.Request) context.Context {
+	if !isWorkerPlacement(r) {
+		return r.Context()
+	}
+	orchestrator := strings.TrimSpace(r.Header.Get(domain.WorkerOrchestratorHeader))
+	if len(orchestrator) > 128 || strings.ContainsAny(orchestrator, " `\t\r\n") {
+		orchestrator = ""
+	}
+	return sessionmanager.WithRemoteWorkerPrompt(r.Context(), orchestrator)
+}
+
 func (c *SessionsController) markDelegated(r *http.Request, id domain.SessionID) {
 	marker, ok := c.Svc.(interface {
-		MarkDelegated(context.Context, domain.SessionID) error
+		MarkDelegated(context.Context, domain.SessionID, string) error
 	})
-	if !ok || r.Header.Get(domain.WorkerPlacementHeader) != "1" || !requestscope.IsLAN(r.Context()) ||
-		requestscope.CredentialFrom(r.Context()).Kind != requestscope.CredentialAccount {
+	if !ok || !isWorkerPlacement(r) {
 		return
 	}
-	if err := marker.MarkDelegated(context.WithoutCancel(r.Context()), id); err != nil {
+	owner, err := controllerAccount(r, c.MessageRelay)
+	if err != nil {
+		slog.Default().Warn("spawn: could not read the delegated session's controller", "session_id", id, "err", err)
+	}
+	if owner == "" && c.MessageRelay != nil {
+		owner = "unpaired"
+	}
+	if err := marker.MarkDelegated(context.WithoutCancel(r.Context()), id, owner); err != nil {
 		slog.Default().Warn("spawn: could not record a delegated session", "session_id", id, "err", err)
 	}
 }

@@ -215,7 +215,7 @@ type delegationRecorder struct {
 	marked []domain.SessionID
 }
 
-func (d *delegationRecorder) MarkDelegated(_ context.Context, id domain.SessionID) error {
+func (d *delegationRecorder) MarkDelegated(_ context.Context, id domain.SessionID, _ string) error {
 	d.marked = append(d.marked, id)
 	return nil
 }

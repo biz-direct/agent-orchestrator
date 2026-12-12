@@ -144,13 +144,25 @@ func parkingFromRow(row gen.SessionParking) domain.SessionParking {
 
 // MarkSessionDelegated records that another AO daemon started the session
 // through the LAN listener.
-func (s *Store) MarkSessionDelegated(ctx context.Context, id domain.SessionID) error {
+func (s *Store) MarkSessionDelegated(ctx context.Context, id domain.SessionID, controllerAccount string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.MarkSessionDelegated(ctx, string(id)); err != nil {
+	if err := s.qw.MarkSessionDelegated(ctx, gen.MarkSessionDelegatedParams{SessionID: string(id), ControllerAccount: controllerAccount}); err != nil {
 		return errors.Errorf("mark session %s delegated: %w", id, err)
 	}
 	return nil
+}
+
+// DelegatingController reads which paired controller placed the session.
+func (s *Store) DelegatingController(ctx context.Context, id domain.SessionID) (string, bool, error) {
+	owner, err := s.qr.DelegatingController(ctx, string(id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, errors.Errorf("read the controller of session %s: %w", id, err)
+	}
+	return owner, true, nil
 }
 
 // ListDelegatedSessions lists the sessions another AO daemon started.

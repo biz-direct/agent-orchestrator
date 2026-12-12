@@ -25,6 +25,9 @@ const (
 // parking to the controller.
 const WorkerPlacementHeader = "X-AO-Worker-Placement"
 
+// WorkerOrchestratorHeader carries the controller's orchestrator id for the worker prompt.
+const WorkerOrchestratorHeader = "X-AO-Worker-Orchestrator"
+
 // SessionParking is the durable fact that AO stopped a worker's agent on
 // purpose, keeping what it needs to resume the exact conversation.
 type SessionParking struct {

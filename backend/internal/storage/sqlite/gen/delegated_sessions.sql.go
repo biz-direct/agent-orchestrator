@@ -13,6 +13,17 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const delegatingController = `-- name: DelegatingController :one
+SELECT controller_account FROM delegated_sessions WHERE session_id = ?1
+`
+
+func (q *Queries) DelegatingController(ctx context.Context, sessionID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, delegatingController, sessionID)
+	var controller_account string
+	err := row.Scan(&controller_account)
+	return controller_account, err
+}
+
 const isSessionDelegated = `-- name: IsSessionDelegated :one
 SELECT EXISTS (SELECT 1 FROM delegated_sessions WHERE session_id = ?1)
 `
@@ -88,10 +99,18 @@ func (q *Queries) ListTerminatedDelegatedSessions(ctx context.Context) ([]ListTe
 }
 
 const markSessionDelegated = `-- name: MarkSessionDelegated :exec
-INSERT INTO delegated_sessions (session_id) VALUES (?1) ON CONFLICT (session_id) DO NOTHING
+INSERT INTO delegated_sessions (session_id, controller_account)
+VALUES (?1, ?2)
+ON CONFLICT (session_id) DO UPDATE SET controller_account = excluded.controller_account
+WHERE delegated_sessions.controller_account = '' AND excluded.controller_account != ''
 `
 
-func (q *Queries) MarkSessionDelegated(ctx context.Context, sessionID string) error {
-	_, err := q.db.ExecContext(ctx, markSessionDelegated, sessionID)
+type MarkSessionDelegatedParams struct {
+	SessionID         string
+	ControllerAccount string
+}
+
+func (q *Queries) MarkSessionDelegated(ctx context.Context, arg MarkSessionDelegatedParams) error {
+	_, err := q.db.ExecContext(ctx, markSessionDelegated, arg.SessionID, arg.ControllerAccount)
 	return err
 }

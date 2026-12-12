@@ -39,9 +39,11 @@ type fakeHost struct {
 	sent    []string
 	actions []string
 	// placed lists the calls that carried the worker-placement header.
-	placed  []string
-	zones   []string
-	reports []remoteReport
+	placed         []string
+	zones          []string
+	reports        []remoteReport
+	messages       []RelayMessage
+	messageResults map[string]RelayMessageResult
 	// delay holds back the answers to the Setup calls (clone, spawn, restore, resume-agent)
 	// and to the session listing, to exercise the per-call timeouts.
 	delay time.Duration
@@ -517,6 +519,26 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 	}))
 	liveRoutes(mux, authed)
 	f.switchRoutes(mux, authed)
+	mux.HandleFunc("POST "+messageRelayPath, authed(func(w http.ResponseWriter, r *http.Request) {
+		var request RelayMessagesRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || r.Header.Get("X-AO-Expected-Host-ID") != testHostID {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if request.Result != nil {
+			f.messageResults[request.Result.ID] = *request.Result
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if len(request.WorkerIDs) != 1 || request.WorkerIDs[0] != "vm-app-1" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		write(w, http.StatusOK, RelayMessagesResponse{Messages: f.messages})
+		f.messages = nil
+	}))
 	mux.HandleFunc("GET /api/v1/reports", authed(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		stall, asked := f.reportsStall, f.reportsAsked
@@ -889,6 +911,57 @@ func TestRelayDeliversEachOwnedReportOnce(t *testing.T) {
 			t.Fatalf("delivered report %q is missing %q", got, want)
 		}
 	}
+}
+
+type recordingWorkerMessageDeliverer struct {
+	*fakeOrchestrators
+	deliveries chan RelayMessage
+}
+
+func (o recordingWorkerMessageDeliverer) DeliverWorkerMessage(_ context.Context, message RelayMessage) (domain.ProjectID, error) {
+	o.deliveries <- message
+	if message.TargetID != "app-1" {
+		return "", apierr.NotFound("SESSION_NOT_FOUND", "Unknown session on the worker's controller")
+	}
+	return "app", nil
+}
+
+func TestRelayWorkerMessagesThroughPairedHost(t *testing.T) {
+	ctx := t.Context()
+	svc, host, orchestrators, url, _ := newTestService(t, "https://github.com/acme/app")
+	delivered := make(chan RelayMessage, 3)
+	svc.orchestrators = recordingWorkerMessageDeliverer{orchestrators, delivered}
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	message := RelayMessage{ID: "sent", WorkerID: "vm-app-1", TargetID: "app-1", Text: "[from vm-app-1] hello"}
+	host.set(func(h *fakeHost) {
+		h.messages = []RelayMessage{
+			message,
+			{ID: "unknown", WorkerID: "vm-app-1", TargetID: "absent", Text: "unknown target"},
+			{ID: "unowned", WorkerID: "other-1", TargetID: "app-1", Text: "unowned"},
+		}
+		h.messageResults = map[string]RelayMessageResult{}
+	})
+	svc.RelayOnce(ctx)
+	svc.RelayOnce(ctx)
+	close(delivered)
+	got := make(map[string]RelayMessage)
+	for delivery := range delivered {
+		got[delivery.ID] = delivery
+	}
+	if len(got) != 2 || got["sent"] != message || got["unknown"].TargetID != "absent" {
+		t.Fatalf("controller deliveries = %+v", got)
+	}
+	host.set(func(h *fakeHost) {
+		if len(h.messageResults) != 2 || h.messageResults["sent"].ProjectID != "app" || h.messageResults["sent"].Code != "" ||
+			h.messageResults["unknown"].Code != "SESSION_NOT_FOUND" || h.messageResults["unknown"].Kind != apierr.KindNotFound {
+			t.Fatalf("host delivery results = %+v", h.messageResults)
+		}
+	})
 }
 
 // Regression: the host lists every report a project ever had, so the relay's

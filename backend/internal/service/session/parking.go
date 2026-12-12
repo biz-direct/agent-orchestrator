@@ -139,17 +139,17 @@ func parkWaitText(reason domain.SessionWaitReason) string {
 }
 
 type delegationMarker interface {
-	MarkSessionDelegated(ctx context.Context, id domain.SessionID) error
+	MarkSessionDelegated(ctx context.Context, id domain.SessionID, controllerAccount string) error
 }
 
 // MarkDelegated records that another AO daemon started the session, so
 // automatic parking leaves it alone. A store without the fact ignores it.
-func (s *Service) MarkDelegated(ctx context.Context, id domain.SessionID) error {
+func (s *Service) MarkDelegated(ctx context.Context, id domain.SessionID, controllerAccount string) error {
 	marker, ok := s.store.(delegationMarker)
 	if !ok {
 		return nil
 	}
-	return marker.MarkSessionDelegated(ctx, id)
+	return marker.MarkSessionDelegated(ctx, id, controllerAccount)
 }
 
 // pressureReliever is the manager's parking before a spawn under pressure.
