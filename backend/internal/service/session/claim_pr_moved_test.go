@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
@@ -154,5 +155,96 @@ func TestClaimCreatedPRsAttachesEachWithoutTakingOver(t *testing.T) {
 	rec, _, err := st.GetSession(ctx, worker)
 	if err != nil || rec.Metadata.Branch != "orchestrator/mer-1/root" {
 		t.Fatalf("session branch = %q, err=%v, want it unchanged", rec.Metadata.Branch, err)
+	}
+}
+
+func claimErrorCode(err error) string {
+	var api *apierr.Error
+	if errors.As(err, &api) {
+		return api.Code
+	}
+	return ""
+}
+
+// A worker on a server claims a PR under the same rules as a session here: a
+// live owner here keeps it under --no-takeover, and a takeover releases it
+// here and tells that owner. A PR another server's worker owns is refused.
+func TestRemoteClaimFollowsThisComputersOwnershipRules(t *testing.T) {
+	st := sqlitetest.MustOpen(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "mer", Path: "/tmp/mer", RepoOriginURL: "https://github.com/acme/repo", RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Metadata: domain.SessionMetadata{WorkspacePath: "/ws"}, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr7 := "https://github.com/acme/repo/pull/7"
+	if err := st.WriteSCMObservation(ctx, domain.PullRequest{URL: pr7, SessionID: owner.ID, Number: 7, UpdatedAt: now, ObservedAt: now}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		t.Fatal(err)
+	}
+	var moved []string
+	svc := NewWithDeps(Deps{Store: st, SCM: &claimTargetSCM{}})
+	svc.SetPRMovedNotifier(func(_ context.Context, from, to domain.SessionID, pr domain.PullRequest) {
+		moved = append(moved, fmt.Sprintf("%s->%s #%d", from, to, pr.Number))
+	})
+	svc.SetRemotePROwner(func(_ context.Context, prURL string) (domain.SessionID, bool) {
+		return "vm2-mer-3", prURL == "https://github.com/acme/repo/pull/9"
+	})
+
+	var claimed ports.PRClaimedByActiveSessionError
+	if _, err := svc.PrepareRemotePRClaim(ctx, "mer", "vm-mer-1", "7", false); !errors.As(err, &claimed) || claimed.Owner != owner.ID {
+		t.Fatalf("--no-takeover of a PR a live session here owns: err = %v", err)
+	}
+	if _, found, _ := st.GetPR(ctx, pr7); !found {
+		t.Fatal("a refused claim must leave the PR with its owner")
+	}
+
+	claim, err := svc.PrepareRemotePRClaim(ctx, "mer", "vm-mer-1", "7", true)
+	if err != nil || claim.URL != pr7 || claim.LocalOwner != owner.ID || !claim.OwnerActive {
+		t.Fatalf("takeover claim = %+v, %v", claim, err)
+	}
+	svc.CompleteRemotePRClaim(ctx, claim, "vm-mer-1")
+	if _, found, _ := st.GetPR(ctx, pr7); found {
+		t.Fatal("a PR the server's worker took over must leave its owner here")
+	}
+	if want := []string{string(owner.ID) + "->vm-mer-1 #7"}; !slices.Equal(moved, want) {
+		t.Fatalf("moved notices = %v, want %v", moved, want)
+	}
+
+	free, err := svc.PrepareRemotePRClaim(ctx, "mer", "vm-mer-1", "8", false)
+	if err != nil || free.URL != "https://github.com/acme/repo/pull/8" || free.LocalOwner != "" {
+		t.Fatalf("an unowned PR = %+v, %v", free, err)
+	}
+	for _, takeover := range []bool{false, true} {
+		if _, err := svc.PrepareRemotePRClaim(ctx, "mer", "vm-mer-1", "9", takeover); claimErrorCode(err) != "PR_CLAIMED_BY_REMOTE_WORKER" {
+			t.Fatalf("takeover=%t of another server's worker's PR: err = %v", takeover, err)
+		}
+	}
+	if _, err := svc.PrepareRemotePRClaim(ctx, "mer", "vm2-mer-3", "9", false); err != nil {
+		t.Fatalf("the owning worker may claim its own PR again: %v", err)
+	}
+}
+
+// A session here cannot claim a PR a live worker on a server owns, with or
+// without takeover: the server cannot hand it over, so it would have two
+// owners. This also covers the automatic claims, which never take over.
+func TestLocalClaimRefusesAPRAWorkerOnAServerOwns(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: "/ws"}}
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", RepoOriginURL: "https://github.com/acme/repo"}
+	scm := &claimTargetSCM{}
+	svc := NewWithDeps(Deps{Store: st, PRClaimer: &fakePRClaimer{}, SCM: scm})
+	svc.SetRemotePROwner(func(_ context.Context, prURL string) (domain.SessionID, bool) {
+		return "vm-mer-1", prURL == "https://github.com/acme/repo/pull/9"
+	})
+	for _, takeover := range []bool{false, true} {
+		if _, err := svc.ClaimPR(context.Background(), "mer-1", "9", ClaimPROptions{AllowTakeover: takeover}); claimErrorCode(err) != "PR_CLAIMED_BY_REMOTE_WORKER" {
+			t.Fatalf("takeover=%t: err = %v, want PR_CLAIMED_BY_REMOTE_WORKER", takeover, err)
+		}
+	}
+	if len(scm.refs) != 0 {
+		t.Fatalf("a refused claim must not read the provider: %+v", scm.refs)
 	}
 }

@@ -96,6 +96,7 @@ func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.R
 	if err := svc.ImportSpikeState(ctx, filepath.Join(dataDir, spikeWorkerHostsFile)); err != nil {
 		log.Warn("worker hosts: import spike state", "error", err)
 	}
+	sessions.SetRemotePROwner(svc.RemotePROwner)
 	go svc.Run(ctx)
 	go svc.RunMirror(ctx)
 	return svc

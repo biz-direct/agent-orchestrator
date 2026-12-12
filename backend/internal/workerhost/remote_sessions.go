@@ -227,6 +227,41 @@ type SendInput struct {
 	Attachment json.RawMessage
 }
 
+// RemotePROwner names the live remote worker whose mirrored view holds an
+// open pull request, so this computer does not give the PR a second owner.
+func (s *Service) RemotePROwner(ctx context.Context, prURL string) (domain.SessionID, bool) {
+	store, err := s.mirrorStore()
+	if err != nil {
+		return "", false
+	}
+	workers, err := store.ListMirroredRemoteWorkers(ctx)
+	if err != nil {
+		return "", false
+	}
+	want := strings.TrimSuffix(strings.TrimSpace(prURL), "/")
+	for _, worker := range workers {
+		if worker.Mirror.Gone {
+			continue
+		}
+		var view struct {
+			IsTerminated bool `json:"isTerminated"`
+			PRs          []struct {
+				URL   string `json:"url"`
+				State string `json:"state"`
+			} `json:"prs"`
+		}
+		if json.Unmarshal(worker.Mirror.Snapshot, &view) != nil || view.IsTerminated {
+			continue
+		}
+		for _, pr := range view.PRs {
+			if pr.State != "merged" && pr.State != "closed" && strings.EqualFold(strings.TrimSuffix(pr.URL, "/"), want) {
+				return domain.SessionID(worker.SessionID), true
+			}
+		}
+	}
+	return "", false
+}
+
 // SendRemoteSession delivers a message to a remote worker through its host.
 func (s *Service) SendRemoteSession(ctx context.Context, sessionID string, in SendInput) error {
 	_, c, host, err := s.owned(ctx, sessionID)

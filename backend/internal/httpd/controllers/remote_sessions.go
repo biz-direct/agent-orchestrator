@@ -138,7 +138,31 @@ func (c *SessionsController) sendRemote(w http.ResponseWriter, r *http.Request, 
 	envelope.WriteJSON(w, http.StatusOK, response)
 }
 
+// remotePRClaims applies this computer's PR ownership rules to a claim for a
+// worker on a server.
+type remotePRClaims interface {
+	PrepareRemotePRClaim(ctx context.Context, projectID domain.ProjectID, claimant domain.SessionID, ref string, allowTakeover bool) (sessionsvc.RemotePRClaim, error)
+	CompleteRemotePRClaim(ctx context.Context, claim sessionsvc.RemotePRClaim, claimant domain.SessionID)
+}
+
+// claimRemotePR checks the PR's owner on this computer the way a local claim
+// does, has the server's worker claim it, then releases it here.
 func (c *SessionsController) claimRemotePR(w http.ResponseWriter, r *http.Request, pr string, allowTakeover bool) {
+	claims, checked := c.Svc.(remotePRClaims)
+	var claim sessionsvc.RemotePRClaim
+	if checked {
+		rs, err := c.Remote.GetRemoteSession(r.Context(), string(sessionID(r)))
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		claim, err = claims.PrepareRemotePRClaim(r.Context(), domain.ProjectID(rs.LocalProjectID), sessionID(r), pr, allowTakeover)
+		if err != nil {
+			writeSessionPRError(w, r, err)
+			return
+		}
+		pr = claim.URL
+	}
 	raw, err := c.Remote.ClaimRemotePR(r.Context(), string(sessionID(r)), pr, allowTakeover)
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -152,6 +176,12 @@ func (c *SessionsController) claimRemotePR(w http.ResponseWriter, r *http.Reques
 	}
 	if res.TakenOverFrom == nil {
 		res.TakenOverFrom = []domain.SessionID{}
+	}
+	if checked {
+		claims.CompleteRemotePRClaim(r.Context(), claim, sessionID(r))
+		if claim.OwnerActive {
+			res.TakenOverFrom = append(res.TakenOverFrom, claim.LocalOwner)
+		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, res)
 }

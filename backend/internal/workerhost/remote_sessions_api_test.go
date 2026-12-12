@@ -40,6 +40,24 @@ func (appProject) WorkerHostProject(_ context.Context, id string) (workerhost.Lo
 type localSessions struct {
 	controllers.SessionService
 	sent []string
+	// prOwner is a live session here that owns every PR; released records
+	// each PR released to a server's worker.
+	prOwner  domain.SessionID
+	released []string
+}
+
+func (l *localSessions) PrepareRemotePRClaim(_ context.Context, _ domain.ProjectID, _ domain.SessionID, ref string, allowTakeover bool) (sessionsvc.RemotePRClaim, error) {
+	if l.prOwner == "" {
+		return sessionsvc.RemotePRClaim{URL: ref}, nil
+	}
+	if !allowTakeover {
+		return sessionsvc.RemotePRClaim{}, ports.PRClaimedByActiveSessionError{Owner: l.prOwner}
+	}
+	return sessionsvc.RemotePRClaim{URL: ref, PR: domain.PullRequest{URL: ref}, LocalOwner: l.prOwner, OwnerActive: true}, nil
+}
+
+func (l *localSessions) CompleteRemotePRClaim(_ context.Context, claim sessionsvc.RemotePRClaim, claimant domain.SessionID) {
+	l.released = append(l.released, string(claim.LocalOwner)+"->"+string(claimant)+" "+claim.PR.URL)
 }
 
 func (l *localSessions) local() domain.Session {
@@ -95,7 +113,9 @@ type sessionsReply struct {
 	Details  map[string]any `json:"details"`
 	Session  sessionJSON    `json:"session"`
 	Sessions []sessionJSON  `json:"sessions"`
-	Host     struct {
+	// TakenOverFrom is a PR claim's previous owners.
+	TakenOverFrom []string `json:"takenOverFrom"`
+	Host          struct {
 		State string `json:"state"`
 	} `json:"host"`
 }
@@ -228,6 +248,15 @@ func TestAPIRemoteWorkerIsAnOrdinarySession(t *testing.T) {
 	}
 	if got := api.call(http.MethodPost, "/sessions/vm-app-1/pr/claim", map[string]any{"pr": "https://github.com/acme/app/pull/145", "allowTakeover": false}); got.Status != http.StatusOK {
 		t.Fatalf("claim-pr must reach the remote worker: %+v", got)
+	}
+	if got := api.call(http.MethodGet, "/sessions/vm-app-1", nil); got.Status != http.StatusOK {
+		t.Fatalf("get: %+v", got)
+	}
+	if owner, ok := api.svc.RemotePROwner(context.Background(), "https://github.com/acme/app/pull/145/"); !ok || owner != "vm-app-1" {
+		t.Fatalf("the mirror must name the remote worker that owns the PR: %q, %v", owner, ok)
+	}
+	if _, ok := api.svc.RemotePROwner(context.Background(), "https://github.com/acme/app/pull/146"); ok {
+		t.Fatal("a PR no remote worker holds has no remote owner")
 	}
 	if got := api.call(http.MethodPost, "/sessions/app-1/send", map[string]any{"message": "local"}); got.Status != http.StatusOK || len(api.local.sent) != 1 {
 		t.Fatalf("a local session is still served locally: %+v %v", got, api.local.sent)
@@ -466,5 +495,36 @@ func TestAPIRefusesASpawnOnAFullServer(t *testing.T) {
 	listed := byID(api.call(http.MethodGet, "/sessions", nil).Sessions)
 	if len(listed) != 2 {
 		t.Fatalf("the refused spawn must leave no session: %+v", listed)
+	}
+}
+
+// A claim for a remote worker applies this computer's ownership rules first:
+// --no-takeover of a PR a live session here owns never reaches the server,
+// and a takeover releases it here and names the previous owner.
+func TestAPIRemoteClaimRespectsThisComputersPROwner(t *testing.T) {
+	fake := workerhost.StartFakeHost(t)
+	api := newSessionsAPI(t, fake)
+	api.pair(fake)
+	api.spawn()
+	api.local.prOwner = "app-1"
+	pr := "https://github.com/acme/app/pull/145"
+
+	refused := api.call(http.MethodPost, "/sessions/vm-app-1/pr/claim", map[string]any{"pr": pr, "allowTakeover": false})
+	if refused.Status != http.StatusConflict || refused.Code != "PR_CLAIMED_BY_ACTIVE_SESSION" {
+		t.Fatalf("--no-takeover of a PR owned here: %+v", refused)
+	}
+	if len(fake.Actions()) != 0 || len(api.local.released) != 0 {
+		t.Fatalf("a refused claim must not reach the server or release anything: %v %v", fake.Actions(), api.local.released)
+	}
+
+	took := api.call(http.MethodPost, "/sessions/vm-app-1/pr/claim", map[string]any{"pr": pr})
+	if took.Status != http.StatusOK || strings.Join(took.TakenOverFrom, ",") != "app-1" {
+		t.Fatalf("takeover: %+v", took)
+	}
+	if got := strings.Join(fake.Actions(), ","); got != "vm-app-1:claim "+pr+" takeover=true" {
+		t.Fatalf("host actions = %s", got)
+	}
+	if got := strings.Join(api.local.released, ","); got != "app-1->vm-app-1 "+pr {
+		t.Fatalf("released here = %s, want the PR released from app-1", got)
 	}
 }

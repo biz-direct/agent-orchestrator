@@ -388,6 +388,9 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			return
 		}
 		f.actions = append(f.actions, fmt.Sprintf("%s:claim %s takeover=%t", r.PathValue("id"), body.PR, body.AllowTakeover))
+		session := f.session(r.PathValue("id"))
+		prs, _ := session["prs"].([]any)
+		session["prs"] = append(prs, map[string]any{"url": body.PR, "number": 145, "state": "open"})
 		write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": r.PathValue("id"), "prs": []any{}, "branchChanged": true, "takenOverFrom": []any{}})
 	}))
 	mux.HandleFunc("POST /api/v1/sessions/{id}/{action}", authed(func(w http.ResponseWriter, r *http.Request) {
