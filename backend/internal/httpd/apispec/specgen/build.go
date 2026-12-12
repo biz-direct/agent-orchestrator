@@ -6017,6 +6017,17 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/expire-delegated", id: "expireDelegatedSessions", tag: "sessions",
+			summary: "Delete remote workers past their retention period",
+			reqBody: controllers.ExpireDelegatedSessionsRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ExpireDelegatedSessionsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/restore", id: "restoreSession", tag: "sessions",
 			summary:    "Restore a terminated session",
 			pathParams: []any{controllers.SessionIDParam{}},

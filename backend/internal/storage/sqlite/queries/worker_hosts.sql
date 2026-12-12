@@ -57,6 +57,17 @@ ON CONFLICT (host_name, report_id) DO NOTHING;
 -- name: DeleteWorkerHostRelayedReport :exec
 DELETE FROM worker_host_relayed_reports WHERE host_name = sqlc.arg(host_name) AND report_id = sqlc.arg(report_id);
 
+-- name: RecordRemovedWorkerHostSessions :exec
+INSERT INTO removed_worker_host_sessions (session_id, host_name, removed_at)
+SELECT w.session_id, w.host_name, sqlc.arg(removed_at) FROM worker_host_sessions w WHERE w.host_name = sqlc.arg(host_name)
+ON CONFLICT (session_id) DO UPDATE SET host_name = excluded.host_name, removed_at = excluded.removed_at;
+
+-- name: GetRemovedWorkerHostSession :one
+SELECT session_id, host_name, removed_at FROM removed_worker_host_sessions WHERE session_id = sqlc.arg(session_id);
+
+-- name: ForgetRemovedWorkerHostSession :exec
+DELETE FROM removed_worker_host_sessions WHERE session_id = sqlc.arg(session_id);
+
 -- name: UpdateWorkerHostAutoUpdate :exec
 UPDATE worker_hosts SET auto_update = sqlc.narg(auto_update) WHERE name = sqlc.arg(name);
 

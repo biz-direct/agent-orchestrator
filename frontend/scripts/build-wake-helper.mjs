@@ -17,7 +17,7 @@ export function buildWakeHelper({ arch = process.arch, platform = process.platfo
   if (platform !== "darwin") throw new Error("The wake helper must be built on macOS");
   const { output, args } = wakeHelperBuildOptions(arch);
   ensureDirectory(path.dirname(output), { recursive: true });
-  const cache = path.join(homedir(), ".ao/build-cache/wake-helper", arch);
+  const cache = path.join(homedir(), ".ao-dev/build-cache/wake-helper", arch);
   ensureDirectory(cache, { recursive: true });
   const result = run("xcrun", [...args, "-module-cache-path", cache, "-o", output], { stdio: "inherit" });
   if (result.error) throw result.error;

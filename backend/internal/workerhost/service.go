@@ -85,6 +85,9 @@ type Deps struct {
 	// WorkerRules are this computer's global worker rules, copied to a host
 	// before each remote worker starts; nil copies none.
 	WorkerRules WorkerRules
+	// UserTimeZone is the user's IANA zone, sent with each remote spawn and
+	// restore so the host's agent prompts name it rather than the host's own.
+	UserTimeZone func(context.Context) string
 	// TerminateOnPRMergeDefault is this computer's daemon-wide default for
 	// ending a worker once its PR work is over (AO_TERMINATE_ON_PR_MERGE);
 	// nil when unset. A remote worker follows it ahead of the server's own.
@@ -105,6 +108,7 @@ type Service struct {
 	projects      Projects
 	orchestrators Orchestrators
 	workerRules   WorkerRules
+	userTimeZone  func(context.Context) string
 	// terminateDefault is Deps.TerminateOnPRMergeDefault.
 	terminateDefault *bool
 	http             *http.Client
@@ -166,7 +170,7 @@ func New(d Deps) *Service {
 	}
 	return &Service{
 		registry: d.Registry, credentials: &credentials{path: d.CredentialsPath}, localHostID: d.LocalHostID,
-		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, terminateDefault: d.TerminateOnPRMergeDefault, http: d.HTTP, now: d.Now, log: d.Log,
+		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, userTimeZone: d.UserTimeZone, terminateDefault: d.TerminateOnPRMergeDefault, http: d.HTTP, now: d.Now, log: d.Log,
 		updatePoll: updatePoll, releasePublished: hostupdate.ReleasePublished, unpackagedBuild: d.UnpackagedBuild, liveTransport: newLiveTransport(d.HTTP.Transport, d.Live),
 	}
 }

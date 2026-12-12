@@ -4,7 +4,7 @@
 //    byte-identical package-lock.json (same Node, npm, platform), clone that
 //    install (APFS clonefile on macOS, reflink on Linux, plain copy elsewhere).
 //    Otherwise run a real `npm ci` here and store a clone of the result in
-//    ~/.ao/warm (AO_WARM_DIR overrides) for the next checkout. A stored install
+//    ~/.ao-dev/warm (AO_WARM_DIR overrides) for the next checkout. A stored install
 //    is never modified afterwards, and is never written from a launched app:
 //    it is captured straight after `npm ci`, before Vite or Electron touch it.
 // 2. Runs scripts/dev-prepare.mjs (the predev steps, content-keyed and cached).

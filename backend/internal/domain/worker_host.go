@@ -78,6 +78,13 @@ type WorkerHostProject struct {
 	RemoteProjectID string
 }
 
+// RemovedRemoteWorker is a worker of a host this computer removed.
+type RemovedRemoteWorker struct {
+	SessionID string
+	Host      string
+	RemovedAt time.Time
+}
+
 // RemoteWorker is a worker session this daemon placed on a worker host.
 type RemoteWorker struct {
 	Host            string

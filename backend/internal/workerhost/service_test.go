@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -39,6 +40,7 @@ type fakeHost struct {
 	actions []string
 	// placed lists the calls that carried the worker-placement header.
 	placed  []string
+	zones   []string
 	reports []remoteReport
 	// delay holds back the answers to the Setup calls (clone, spawn, restore)
 	// and to the session listing, to exercise the per-call timeouts.
@@ -89,6 +91,7 @@ type fakeHost struct {
 	configs           map[string]map[string]any
 	rulesFail         bool
 	configFail        bool
+	configTooNew      bool
 	calls             []string
 	// cloneRefusals makes a clone of these URLs answer 400 GIT_CLONE_FAILED
 	// with the given message, as git refusing it; cloneAttempts records the
@@ -97,6 +100,14 @@ type fakeHost struct {
 	cloneAttempts []string
 	// spawnRefusal, when set, is how the host answers a session request.
 	spawnRefusal *RemoteError
+	// expired are the sessions the host holds past retention; expireKeep
+	// names those whose delete it refuses, with the reason. expireDays records
+	// each expiry request's retention, and noExpiry answers that route 404, as
+	// a release without it.
+	expired    []string
+	expireKeep map[string]string
+	expireDays []int
+	noExpiry   bool
 }
 
 // set changes the fake host's state under its lock.
@@ -325,6 +336,10 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			write(w, http.StatusBadRequest, map[string]any{"code": "INVALID_CONFIG", "message": "agentRulesFile not found"})
 			return
 		}
+		if f.configTooNew {
+			write(w, http.StatusBadRequest, map[string]any{"code": "INVALID_JSON", "message": "Invalid JSON body"})
+			return
+		}
 		if f.configs == nil {
 			f.configs = map[string]map[string]any{}
 		}
@@ -338,6 +353,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.calls = append(f.calls, "spawn")
 		if r.Header.Get(domain.WorkerPlacementHeader) == "1" {
 			f.placed = append(f.placed, "spawn")
+			f.zones = append(f.zones, r.Header.Get(clienttz.Header))
 		}
 		if refusal := f.spawnRefusal; refusal != nil {
 			f.mu.Unlock()
@@ -391,6 +407,24 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		}
 		write(w, http.StatusNotFound, map[string]any{"code": "SESSION_NOT_FOUND", "message": "Unknown session"})
 	}))
+	mux.HandleFunc("POST /api/v1/sessions/{id}/pr/claim", authed(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			PR            string `json:"pr"`
+			AllowTakeover bool   `json:"allowTakeover"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.session(r.PathValue("id")) == nil {
+			write(w, http.StatusNotFound, map[string]any{"code": "SESSION_NOT_FOUND", "message": "Unknown session"})
+			return
+		}
+		f.actions = append(f.actions, fmt.Sprintf("%s:claim %s takeover=%t", r.PathValue("id"), body.PR, body.AllowTakeover))
+		session := f.session(r.PathValue("id"))
+		prs, _ := session["prs"].([]any)
+		session["prs"] = append(prs, map[string]any{"url": body.PR, "number": 145, "state": "open"})
+		write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": r.PathValue("id"), "prs": []any{}, "branchChanged": true, "takenOverFrom": []any{}})
+	}))
 	mux.HandleFunc("POST /api/v1/sessions/{id}/{action}", authed(func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("action") == "restore" {
 			f.wait()
@@ -405,6 +439,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.actions = append(f.actions, r.PathValue("id")+":"+r.PathValue("action"))
 		if r.Header.Get(domain.WorkerPlacementHeader) == "1" {
 			f.placed = append(f.placed, r.PathValue("action"))
+			f.zones = append(f.zones, r.Header.Get(clienttz.Header))
 		}
 		f.calls = append(f.calls, r.PathValue("action"))
 		switch r.PathValue("action") {
@@ -427,6 +462,37 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		default:
 			write(w, http.StatusOK, map[string]any{"ok": true})
 		}
+	}))
+	mux.HandleFunc("POST /api/v1/sessions/expire-delegated", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.noExpiry {
+			write(w, http.StatusNotFound, map[string]any{"code": "NOT_FOUND", "message": "Not found"})
+			return
+		}
+		var body struct {
+			RetentionDays int `json:"retentionDays"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.expireDays = append(f.expireDays, body.RetentionDays)
+		out := []map[string]any{}
+		kept := []string{}
+		for _, id := range f.expired {
+			if reason, keep := f.expireKeep[id]; keep {
+				kept = append(kept, id)
+				out = append(out, map[string]any{"sessionId": id, "deleted": false, "reason": reason})
+				continue
+			}
+			for i, session := range f.sessions {
+				if session["id"] == id {
+					f.sessions = append(f.sessions[:i], f.sessions[i+1:]...)
+					break
+				}
+			}
+			out = append(out, map[string]any{"sessionId": id, "deleted": true})
+		}
+		f.expired = kept
+		write(w, http.StatusOK, map[string]any{"expired": out})
 	}))
 	mux.HandleFunc("GET /api/v1/events", authed(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -1107,7 +1173,7 @@ func TestRemoteWorkersFollowThisComputersRulesAndProjectSettings(t *testing.T) {
 	keep := false
 	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{
 		Host: "vm", LocalProjectID: "app", Prompt: "do it", TrackerProvider: "gitlab", IssueID: "42",
-		TerminateOnPRMerge: &keep, FastMode: true, AutoCompactWindow: "500k", NormalWorker: true,
+		TerminateOnPRMerge: &keep, FastMode: true, AutoCompactWindow: "500k",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1194,11 +1260,12 @@ func TestRemoteWorkersFollowThisComputersRulesAndProjectSettings(t *testing.T) {
 
 func TestRemoteSpawnRefusedWhenHostRejectsRules(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		fail func(*fakeHost)
+		name, code string
+		fail       func(*fakeHost)
 	}{
-		{"global worker rules", func(h *fakeHost) { h.rulesFail = true }},
-		{"project settings", func(h *fakeHost) { h.configFail = true }},
+		{"global worker rules", "WORKER_HOST_RULES_SYNC_FAILED", func(h *fakeHost) { h.rulesFail = true }},
+		{"project settings", "WORKER_HOST_RULES_SYNC_FAILED", func(h *fakeHost) { h.configFail = true }},
+		{"settings the host's release does not know", "WORKER_HOST_NEEDS_UPDATE", func(h *fakeHost) { h.configTooNew = true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -1208,8 +1275,8 @@ func TestRemoteSpawnRefusedWhenHostRejectsRules(t *testing.T) {
 			}
 			host.set(tc.fail)
 			_, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
-			if apiCode(err) != "WORKER_HOST_RULES_SYNC_FAILED" || !strings.Contains(apiMessage(err), "Server vm did not accept") {
-				t.Fatalf("spawn error = %v, want WORKER_HOST_RULES_SYNC_FAILED", err)
+			if apiCode(err) != tc.code || !strings.Contains(apiMessage(err), "Server vm ") {
+				t.Fatalf("spawn error = %v, want %s", err, tc.code)
 			}
 			host.mu.Lock()
 			spawned := len(host.spawned)
@@ -1250,6 +1317,7 @@ func TestForgetChecksAgainBeforeCallingAServerGone(t *testing.T) {
 
 func TestRemoteSpawnAndRestoreSayTheWorkerIsPlacedByAController(t *testing.T) {
 	svc, host, _, _ := pairedWithClone(t)
+	svc.userTimeZone = func(context.Context) string { return "America/Edmonton" }
 	ctx := context.Background()
 	spawned, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
 	if err != nil {
@@ -1262,5 +1330,150 @@ func TestRemoteSpawnAndRestoreSayTheWorkerIsPlacedByAController(t *testing.T) {
 	defer host.mu.Unlock()
 	if strings.Join(host.placed, ",") != "spawn,restore" {
 		t.Fatalf("calls with the placement header = %q, want spawn and restore", host.placed)
+	}
+	if strings.Join(host.zones, ",") != "America/Edmonton,America/Edmonton" {
+		t.Fatalf("time zones sent = %q, want the user's zone on spawn and restore", host.zones)
+	}
+}
+
+// pairedWithKilledWorker pairs the fake host as "vm" and leaves one killed
+// worker on it, returning its id.
+func pairedWithKilledWorker(t *testing.T) (*Service, *fakeHost, string) {
+	t.Helper()
+	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
+	ctx := context.Background()
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.KillRemoteSession(ctx, rs.ID); err != nil {
+		t.Fatal(err)
+	}
+	return svc, host, rs.ID
+}
+
+func refusal(t *testing.T, err error, code string, wants ...string) *apierr.Error {
+	t.Helper()
+	var api *apierr.Error
+	if !errors.As(err, &api) || api.Code != code {
+		t.Fatalf("got %v, want %s", err, code)
+	}
+	for _, want := range wants {
+		if !strings.Contains(api.Message, want) {
+			t.Fatalf("message %q lacks %q", api.Message, want)
+		}
+	}
+	return api
+}
+
+func TestRevivalPastRetentionIsRefusedAndTheWorkerDeleted(t *testing.T) {
+	svc, host, id := pairedWithKilledWorker(t)
+	ctx := context.Background()
+	if _, err := svc.UpdateSettings(ctx, "vm", SettingsChange{RetentionDays: intPtr(7)}); err != nil {
+		t.Fatal(err)
+	}
+	host.set(func(f *fakeHost) { f.expired = []string{id} })
+
+	_, _, err := svc.RestoreRemoteSession(ctx, id, RestoreInput{})
+	api := refusal(t, err, "WORKER_HOST_SESSION_EXPIRED", "no longer available", "more than 7 days", "server vm")
+	if api.Kind != apierr.KindNotFound || api.Details["deleted"] != true {
+		t.Fatalf("refusal = %+v", api)
+	}
+	host.mu.Lock()
+	days, actions, left := host.expireDays, strings.Join(host.actions, ","), host.session(id)
+	host.mu.Unlock()
+	if len(days) != 1 || days[0] != 7 {
+		t.Fatalf("the host must be asked to expire with its retention period: %v", days)
+	}
+	if strings.Contains(actions, "restore") || left != nil {
+		t.Fatalf("an expired worker is deleted and never restored: actions %s, left %v", actions, left)
+	}
+	// Once deleted it stays refused, and a get says why.
+	_, _, err = svc.RestoreRemoteSession(ctx, id, RestoreInput{})
+	refusal(t, err, "WORKER_HOST_SESSION_GONE", "no longer available")
+	_, err = svc.GetRemoteSession(ctx, id)
+	refusal(t, err, "SESSION_NOT_FOUND", "no longer available", "kept there for 7 days")
+	if listed, err := svc.ListRemoteSessions(ctx, RemoteListFilter{Active: boolPtr(false)}); err != nil || len(listed) != 0 {
+		t.Fatalf("a deleted worker is not listed: %+v, %v", listed, err)
+	}
+}
+
+func TestRevivalPastRetentionIsRefusedWhileTheHostKeepsTheWorker(t *testing.T) {
+	svc, host, id := pairedWithKilledWorker(t)
+	ctx := context.Background()
+	host.set(func(f *fakeHost) {
+		f.expired = []string{id}
+		f.expireKeep = map[string]string{id: "the worktree has uncommitted changes"}
+	})
+	_, _, err := svc.RestoreRemoteSession(ctx, id, RestoreInput{})
+	if api := refusal(t, err, "WORKER_HOST_SESSION_EXPIRED", "30 days"); api.Details["deleted"] != false {
+		t.Fatalf("refusal = %+v", api)
+	}
+	if worker, _, _ := svc.registry.(MirrorStore).GetMirroredRemoteWorker(ctx, id); worker.Mirror.Gone {
+		t.Fatal("a worker the host still keeps is not marked gone")
+	}
+}
+
+func TestRevivalWithinRetentionOnAHostWithoutExpiry(t *testing.T) {
+	svc, host, id := pairedWithKilledWorker(t)
+	host.set(func(f *fakeHost) { f.noExpiry = true })
+	if _, mode, err := svc.RestoreRemoteSession(context.Background(), id, RestoreInput{}); err != nil || mode != "resumed" {
+		t.Fatalf("a host without the expiry route still restores: %q, %v", mode, err)
+	}
+}
+
+func TestRetentionSweepDeletesExpiredWorkersOncePerInterval(t *testing.T) {
+	svc, host, id := pairedWithKilledWorker(t)
+	ctx := context.Background()
+	host.set(func(f *fakeHost) { f.expired = []string{id} })
+	svc.sweepRetention(ctx, "vm")
+	svc.sweepRetention(ctx, "vm")
+	host.mu.Lock()
+	days, left := len(host.expireDays), host.session(id)
+	host.mu.Unlock()
+	if days != 1 || left != nil {
+		t.Fatalf("one sweep per interval deletes the worker: %d sweeps, left %v", days, left)
+	}
+	if worker, _, _ := svc.registry.(MirrorStore).GetMirroredRemoteWorker(ctx, id); !worker.Mirror.Gone {
+		t.Fatal("a deleted worker is marked gone")
+	}
+}
+
+func TestRestoreOfAWorkerOnARemovedServerSaysSo(t *testing.T) {
+	svc, _, id := pairedWithKilledWorker(t)
+	ctx := context.Background()
+	if err := svc.Remove(ctx, "vm", false); err != nil {
+		t.Fatal(err)
+	}
+	if owned, err := svc.OwnsSession(ctx, id); err != nil || !owned {
+		t.Fatalf("a removed server's worker is still answered for: %v, %v", owned, err)
+	}
+	_, _, err := svc.RestoreRemoteSession(ctx, id, RestoreInput{})
+	refusal(t, err, "WORKER_HOST_REMOVED", "server vm", "removed")
+	if owned, _ := svc.OwnsSession(ctx, "vm-app-99"); owned {
+		t.Fatal("an unknown id is not owned")
+	}
+}
+func boolPtr(v bool) *bool { return &v }
+
+func TestRestoreOfAWorkerTheHostLostMeanwhileIsRefusedAsGone(t *testing.T) {
+	svc, host, id := pairedWithKilledWorker(t)
+	ctx := context.Background()
+	host.set(func(f *fakeHost) {
+		f.noExpiry = true
+		for i, session := range f.sessions {
+			if session["id"] == id {
+				f.sessions = append(f.sessions[:i], f.sessions[i+1:]...)
+				break
+			}
+		}
+	})
+	_, _, err := svc.RestoreRemoteSession(ctx, id, RestoreInput{})
+	refusal(t, err, "WORKER_HOST_SESSION_GONE", "no longer available")
+	if worker, _, _ := svc.registry.(MirrorStore).GetMirroredRemoteWorker(ctx, id); !worker.Mirror.Gone {
+		t.Fatal("a worker the host no longer has is marked gone")
 	}
 }

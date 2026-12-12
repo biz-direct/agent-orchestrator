@@ -255,6 +255,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions", c.list)
 	r.Post("/sessions", c.spawn)
 	r.Post("/sessions/cleanup", c.cleanup)
+	r.Post("/sessions/expire-delegated", c.expireDelegated)
 	r.Get("/sessions/{sessionId}", c.get)
 	r.Get("/sessions/{sessionId}/preview", c.preview)
 	r.Post("/sessions/{sessionId}/preview", c.setPreview)
@@ -459,6 +460,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		c.spawnRemote(w, r, in, host, nil, placement)
 		return
 	}
+	in.Pipeline = withoutPipelines(c.Pipelines, in.Pipeline)
 	if in.Pipeline != nil {
 		switch {
 		case in.Kind != domain.KindWorker:
@@ -519,6 +521,16 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		resp.Pipeline = intent
 	}
 	envelope.WriteJSON(w, http.StatusCreated, resp)
+}
+
+// withoutPipelines drops an explicit normal-worker selection in a build that
+// cannot run pipelines: it asks for no pipeline, which such a build already
+// gives. Remote spawns always send it.
+func withoutPipelines(pipelines PipelineSelector, sel *domain.PipelineSelection) *domain.PipelineSelection {
+	if pipelines == nil && sel != nil && sel.Mode == domain.PipelineModeNormalWorker {
+		return nil
+	}
+	return sel
 }
 
 // PipelineSelector is the slice of the pipeline run service a task creation
@@ -2346,6 +2358,12 @@ func (c *SessionsController) claimPR(w http.ResponseWriter, r *http.Request) {
 	if in.AllowTakeover != nil {
 		allowTakeover = *in.AllowTakeover
 	}
+	if remote, handled := c.remoteSessionID(w, r); handled || remote {
+		if remote {
+			c.claimRemotePR(w, r, strings.TrimSpace(in.PR), allowTakeover)
+		}
+		return
+	}
 	res, err := c.Svc.ClaimPR(r.Context(), sessionID(r), in.PR, sessionsvc.ClaimPROptions{AllowTakeover: allowTakeover})
 	if err != nil {
 		writeSessionPRError(w, r, err)
@@ -2874,6 +2892,7 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_APPROVAL_MODE", "approvalMode is invalid", nil)
 		return
 	}
+	in.Pipeline = withoutPipelines(c.Pipelines, in.Pipeline)
 	if in.Pipeline != nil {
 		if c.Pipelines == nil {
 			envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "PIPELINE_WORKFLOW_UNAVAILABLE", "This build cannot run pipelines", nil)

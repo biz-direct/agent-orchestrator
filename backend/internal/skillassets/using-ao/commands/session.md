@@ -363,6 +363,8 @@ ao session restore <id> [flags]
 ao session restore mer-3
 ```
 
+**Reviving a remote worker.** A worker that ran on a server (`--worker-host`) and was destroyed, because its PR merged or was closed or because it was killed, can be restored the same way: it comes back on the same server, never another, on its branch with its conversation. A revival counts against the server's worker limit like a new worker, so it is refused with the same "server is full" error when the server is at its limit, and when the server cannot be reached, needs sign-in or needs an update. Retry later or raise it; do not start the work elsewhere to get around the refusal. The server keeps a destroyed worker for its retention period (30 days by default, `ao worker-host set <name> --retention-days`); after that its conversation is deleted there, with its local branch unless that branch has commits no remote has, and a restore is refused with `WORKER_HOST_SESSION_EXPIRED` or `WORKER_HOST_SESSION_GONE`. A worker whose server was removed from this computer is refused with `WORKER_HOST_REMOVED`. In those cases start a new worker; its pushed branch and PR are unaffected.
+
 ---
 
 ### ao session exit-agent

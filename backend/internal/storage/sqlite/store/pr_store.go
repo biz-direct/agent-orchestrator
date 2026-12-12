@@ -583,6 +583,26 @@ func (s *Store) ListRepositoryRenames(ctx context.Context) ([]domain.RepositoryR
 	return out, nil
 }
 
+// ReleasePR drops a PR's row while owner still holds it, as when a worker on
+// a server claims a PR a session on this computer owned.
+func (s *Store) ReleasePR(ctx context.Context, url string, owner domain.SessionID) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "release pr", func(q *gen.Queries) error {
+		row, err := q.GetPRByURLOrAlias(ctx, url)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if row.SessionID != owner {
+			return nil
+		}
+		return q.DeletePRByURL(ctx, row.URL)
+	})
+}
+
 // GetPR returns the PR facts for a URL, or ok=false if absent.
 func (s *Store) GetPR(ctx context.Context, url string) (domain.PullRequest, bool, error) {
 	p, err := s.qr.GetPRByURLOrAlias(ctx, url)

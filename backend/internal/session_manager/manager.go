@@ -7825,7 +7825,7 @@ func (m *Manager) buildSystemPromptSections(ctx context.Context, kind domain.Ses
 			cfg.AdditionalSections = append(cfg.AdditionalSections, section)
 		}
 	}
-	cfg.TimeZone = userTimeZone(ctx, m.dataDir)
+	cfg.TimeZone = UserTimeZone(ctx, m.dataDir)
 	return buildSystemPromptSections(cfg), nil
 }
 

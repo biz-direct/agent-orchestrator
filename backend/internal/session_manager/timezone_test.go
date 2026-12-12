@@ -71,11 +71,11 @@ func TestBuildSystemPrompt_TimeZoneSection(t *testing.T) {
 func TestUserTimeZonePrefersClientReport(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("TZ", "Europe/Berlin")
-	if got := userTimeZone(context.Background(), dir); got != "Europe/Berlin" {
+	if got := UserTimeZone(context.Background(), dir); got != "Europe/Berlin" {
 		t.Fatalf("without a client report userTimeZone = %q, want machine zone Europe/Berlin", got)
 	}
 	clienttz.NewRecorder(context.Background(), dir).Observe(context.Background(), "Asia/Kolkata")
-	if got := userTimeZone(context.Background(), dir); got != "Asia/Kolkata" {
+	if got := UserTimeZone(context.Background(), dir); got != "Asia/Kolkata" {
 		t.Fatalf("with a client report userTimeZone = %q, want Asia/Kolkata", got)
 	}
 }
@@ -88,7 +88,7 @@ func TestTimeZoneLookupStopsWhenCancelled(t *testing.T) {
 	if got := resolveTimeZone(ctx, "", read, readFile); got != "" {
 		t.Fatalf("cancelled resolveTimeZone = %q", got)
 	}
-	if got := userTimeZone(ctx, t.TempDir()); got != "" {
+	if got := UserTimeZone(ctx, t.TempDir()); got != "" {
 		t.Fatalf("cancelled userTimeZone = %q", got)
 	}
 }

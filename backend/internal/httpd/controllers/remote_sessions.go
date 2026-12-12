@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
@@ -26,6 +28,7 @@ type RemoteSessionRouter interface {
 	ListRemoteSessions(ctx context.Context, filter workerhost.RemoteListFilter) ([]workerhost.RemoteSession, error)
 	SendRemoteSession(ctx context.Context, sessionID string, in workerhost.SendInput) error
 	KillRemoteSession(ctx context.Context, sessionID string) error
+	ClaimRemotePR(ctx context.Context, sessionID, pr string, allowTakeover bool) (json.RawMessage, error)
 	RestoreRemoteSession(ctx context.Context, sessionID string, in workerhost.RestoreInput) (workerhost.RemoteSession, string, error)
 	SpawnRemoteSession(ctx context.Context, in workerhost.SpawnInput) (workerhost.RemoteSession, error)
 }
@@ -138,6 +141,54 @@ func (c *SessionsController) sendRemote(w http.ResponseWriter, r *http.Request, 
 	envelope.WriteJSON(w, http.StatusOK, response)
 }
 
+// remotePRClaims applies this computer's PR ownership rules to a claim for a
+// worker on a server.
+type remotePRClaims interface {
+	PrepareRemotePRClaim(ctx context.Context, projectID domain.ProjectID, claimant domain.SessionID, ref string, allowTakeover bool) (sessionsvc.RemotePRClaim, error)
+	CompleteRemotePRClaim(ctx context.Context, claim sessionsvc.RemotePRClaim, claimant domain.SessionID)
+}
+
+// claimRemotePR checks the PR's owner on this computer the way a local claim
+// does, has the server's worker claim it, then releases it here.
+func (c *SessionsController) claimRemotePR(w http.ResponseWriter, r *http.Request, pr string, allowTakeover bool) {
+	claims, checked := c.Svc.(remotePRClaims)
+	var claim sessionsvc.RemotePRClaim
+	if checked {
+		rs, err := c.Remote.GetRemoteSession(r.Context(), string(sessionID(r)))
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		claim, err = claims.PrepareRemotePRClaim(r.Context(), domain.ProjectID(rs.LocalProjectID), sessionID(r), pr, allowTakeover)
+		if err != nil {
+			writeSessionPRError(w, r, err)
+			return
+		}
+		pr = claim.URL
+	}
+	raw, err := c.Remote.ClaimRemotePR(r.Context(), string(sessionID(r)), pr, allowTakeover)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	var res ClaimPRResponse
+	_ = json.Unmarshal(raw, &res)
+	res.SessionID = sessionID(r)
+	if res.PRs == nil {
+		res.PRs = []SessionPRFacts{}
+	}
+	if res.TakenOverFrom == nil {
+		res.TakenOverFrom = []domain.SessionID{}
+	}
+	if checked {
+		claims.CompleteRemotePRClaim(r.Context(), claim, sessionID(r))
+		if claim.OwnerActive {
+			res.TakenOverFrom = append(res.TakenOverFrom, claim.LocalOwner)
+		}
+	}
+	envelope.WriteJSON(w, http.StatusOK, res)
+}
+
 func (c *SessionsController) killRemote(w http.ResponseWriter, r *http.Request) {
 	if err := c.Remote.KillRemoteSession(r.Context(), string(sessionID(r))); err != nil {
 		envelope.WriteError(w, r, err)
@@ -153,6 +204,33 @@ func (c *SessionsController) restoreRemote(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, RestoreSessionResponse{OK: true, SessionID: sessionID(r), RestoreMode: sessionsvc.RestoreModeView(mode), Session: c.remoteSessionView(rs)})
+}
+
+// expireDelegated deletes, with their local branch, the remote workers a
+// controller placed on this host that were destroyed retentionDays ago.
+func (c *SessionsController) expireDelegated(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		ExpireDelegated(ctx context.Context, retention time.Duration) ([]sessionsvc.ExpiredDelegatedSession, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/sessions/expire-delegated")
+		return
+	}
+	var in ExpireDelegatedSessionsRequest
+	if err := decodeJSON(r, &in); err != nil || in.RetentionDays < 1 || in.RetentionDays > domain.MaxWorkerHostRetentionDays {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "SESSION_EXPIRY_INVALID", "retentionDays must be between 1 and 3650", nil)
+		return
+	}
+	expired, err := svc.ExpireDelegated(r.Context(), time.Duration(in.RetentionDays)*24*time.Hour)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	out := ExpireDelegatedSessionsResponse{Expired: make([]ExpiredDelegatedSession, 0, len(expired))}
+	for _, e := range expired {
+		out.Expired = append(out.Expired, ExpiredDelegatedSession{SessionID: e.ID, TerminatedAt: e.TerminatedAt, Deleted: e.Deleted, Reason: e.Reason})
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
 }
 
 // remoteSpawnHost returns the worker host a spawn request names, or "" when
@@ -185,7 +263,6 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), IssueID: string(in.IssueID),
 		ApprovalMode: string(approval), TrackerProvider: string(in.TrackerProvider),
 		TerminateOnPRMerge: in.TerminateOnPRMerge, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
-		NormalWorker: in.Pipeline != nil,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -270,7 +347,6 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		Model: domain.SanitizeControlChars(strings.TrimSpace(in.Model)), Effort: effort, Mode: string(in.Mode),
 		Branch: domain.SanitizeControlChars(strings.TrimSpace(in.Branch)), BaseBranch: strings.TrimSpace(in.BaseBranch),
 		ApprovalMode: string(in.ApprovalMode), FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
-		NormalWorker: in.Pipeline != nil,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
