@@ -2325,7 +2325,7 @@
 	"settings.servers.resetProject": "Proje kopyasını sıfırla",
 	"settings.servers.resetProjectLabel": "{{name}} üzerindeki bir proje kopyasını sıfırla",
 	"settings.servers.resetProjectTitle": "{{name}} üzerindeki bir proje kopyası sıfırlansın mı?",
-	"settings.servers.resetProjectDescription": "Sunucu, seçtiğin projenin kopyasını, kaydını ve klonunu kaldırır; oradaki bir sonraki worker projenin güncel origin'ini klonlar. Origin başka bir depoya taşındığında kullan. Yalnızca sunucudaki kopyada bulunan dallar kaybolur.",
+	"settings.servers.resetProjectDescription": "Sunucu, seçtiğin projenin kopyasını, kaydını ve klonunu kaldırır; oradaki bir sonraki worker projenin güncel origin'ini klonlar. Origin başka bir depoya taşındığında kullan. Bu kopyadaki bir dalda hiçbir remote'ta olmayan commit'ler varken reddedilir ve sonrasında projenin biten worker'ları geri yüklenemez.",
 	"settings.servers.resetProjectPick": "Proje",
 	"settings.servers.resetProjectConfirm": "Kopyayı sıfırla",
 	"settings.servers.resettingProject": "Sıfırlanıyor…",

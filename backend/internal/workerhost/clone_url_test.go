@@ -253,9 +253,30 @@ func TestSpawnRefusesAnOriginMovedToAnotherRepositoryNamingBothAndHowToRecover(t
 				}
 			}
 		})
+		// The ended worker's branch is on no remote: the server refuses and nothing changes.
+		host.set(func(f *fakeHost) {
+			f.unpushed = []map[string]any{{"branch": "feat/x", "reason": "1 commits on no remote", "sessions": []string{"vm-app-1"}}}
+		})
+		if _, err := svc.ResetProject(ctx, "vm", "app"); apiCode(err) != "WORKER_HOST_PROJECT_HAS_UNPUSHED_BRANCHES" || !strings.Contains(apiMessage(err), "feat/x (vm-app-1)") {
+			t.Fatalf("an unpushed branch must refuse the reset naming it: %v", err)
+		}
+		if len(host.projects) != 1 {
+			t.Fatalf("a refused reset keeps the server's copy: %v", host.projects)
+		}
+		host.set(func(f *fakeHost) { f.unpushed = nil })
 		reset, err := svc.ResetProject(ctx, "vm", "app")
-		if err != nil || !reset.Unregistered || reset.HostProjectID != "vm-app" || len(host.projects) != 0 {
+		if err != nil || !reset.Unregistered || reset.HostProjectID != "vm-app" || len(host.projects) != 0 || !reflect.DeepEqual(reset.EndedWorkers, []string{"vm-app-1"}) {
 			t.Fatalf("reset = %+v, %v; host projects %v", reset, err, host.projects)
+		}
+		// Its ended worker went with the clone: gone, saying why, even though the server still lists it.
+		if _, _, err := svc.RestoreRemoteSession(ctx, "vm-app-1", RestoreInput{}); apiCode(err) != "WORKER_HOST_SESSION_GONE" || !strings.Contains(apiMessage(err), "copy of project vm-app, with its branches, was reset") {
+			t.Fatalf("a worker of the reset copy must not restore: %v", err)
+		}
+		if _, err := svc.GetRemoteSession(ctx, "vm-app-1"); !strings.Contains(apiMessage(err), "was reset") {
+			t.Fatalf("reading it says why it is gone: %v", err)
+		}
+		if _, _, err := svc.RestoreRemoteSession(ctx, "vm-app-1", RestoreInput{}); apiCode(err) != "WORKER_HOST_SESSION_GONE" {
+			t.Fatalf("a read must not bring it back: %v", err)
 		}
 		if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
 			t.Fatalf("after removing the server's copy the spawn must clone: %v", err)

@@ -2373,7 +2373,7 @@
 	"settings.servers.resetProject": "Redefinir cópia do projeto",
 	"settings.servers.resetProjectLabel": "Redefinir uma cópia de projeto em {{name}}",
 	"settings.servers.resetProjectTitle": "Redefinir uma cópia de projeto em {{name}}?",
-	"settings.servers.resetProjectDescription": "O servidor remove a cópia do projeto escolhido, o registro e o clone, e o próximo worker lá clona o origin atual do projeto. Use quando o origin passar para outro repositório. Branches que existem apenas na cópia do servidor são perdidas.",
+	"settings.servers.resetProjectDescription": "O servidor remove a cópia do projeto escolhido, o registro e o clone, e o próximo worker lá clona o origin atual do projeto. Use quando o origin passar para outro repositório. É recusado enquanto uma branch dessa cópia tiver commits que não estão em nenhum remoto, e depois os workers encerrados do projeto não podem mais ser restaurados.",
 	"settings.servers.resetProjectPick": "Projeto",
 	"settings.servers.resetProjectConfirm": "Redefinir cópia",
 	"settings.servers.resettingProject": "Redefinindo…",

@@ -42329,6 +42329,12 @@ components:
       type: object
     WorkerHostProjectReset:
       properties:
+        endedWorkers:
+          description: 'This computer''s ended workers of the project there, now gone:
+            they can no longer be restored.'
+          items:
+            type: string
+          type: array
         host:
           type: string
         hostProjectId:

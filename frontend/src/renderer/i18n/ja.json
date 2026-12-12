@@ -2322,7 +2322,7 @@
 	"settings.servers.resetProject": "プロジェクトのコピーをリセット",
 	"settings.servers.resetProjectLabel": "{{name}} 上のプロジェクトのコピーをリセット",
 	"settings.servers.resetProjectTitle": "{{name}} 上のプロジェクトのコピーをリセットしますか？",
-	"settings.servers.resetProjectDescription": "選んだプロジェクトのサーバー上のコピー（登録とクローン）を削除し、そこでの次のワーカーがプロジェクトの現在の origin をクローンします。origin が別のリポジトリに移ったときに使います。サーバーのコピーにしかないブランチは失われます。",
+	"settings.servers.resetProjectDescription": "選んだプロジェクトのサーバー上のコピー（登録とクローン）を削除し、そこでの次のワーカーがプロジェクトの現在の origin をクローンします。origin が別のリポジトリに移ったときに使います。そのコピーにどのリモートにもないコミットを持つブランチがある間は拒否され、実行後はこのプロジェクトの終了したワーカーを復元できなくなります。",
 	"settings.servers.resetProjectPick": "プロジェクト",
 	"settings.servers.resetProjectConfirm": "コピーをリセット",
 	"settings.servers.resettingProject": "リセット中…",

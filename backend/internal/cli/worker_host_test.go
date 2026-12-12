@@ -221,7 +221,7 @@ func TestWorkerHostCLIProjectReset(t *testing.T) {
 			_, _ = io.WriteString(w, `{"error":"conflict","code":"WORKER_HOST_PROJECT_HAS_LIVE_WORKERS","message":"Server vm still runs a worker of this project: vm-app-1. Stop each worker (ao session kill <id>) or wait for it to finish, then reset again."}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"host":"vm","projectId":"app","hostProjectId":"vm-app","unregistered":true,"removedFolder":true}`)
+		_, _ = io.WriteString(w, `{"host":"vm","projectId":"app","hostProjectId":"vm-app","unregistered":true,"removedFolder":true,"endedWorkers":["vm-app-1"]}`)
 	}))
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
@@ -235,7 +235,7 @@ func TestWorkerHostCLIProjectReset(t *testing.T) {
 	}
 	refuse = false
 	out, _, err := executeCLI(t, deps, "worker-host", "project", "reset", "vm", "--project", "app")
-	if err != nil || !strings.Contains(out, "Reset vm-app on vm (removed the project and its clone)") {
+	if err != nil || !strings.Contains(out, "Reset vm-app on vm (removed the project and its clone)") || !strings.Contains(out, "can no longer be restored: vm-app-1") {
 		t.Fatalf("reset: %q, %v", out, err)
 	}
 	if len(routes) != 2 {

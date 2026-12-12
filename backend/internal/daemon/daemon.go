@@ -1574,7 +1574,7 @@ func Run(buildVersion string) (retErr error) {
 		Endpoints:          bs,
 		HostUpdate:         hostUpdater,
 		HostClones:         projectSvc,
-		HostCloneLive:      liveProjectSessionIDs(sessionSvc),
+		HostCloneLive:      projectSessions(sessionSvc),
 		Agents:             agentSvc,
 		CodexAccounts:      agentSvc,
 		AgentAccounts:      freshAccountUsage{agentAccountSvc, usagePipeline},

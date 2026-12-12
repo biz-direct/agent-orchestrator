@@ -2322,7 +2322,7 @@
 	"settings.servers.resetProject": "프로젝트 사본 재설정",
 	"settings.servers.resetProjectLabel": "{{name}}의 프로젝트 사본 재설정",
 	"settings.servers.resetProjectTitle": "{{name}}의 프로젝트 사본을 재설정할까요?",
-	"settings.servers.resetProjectDescription": "서버가 선택한 프로젝트의 사본(등록과 클론)을 삭제하고, 그곳의 다음 워커가 프로젝트의 현재 origin을 클론합니다. origin이 다른 저장소로 옮겨졌을 때 사용하세요. 서버 사본에만 있는 브랜치는 사라집니다.",
+	"settings.servers.resetProjectDescription": "서버가 선택한 프로젝트의 사본(등록과 클론)을 삭제하고, 그곳의 다음 워커가 프로젝트의 현재 origin을 클론합니다. origin이 다른 저장소로 옮겨졌을 때 사용하세요. 그 사본의 브랜치에 어떤 원격에도 없는 커밋이 있으면 거부되며, 이후에는 이 프로젝트의 종료된 워커를 복원할 수 없습니다.",
 	"settings.servers.resetProjectPick": "프로젝트",
 	"settings.servers.resetProjectConfirm": "사본 재설정",
 	"settings.servers.resettingProject": "재설정 중…",

@@ -275,11 +275,12 @@ func newWorkerHostRemoveCommand(ctx *commandContext) *cobra.Command {
 
 // workerHostProjectReset mirrors the daemon's WorkerHostProjectReset.
 type workerHostProjectReset struct {
-	Host          string `json:"host"`
-	ProjectID     string `json:"projectId"`
-	HostProjectID string `json:"hostProjectId"`
-	Unregistered  bool   `json:"unregistered"`
-	RemovedFolder bool   `json:"removedFolder"`
+	Host          string   `json:"host"`
+	ProjectID     string   `json:"projectId"`
+	HostProjectID string   `json:"hostProjectId"`
+	Unregistered  bool     `json:"unregistered"`
+	RemovedFolder bool     `json:"removedFolder"`
+	EndedWorkers  []string `json:"endedWorkers,omitempty"`
 }
 
 func newWorkerHostProjectCommand(ctx *commandContext) *cobra.Command {
@@ -292,8 +293,9 @@ func newWorkerHostProjectCommand(ctx *commandContext) *cobra.Command {
 			"under ~/ao-projects, and the next spawn there clones the project's current origin. Use it when the project's\n" +
 			"origin moved to another repository (WORKER_HOST_PROJECT_MISMATCH). No shell on the server is needed.\n" +
 			"It is refused while a worker of the project runs on the server; the refusal lists them, so stop each one\n" +
-			"(ao session kill <id>) or let it finish first. Branches that exist only in the server's copy are lost, so push\n" +
-			"what you want to keep. A server from before worker-host protocol 2 must be updated first (ao worker-host update).",
+			"(ao session kill <id>) or let it finish first. It is also refused while a branch in the server's copy has commits\n" +
+			"on no remote, such as an ended worker's unpushed branch; the refusal lists them. Ended workers of the project\n" +
+			"can no longer be restored afterwards. A server from before worker-host protocol 2 must be updated first (ao worker-host update).",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(projectID) == "" {
@@ -313,8 +315,15 @@ func newWorkerHostProjectCommand(ctx *commandContext) *cobra.Command {
 			case res.RemovedFolder:
 				what = "removed the clone"
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Reset %s on %s (%s); the next spawn there clones the project's current origin\n", res.HostProjectID, res.Host, what)
-			return err
+			out := cmd.OutOrStdout()
+			if _, err := fmt.Fprintf(out, "Reset %s on %s (%s); the next spawn there clones the project's current origin\n", res.HostProjectID, res.Host, what); err != nil {
+				return err
+			}
+			if len(res.EndedWorkers) > 0 {
+				_, err := fmt.Fprintf(out, "Ended workers that can no longer be restored: %s\n", strings.Join(res.EndedWorkers, ", "))
+				return err
+			}
+			return nil
 		},
 	}
 	reset.Flags().StringVar(&projectID, "project", "", "This computer's project id")

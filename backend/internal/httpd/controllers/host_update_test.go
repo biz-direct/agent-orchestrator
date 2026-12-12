@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 )
 
@@ -236,20 +237,29 @@ func TestRemoteHostUpdateForkRelease(t *testing.T) {
 	}
 }
 
-type fakeHostClones struct{ removed []string }
+type fakeHostClones struct {
+	removed  []string
+	branches map[string][]string
+}
 
-func (f *fakeHostClones) RemoveClone(_ context.Context, id domain.ProjectID, folder string) (projectsvc.RemoveCloneResult, error) {
-	f.removed = append(f.removed, string(id)+" "+folder)
-	return projectsvc.RemoveCloneResult{ProjectID: id, Unregistered: true, RemovedFolder: true}, nil
+func (f *fakeHostClones) RemoveClone(_ context.Context, in projectsvc.RemoveCloneInput) (projectsvc.RemoveCloneResult, error) {
+	f.removed = append(f.removed, string(in.ProjectID)+" "+in.Folder)
+	f.branches = in.BranchSessions
+	return projectsvc.RemoveCloneResult{ProjectID: in.ProjectID, Unregistered: true, RemovedFolder: true}, nil
 }
 
 func TestRemoteHostProjectRemovalRefusesLiveSessionsAndBrowsers(t *testing.T) {
 	clones := &fakeHostClones{}
-	live := map[domain.ProjectID][]string{"vm-app": {"vm-app-3"}}
+	sessions := map[domain.ProjectID][]controllers.HostProjectSession{
+		"vm-app":   {{ID: "vm-app-3", Branch: "ao/vm-app-3", Live: true}},
+		"vm-other": {{ID: "vm-other-1", Branch: "ao/vm-other-1"}, {ID: "vm-other-2", Branch: "ao/vm-other-1"}},
+	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
-		HostClones:    clones,
-		HostCloneLive: func(_ context.Context, id domain.ProjectID) ([]string, error) { return live[id], nil },
+		HostClones: clones,
+		HostCloneLive: func(_ context.Context, id domain.ProjectID) ([]controllers.HostProjectSession, error) {
+			return sessions[id], nil
+		},
 	}, httpd.ControlDeps{}))
 	t.Cleanup(srv.Close)
 	remove := func(id, origin string) (int, string) {
@@ -281,5 +291,8 @@ func TestRemoteHostProjectRemovalRefusesLiveSessionsAndBrowsers(t *testing.T) {
 	}
 	if want := []string{"vm-other ~/ao-projects/vm-other"}; strings.Join(clones.removed, ",") != want[0] {
 		t.Fatalf("removed %q, want %q", clones.removed, want)
+	}
+	if got := strings.Join(clones.branches["ao/vm-other-1"], ","); got != "vm-other-1,vm-other-2" {
+		t.Fatalf("ended sessions are passed by branch: %q", got)
 	}
 }

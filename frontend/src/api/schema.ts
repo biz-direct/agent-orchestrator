@@ -14873,6 +14873,8 @@ export interface components {
             name?: string;
         };
         WorkerHostProjectReset: {
+            /** @description This computer's ended workers of the project there, now gone: they can no longer be restored. */
+            endedWorkers?: string[];
             host: string;
             /** @description The server's project id, <host>-<projectId>. */
             hostProjectId: string;

@@ -2373,7 +2373,7 @@
 	"settings.servers.resetProject": "Réinitialiser la copie du projet",
 	"settings.servers.resetProjectLabel": "Réinitialiser une copie de projet sur {{name}}",
 	"settings.servers.resetProjectTitle": "Réinitialiser une copie de projet sur {{name}} ?",
-	"settings.servers.resetProjectDescription": "Le serveur supprime sa copie du projet choisi, son enregistrement et son clone, et le prochain worker y clone l'origin actuel du projet. À utiliser quand l'origin pointe vers un autre dépôt. Les branches qui n'existent que dans la copie du serveur sont perdues.",
+	"settings.servers.resetProjectDescription": "Le serveur supprime sa copie du projet choisi, son enregistrement et son clone, et le prochain worker y clone l'origin actuel du projet. À utiliser quand l'origin pointe vers un autre dépôt. C'est refusé tant qu'une branche de cette copie a des commits absents de tout remote, et les workers terminés du projet ne peuvent plus être restaurés ensuite.",
 	"settings.servers.resetProjectPick": "Projet",
 	"settings.servers.resetProjectConfirm": "Réinitialiser la copie",
 	"settings.servers.resettingProject": "Réinitialisation…",

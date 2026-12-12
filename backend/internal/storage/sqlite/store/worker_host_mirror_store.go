@@ -16,7 +16,7 @@ func mirroredRemoteWorkerFromRow(row gen.WorkerHostSession) domain.MirroredRemot
 			LocalProjectID: row.LocalProjectID, DisplayName: row.DisplayName, CreatedAt: row.CreatedAt,
 			PoolChoice: poolChoiceFromRow(row.PoolChoice),
 		},
-		Mirror: domain.RemoteWorkerMirror{Gone: row.Gone != 0},
+		Mirror: domain.RemoteWorkerMirror{Gone: row.Gone != 0, GoneReason: row.GoneReason},
 	}
 	if row.Snapshot != "" {
 		worker.Mirror.Snapshot = []byte(row.Snapshot)
@@ -79,7 +79,7 @@ func (s *Store) RelinkWorkerHostProject(ctx context.Context, link domain.WorkerH
 func (s *Store) UpdateRemoteWorkerMirror(ctx context.Context, host, sessionID string, mirror domain.RemoteWorkerMirror) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	params := gen.UpdateWorkerHostSessionMirrorParams{HostName: host, SessionID: sessionID, Snapshot: string(mirror.Snapshot)}
+	params := gen.UpdateWorkerHostSessionMirrorParams{HostName: host, SessionID: sessionID, Snapshot: string(mirror.Snapshot), GoneReason: mirror.GoneReason}
 	if mirror.SyncedAt != nil {
 		params.SyncedAt = sql.NullTime{Time: *mirror.SyncedAt, Valid: true}
 	}

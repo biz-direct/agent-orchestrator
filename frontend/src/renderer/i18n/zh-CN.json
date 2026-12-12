@@ -2304,7 +2304,7 @@
 	"settings.servers.resetProject": "重置项目副本",
 	"settings.servers.resetProjectLabel": "重置 {{name}} 上的项目副本",
 	"settings.servers.resetProjectTitle": "要重置 {{name}} 上的项目副本吗？",
-	"settings.servers.resetProjectDescription": "服务器会删除所选项目的副本（注册和克隆），之后那里的下一个 worker 会克隆该项目当前的 origin。当 origin 改为另一个仓库时使用。只存在于服务器副本中的分支会丢失。",
+	"settings.servers.resetProjectDescription": "服务器会删除所选项目的副本（注册和克隆），之后那里的下一个 worker 会克隆该项目当前的 origin。当 origin 改为另一个仓库时使用。只要该副本中有分支包含不在任何远程上的提交，就会被拒绝；重置后，该项目已结束的 worker 将无法再恢复。",
 	"settings.servers.resetProjectPick": "项目",
 	"settings.servers.resetProjectConfirm": "重置副本",
 	"settings.servers.resettingProject": "正在重置…",

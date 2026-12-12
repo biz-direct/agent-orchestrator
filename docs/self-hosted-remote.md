@@ -363,11 +363,18 @@ server that has copies of this computer's projects (`projects` in
   `DELETE /api/v1/remote-host/projects/{id}` route. It removes only a project
   registered inside that folder, and only a folder that holds no other
   project (`HOST_PROJECT_NOT_MANAGED`), so a project added on the server itself
-  is never touched. Branches that exist only in the server's copy, such as an
-  ended worker's unpushed branch, are lost with it: push what you want to keep.
-- This computer keeps its link to the server's project, so the next spawn
-  clones the current `origin` under the same id. An ended worker of the old
-  copy may not restore, since its branch was in the deleted clone.
+  is never touched.
+- It is also refused with `WORKER_HOST_PROJECT_HAS_UNPUSHED_BRANCHES` while
+  any local branch in the server's copy has commits that are on no remote, or
+  cannot be checked (the same `git rev-list <branch> --not --remotes` check
+  the retention clean-up uses). The refusal lists each branch with the
+  sessions that worked on it, such as an ended worker that can still be
+  restored: restore it and push its branch, then reset again.
+- After a reset, this computer's ended workers of the project there are
+  marked gone, with the reset as the reason, so they are no longer offered
+  for restore (`WORKER_HOST_SESSION_GONE`). The reset lists them
+  (`endedWorkers`). This computer keeps its link to the server's project, so
+  the next spawn clones the current `origin` under the same id.
 - The route came with worker-host protocol 2. A server on an older release is
   marked "needs update" and the reset is refused with
   `WORKER_HOST_NEEDS_UPDATE`; update it first (`ao worker-host update`).

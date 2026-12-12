@@ -2378,7 +2378,7 @@
 	"settings.servers.resetProject": "Сбросить копию проекта",
 	"settings.servers.resetProjectLabel": "Сбросить копию проекта на {{name}}",
 	"settings.servers.resetProjectTitle": "Сбросить копию проекта на {{name}}?",
-	"settings.servers.resetProjectDescription": "Сервер удаляет свою копию выбранного проекта — регистрацию и клон, и следующий воркер там клонирует текущий origin проекта. Используйте, когда origin перенесён в другой репозиторий. Ветки, которые есть только в копии на сервере, будут потеряны.",
+	"settings.servers.resetProjectDescription": "Сервер удаляет свою копию выбранного проекта — регистрацию и клон, и следующий воркер там клонирует текущий origin проекта. Используйте, когда origin перенесён в другой репозиторий. Сброс отклоняется, пока в этой копии есть ветка с коммитами, которых нет ни в одном remote, а завершённые воркеры проекта после него восстановить нельзя.",
 	"settings.servers.resetProjectPick": "Проект",
 	"settings.servers.resetProjectConfirm": "Сбросить копию",
 	"settings.servers.resettingProject": "Сброс…",

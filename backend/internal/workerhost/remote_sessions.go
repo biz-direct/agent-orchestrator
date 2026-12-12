@@ -159,7 +159,7 @@ func (s *Service) GetRemoteSession(ctx context.Context, sessionID string) (Remot
 		return RemoteSession{}, forwardFailure(err)
 	}
 	if synced.Mirror.Gone {
-		return RemoteSession{}, apierr.NotFound("SESSION_NOT_FOUND", goneMessage(host, sessionID))
+		return RemoteSession{}, apierr.NotFound("SESSION_NOT_FOUND", goneMessage(host, synced))
 	}
 	return s.remoteSessionOf(synced, state), nil
 }
@@ -386,8 +386,7 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), s.placementHeaders(ctx), body, &restored); err != nil {
 		var remote *RemoteError
 		if errors.As(err, &remote) && remote.Status == http.StatusNotFound {
-			s.recordGone(ctx, worker)
-			return RemoteSession{}, "", goneRefusal(host, sessionID)
+			return RemoteSession{}, "", goneRefusal(host, s.recordGone(ctx, worker))
 		}
 		return RemoteSession{}, "", forwardFailure(err)
 	}

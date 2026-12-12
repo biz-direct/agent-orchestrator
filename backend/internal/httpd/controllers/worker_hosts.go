@@ -40,11 +40,12 @@ type WorkerHostProjectParam struct {
 // WorkerHostProjectReset is what resetting a server's copy of a
 // project did.
 type WorkerHostProjectReset struct {
-	Host          string `json:"host"`
-	ProjectID     string `json:"projectId"`
-	HostProjectID string `json:"hostProjectId" description:"The server's project id, <host>-<projectId>."`
-	Unregistered  bool   `json:"unregistered" description:"The server had the project registered and removed it."`
-	RemovedFolder bool   `json:"removedFolder" description:"The server deleted its clone folder."`
+	Host          string   `json:"host"`
+	ProjectID     string   `json:"projectId"`
+	HostProjectID string   `json:"hostProjectId" description:"The server's project id, <host>-<projectId>."`
+	Unregistered  bool     `json:"unregistered" description:"The server had the project registered and removed it."`
+	RemovedFolder bool     `json:"removedFolder" description:"The server deleted its clone folder."`
+	EndedWorkers  []string `json:"endedWorkers,omitempty" description:"This computer's ended workers of the project there, now gone: they can no longer be restored."`
 }
 
 // RemoveWorkerHostQuery is the query string of DELETE /api/v1/worker-hosts/{name}.

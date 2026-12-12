@@ -2322,7 +2322,7 @@
 	"settings.servers.resetProject": "Projektkopie zurücksetzen",
 	"settings.servers.resetProjectLabel": "Eine Projektkopie auf {{name}} zurücksetzen",
 	"settings.servers.resetProjectTitle": "Eine Projektkopie auf {{name}} zurücksetzen?",
-	"settings.servers.resetProjectDescription": "Der Server entfernt seine Kopie des gewählten Projekts, also Registrierung und Klon, und der nächste Worker dort klont den aktuellen origin des Projekts. Nutze das, wenn origin auf ein anderes Repository zeigt. Branches, die nur in der Kopie auf dem Server existieren, gehen verloren.",
+	"settings.servers.resetProjectDescription": "Der Server entfernt seine Kopie des gewählten Projekts, also Registrierung und Klon, und der nächste Worker dort klont den aktuellen origin des Projekts. Nutze das, wenn origin auf ein anderes Repository zeigt. Solange ein Branch in dieser Kopie Commits enthält, die auf keinem Remote liegen, wird das abgelehnt; beendete Worker des Projekts lassen sich danach nicht mehr wiederherstellen.",
 	"settings.servers.resetProjectPick": "Projekt",
 	"settings.servers.resetProjectConfirm": "Kopie zurücksetzen",
 	"settings.servers.resettingProject": "Wird zurückgesetzt…",

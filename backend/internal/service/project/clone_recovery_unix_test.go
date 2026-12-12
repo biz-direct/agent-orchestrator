@@ -217,17 +217,17 @@ func TestRemoveCloneRemovesOnlyAHostClone(t *testing.T) {
 	if _, err := m.Add(ctx, projectsvc.AddInput{Path: other, ProjectID: &otherID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.RemoveClone(ctx, "vm-real", filepath.Join(root, "vm-real")); apiErrorCode(err) != "HOST_PROJECT_NOT_MANAGED" {
+	if _, err := m.RemoveClone(ctx, projectsvc.RemoveCloneInput{ProjectID: "vm-real", Folder: filepath.Join(root, "vm-real")}); apiErrorCode(err) != "HOST_PROJECT_NOT_MANAGED" {
 		t.Fatalf("a project outside the folder must be refused: %v", err)
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Fatalf("the refused project's repository must stay: %v", err)
 	}
-	if _, err := m.RemoveClone(ctx, "vm-app", filepath.Dir(other)); apiErrorCode(err) != "HOST_PROJECT_FOLDER_IN_USE" {
+	if _, err := m.RemoveClone(ctx, projectsvc.RemoveCloneInput{ProjectID: "vm-app", Folder: filepath.Dir(other)}); apiErrorCode(err) != "HOST_PROJECT_FOLDER_IN_USE" {
 		t.Fatalf("a folder holding another project must be refused: %v", err)
 	}
 
-	result, err := m.RemoveClone(ctx, "vm-app", folder)
+	result, err := m.RemoveClone(ctx, projectsvc.RemoveCloneInput{ProjectID: "vm-app", Folder: folder})
 	if err != nil || !result.Unregistered || !result.RemovedFolder {
 		t.Fatalf("RemoveClone = %+v, %v", result, err)
 	}
@@ -237,7 +237,7 @@ func TestRemoveCloneRemovesOnlyAHostClone(t *testing.T) {
 	if _, err := os.Stat(source); err != nil {
 		t.Fatalf("the origin must stay: %v", err)
 	}
-	if result, err := m.RemoveClone(ctx, "vm-app", folder); err != nil || result.Unregistered || result.RemovedFolder {
+	if result, err := m.RemoveClone(ctx, projectsvc.RemoveCloneInput{ProjectID: "vm-app", Folder: folder}); err != nil || result.Unregistered || result.RemovedFolder {
 		t.Fatalf("a second reset has nothing to do: %+v, %v", result, err)
 	}
 	clone()
@@ -249,4 +249,54 @@ func apiErrorCode(err error) string {
 		return api.Code
 	}
 	return ""
+}
+
+// A clone holding a branch with commits no remote has, such as an ended
+// worker's unpushed branch, is refused naming the branch and its sessions,
+// and so is one git cannot read; both are left as they are.
+func TestRemoveCloneRefusesUnpushedBranches(t *testing.T) {
+	ctx := t.Context()
+	m := newManager(t).(*projectsvc.Service)
+	source := gitRepo(t)
+	folder := filepath.Join(t.TempDir(), "vm-app")
+	id := "vm-app"
+	project, err := m.Clone(ctx, projectsvc.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: source}).String(), DestinationParent: folder, ProjectID: &id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", project.Path, "-c", "user.email=t@t", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("switch", "-q", "-c", "ao/vm-app-1")
+	git("commit", "-q", "--allow-empty", "-m", "work")
+	git("switch", "-q", "main")
+	in := projectsvc.RemoveCloneInput{ProjectID: "vm-app", Folder: folder, BranchSessions: map[string][]string{"ao/vm-app-1": {"vm-app-1"}}}
+	_, err = m.RemoveClone(ctx, in)
+	var api *apierr.Error
+	if !errors.As(err, &api) || api.Code != "HOST_PROJECT_HAS_UNPUSHED_BRANCHES" || !strings.Contains(api.Message, "ao/vm-app-1 (vm-app-1)") {
+		t.Fatalf("an unpushed branch must refuse naming it and its session: %v", err)
+	}
+	if _, err := os.Stat(project.Path); err != nil {
+		t.Fatalf("a refused clone stays: %v", err)
+	}
+	if _, err := m.Get(ctx, "vm-app"); err != nil {
+		t.Fatalf("a refused project stays registered: %v", err)
+	}
+
+	git("branch", "-D", "ao/vm-app-1")
+	if err := os.WriteFile(filepath.Join(project.Path, ".git", "HEAD"), []byte("garbage"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.RemoveClone(ctx, in); apiErrorCode(err) != "HOST_PROJECT_HAS_UNPUSHED_BRANCHES" {
+		t.Fatalf("a clone git cannot check must refuse: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(project.Path, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := m.RemoveClone(ctx, in); err != nil || !result.RemovedFolder {
+		t.Fatalf("with every branch on a remote the clone goes: %+v, %v", result, err)
+	}
 }

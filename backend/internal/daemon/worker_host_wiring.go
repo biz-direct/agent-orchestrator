@@ -115,11 +115,19 @@ func liveSessionIDs(sessions *sessionsvc.Service) hostupdate.LiveSessions {
 	}
 }
 
-// liveProjectSessionIDs lists a project's live sessions, for the reset of a
-// controller's copy of the project that refuses to stop them.
-func liveProjectSessionIDs(sessions *sessionsvc.Service) controllers.HostProjectLiveSessions {
-	return func(ctx context.Context, project domain.ProjectID) ([]string, error) {
-		return listLiveSessionIDs(ctx, sessions, project)
+// projectSessions lists a project's sessions, for the reset of a controller's
+// copy of the project, which refuses to stop live ones or lose their branches.
+func projectSessions(sessions *sessionsvc.Service) controllers.HostProjectSessions {
+	return func(ctx context.Context, project domain.ProjectID) ([]controllers.HostProjectSession, error) {
+		all, err := sessions.List(ctx, sessionsvc.ListFilter{ProjectID: project})
+		if err != nil {
+			return nil, err
+		}
+		out := make([]controllers.HostProjectSession, len(all))
+		for i, session := range all {
+			out[i] = controllers.HostProjectSession{ID: string(session.ID), Branch: session.Metadata.Branch, Live: !session.IsTerminated}
+		}
+		return out, nil
 	}
 }
 

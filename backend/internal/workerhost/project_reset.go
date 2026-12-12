@@ -20,6 +20,9 @@ type ProjectResetView struct {
 	Unregistered bool `json:"unregistered"`
 	// RemovedFolder: the server deleted its clone folder.
 	RemovedFolder bool `json:"removedFolder"`
+	// EndedWorkers are this computer's ended workers of the project there,
+	// now marked gone: their clone went with the reset.
+	EndedWorkers []string `json:"endedWorkers,omitempty"`
 }
 
 // ResetProject removes a server's copy of a local project: the server
@@ -78,8 +81,34 @@ func (s *Service) ResetProject(ctx context.Context, name, localProjectID string)
 		return view, s.resetRefusal(host.Name, remoteID, version, err)
 	}
 	view.Unregistered, view.RemovedFolder = removed.Unregistered, removed.RemovedFolder
+	view.EndedWorkers = s.forgetProjectWorkers(ctx, host.Name, localProjectID, remoteID)
 	s.log.Info("worker hosts: reset the server's copy of a project", "host", host.Name, "project", remoteID, "unregistered", removed.Unregistered, "removedFolder", removed.RemovedFolder)
 	return view, nil
+}
+
+// forgetProjectWorkers marks this computer's workers of the project on the
+// host as gone, with the reset as the reason, so none is offered for restore.
+func (s *Service) forgetProjectWorkers(ctx context.Context, hostName, localProjectID, remoteID string) []string {
+	store, err := s.mirrorStore()
+	if err != nil {
+		return nil
+	}
+	workers, err := store.ListMirroredRemoteWorkers(ctx)
+	if err != nil {
+		s.log.Warn("worker hosts: list workers after a project reset", "host", hostName, "error", err)
+		return nil
+	}
+	reason := fmt.Sprintf("the server's copy of project %s, with its branches, was reset on %s", remoteID, s.now().UTC().Format("2006-01-02"))
+	var ended []string
+	for _, worker := range workers {
+		if worker.Host != hostName || worker.LocalProjectID != localProjectID || worker.Mirror.Gone {
+			continue
+		}
+		worker.Mirror.GoneReason = reason
+		s.recordGone(ctx, worker)
+		ended = append(ended, worker.SessionID)
+	}
+	return ended
 }
 
 func (s *Service) liveProjectWorkers(ctx context.Context, hostName, localProjectID string) ([]LiveWorker, error) {
@@ -125,6 +154,11 @@ func (s *Service) resetRefusal(hostName, remoteID string, version int, err error
 			return apierr.Conflict("WORKER_HOST_PROJECT_HAS_LIVE_WORKERS",
 				fmt.Sprintf("Server %s still runs sessions of project %s: %s. Stop them (ao session kill <id>) or wait for them to finish, then reset again.", hostName, remoteID, strings.Join(ids, ", ")),
 				map[string]any{"host": hostName, "hostProjectId": remoteID, "sessions": ids})
+		case "HOST_PROJECT_HAS_UNPUSHED_BRANCHES":
+			branches, _ := remote.Details["branches"].([]any)
+			return apierr.Conflict("WORKER_HOST_PROJECT_HAS_UNPUSHED_BRANCHES",
+				fmt.Sprintf("Server %s refused to reset project %s. %s. Restore each worker and push its branch (or let it open a PR), then reset again.", hostName, remoteID, strings.TrimSuffix(remote.Message, ".")),
+				map[string]any{"host": hostName, "hostProjectId": remoteID, "branches": branches})
 		case "HOST_PROJECT_NOT_MANAGED", "HOST_PROJECT_FOLDER_IN_USE":
 			return apierr.Conflict("WORKER_HOST_PROJECT_NOT_MANAGED",
 				"Server "+hostName+" left project "+remoteID+" as is: "+remote.Message,
