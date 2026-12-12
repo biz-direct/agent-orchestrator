@@ -206,9 +206,10 @@ func TestRemoteHostUpdateForkRelease(t *testing.T) {
 		status int
 		code   string
 	}{
-		hostupdate.ErrInvalidVersion:                                        {http.StatusBadRequest, "HOST_UPDATE_VERSION_INVALID"},
-		hostupdate.ErrCurrent:                                               {http.StatusConflict, "HOST_UPDATE_CURRENT"},
-		hostupdate.ErrReleaseUnavailable:                                    {http.StatusConflict, "HOST_UPDATE_RELEASE_UNAVAILABLE"},
+		hostupdate.ErrInvalidVersion:     {http.StatusBadRequest, "HOST_UPDATE_VERSION_INVALID"},
+		hostupdate.ErrCurrent:            {http.StatusConflict, "HOST_UPDATE_CURRENT"},
+		hostupdate.ErrReleaseUnavailable: {http.StatusConflict, "HOST_UPDATE_RELEASE_UNAVAILABLE"},
+		hostupdate.ErrBelowFloor:         {http.StatusConflict, "HOST_UPDATE_RELEASE_TOO_OLD"},
 		&hostupdate.SessionsError{Sessions: []string{"vm-ao-1", "vm-ao-2"}}: {http.StatusConflict, "HOST_UPDATE_WOULD_STOP_SESSIONS"},
 	} {
 		srv := hostUpdateServer(t, &fakeHostUpdater{startErr: startErr})
