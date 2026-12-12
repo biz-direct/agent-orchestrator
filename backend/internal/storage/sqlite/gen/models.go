@@ -1412,6 +1412,14 @@ type WorkerHost struct {
 	CheckedAt         sql.NullTime
 	AddedAt           time.Time
 	ProtocolVersion   int64
+	AutoUpdate        sql.NullInt64
+	LastUpdatedAt     sql.NullTime
+	LastUpdatedTo     string
+}
+
+type WorkerHostDefault struct {
+	ID         int64
+	AutoUpdate int64
 }
 
 type WorkerHostPlacement struct {

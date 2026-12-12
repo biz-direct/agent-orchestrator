@@ -23,6 +23,8 @@ type WorkerHostService interface {
 	RefreshAll(context.Context) ([]workerhost.HostView, error)
 	Remove(ctx context.Context, name string, forget bool) error
 	StartUpdate(context.Context, string, workerhost.UpdateInput) (workerhost.HostView, error)
+	AutoUpdateDefaultOn(context.Context) (bool, error)
+	SetAutoUpdateDefault(context.Context, bool) error
 	ResetProject(ctx context.Context, name, projectID string) (workerhost.ProjectResetView, error)
 }
 
@@ -72,8 +74,32 @@ type WorkerHostView struct {
 	Version           string                `json:"version,omitempty" description:"The release the host last reported; absent until it is checked, or for an unversioned build."`
 	UpdateAvailable   bool                  `json:"updateAvailable" description:"This computer can update the host to its own release (POST /api/v1/worker-hosts/{name}/update): the host runs an older release or an older worker-host protocol."`
 	Update            *WorkerHostUpdateView `json:"update,omitempty" description:"The last update this computer started on the host since this daemon started."`
+	AutoUpdate        string                `json:"autoUpdate" enum:"default,on,off" description:"The host's own choice to be kept on this computer's release: default follows GET /api/v1/worker-host-settings autoUpdate."`
+	AutoUpdateStatus  *WorkerHostAutoUpdate `json:"autoUpdateStatus,omitempty" description:"Where keeping the host on this computer's release stands, since this daemon started; absent while it is not kept updated or nothing was checked yet."`
+	LastUpdatedAt     *time.Time            `json:"lastUpdatedAt,omitempty" description:"When the host's last successful update from this computer finished."`
+	LastUpdatedTo     string                `json:"lastUpdatedTo,omitempty" description:"The release that update installed."`
 	SignIns           []WorkerHostSignIn    `json:"signIns,omitempty" description:"The sign-ins the last check observed on the host: GitHub, then each coding agent installed there. Absent until a check reached them since this daemon started, or when the host could not be checked."`
 	Projects          []string              `json:"projects,omitempty" description:"This computer's projects linked to a copy on the host; POST /api/v1/worker-hosts/{name}/projects/{projectId}/reset removes a copy, and the project's next spawn there clones it again."`
+}
+
+// WorkerHostAutoUpdate is where keeping a worker host on this computer's
+// release stands.
+type WorkerHostAutoUpdate struct {
+	State         string     `json:"state" enum:"current,waiting,retrying,newer,blocked" description:"current: the host runs this computer's release. waiting: an update is due but would interrupt a session mid-turn, would stop sessions on restart, or the host is not answering. retrying: the last update failed and is tried again at nextAttemptAt. newer: the host runs a newer release and is never downgraded; update this computer. blocked: nothing is tried until this computer's release changes: it is a development build, its release is not published with a server package, or the host cannot be updated to it from here."`
+	Message       string     `json:"message,omitempty" description:"Why, in words for the user."`
+	Failures      int        `json:"failures,omitempty" description:"Updates to this release that failed in a row."`
+	NextAttemptAt *time.Time `json:"nextAttemptAt,omitempty"`
+}
+
+// WorkerHostSettingsView is the settings every worker host shares.
+type WorkerHostSettingsView struct {
+	AutoUpdate bool `json:"autoUpdate" description:"Keep every server whose own choice is default on this computer's release. Off until switched on."`
+}
+
+// UpdateWorkerHostSettingsRequest changes the settings every worker host
+// shares. An omitted field keeps its value.
+type UpdateWorkerHostSettingsRequest struct {
+	AutoUpdate *bool `json:"autoUpdate,omitempty"`
 }
 
 // WorkerHostSignIn is one sign-in a worker needs on a worker host.
@@ -91,6 +117,7 @@ type WorkerHostUpdateView struct {
 	From       string     `json:"from,omitempty" description:"The release the host ran when the update started."`
 	To         string     `json:"to" description:"The release being installed."`
 	Path       string     `json:"path" enum:"endpoint,bootstrap" description:"endpoint: the host's own update route. bootstrap: a host from before that route, started through a shell terminal on the paired channel."`
+	Automatic  bool       `json:"automatic,omitempty" description:"This computer started the update on its own to keep the host on its release."`
 	Message    string     `json:"message,omitempty" description:"The step under way, or why the update failed."`
 	LogTail    []string   `json:"logTail,omitempty" description:"The host's last update log lines."`
 	StartedAt  time.Time  `json:"startedAt"`
@@ -107,9 +134,10 @@ type UpdateWorkerHostReleaseRequest struct {
 // UpdateWorkerHostRequest changes some of a worker host's settings. An
 // omitted field keeps its value.
 type UpdateWorkerHostRequest struct {
-	WorkerLimit       *int `json:"workerLimit,omitempty" minimum:"1" maximum:"64"`
-	RetentionDays     *int `json:"retentionDays,omitempty" minimum:"1" maximum:"3650"`
-	IdleNoticeMinutes *int `json:"idleNoticeMinutes,omitempty" minimum:"1" maximum:"10080"`
+	WorkerLimit       *int    `json:"workerLimit,omitempty" minimum:"1" maximum:"64"`
+	RetentionDays     *int    `json:"retentionDays,omitempty" minimum:"1" maximum:"3650"`
+	IdleNoticeMinutes *int    `json:"idleNoticeMinutes,omitempty" minimum:"1" maximum:"10080"`
+	AutoUpdate        *string `json:"autoUpdate,omitempty" enum:"default,on,off" description:"Keep this server on this computer's release: on, off, or default to follow the global setting."`
 }
 
 // ListWorkerHostsResponse lists the paired worker hosts.
@@ -151,6 +179,37 @@ func (c *WorkerHostsController) Register(r chi.Router) {
 	r.Post("/worker-hosts/{name}/update", c.startUpdate)
 	r.Post("/worker-hosts/{name}/projects/{projectId}/reset", c.resetProject)
 	r.Delete("/worker-hosts/{name}", c.remove)
+	r.Get("/worker-host-settings", c.settings)
+	r.Patch("/worker-host-settings", c.updateSharedSettings)
+}
+
+func (c *WorkerHostsController) settings(w http.ResponseWriter, r *http.Request) {
+	if c.unavailable(w, r, "GET", "/api/v1/worker-host-settings") {
+		return
+	}
+	on, err := c.Svc.AutoUpdateDefaultOn(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, WorkerHostSettingsView{AutoUpdate: on})
+}
+
+func (c *WorkerHostsController) updateSharedSettings(w http.ResponseWriter, r *http.Request) {
+	if c.unavailable(w, r, "PATCH", "/api/v1/worker-host-settings") {
+		return
+	}
+	var req UpdateWorkerHostSettingsRequest
+	if !decodeWorkerHostBody(w, r, &req) {
+		return
+	}
+	if req.AutoUpdate != nil {
+		if err := c.Svc.SetAutoUpdateDefault(r.Context(), *req.AutoUpdate); err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+	}
+	c.settings(w, r)
 }
 
 func (c *WorkerHostsController) unavailable(w http.ResponseWriter, r *http.Request, method, path string) bool {
@@ -178,8 +237,17 @@ func workerHostView(h workerhost.HostView) WorkerHostView {
 		WorkerLimit: h.WorkerLimit, RetentionDays: h.RetentionDays, IdleNoticeMinutes: h.IdleNoticeMinutes,
 		ProtocolVersion: h.ProtocolVersion, UpdateCommand: h.UpdateCommand,
 		Version: h.Version, UpdateAvailable: h.UpdateAvailable, Update: workerHostUpdateView(h.Update),
+		AutoUpdate: h.AutoUpdate, AutoUpdateStatus: workerHostAutoUpdate(h.AutoUpdateStatus),
+		LastUpdatedAt: h.LastUpdatedAt, LastUpdatedTo: h.LastUpdatedTo,
 		SignIns: workerHostSignIns(h.SignIns), Projects: h.Projects,
 	}
+}
+
+func workerHostAutoUpdate(a *workerhost.AutoUpdateView) *WorkerHostAutoUpdate {
+	if a == nil {
+		return nil
+	}
+	return &WorkerHostAutoUpdate{State: a.State, Message: a.Message, Failures: a.Failures, NextAttemptAt: a.NextAttemptAt}
 }
 
 func workerHostSignIns(signIns []workerhost.SignIn) []WorkerHostSignIn {
@@ -198,7 +266,7 @@ func workerHostUpdateView(u *workerhost.UpdateView) *WorkerHostUpdateView {
 		return nil
 	}
 	return &WorkerHostUpdateView{
-		State: u.State, From: u.From, To: u.To, Path: u.Path, Message: u.Message, LogTail: u.LogTail,
+		State: u.State, From: u.From, To: u.To, Path: u.Path, Automatic: u.Automatic, Message: u.Message, LogTail: u.LogTail,
 		StartedAt: u.StartedAt, FinishedAt: u.FinishedAt,
 	}
 }
@@ -256,7 +324,7 @@ func (c *WorkerHostsController) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	host, err := c.Svc.UpdateSettings(r.Context(), chi.URLParam(r, "name"), workerhost.SettingsChange{
-		WorkerLimit: req.WorkerLimit, RetentionDays: req.RetentionDays, IdleNoticeMinutes: req.IdleNoticeMinutes,
+		WorkerLimit: req.WorkerLimit, RetentionDays: req.RetentionDays, IdleNoticeMinutes: req.IdleNoticeMinutes, AutoUpdate: req.AutoUpdate,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)

@@ -23,6 +23,8 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
+import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { GlobalWorkerPlacementSection, workerPlacementQueryKey } from "../WorkerPlacement";
@@ -39,6 +41,8 @@ type WorkerHostState = WorkerHost["state"];
 type WorkerHostSignIn = NonNullable<WorkerHost["signIns"]>[number];
 
 export const serversQueryKey = ["worker-hosts"] as const;
+export const serverSettingsQueryKey = ["worker-host-settings"] as const;
+type AutoUpdateChoice = WorkerHost["autoUpdate"];
 
 /** The daemon checks each server every 30 seconds; this keeps the list close behind. */
 const REFRESH_MS = 15_000;
@@ -224,6 +228,7 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 				)}
 			</SettingsSection>
 			<GlobalWorkerPlacementSection hosts={hosts} />
+			{hosts.length > 0 ? <ServerUpdatesSection /> : null}
 			{adding ? <AddServerDialog onClose={() => setAdding(false)} /> : null}
 			{editing ? <EditServerDialog host={editing} onClose={() => setEditing(null)} /> : null}
 			{removing ? <RemoveServerDialog host={removing} onClose={() => setRemoving(null)} /> : null}
@@ -324,6 +329,108 @@ function ServerUpdateNote({ host }: { host: WorkerHost }) {
 			);
 		}
 	}
+}
+
+async function fetchServerSettings(): Promise<boolean> {
+	const { data, error } = await apiClient.GET("/api/v1/worker-host-settings");
+	if (error || !data) throw apiErrorException(error);
+	return data.autoUpdate;
+}
+
+/** Whether servers are kept on this computer's release by default; off until switched on. */
+function useServerAutoUpdateDefault(enabled = true) {
+	return useQuery({ queryKey: serverSettingsQueryKey, queryFn: fetchServerSettings, enabled });
+}
+
+/**
+ * Settings › Servers › Updates: keep every server whose own choice is the
+ * global one on this computer's release. The daemon updates them after this
+ * computer updates, never mid-turn and never to an older release.
+ */
+function ServerUpdatesSection() {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const current = useServerAutoUpdateDefault();
+	const save = useMutation({
+		mutationFn: async (autoUpdate: boolean) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/worker-host-settings", { body: { autoUpdate } });
+			if (error || !data) throw apiErrorException(error);
+			return data.autoUpdate;
+		},
+		onSuccess: async (autoUpdate) => {
+			queryClient.setQueryData(serverSettingsQueryKey, autoUpdate);
+			await queryClient.invalidateQueries({ queryKey: serversQueryKey });
+		},
+	});
+	const failed = save.isError || current.isError;
+	return (
+		<SettingsSection title={t("settings.servers.autoUpdateTitle")} sectionId="server-updates" grouped>
+			<SettingsRow
+				data-testid="server-auto-update-default"
+				label={t("settings.servers.autoUpdate")}
+				description={
+					<span className={failed ? "text-error" : undefined} role={failed ? "alert" : undefined}>
+						{failed ? t("settings.servers.autoUpdateSaveFailed") : t("settings.servers.autoUpdateHint")}
+					</span>
+				}
+			>
+				<Switch
+					aria-label={t("settings.servers.autoUpdate")}
+					checked={save.isPending ? save.variables : current.data ?? false}
+					disabled={current.isPending || save.isPending}
+					onCheckedChange={(checked) => save.mutate(checked)}
+				/>
+			</SettingsRow>
+		</SettingsSection>
+	);
+}
+
+const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+function formatWhen(value: string | null | undefined): string | null {
+	const at = value ? Date.parse(value) : Number.NaN;
+	return Number.isFinite(at) ? dateTime.format(at) : null;
+}
+
+/** When the server last updated, and where keeping it on this computer's release stands. */
+function ServerAutoUpdateNote({ host }: { host: WorkerHost }) {
+	const { t } = useTranslation();
+	const lastUpdated = formatWhen(host.lastUpdatedAt);
+	const auto = host.autoUpdateStatus;
+	const running = host.update?.state === "updating";
+	let status: ReactNode = null;
+	if (auto && !running) {
+		switch (auto.state) {
+			case "waiting":
+				status = <span className="text-settings-muted">{t("settings.servers.autoWaiting", { reason: auto.message ?? "" })}</span>;
+				break;
+			case "retrying":
+				status = <span className="text-error">{t("settings.servers.autoRetrying", { reason: auto.message ?? "", time: formatWhen(auto.nextAttemptAt) ?? "" })}</span>;
+				break;
+			case "newer":
+				status = <span className="text-error">{auto.message || t("settings.servers.autoNewer")}</span>;
+				break;
+			case "blocked":
+				status = <span className="text-error">{t("settings.servers.autoBlocked", { reason: auto.message ?? "" })}</span>;
+				break;
+		}
+	}
+	if (!lastUpdated && !status) return null;
+	const alert = auto?.state === "retrying" || auto?.state === "newer" || auto?.state === "blocked";
+	return (
+		<span className="mt-1 grid gap-1" data-testid="server-auto-update">
+			{lastUpdated && host.lastUpdatedTo ? (
+				<span className="text-settings-muted" data-testid="server-last-updated">
+					{t("settings.servers.lastUpdated", { version: host.lastUpdatedTo, date: lastUpdated })}
+				</span>
+			) : null}
+			{status ? (
+				<span data-testid="server-auto-update-status" role={alert ? "alert" : "status"}>
+					{status}
+				</span>
+			) : null}
+		</span>
+	);
 }
 
 /** The refresh mark: the arrows at rest, a spinner while a refresh runs. */
@@ -433,6 +540,7 @@ function ServerRow({
 					) : null}
 					{updateInNotice ? <span className="mt-1.5 flex">{updateButton}</span> : null}
 					<ServerUpdateNote host={host} />
+					<ServerAutoUpdateNote host={host} />
 					{command ? (
 						<span className="mt-1.5 flex items-center gap-2">
 							<Input
@@ -613,9 +721,12 @@ function EditServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => 
 		retentionDays: String(host.retentionDays),
 		idleNoticeMinutes: String(host.idleNoticeMinutes),
 	});
+	const [autoUpdate, setAutoUpdate] = useState<AutoUpdateChoice>(host.autoUpdate);
+	const autoDefault = useServerAutoUpdateDefault();
+	const autoLabelId = useId();
 	const [errors, setErrors] = useState<FieldErrors>({});
 	const save = useMutation({
-		mutationFn: async (body: Record<LimitField, number>) => {
+		mutationFn: async (body: Record<LimitField, number> & { autoUpdate?: AutoUpdateChoice }) => {
 			const { data, error } = await apiClient.PATCH("/api/v1/worker-hosts/{name}", {
 				params: { path: { name: host.name } },
 				body,
@@ -642,8 +753,14 @@ function EditServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => 
 			else body[field] = value;
 		}
 		setErrors(invalid);
-		if (Object.keys(invalid).length === 0) save.mutate(body);
+		if (Object.keys(invalid).length === 0) save.mutate(autoUpdate === host.autoUpdate ? body : { ...body, autoUpdate });
 	};
+	const globalChoice = autoDefault.data ? t("settings.servers.autoUpdateOn") : t("settings.servers.autoUpdateOff");
+	const autoOptions: SettingsOption<AutoUpdateChoice>[] = [
+		{ value: "default", label: t("settings.servers.autoUpdateFollow", { choice: globalChoice }) },
+		{ value: "on", label: t("settings.servers.autoUpdateOn") },
+		{ value: "off", label: t("settings.servers.autoUpdateOff") },
+	];
 	const field = (key: LimitField, label: string, hint: string, width: string) => (
 		<Field label={label} hint={hint} error={errors[key]}>
 			{(props) => (
@@ -675,6 +792,23 @@ function EditServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => 
 					{field("workerLimit", t("settings.servers.workerLimit"), t("settings.servers.workerLimitHint"), "w-24")}
 					{field("retentionDays", t("settings.servers.retentionDays"), t("settings.servers.retentionHint"), "w-24")}
 					{field("idleNoticeMinutes", t("settings.servers.idleNoticeMinutes"), t("settings.servers.idleNoticeHint"), "w-24")}
+					<div className="grid gap-1.5">
+						<span className="text-xs text-muted-foreground" id={autoLabelId}>
+							{t("settings.servers.autoUpdateChoice")}
+						</span>
+						<div className="flex" data-testid="server-auto-update-choice">
+							<SettingsOptionMenu
+								aria-label={t("settings.servers.autoUpdateChoice")}
+								aria-describedby={`${autoLabelId}-hint`}
+								menuAlign="start"
+								value={autoUpdate}
+								options={autoOptions}
+								disabled={busy}
+								onChange={setAutoUpdate}
+							/>
+						</div>
+						<span className="text-xs text-muted-foreground" id={`${autoLabelId}-hint`}>{t("settings.servers.autoUpdateChoiceHint")}</span>
+					</div>
 					{errors.form ? <p className="text-xs text-error" role="alert">{errors.form}</p> : null}
 				</form>
 				<div className={settingsDialogFooterClass}>

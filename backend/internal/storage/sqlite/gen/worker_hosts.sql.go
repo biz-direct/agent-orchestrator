@@ -58,7 +58,7 @@ func (q *Queries) GetRemovedWorkerHostSession(ctx context.Context, sessionID str
 }
 
 const getWorkerHost = `-- name: GetWorkerHost :one
-SELECT name, url, host_id, worker_limit, retention_days, idle_notice_minutes, state, state_reason, live_workers, checked_at, added_at, protocol_version FROM worker_hosts WHERE name = ?1
+SELECT name, url, host_id, worker_limit, retention_days, idle_notice_minutes, state, state_reason, live_workers, checked_at, added_at, protocol_version, auto_update, last_updated_at, last_updated_to FROM worker_hosts WHERE name = ?1
 `
 
 func (q *Queries) GetWorkerHost(ctx context.Context, name string) (WorkerHost, error) {
@@ -77,7 +77,21 @@ func (q *Queries) GetWorkerHost(ctx context.Context, name string) (WorkerHost, e
 		&i.CheckedAt,
 		&i.AddedAt,
 		&i.ProtocolVersion,
+		&i.AutoUpdate,
+		&i.LastUpdatedAt,
+		&i.LastUpdatedTo,
 	)
+	return i, err
+}
+
+const getWorkerHostDefaults = `-- name: GetWorkerHostDefaults :one
+SELECT id, auto_update FROM worker_host_defaults WHERE id = 1
+`
+
+func (q *Queries) GetWorkerHostDefaults(ctx context.Context) (WorkerHostDefault, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerHostDefaults)
+	var i WorkerHostDefault
+	err := row.Scan(&i.ID, &i.AutoUpdate)
 	return i, err
 }
 
@@ -265,7 +279,7 @@ func (q *Queries) ListWorkerHostSessions(ctx context.Context) ([]WorkerHostSessi
 }
 
 const listWorkerHosts = `-- name: ListWorkerHosts :many
-SELECT name, url, host_id, worker_limit, retention_days, idle_notice_minutes, state, state_reason, live_workers, checked_at, added_at, protocol_version FROM worker_hosts ORDER BY name
+SELECT name, url, host_id, worker_limit, retention_days, idle_notice_minutes, state, state_reason, live_workers, checked_at, added_at, protocol_version, auto_update, last_updated_at, last_updated_to FROM worker_hosts ORDER BY name
 `
 
 func (q *Queries) ListWorkerHosts(ctx context.Context) ([]WorkerHost, error) {
@@ -290,6 +304,9 @@ func (q *Queries) ListWorkerHosts(ctx context.Context) ([]WorkerHost, error) {
 			&i.CheckedAt,
 			&i.AddedAt,
 			&i.ProtocolVersion,
+			&i.AutoUpdate,
+			&i.LastUpdatedAt,
+			&i.LastUpdatedTo,
 		); err != nil {
 			return nil, err
 		}
@@ -320,6 +337,24 @@ func (q *Queries) RecordRemovedWorkerHostSessions(ctx context.Context, arg Recor
 	return err
 }
 
+const recordWorkerHostUpdated = `-- name: RecordWorkerHostUpdated :exec
+UPDATE worker_hosts
+SET last_updated_at = ?1,
+    last_updated_to = ?2
+WHERE name = ?3
+`
+
+type RecordWorkerHostUpdatedParams struct {
+	LastUpdatedAt sql.NullTime
+	LastUpdatedTo string
+	Name          string
+}
+
+func (q *Queries) RecordWorkerHostUpdated(ctx context.Context, arg RecordWorkerHostUpdatedParams) error {
+	_, err := q.db.ExecContext(ctx, recordWorkerHostUpdated, arg.LastUpdatedAt, arg.LastUpdatedTo, arg.Name)
+	return err
+}
+
 const updateWorkerHostAddress = `-- name: UpdateWorkerHostAddress :exec
 UPDATE worker_hosts SET url = ?1 WHERE name = ?2
 `
@@ -331,6 +366,29 @@ type UpdateWorkerHostAddressParams struct {
 
 func (q *Queries) UpdateWorkerHostAddress(ctx context.Context, arg UpdateWorkerHostAddressParams) error {
 	_, err := q.db.ExecContext(ctx, updateWorkerHostAddress, arg.URL, arg.Name)
+	return err
+}
+
+const updateWorkerHostAutoUpdate = `-- name: UpdateWorkerHostAutoUpdate :exec
+UPDATE worker_hosts SET auto_update = ?1 WHERE name = ?2
+`
+
+type UpdateWorkerHostAutoUpdateParams struct {
+	AutoUpdate sql.NullInt64
+	Name       string
+}
+
+func (q *Queries) UpdateWorkerHostAutoUpdate(ctx context.Context, arg UpdateWorkerHostAutoUpdateParams) error {
+	_, err := q.db.ExecContext(ctx, updateWorkerHostAutoUpdate, arg.AutoUpdate, arg.Name)
+	return err
+}
+
+const updateWorkerHostDefaults = `-- name: UpdateWorkerHostDefaults :exec
+UPDATE worker_host_defaults SET auto_update = ?1 WHERE id = 1
+`
+
+func (q *Queries) UpdateWorkerHostDefaults(ctx context.Context, autoUpdate int64) error {
+	_, err := q.db.ExecContext(ctx, updateWorkerHostDefaults, autoUpdate)
 	return err
 }
 

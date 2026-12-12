@@ -30,6 +30,7 @@ function host(overrides: Partial<WorkerHost> = {}): WorkerHost {
 		idleNoticeMinutes: 120,
 		protocolVersion: 1,
 		updateAvailable: false,
+		autoUpdate: "default",
 		...overrides,
 	};
 }
@@ -440,6 +441,39 @@ describe("ServersSection", () => {
 		expect(await dialog.findByText("This computer has no live workers recorded on this server.")).toBeInTheDocument();
 		fireEvent.click(dialog.getByRole("button", { name: "Forget server" }));
 		expect(await dialog.findByRole("alert")).toHaveTextContent("Server build-box can be reached, so it is not forgotten");
+	});
+
+	describe("Keep servers updated", () => {
+		it("turns the global setting on", async () => {
+			vi.spyOn(apiClient, "GET").mockImplementation(((path: string) =>
+				Promise.resolve(path === "/api/v1/worker-host-settings" ? { data: { autoUpdate: false } } : { data: { hosts: [host()] } })) as never);
+			const patch = vi.spyOn(apiClient, "PATCH").mockResolvedValue({ data: { autoUpdate: true } } as never);
+			renderSection();
+			const toggle = await screen.findByRole("switch", { name: "Keep servers updated" });
+			await waitFor(() => expect(toggle).not.toBeDisabled());
+			expect(toggle).toHaveAttribute("aria-checked", "false");
+			fireEvent.click(toggle);
+			await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/worker-host-settings", { body: { autoUpdate: true } }));
+			await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+		});
+
+		it("shows when the server last updated and why an automatic update is retrying", async () => {
+			listing([host({
+				lastUpdatedAt: "2026-12-10T12:00:00Z",
+				lastUpdatedTo: "0.3.3",
+				autoUpdateStatus: { state: "retrying", message: "SHA-256 mismatch", failures: 1, nextAttemptAt: "2026-12-11T12:05:00Z" },
+			})]);
+			renderSection();
+			expect(await screen.findByTestId("server-last-updated")).toHaveTextContent("Last updated to 0.3.3 on");
+			expect(screen.getByTestId("server-auto-update-status")).toHaveTextContent("Automatic update failed: SHA-256 mismatch. Next try");
+			expect(screen.getByTestId("server-auto-update-status")).toHaveAttribute("role", "alert");
+		});
+
+		it("says to update this computer when the server is newer", async () => {
+			listing([host({ autoUpdateStatus: { state: "newer", message: "Server build-box runs 0.4.0, newer than this computer's 0.3.4. It is not downgraded; update Orchestrator on this computer instead." } })]);
+			renderSection();
+			expect(await screen.findByTestId("server-auto-update-status")).toHaveTextContent("update Orchestrator on this computer instead");
+		});
 	});
 
 	describe("Update server", () => {

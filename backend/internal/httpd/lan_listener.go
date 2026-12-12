@@ -105,6 +105,7 @@ var lanControlBlockedPrefixes = []string{
 	// Worker-host pairing and control hold credentials for other machines.
 	"/api/v1/worker-hosts",
 	"/api/v1/worker-placement",
+	"/api/v1/worker-host-settings",
 }
 
 // lanControlBlock returns 404 for any request whose path is, or is nested
