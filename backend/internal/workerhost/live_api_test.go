@@ -287,6 +287,11 @@ func TestLiveFailsFastWhenTheHostNeverAnswers(t *testing.T) {
 		t.Fatalf("a host that never answers = %d %s, want 503 UPSTREAM_UNAVAILABLE", resp.StatusCode, raw)
 	}
 
+	slow := api.live(http.MethodPost, "vm/live/api/v1/live-slow", map[string]string{"Origin": rendererOrigin})
+	if slow.status != http.StatusOK || decodeLive(t, slow)["method"] != http.MethodPost {
+		t.Fatalf("a write slower than the response timeout must still succeed: %d %s", slow.status, slow.body)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	stream := openLiveEvents(ctx, t, api)

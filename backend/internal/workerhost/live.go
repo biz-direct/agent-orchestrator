@@ -17,7 +17,7 @@ import (
 
 const (
 	DefaultLiveDialTimeout = 5 * time.Second
-	// Streams and terminal upgrades answer at once; this catches a stale keep-alive to a vanished host.
+	// Applies only to plain reads (see liveHeaderTimed): writes such as resume-agent may run for minutes.
 	DefaultLiveResponseHeaderTimeout = 30 * time.Second
 )
 
@@ -49,10 +49,32 @@ func newLiveTransport(base http.RoundTripper, timeouts LiveTimeouts) http.RoundT
 		return base
 	}
 	timeouts = timeouts.withDefaults()
-	transport := std.Clone()
-	transport.DialContext = (&net.Dialer{Timeout: timeouts.Dial, KeepAliveConfig: liveKeepAlive}).DialContext
-	transport.ResponseHeaderTimeout = timeouts.ResponseHeader
-	return transport
+	untimed := std.Clone()
+	untimed.DialContext = (&net.Dialer{Timeout: timeouts.Dial, KeepAliveConfig: liveKeepAlive}).DialContext
+	timed := untimed.Clone()
+	timed.ResponseHeaderTimeout = timeouts.ResponseHeader
+	return liveRoundTripper{reads: timed, rest: untimed}
+}
+
+type liveRoundTripper struct {
+	reads, rest http.RoundTripper
+}
+
+func (t liveRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if liveHeaderTimed(req) {
+		return t.reads.RoundTrip(req)
+	}
+	return t.rest.RoundTrip(req)
+}
+
+func liveHeaderTimed(req *http.Request) bool {
+	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+		return false
+	}
+	if req.Header.Get("Upgrade") != "" || strings.Contains(req.Header.Get("Accept"), "text/event-stream") {
+		return false
+	}
+	return true
 }
 
 var errLiveHostRemoved = errors.New("worker host removed")

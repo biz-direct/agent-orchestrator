@@ -3,6 +3,7 @@ package workerhost
 import (
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -28,6 +29,14 @@ func liveRoutes(mux *http.ServeMux, authed func(http.HandlerFunc) http.HandlerFu
 	})
 	mux.HandleFunc("GET /api/v1/sessions/{id}/live-echo", echo)
 	mux.HandleFunc("POST /api/v1/live-echo", echo)
+	mux.HandleFunc("POST /api/v1/live-slow", authed(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(600 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		echo(w, r)
+	}))
 	// Stands in for a stale keep-alive to a host that went away.
 	mux.HandleFunc("GET /api/v1/live-hang", authed(func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
