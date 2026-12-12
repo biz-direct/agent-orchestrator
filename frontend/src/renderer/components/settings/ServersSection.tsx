@@ -229,7 +229,7 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 			</SettingsSection>
 			<GlobalWorkerPlacementSection hosts={hosts} />
 			{hosts.length > 0 ? <ServerUpdatesSection /> : null}
-			{adding ? <AddServerDialog onClose={() => setAdding(false)} /> : null}
+			{adding ? <AddServerDialog hosts={hosts} onClose={() => setAdding(false)} /> : null}
 			{editing ? <EditServerDialog host={editing} onClose={() => setEditing(null)} /> : null}
 			{removing ? <RemoveServerDialog host={removing} onClose={() => setRemoving(null)} /> : null}
 			{forgetting ? <ForgetServerDialog host={forgetting} onClose={() => setForgetting(null)} /> : null}
@@ -636,21 +636,22 @@ function parseLimit(raw: string, field: LimitField): number | null {
 	return value >= min && value <= max ? value : null;
 }
 
-function AddServerDialog({ onClose }: { onClose: () => void }) {
+function AddServerDialog({ hosts, onClose }: { hosts: WorkerHost[]; onClose: () => void }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const formId = useId();
 	const [name, setName] = useState("");
 	const [url, setUrl] = useState("");
 	const [password, setPassword] = useState("");
-	const [workerLimit, setWorkerLimit] = useState(String(DEFAULT_WORKER_LIMIT));
+	const [editedLimit, setEditedLimit] = useState<string | null>(null);
+	const savedLimit = hosts.find((host) => host.name === name.trim())?.workerLimit;
+	const workerLimit = editedLimit ?? String(savedLimit ?? DEFAULT_WORKER_LIMIT);
 	// Only a limit the user typed is sent: a new server gets the daemon's
 	// default, and pairing a server again keeps the limit it already has.
-	const [limitEdited, setLimitEdited] = useState(false);
 	const [errors, setErrors] = useState<FieldErrors>({});
 	const pair = useMutation({
 		mutationFn: async () => {
-			const limit = limitEdited ? parseLimit(workerLimit, "workerLimit") : null;
+			const limit = editedLimit === null ? null : parseLimit(editedLimit, "workerLimit");
 			const { data, error } = await apiClient.POST("/api/v1/worker-hosts", {
 				body: { name: name.trim(), url: url.trim(), password, ...(limit === null ? {} : { workerLimit: limit }) },
 			});
@@ -698,7 +699,7 @@ function AddServerDialog({ onClose }: { onClose: () => void }) {
 						{(props) => <Input {...props} autoComplete="off" type="password" value={password} onChange={(event) => edit("password", setPassword)(event.target.value)} />}
 					</Field>
 					<Field label={t("settings.servers.workerLimit")} error={errors.workerLimit}>
-						{(props) => <Input {...props} className="w-24" inputMode="numeric" max={LIMITS.workerLimit.max} min={LIMITS.workerLimit.min} type="number" value={workerLimit} onChange={(event) => { setLimitEdited(true); edit("workerLimit", setWorkerLimit)(event.target.value); }} />}
+						{(props) => <Input {...props} className="w-24" inputMode="numeric" max={LIMITS.workerLimit.max} min={LIMITS.workerLimit.min} type="number" value={workerLimit} onChange={(event) => edit("workerLimit", setEditedLimit)(event.target.value)} />}
 					</Field>
 					{errors.form ? <p className="text-xs text-error" role="alert">{errors.form}</p> : null}
 				</form>

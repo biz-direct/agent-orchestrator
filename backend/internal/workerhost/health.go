@@ -116,7 +116,7 @@ func (s *Service) probeHealth(ctx context.Context, host domain.WorkerHost) (doma
 	c := &client{http: s.http, base: host.URL, bearer: token, hostID: host.HostID, timeout: healthTimeout}
 	s.probeRelease(ctx, c, host.Name)
 
-	workers, err := s.listLiveWorkers(ctx, c, host.Name, healthTimeout)
+	workers, err := s.listLiveWorkers(ctx, c, s.counts.of(host.Name), healthTimeout)
 	if err != nil {
 		var remote *RemoteError
 		if errors.As(err, &remote) && (remote.Status == http.StatusUnauthorized || remote.Status == http.StatusForbidden) {
