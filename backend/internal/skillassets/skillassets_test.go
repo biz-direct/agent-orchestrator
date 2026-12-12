@@ -457,7 +457,7 @@ func TestEmbeddedOrchestratorGuidanceManagesMachineResources(t *testing.T) {
 		"`critical`",
 		"`ao send` wakes it",
 		"`ao session pin <id>`",
-		"Park, wake and pin work only on workers on this computer",
+		"Park and wake work only on workers on this computer",
 		"`SESSION_ON_WORKER_HOST`",
 		"do not respawn it: follow it up with `ao send`",
 	} {
