@@ -2328,6 +2328,7 @@
 	"settings.servers.resettingProject": "リセット中…",
 	"settings.servers.resetProjectFailed": "プロジェクトのコピーをリセットできませんでした",
 	"settings.servers.resetProjectLiveWorkers": "{{name}} ではこのプロジェクトのワーカーがまだ動いています。各ワーカーを停止するか終了を待ってから、もう一度リセットしてください。",
+	"settings.servers.resetProjectUnpushed": "{{name}} のコピーにあるこれらのブランチには、どのリモートにもないコミットがあり、リセットすると失われます。各ワーカーを復元してブランチをプッシュしてから、もう一度リセットしてください。",
 	"settings.servers.forget": "サーバーを忘れる",
 	"settings.servers.forgetLabel": "{{name}} を忘れる",
 	"settings.servers.forgetTitle": "{{name}} を忘れますか?",

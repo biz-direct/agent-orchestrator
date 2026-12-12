@@ -2379,6 +2379,7 @@
 	"settings.servers.resettingProject": "Restableciendo…",
 	"settings.servers.resetProjectFailed": "No se pudo restablecer la copia del proyecto",
 	"settings.servers.resetProjectLiveWorkers": "{{name}} todavía ejecuta workers de este proyecto. Detén cada uno, o espera a que termine, y vuelve a restablecer.",
+	"settings.servers.resetProjectUnpushed": "Estas ramas de la copia en {{name}} tienen commits que no están en ningún remoto y se perderían al restablecer. Restaura cada worker y sube su rama, y vuelve a restablecer.",
 	"settings.servers.forget": "Olvidar servidor",
 	"settings.servers.forgetLabel": "Olvidar {{name}}",
 	"settings.servers.forgetTitle": "¿Olvidar {{name}}?",

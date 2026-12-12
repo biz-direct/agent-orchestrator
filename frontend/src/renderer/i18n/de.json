@@ -2328,6 +2328,7 @@
 	"settings.servers.resettingProject": "Wird zurückgesetzt…",
 	"settings.servers.resetProjectFailed": "Die Projektkopie konnte nicht zurückgesetzt werden",
 	"settings.servers.resetProjectLiveWorkers": "Auf {{name}} laufen noch Worker dieses Projekts. Stoppe jeden einzeln oder warte, bis er fertig ist, und setze dann erneut zurück.",
+	"settings.servers.resetProjectUnpushed": "Diese Branches in der Kopie auf {{name}} enthalten Commits, die auf keinem Remote liegen und beim Zurücksetzen verloren gingen. Stelle jeden Worker wieder her und pushe seinen Branch, dann setze erneut zurück.",
 	"settings.servers.forget": "Server vergessen",
 	"settings.servers.forgetLabel": "{{name}} vergessen",
 	"settings.servers.forgetTitle": "{{name}} vergessen?",

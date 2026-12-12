@@ -777,6 +777,16 @@ function RemoveServerDialog({ host, onClose }: { host: WorkerHost; onClose: () =
 	);
 }
 
+type UnpushedBranch = { branch: string; reason?: string; sessions?: string[] };
+
+/** Why the daemon refused the reset: branches in the server's copy hold commits no remote has. */
+export function unpushedBranchesRefusal(error: Error): UnpushedBranch[] | null {
+	if (apiErrorCode(error.cause) !== "WORKER_HOST_PROJECT_HAS_UNPUSHED_BRANCHES") return null;
+	const branches = apiErrorDetails(error.cause)?.branches;
+	if (!Array.isArray(branches)) return [];
+	return branches.filter((item): item is UnpushedBranch => typeof item === "object" && item !== null && typeof (item as UnpushedBranch).branch === "string");
+}
+
 /**
  * Resetting a project's copy on a server has the server unregister that
  * project and delete its clone, so the next spawn there clones the project's
@@ -789,6 +799,7 @@ function ResetProjectDialog({ host, onClose }: { host: WorkerHost; onClose: () =
 	const projects = host.projects ?? [];
 	const [projectId, setProjectId] = useState(projects[0] ?? "");
 	const [refusal, setRefusal] = useState<LiveWorkersRefusal | null>(null);
+	const [unpushed, setUnpushed] = useState<UnpushedBranch[] | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const reset = useMutation({
 		mutationFn: async () => {
@@ -803,8 +814,10 @@ function ResetProjectDialog({ host, onClose }: { host: WorkerHost; onClose: () =
 		},
 		onError: (caught) => {
 			const live = liveWorkersRefusal(caught, "WORKER_HOST_PROJECT_HAS_LIVE_WORKERS");
+			const branches = unpushedBranchesRefusal(caught);
 			setRefusal(live);
-			setError(live ? null : caught.message || t("settings.servers.resetProjectFailed"));
+			setUnpushed(branches);
+			setError(live || branches ? null : caught.message || t("settings.servers.resetProjectFailed"));
 		},
 	});
 	const busy = reset.isPending;
@@ -832,6 +845,7 @@ function ResetProjectDialog({ host, onClose }: { host: WorkerHost; onClose: () =
 					onValueChange={(next) => {
 						setProjectId(next);
 						setRefusal(null);
+						setUnpushed(null);
 						setError(null);
 					}}
 				>
@@ -862,6 +876,21 @@ function ResetProjectDialog({ host, onClose }: { host: WorkerHost; onClose: () =
 					) : null}
 					{refusal.starting > 0 ? <p className="text-xs text-settings-muted">{t("settings.servers.liveWorkersStarting", { count: refusal.starting })}</p> : null}
 					{refusal.unreachable ? <p className="text-xs text-settings-muted">{t("settings.servers.liveWorkersUnreachable")}</p> : null}
+				</div>
+			) : null}
+			{unpushed ? (
+				<div className="grid gap-1.5" data-testid="reset-project-unpushed" role="alert">
+					<p className="text-xs text-error">{t("settings.servers.resetProjectUnpushed", { name: host.name })}</p>
+					{unpushed.length > 0 ? (
+						<ul className="grid gap-1 text-xs">
+							{unpushed.map((item) => (
+								<li key={item.branch}>
+									<span className="font-mono">{item.branch}</span>
+									{item.sessions?.length ? <span className="text-settings-muted">{` · ${item.sessions.join(", ")}`}</span> : null}
+								</li>
+							))}
+						</ul>
+					) : null}
 				</div>
 			) : null}
 		</ConfirmDialog>

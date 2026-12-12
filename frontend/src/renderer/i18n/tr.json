@@ -2331,6 +2331,7 @@
 	"settings.servers.resettingProject": "Sıfırlanıyor…",
 	"settings.servers.resetProjectFailed": "Proje kopyası sıfırlanamadı",
 	"settings.servers.resetProjectLiveWorkers": "{{name}} hâlâ bu projenin worker'larını çalıştırıyor. Her birini durdur ya da bitmesini bekle, sonra yeniden sıfırla.",
+	"settings.servers.resetProjectUnpushed": "{{name}} üzerindeki kopyadaki bu dallarda hiçbir remote'ta olmayan commit'ler var; sıfırlama bunları kaybeder. Her worker'ı geri yükleyip dalını push et, sonra yeniden sıfırla.",
 	"settings.servers.forget": "Sunucuyu unut",
 	"settings.servers.forgetLabel": "{{name}} sunucusunu unut",
 	"settings.servers.forgetTitle": "{{name}} unutulsun mu?",

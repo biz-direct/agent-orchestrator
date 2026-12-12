@@ -2379,6 +2379,7 @@
 	"settings.servers.resettingProject": "Réinitialisation…",
 	"settings.servers.resetProjectFailed": "Impossible de réinitialiser la copie du projet",
 	"settings.servers.resetProjectLiveWorkers": "{{name}} exécute encore des workers de ce projet. Arrêtez-les un par un, ou attendez qu'ils se terminent, puis réinitialisez à nouveau.",
+	"settings.servers.resetProjectUnpushed": "Ces branches de la copie sur {{name}} ont des commits absents de tout remote, que la réinitialisation perdrait. Restaurez chaque worker et poussez sa branche, puis réinitialisez à nouveau.",
 	"settings.servers.forget": "Oublier le serveur",
 	"settings.servers.forgetLabel": "Oublier {{name}}",
 	"settings.servers.forgetTitle": "Oublier {{name}} ?",

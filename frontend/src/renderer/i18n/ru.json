@@ -2384,6 +2384,7 @@
 	"settings.servers.resettingProject": "Сброс…",
 	"settings.servers.resetProjectFailed": "Не удалось сбросить копию проекта",
 	"settings.servers.resetProjectLiveWorkers": "На {{name}} ещё работают воркеры этого проекта. Остановите каждый или дождитесь завершения, затем сбросьте снова.",
+	"settings.servers.resetProjectUnpushed": "В этих ветках копии на {{name}} есть коммиты, которых нет ни в одном remote, и сброс их уничтожит. Восстановите каждый воркер и запушьте его ветку, затем сбросьте снова.",
 	"settings.servers.forget": "Забыть сервер",
 	"settings.servers.forgetLabel": "Забыть {{name}}",
 	"settings.servers.forgetTitle": "Забыть {{name}}?",

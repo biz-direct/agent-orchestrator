@@ -2310,6 +2310,7 @@
 	"settings.servers.resettingProject": "正在重置…",
 	"settings.servers.resetProjectFailed": "无法重置项目副本",
 	"settings.servers.resetProjectLiveWorkers": "{{name}} 上仍在运行该项目的 worker。请逐个停止或等待其结束，然后再次重置。",
+	"settings.servers.resetProjectUnpushed": "{{name}} 副本中的这些分支包含不在任何远程上的提交，重置会丢失它们。请恢复每个 worker 并推送其分支，然后再次重置。",
 	"settings.servers.forget": "忘记服务器",
 	"settings.servers.forgetLabel": "忘记 {{name}}",
 	"settings.servers.forgetTitle": "忘记 {{name}}?",

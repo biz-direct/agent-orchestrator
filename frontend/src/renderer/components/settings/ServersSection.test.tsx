@@ -273,6 +273,23 @@ describe("ServersSection", () => {
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 	});
 
+	it("lists the unpushed branches that block a project reset", async () => {
+		listing([host({ projects: ["app"] })]);
+		vi.spyOn(apiClient, "POST").mockResolvedValue(apiError("WORKER_HOST_PROJECT_HAS_UNPUSHED_BRANCHES", "Server build-box refused to reset project build-box-app", {
+			host: "build-box",
+			hostProjectId: "build-box-app",
+			branches: [{ branch: "ao/build-box-app-1", reason: "2 commits on no remote", sessions: ["build-box-app-1"] }, { branch: "main", reason: "1 commits on no remote" }],
+		}));
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Reset a project copy on build-box" }));
+		const dialog = within(await screen.findByRole("dialog"));
+		fireEvent.click(dialog.getByRole("button", { name: "Reset copy" }));
+		const unpushed = await dialog.findByTestId("reset-project-unpushed");
+		expect(unpushed).toHaveTextContent("These branches in build-box's copy have commits that are on no remote");
+		expect(within(unpushed).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["ao/build-box-app-1 · build-box-app-1", "main"]);
+		expect(dialog.getByRole("button", { name: "Reset copy" })).toBeEnabled();
+	});
+
 	it("offers no project reset on a server with no project copies", async () => {
 		listing([host()]);
 		renderSection();

@@ -2331,6 +2331,7 @@
 	"settings.servers.resettingProject": "Resetting…",
 	"settings.servers.resetProjectFailed": "Could not reset the project copy",
 	"settings.servers.resetProjectLiveWorkers": "{{name}} still runs workers of this project. Stop each one, or wait for it to finish, then reset again.",
+	"settings.servers.resetProjectUnpushed": "These branches in {{name}}'s copy have commits that are on no remote, which the reset would lose. Restore each worker and push its branch, then reset again.",
 	"settings.servers.forget": "Forget server",
 	"settings.servers.forgetLabel": "Forget {{name}}",
 	"settings.servers.forgetTitle": "Forget {{name}}?",

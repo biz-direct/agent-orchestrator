@@ -2379,6 +2379,7 @@
 	"settings.servers.resettingProject": "Redefinindo…",
 	"settings.servers.resetProjectFailed": "Não foi possível redefinir a cópia do projeto",
 	"settings.servers.resetProjectLiveWorkers": "{{name}} ainda executa workers deste projeto. Pare cada um, ou espere terminar, e redefina novamente.",
+	"settings.servers.resetProjectUnpushed": "Estas branches da cópia em {{name}} têm commits que não estão em nenhum remoto e seriam perdidos na redefinição. Restaure cada worker e envie sua branch, depois redefina novamente.",
 	"settings.servers.forget": "Esquecer servidor",
 	"settings.servers.forgetLabel": "Esquecer {{name}}",
 	"settings.servers.forgetTitle": "Esquecer {{name}}?",

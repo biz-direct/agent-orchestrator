@@ -2328,6 +2328,7 @@
 	"settings.servers.resettingProject": "재설정 중…",
 	"settings.servers.resetProjectFailed": "프로젝트 사본을 재설정하지 못했습니다",
 	"settings.servers.resetProjectLiveWorkers": "{{name}}에서 이 프로젝트의 워커가 아직 실행 중입니다. 각 워커를 중지하거나 끝날 때까지 기다린 뒤 다시 재설정하세요.",
+	"settings.servers.resetProjectUnpushed": "{{name}} 사본의 이 브랜치들에는 어떤 원격에도 없는 커밋이 있어 재설정하면 사라집니다. 각 워커를 복원해 브랜치를 푸시한 뒤 다시 재설정하세요.",
 	"settings.servers.forget": "서버 잊기",
 	"settings.servers.forgetLabel": "{{name}} 잊기",
 	"settings.servers.forgetTitle": "{{name}}을(를) 잊을까요?",
