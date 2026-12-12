@@ -5013,7 +5013,7 @@ func projectOperations() []operation {
 		},
 		{
 			method: http.MethodPatch, path: "/api/v1/projects/{id}/instructions", id: "setProjectInstructions", tag: "projects",
-			summary:    "Atomically update a project's standing worker and/or orchestrator instructions",
+			summary:    "Atomically update the supplied worker and orchestrator prompt fields",
 			pathParams: []any{controllers.ProjectIDParam{}},
 			reqBody:    projectsvc.SetInstructionsInput{},
 			resps: []respUnit{

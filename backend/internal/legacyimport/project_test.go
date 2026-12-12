@@ -16,8 +16,8 @@ func nonNilNode() *yaml.Node {
 	return &yaml.Node{Kind: yaml.ScalarNode, Value: "x"}
 }
 
-func stringNode(value string) *yaml.Node {
-	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value}
+func stringNode(value string) yaml.Node {
+	return yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value}
 }
 
 func TestMapPermission(t *testing.T) {

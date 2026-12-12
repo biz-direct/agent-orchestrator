@@ -7635,6 +7635,8 @@
 	"settings.prompts": "Prompts",
 	"settings.prompts.save": "Guardar",
 	"settings.prompts.discard": "Descartar",
+	"settings.prompts.discardSettingsTitle": "¿Descartar los cambios sin guardar?",
+	"settings.prompts.discardSettingsBody": "Si cierras Ajustes, se perderán los cambios sin guardar en la configuración del proyecto.",
 	"settings.prompts.saved": "Guardado",
 	"settings.prompts.unsaved": "Cambios sin guardar",
 	"settings.prompts.saving": "Guardando…",

@@ -7380,6 +7380,8 @@
 	"settings.prompts": "提示词",
 	"settings.prompts.save": "保存",
 	"settings.prompts.discard": "放弃",
+	"settings.prompts.discardSettingsTitle": "要放弃未保存的设置吗？",
+	"settings.prompts.discardSettingsBody": "关闭设置将放弃未保存的项目设置。",
 	"settings.prompts.saved": "已保存",
 	"settings.prompts.unsaved": "有未保存的更改",
 	"settings.prompts.saving": "正在保存…",

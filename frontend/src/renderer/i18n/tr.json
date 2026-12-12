@@ -7378,6 +7378,8 @@
 	"settings.prompts": "İstemler",
 	"settings.prompts.save": "Kaydet",
 	"settings.prompts.discard": "Değişiklikleri at",
+	"settings.prompts.discardSettingsTitle": "Kaydedilmemiş ayarlar silinsin mi?",
+	"settings.prompts.discardSettingsBody": "Ayarları kapatırsanız proje ayarlarında kaydetmediğiniz değişiklikler silinir.",
 	"settings.prompts.saved": "Kaydedildi",
 	"settings.prompts.unsaved": "Kaydedilmemiş değişiklikler",
 	"settings.prompts.saving": "Kaydediliyor…",

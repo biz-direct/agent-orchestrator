@@ -49,6 +49,7 @@ export type ProjectSettingsSaveState = {
 	requestPending?: boolean;
 	error?: string;
 	replacementError?: string;
+	unsavedSettingsOnPrompts?: boolean;
 	/** The draft is dirty but cannot be saved as it stands (e.g. an invalid name). */
 	unsaveable?: boolean;
 	retry?: () => void;
@@ -207,35 +208,21 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		queryClient.setQueryData(projectQueryKey(projectId, hostId), { ...project, ...data?.project, name: data?.project?.name ?? displayName, config: data?.project?.config ?? config });
 		return data?.project?.config;
 	};
-	const persistPrompts = async (values: ProjectPromptValues, baseline: ProjectPromptValues) => {
-		const file = values.orchestratorRulesFile?.trim() ?? "";
-		if (file) {
-			try {
-				await fetchOrchestratorRulesFile(projectId, hostId, file);
-			} catch (error) {
-				setRulesFileError(error instanceof Error ? error.message : t("settings.project.saveFailed"));
-				throw error;
-			}
-		}
-		const agentFile = values.agentRulesFile?.trim() ?? "";
-		if (agentFile && agentFile !== (config.agentRulesFile ?? "").trim()) {
-			try {
-				await fetchAgentRulesFile(projectId, hostId, agentFile);
-			} catch (error) {
-				setRulesFileError(error instanceof Error ? error.message : t("settings.project.saveFailed"));
-				throw error;
-			}
+	const persistPrompts = async (body: ProjectPromptValues) => {
+		try {
+			if (body.orchestratorRulesFile) await fetchOrchestratorRulesFile(projectId, hostId, body.orchestratorRulesFile);
+			if (body.agentRulesFile) await fetchAgentRulesFile(projectId, hostId, body.agentRulesFile);
+		} catch (error) {
+			setRulesFileError(error instanceof Error ? error.message : t("settings.project.saveFailed"));
+			throw error;
 		}
 		setRulesFileError(null);
-		await updateSettings(project.name, {
-			...config,
-			...(values.orchestratorRules !== baseline.orchestratorRules && { orchestratorRules: values.orchestratorRules?.trim() || undefined }),
-			...(values.orchestratorRulesFile !== baseline.orchestratorRulesFile && { orchestratorRulesFile: file || undefined }),
-			...(values.skipGlobalOrchestratorRules !== baseline.skipGlobalOrchestratorRules && { skipGlobalOrchestratorRules: values.skipGlobalOrchestratorRules || undefined }),
-			...(values.agentRules !== baseline.agentRules && { agentRules: values.agentRules?.trim() || undefined }),
-			...(values.agentRulesFile !== baseline.agentRulesFile && { agentRulesFile: agentFile || undefined }),
-			...(values.skipGlobalWorkerRules !== baseline.skipGlobalWorkerRules && { skipGlobalWorkerRules: values.skipGlobalWorkerRules || undefined }),
+		const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PATCH("/api/v1/projects/{id}/instructions", {
+			params: { path: { id: projectId } },
+			body,
 		});
+		if (error) throw apiErrorException(error);
+		if (data?.project) queryClient.setQueryData(projectQueryKey(projectId, hostId), data.project);
 		return {};
 	};
 	const persist = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => {
@@ -335,9 +322,9 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		const stored = (await updateSettings(displayName, next))?.orchestrator;
 		return { values: { ...values, orchestratorAgent: stored?.agent ?? values.orchestratorAgent, orchestratorModel: stored?.agentConfig?.model ?? next.orchestrator?.agentConfig?.model ?? "" } };
 	};
-	const save = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft, promptsOnly = false) => {
+	const save = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft, promptChanges?: ProjectPromptValues) => {
 		try {
-			const result = promptsOnly ? await persistPrompts(values, baseline) : await persist(values, baseline);
+			const result = promptChanges ? await persistPrompts(promptChanges) : await persist(values, baseline);
 			void captureRendererEvent("ao.settings.saved", { project_id: projectId });
 			return result;
 		} catch (error) {
@@ -347,7 +334,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) });
 			void queryClient.invalidateQueries({ queryKey: hostId ? ["project-config", hostId, projectId] : ["project-config", projectId] });
 			void onSaved();
-			if (!promptsOnly && activeOrchestrator) {
+			if (!promptChanges && activeOrchestrator) {
 				void queryClient.invalidateQueries({ queryKey: conversationQueryKey(activeOrchestrator.id, hostId) });
 				invalidateConversationProviderCatalogs(queryClient, activeOrchestrator.id, hostId);
 			}

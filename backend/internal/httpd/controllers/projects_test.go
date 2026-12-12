@@ -718,6 +718,14 @@ func TestProjectsAPI_SetInstructions(t *testing.T) {
 	if status != http.StatusOK || strings.Contains(string(body), `"orchestratorRules"`) || !strings.Contains(string(body), `"agentRules":"new worker"`) || !strings.Contains(string(body), `"KEEP":"1"`) {
 		t.Fatalf("clear orch %d %s", status, body)
 	}
+	body, status, _ = doRequest(t, srv, "PUT", "/api/v1/projects/instructions", `{"displayName":"Renamed elsewhere","config":{"env":{"KEEP":"2"},"agentRules":"new worker","agentRulesFile":"worker.md","skipGlobalOrchestratorRules":true}}`)
+	if status != http.StatusOK {
+		t.Fatalf("update settings %d %s", status, body)
+	}
+	body, status, _ = doRequest(t, srv, "PATCH", "/api/v1/projects/instructions/instructions", `{"agentRulesFile":"","orchestratorRulesFile":" rules.md ","skipGlobalOrchestratorRules":false,"skipGlobalWorkerRules":true}`)
+	if status != http.StatusOK || !strings.Contains(string(body), `"name":"Renamed elsewhere"`) || !strings.Contains(string(body), `"KEEP":"2"`) || !strings.Contains(string(body), `"agentRules":"new worker"`) || !strings.Contains(string(body), `"orchestratorRulesFile":"rules.md"`) || !strings.Contains(string(body), `"skipGlobalWorkerRules":true`) || strings.Contains(string(body), `"agentRulesFile"`) || strings.Contains(string(body), `"skipGlobalOrchestratorRules"`) {
+		t.Fatalf("patch prompt fields %d %s", status, body)
+	}
 	for _, tc := range []struct{ body, code string }{
 		{`{}`, "INVALID_PROJECT_INSTRUCTIONS"},
 		{`{"agentRules":"ok","extra":true}`, "INVALID_JSON"},
@@ -728,4 +736,30 @@ func TestProjectsAPI_SetInstructions(t *testing.T) {
 	}
 	body, status, _ = doRequest(t, srv, "PATCH", "/api/v1/projects/missing/instructions", `{"agentRules":"x"}`)
 	assertErrorCode(t, body, status, http.StatusNotFound, "PROJECT_NOT_FOUND")
+}
+
+func TestProjectsAPI_WorkerRulesByteLimit(t *testing.T) {
+	srv := newTestServer(t)
+	repo := gitRepo(t, "worker-rules")
+	atLimit := strings.Repeat("é", domain.MaxWorkerRulesBytes/2)
+	config := `{"agentRules":` + quote(atLimit+"x") + `}`
+	create := `{"path":` + quote(repo) + `,"projectId":"worker-rules"`
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/projects", create+`,"config":`+config+`}`)
+	assertErrorCode(t, body, status, http.StatusBadRequest, "WORKER_RULES_TOO_LARGE")
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/projects", create+`}`)
+	if status != http.StatusCreated {
+		t.Fatalf("create %d %s", status, body)
+	}
+	for _, tc := range []struct{ method, route, body string }{
+		{"PUT", "", `{"displayName":"Worker rules","config":` + config + `}`},
+		{"PUT", "/config", `{"config":` + config + `}`},
+		{"PATCH", "/instructions", config},
+	} {
+		body, status, _ = doRequest(t, srv, tc.method, "/api/v1/projects/worker-rules"+tc.route, tc.body)
+		assertErrorCode(t, body, status, http.StatusBadRequest, "WORKER_RULES_TOO_LARGE")
+	}
+	body, status, _ = doRequest(t, srv, "PATCH", "/api/v1/projects/worker-rules/instructions", `{"agentRules":`+quote(" "+atLimit+"\n")+`}`)
+	if status != http.StatusOK || !strings.Contains(string(body), atLimit) {
+		t.Fatalf("worker rules at byte limit: status %d", status)
+	}
 }

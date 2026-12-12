@@ -10,10 +10,11 @@ function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
 }
 
-const { getMock, putMock, postMock, navigateMock, closeSettingsMock, openGlobalSettingsMock, setOrchestratorReplacementErrorMock, captureOrchestratorReplacementFailureMock, ensureAgentReadinessMock, trackerIntakeGate, commitAttributionGate, modelVisibilityGate, applySelectionMock } = vi.hoisted(() => ({
+const { getMock, putMock, patchMock, postMock, navigateMock, closeSettingsMock, openGlobalSettingsMock, setOrchestratorReplacementErrorMock, captureOrchestratorReplacementFailureMock, ensureAgentReadinessMock, trackerIntakeGate, commitAttributionGate, modelVisibilityGate, applySelectionMock } = vi.hoisted(() => ({
 	applySelectionMock: vi.fn(),
 	getMock: vi.fn(),
 	putMock: vi.fn(),
+	patchMock: vi.fn(),
 	postMock: vi.fn(),
 	navigateMock: vi.fn(),
 	closeSettingsMock: vi.fn(),
@@ -62,6 +63,7 @@ vi.mock("../lib/api-client", () => ({
 	apiClient: {
 		GET: getMock,
 		PUT: putMock,
+		PATCH: patchMock,
 		POST: postMock,
 	},
 	apiErrorCode: (error: unknown) =>
@@ -110,6 +112,7 @@ function TestProjectSettings({
 			{saveState.error && <span>{saveState.error}</span>}
 			{saveState.phase === "saved" && <span>{"Saved"}</span>}
 			{saveState.replacementError && <span>{`Orchestrator restart failed: ${saveState.replacementError}`}</span>}
+			{saveState.unsavedSettingsOnPrompts && <span>Unsaved settings on Prompts</span>}
 		</>
 	);
 }
@@ -195,6 +198,7 @@ beforeEach(() => {
 	getMock.mockReset();
 	applySelectionMock.mockReset().mockImplementation(async (_session, selection) => selection.model);
 	putMock.mockReset();
+	patchMock.mockReset().mockResolvedValue({ data: undefined, error: undefined });
 	postMock.mockReset();
 	navigateMock.mockReset();
 	closeSettingsMock.mockReset();
@@ -2726,7 +2730,7 @@ describe("ProjectSettingsForm", () => {
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["project", "proj-1"] });
 	});
 
-	it("saves orchestrator prompt fields with the rest of the config and never replaces the orchestrator", async () => {
+	it("saves orchestrator prompt fields without writing the rest of the config and never replaces the orchestrator", async () => {
 		mockProject({
 			id: "proj-1",
 			name: "Project One",
@@ -2744,18 +2748,14 @@ describe("ProjectSettingsForm", () => {
 		renderSettings("proj-1", undefined, "prompts");
 		await userEvent.type(await screen.findByLabelText("Project orchestrator prompt"), "Be terse.");
 		await userEvent.click(screen.getByRole("switch", { name: "Skip global orchestrator prompt" }));
-		expect(putMock).not.toHaveBeenCalled();
+		expect(patchMock).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-		await waitFor(() => expect(putMock).toHaveBeenCalled());
+		await waitFor(() => expect(patchMock).toHaveBeenCalled());
 		await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled());
-		const body = putMock.mock.calls.at(-1)?.[1].body;
-		expect(body.config).toMatchObject({
-			orchestratorRules: "Be terse.",
-			skipGlobalOrchestratorRules: true,
-			agentRules: "keep me",
-			orchestrator: { agent: "claude-code" },
-		});
+		const body = patchMock.mock.calls.at(-1)?.[1].body;
+		expect(body).toEqual({ orchestratorRules: "Be terse.", skipGlobalOrchestratorRules: true });
+		expect(putMock).not.toHaveBeenCalled();
 		expect(postMock).not.toHaveBeenCalled();
 	});
 
@@ -2765,23 +2765,29 @@ describe("ProjectSettingsForm", () => {
 		applySelectionMock.mockRejectedValueOnce(new Error("target failed to start"));
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 		client.setQueryData(workspaceQueryKey, runningWorkspace());
-		const page = (section: ProjectSettingsSection) => <TooltipProvider>
-			<QueryClientProvider client={client}><TestProjectSettings projectId="proj-1" section={section} /></QueryClientProvider>
-		</TooltipProvider>;
+		const page = (section: ProjectSettingsSection) => <QueryClientProvider client={client}>
+			<TestProjectSettings projectId="proj-1" section={section} />
+		</QueryClientProvider>;
 		const view = render(page("agents"));
 		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
 		submitSettings();
 		await screen.findAllByText(/target failed to start/);
-		expect(putMock).not.toHaveBeenCalled();
+		expect(patchMock).not.toHaveBeenCalled();
 
-		view.rerender(page("prompts"));
+		view.rerender(<TooltipProvider>{page("prompts")}</TooltipProvider>);
+		expect(await screen.findByText("Unsaved settings on Prompts")).toBeInTheDocument();
 		fireEvent.change(await screen.findByLabelText("Project orchestrator prompt"), { target: { value: "Delegate implementation." } });
 		await userEvent.click(screen.getByRole("button", { name: "Save" }));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled());
-		expect(putMock).toHaveBeenCalledTimes(1);
-		expect(putMock.mock.calls[0][1].body.config).toEqual({ ...project.config, orchestratorRules: "Delegate implementation." });
+		expect(patchMock).toHaveBeenCalledTimes(1);
+		expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/instructions", {
+			params: { path: { id: "proj-1" } },
+			body: { orchestratorRules: "Delegate implementation." },
+		});
+		expect(putMock).not.toHaveBeenCalled();
 		await act(() => new Promise((resolve) => setTimeout(resolve, 750)));
 		expect(applySelectionMock).toHaveBeenCalledTimes(1);
+		expect(screen.getByText("Unsaved settings on Prompts")).toBeInTheDocument();
 	});
 
 	describe("worker prompt section", () => {
@@ -2827,7 +2833,7 @@ describe("ProjectSettingsForm", () => {
 			});
 		};
 
-		it("shows both sections on one page and keeps the worker fields saved with the config", async () => {
+		it("shows both sections and saves only the edited worker fields", async () => {
 			withPromptApis();
 			renderSettings("proj-1", undefined, "prompts");
 			expect(await screen.findByRole("heading", { name: "Orchestrator" })).toBeInTheDocument();
@@ -2839,15 +2845,10 @@ describe("ProjectSettingsForm", () => {
 
 			await userEvent.type(rules, " and tidy");
 			await userEvent.click(screen.getByRole("switch", { name: "Skip global worker prompt" }));
-			expect(putMock).not.toHaveBeenCalled();
+			expect(patchMock).not.toHaveBeenCalled();
 			await userEvent.click(screen.getByRole("button", { name: "Save" }));
-			await waitFor(() => expect(putMock).toHaveBeenCalled());
-			expect(putMock.mock.calls.at(-1)?.[1].body.config).toMatchObject({
-				agentRules: "keep small and tidy",
-				agentRulesFile: "docs/worker.md",
-				skipGlobalWorkerRules: true,
-				orchestrator: { agent: "claude-code" },
-			});
+			await waitFor(() => expect(patchMock).toHaveBeenCalled());
+			expect(patchMock.mock.calls.at(-1)?.[1].body).toEqual({ agentRules: "keep small and tidy", skipGlobalWorkerRules: true });
 			expect(postMock).not.toHaveBeenCalled();
 		});
 
@@ -2872,7 +2873,7 @@ describe("ProjectSettingsForm", () => {
 			await userEvent.type(rules, " extra");
 			await userEvent.click(screen.getByRole("button", { name: "Discard" }));
 			expect(rules.value).toBe("keep small");
-			expect(putMock).not.toHaveBeenCalled();
+			expect(patchMock).not.toHaveBeenCalled();
 		});
 
 		it("validates a changed worker rules file on Save and blocks a bad path", async () => {
@@ -2884,10 +2885,23 @@ describe("ProjectSettingsForm", () => {
 			expect(await screen.findAllByText(/not_found/)).not.toHaveLength(0);
 			await userEvent.click(screen.getByRole("button", { name: "Save" }));
 			await new Promise((resolve) => setTimeout(resolve, 200));
-			expect(putMock).not.toHaveBeenCalled();
+			expect(patchMock).not.toHaveBeenCalled();
 			// The error sits under the worker field, not the orchestrator one.
 			expect(input).toHaveAttribute("aria-invalid", "true");
 			expect(screen.getByLabelText("Rules file")).toHaveAttribute("aria-invalid", "false");
+		});
+
+		it("saves a worker edit when the unchanged orchestrator file is unreadable", async () => {
+			mockProject({ ...project, config: { ...project.config, agentRulesFile: "", orchestratorRulesFile: "docs/missing.md" } });
+			const base = getMock.getMockImplementation()!;
+			getMock.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}/orchestrator-rules-file"
+				? { error: { message: "orchestratorRulesFile: not_found" } }
+				: base(path));
+			renderSettings("proj-1", undefined, "prompts");
+			await screen.findByText("orchestratorRulesFile: not_found");
+			fireEvent.change(screen.getByLabelText("Project worker prompt"), { target: { value: "New worker rules" } });
+			await userEvent.click(screen.getByRole("button", { name: "Save" }));
+			await waitFor(() => expect(patchMock.mock.calls.at(-1)?.[1].body).toEqual({ agentRules: "New worker rules" }));
 		});
 
 		it("shows the effective prompt layer by layer and the sessions still on old rules after saving", async () => {
@@ -2934,19 +2948,19 @@ describe("ProjectSettingsForm", () => {
 		await userEvent.type(input, "docs/missing.md");
 		expect(await screen.findByText(/not_found/)).toBeInTheDocument();
 		await new Promise((resolve) => setTimeout(resolve, 900));
-		expect(putMock).not.toHaveBeenCalled();
+		expect(patchMock).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByRole("button", { name: "Save" }));
 		expect(await screen.findAllByText(/not_found/)).not.toHaveLength(0);
-		expect(putMock).not.toHaveBeenCalled();
+		expect(patchMock).not.toHaveBeenCalled();
 
 		await userEvent.clear(input);
 		await userEvent.type(input, "docs/good.md");
 		// The preview follows the typed path without saving it.
 		expect(await screen.findByText("Be careful.")).toBeInTheDocument();
-		expect(putMock).not.toHaveBeenCalled();
+		expect(patchMock).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByRole("button", { name: "Save" }));
-		await waitFor(() => expect(putMock).toHaveBeenCalled(), { timeout: 3000 });
-		expect(putMock.mock.calls.at(-1)?.[1].body.config.orchestratorRulesFile).toBe("docs/good.md");
+		await waitFor(() => expect(patchMock).toHaveBeenCalled(), { timeout: 3000 });
+		expect(patchMock.mock.calls.at(-1)?.[1].body.orchestratorRulesFile).toBe("docs/good.md");
 		expect(postMock).not.toHaveBeenCalled();
 	});
 	describe("explicit prompt save", () => {
@@ -2970,11 +2984,11 @@ describe("ProjectSettingsForm", () => {
 			await userEvent.paste(long);
 			await new Promise((resolve) => setTimeout(resolve, 1000));
 			expect(textarea.value).toBe(long);
-			expect(putMock).not.toHaveBeenCalled();
+			expect(patchMock).not.toHaveBeenCalled();
 			expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 			await userEvent.click(screen.getByRole("button", { name: "Save" }));
-			await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
-			expect(putMock.mock.calls[0][1].body.config.orchestratorRules).toBe(long.trim());
+			await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(1));
+			expect(patchMock.mock.calls[0][1].body.orchestratorRules).toBe(long.trim());
 		});
 
 		it("disables Save and Discard without changes, and Discard restores the saved value", async () => {
@@ -2990,7 +3004,7 @@ describe("ProjectSettingsForm", () => {
 			await userEvent.click(screen.getByRole("button", { name: "Discard" }));
 			expect(textarea.value).toBe("Saved rules.");
 			expect(screen.getByRole("switch", { name: "Skip global orchestrator prompt" })).not.toBeChecked();
-			expect(putMock).not.toHaveBeenCalled();
+			expect(patchMock).not.toHaveBeenCalled();
 		});
 
 		it("does not let a background refetch overwrite unsaved edits", async () => {
@@ -3002,7 +3016,7 @@ describe("ProjectSettingsForm", () => {
 			await queryClient.invalidateQueries();
 			await waitFor(() => expect(getMock.mock.calls.length).toBeGreaterThan(1));
 			expect(textarea.value).toBe("Saved rules. Local edit.");
-			expect(putMock).not.toHaveBeenCalled();
+			expect(patchMock).not.toHaveBeenCalled();
 		});
 
 		it("saves with Cmd/Ctrl+S from inside the form", async () => {
@@ -3011,24 +3025,24 @@ describe("ProjectSettingsForm", () => {
 			const textarea = await screen.findByLabelText("Project orchestrator prompt");
 			await userEvent.type(textarea, " Hotkey.");
 			await userEvent.keyboard("{Control>}s{/Control}");
-			await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
-			expect(putMock.mock.calls[0][1].body.config.orchestratorRules).toBe("Saved rules. Hotkey.");
+			await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(1));
+			expect(patchMock.mock.calls[0][1].body.orchestratorRules).toBe("Saved rules. Hotkey.");
 		});
 
-		it("blocks Save with an inline error when the prompt exceeds the size limit", async () => {
+		it.each(["orchestrator", "worker"])("blocks Save when the %s prompt exceeds the byte limit", async (role) => {
 			mockProject(promptProject);
 			renderSettings("proj-1", undefined, "prompts");
-			const textarea = await screen.findByLabelText("Project orchestrator prompt");
+			const textarea = await screen.findByLabelText(`Project ${role} prompt`);
 			await userEvent.click(textarea);
-			await userEvent.paste("x".repeat(32 * 1024 + 1));
+			await userEvent.paste("é".repeat(16 * 1024) + "x");
 			expect(await screen.findByText("Too large: the limit is 32 KiB.")).toBeInTheDocument();
 			expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-			expect(putMock).not.toHaveBeenCalled();
+			expect(patchMock).not.toHaveBeenCalled();
 		});
 
 		it("shows a failed save inline and keeps the edits", async () => {
 			mockProject(promptProject);
-			putMock.mockResolvedValueOnce({ data: undefined, error: { message: "boom" }, response: { status: 500 } });
+			patchMock.mockResolvedValueOnce({ data: undefined, error: { message: "boom" }, response: { status: 500 } });
 			renderSettings("proj-1", undefined, "prompts");
 			const textarea = (await screen.findByLabelText("Project orchestrator prompt")) as HTMLTextAreaElement;
 			await userEvent.type(textarea, " Edit.");

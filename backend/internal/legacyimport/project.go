@@ -112,18 +112,31 @@ func buildProjectConfig(pc legacyProjectConfig, notes *[]string) domain.ProjectC
 	cfg.Orchestrator = buildRoleOverride(pc.Orchestrator, notes, "orchestrator")
 	var droppedRules bool
 	if v, ok := legacyStringValue(pc.AgentRules); ok {
-		cfg.AgentRules = v
-	} else if pc.AgentRules != nil {
+		if err := domain.ValidateWorkerRulesSize(v); err != nil {
+			*notes = append(*notes, "agentRules dropped: "+err.Error())
+		} else {
+			cfg.AgentRules = v
+		}
+	} else {
 		droppedRules = true
 	}
 	if v, ok := legacyStringValue(pc.AgentRulesFile); ok {
-		cfg.AgentRulesFile = strings.TrimSpace(v)
-	} else if pc.AgentRulesFile != nil {
+		file := strings.TrimSpace(v)
+		if err := (domain.ProjectConfig{AgentRulesFile: file}).Validate(); err != nil {
+			*notes = append(*notes, "agentRulesFile dropped: "+err.Error())
+		} else {
+			cfg.AgentRulesFile = file
+		}
+	} else {
 		droppedRules = true
 	}
 	if v, ok := legacyStringValue(pc.OrchestratorRule); ok {
-		cfg.OrchestratorRules = v
-	} else if pc.OrchestratorRule != nil {
+		if err := domain.ValidateOrchestratorRulesSize(v); err != nil {
+			*notes = append(*notes, "orchestratorRules dropped: "+err.Error())
+		} else {
+			cfg.OrchestratorRules = v
+		}
+	} else {
 		droppedRules = true
 	}
 	if v, ok := legacyStringValue(pc.OrchestratorFile); ok {
@@ -135,7 +148,7 @@ func buildProjectConfig(pc legacyProjectConfig, notes *[]string) domain.ProjectC
 		} else {
 			cfg.OrchestratorRulesFile = file
 		}
-	} else if pc.OrchestratorFile != nil {
+	} else {
 		droppedRules = true
 	}
 	if pc.SkipGlobalRules != nil {
@@ -168,8 +181,11 @@ func buildProjectConfig(pc legacyProjectConfig, notes *[]string) domain.ProjectC
 	return cfg
 }
 
-func legacyStringValue(node *yaml.Node) (string, bool) {
-	if node == nil || node.Kind != yaml.ScalarNode {
+func legacyStringValue(node yaml.Node) (string, bool) {
+	if node.Kind == 0 || node.Tag == "!!null" {
+		return "", true
+	}
+	if node.Kind != yaml.ScalarNode {
 		return "", false
 	}
 	if node.Tag != "" && node.Tag != "!!str" {

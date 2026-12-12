@@ -32,6 +32,7 @@ import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { useAppShortcut } from "../hooks/useAppShortcut";
 import { type GlobalSettingsSection, type HarnessDiagnosticsRequest, type ProjectSettingsSection, type SettingsModal, useUiStore } from "../stores/ui-store";
 import { cn } from "../lib/utils";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogOverlay, DialogTitle, settingsDialogBodyClass, settingsDialogContentClass, settingsDialogHeaderClass } from "./ui/dialog";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { Button } from "./ui/button";
@@ -166,6 +167,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	const projectHistory = useSectionHistory<ProjectSettingsSection>("general");
 	const [pendingProjectSection, setPendingProjectSection] = useState<{ navigate: () => void } | null>(null);
 	const [projectSaveState, setProjectSaveState] = useState<ProjectSettingsSaveState>(initialProjectSaveState);
+	const [confirmDiscardSettings, setConfirmDiscardSettings] = useState(false);
 	// Unsaved Prompts-page edits live at the dialog so they survive every section switch;
 	// they are dropped when the dialog closes or another project opens, and never saved implicitly.
 	const [promptDraft, setPromptDraft] = useState<{ key: string; edits: ProjectPromptValues } | null>(null);
@@ -175,6 +177,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	const setPromptEdits = (next: ProjectPromptValues | null) => setPromptDraft(next && promptScope ? { key: promptScope, edits: next } : null);
 	useEffect(() => {
 		if (promptScope === null) setPromptDraft(null);
+		setConfirmDiscardSettings(false);
 	}, [promptScope]);
 	const keepDirtyInstructions = !remoteHostId && projectHistory.current === "instructions" &&
 		(projectSaveState.dirty === true || projectSaveState.requestPending === true || projectSaveState.phase === "saving");
@@ -239,6 +242,10 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 				closeWhenSavedRef.current = true;
 				return;
 			}
+			if (activeProjectSection === "prompts" && projectSaveState.unsavedSettingsOnPrompts) {
+				setConfirmDiscardSettings(true);
+				return;
+			}
 			// A draft that cannot be saved is dropped; waiting for a save would hang the close.
 			if (projectSaveState.unsaveable) {
 				closeSettings();
@@ -260,8 +267,11 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		closeSettings();
 	};
 	useEffect(() => {
-		if (!closeWhenSavedRef.current) return;
-		if (projectSaveState.phase === "failed" || projectSaveState.replacementError) {
+		if (!closeWhenSavedRef.current || projectSaveState.requestPending) return;
+		if (activeProjectSection === "prompts" && projectSaveState.unsavedSettingsOnPrompts) {
+			closeWhenSavedRef.current = false;
+			setConfirmDiscardSettings(true);
+		} else if (projectSaveState.phase === "failed" || projectSaveState.replacementError) {
 			closeWhenSavedRef.current = false;
 		} else if (projectSaveState.unsaveable && !projectSaveState.requestPending) {
 			closeWhenSavedRef.current = false;
@@ -271,7 +281,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 			closeWhenSavedRef.current = false;
 			closeSettings();
 		}
-	}, [closeSettings, projectSaveState]);
+	}, [activeProjectSection, closeSettings, projectSaveState]);
 	// Re-resolves the requested page as the gates settle: the org's offering
 	// loads after the dialog opens, so a deep link to Upgrade or Coder lands on
 	// it once the offering allows it.
@@ -406,6 +416,12 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		activeProjectSection,
 		remoteHostId,
 		close: closeSettingsDialog,
+		confirmDiscardSettings,
+		cancelDiscardSettings: () => setConfirmDiscardSettings(false),
+		discardSettings: () => {
+			setConfirmDiscardSettings(false);
+			closeSettings();
+		},
 		title: activeLabel,
 		isBodyReady,
 		telemetrySurface: (displaySettings?.scope === "project" ? "settings_project" : settingsSurface(activeSection)) as UiSurface,
@@ -841,6 +857,16 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 				</div>
 			</DialogContent>
 		</Dialog>
+		<ConfirmDialog
+			open={!covered && layer.confirmDiscardSettings}
+			title={t("settings.prompts.discardSettingsTitle")}
+			description={t("settings.prompts.discardSettingsBody")}
+			confirmLabel={t("settings.prompts.discard")}
+			destructive
+			initialFocus="cancel"
+			onOpenChange={(open) => { if (!open) layer.cancelDiscardSettings(); }}
+			onConfirm={layer.discardSettings}
+		/>
 		</>
 	);
 }

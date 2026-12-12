@@ -7635,6 +7635,8 @@
 	"settings.prompts": "Prompts",
 	"settings.prompts.save": "Enregistrer",
 	"settings.prompts.discard": "Annuler les modifications",
+	"settings.prompts.discardSettingsTitle": "Ignorer les modifications non enregistrées ?",
+	"settings.prompts.discardSettingsBody": "Si vous fermez les paramètres, les modifications non enregistrées de ce projet seront perdues.",
 	"settings.prompts.saved": "Enregistré",
 	"settings.prompts.unsaved": "Modifications non enregistrées",
 	"settings.prompts.saving": "Enregistrement…",

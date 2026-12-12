@@ -7378,6 +7378,8 @@
 	"settings.prompts": "Prompts",
 	"settings.prompts.save": "Save",
 	"settings.prompts.discard": "Discard",
+	"settings.prompts.discardSettingsTitle": "Discard unsaved settings?",
+	"settings.prompts.discardSettingsBody": "Closing Settings will discard your unsaved project settings.",
 	"settings.prompts.saved": "Saved",
 	"settings.prompts.unsaved": "Unsaved changes",
 	"settings.prompts.saving": "Saving…",

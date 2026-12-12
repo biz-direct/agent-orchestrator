@@ -139,10 +139,14 @@ type OrchestratorRulesFilePreview struct {
 	Content string `json:"content"`
 }
 
-// SetInstructionsInput updates one or both per-project instruction fields
+// SetInstructionsInput updates the supplied per-project prompt fields
 // without overwriting unrelated project configuration. Nil fields keep their
 // current stored values; an empty or whitespace-only string clears that field.
 type SetInstructionsInput struct {
-	AgentRules        *string `json:"agentRules,omitempty"`
-	OrchestratorRules *string `json:"orchestratorRules,omitempty"`
+	AgentRules                  *string `json:"agentRules,omitempty"`
+	OrchestratorRules           *string `json:"orchestratorRules,omitempty"`
+	AgentRulesFile              *string `json:"agentRulesFile,omitempty"`
+	OrchestratorRulesFile       *string `json:"orchestratorRulesFile,omitempty"`
+	SkipGlobalWorkerRules       *bool   `json:"skipGlobalWorkerRules,omitempty"`
+	SkipGlobalOrchestratorRules *bool   `json:"skipGlobalOrchestratorRules,omitempty"`
 }

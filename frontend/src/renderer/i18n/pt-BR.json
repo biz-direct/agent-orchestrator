@@ -7635,6 +7635,8 @@
 	"settings.prompts": "Prompts",
 	"settings.prompts.save": "Salvar",
 	"settings.prompts.discard": "Descartar",
+	"settings.prompts.discardSettingsTitle": "Descartar alterações não salvas?",
+	"settings.prompts.discardSettingsBody": "Fechar as configurações descartará as alterações não salvas nas configurações do projeto.",
 	"settings.prompts.saved": "Salvo",
 	"settings.prompts.unsaved": "Alterações não salvas",
 	"settings.prompts.saving": "Salvando…",
