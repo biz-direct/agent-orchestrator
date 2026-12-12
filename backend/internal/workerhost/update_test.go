@@ -675,19 +675,19 @@ func TestUpdateAvailable(t *testing.T) {
 		release  string
 		want     bool
 	}{
-		{domain.WorkerHostStateConnected, 1, "0.3.2", true},
-		{domain.WorkerHostStateConnected, 1, "0.3.3", false},
-		{domain.WorkerHostStateConnected, 1, "0.4.0", false},
-		{domain.WorkerHostStateConnected, 1, "", false},
-		{domain.WorkerHostStateUnreachable, 1, "0.3.2", false},
+		{domain.WorkerHostStateConnected, ProtocolVersion, "0.3.2", true},
+		{domain.WorkerHostStateConnected, ProtocolVersion, "0.3.3", false},
+		{domain.WorkerHostStateConnected, ProtocolVersion, "0.4.0", false},
+		{domain.WorkerHostStateConnected, ProtocolVersion, "", false},
+		{domain.WorkerHostStateUnreachable, ProtocolVersion, "0.3.2", false},
 		{domain.WorkerHostStateNeedsUpdate, 0, "", true},
-		{domain.WorkerHostStateNeedsUpdate, 2, "0.5.0", false},
+		{domain.WorkerHostStateNeedsUpdate, ProtocolVersion + 1, "0.5.0", false},
 	} {
 		if got := svc.updateAvailable(c.state, c.protocol, c.release); got != c.want {
 			t.Errorf("updateAvailable(%s, %d, %q) = %v, want %v", c.state, c.protocol, c.release, got, c.want)
 		}
 	}
-	if (&Service{}).updateAvailable(domain.WorkerHostStateConnected, 1, "0.3.2") {
+	if (&Service{}).updateAvailable(domain.WorkerHostStateConnected, ProtocolVersion, "0.3.2") {
 		t.Error("a development build offered an update")
 	}
 }
