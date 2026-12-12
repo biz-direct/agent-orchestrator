@@ -19,7 +19,8 @@ type WorkerHostService interface {
 	List(context.Context) ([]workerhost.HostView, error)
 	Get(context.Context, string) (workerhost.HostView, error)
 	UpdateSettings(context.Context, string, workerhost.SettingsChange) (workerhost.HostView, error)
-	Check(context.Context, string) (workerhost.HostView, error)
+	Refresh(context.Context, string) (workerhost.HostView, error)
+	RefreshAll(context.Context) ([]workerhost.HostView, error)
 	Remove(ctx context.Context, name string, forget bool) error
 	StartUpdate(context.Context, string, workerhost.UpdateInput) (workerhost.HostView, error)
 }
@@ -41,7 +42,7 @@ type WorkerHostView struct {
 	URL               string                `json:"url" description:"LAN address the host's authenticated listener answers on."`
 	HostID            string                `json:"hostId" description:"Identity the host proved at pairing; every call is pinned to it."`
 	AddedAt           time.Time             `json:"addedAt"`
-	State             string                `json:"state" enum:"unknown,connected,unreachable,needs_sign_in,needs_update" description:"Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated."`
+	State             string                `json:"state" enum:"unknown,connected,unreachable,needs_sign_in,needs_update" description:"Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host; signIns says which. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated."`
 	StateReason       string                `json:"stateReason,omitempty" description:"Why the host is not connected, in words for the user."`
 	LiveWorkers       int                   `json:"liveWorkers" description:"Live worker sessions on the host, whoever started them."`
 	CheckedAt         *time.Time            `json:"checkedAt,omitempty" description:"When the state was last checked."`
@@ -53,6 +54,15 @@ type WorkerHostView struct {
 	Version           string                `json:"version,omitempty" description:"The release the host last reported; absent until it is checked, or for an unversioned build."`
 	UpdateAvailable   bool                  `json:"updateAvailable" description:"This computer can update the host to its own release (POST /api/v1/worker-hosts/{name}/update): the host runs an older release or an older worker-host protocol."`
 	Update            *WorkerHostUpdateView `json:"update,omitempty" description:"The last update this computer started on the host since this daemon started."`
+	SignIns           []WorkerHostSignIn    `json:"signIns,omitempty" description:"The sign-ins the last check observed on the host: GitHub, then each coding agent installed there. Absent until a check reached them since this daemon started, or when the host could not be checked."`
+}
+
+// WorkerHostSignIn is one sign-in a worker needs on a worker host.
+type WorkerHostSignIn struct {
+	ID    string `json:"id" description:"github, or the coding agent's id such as claude-code."`
+	Label string `json:"label" description:"The sign-in's name for the user, such as GitHub or Claude Code."`
+	State string `json:"state" enum:"signed_in,signed_out,unknown" description:"unknown: the check failed or the host could not tell."`
+	Fix   string `json:"fix,omitempty" description:"The command to run on the host to sign in, when one is known."`
 }
 
 // WorkerHostUpdateView is the last update this computer started on a worker
@@ -115,7 +125,10 @@ func (c *WorkerHostsController) Register(r chi.Router) {
 	r.Post("/worker-hosts", c.pair)
 	r.Get("/worker-hosts/{name}", c.get)
 	r.Patch("/worker-hosts/{name}", c.update)
-	r.Post("/worker-hosts/{name}/check", c.check)
+	r.Post("/worker-hosts/refresh", c.refreshAll)
+	r.Post("/worker-hosts/{name}/refresh", c.refresh)
+	// check is the older name of refresh.
+	r.Post("/worker-hosts/{name}/check", c.refresh)
 	r.Post("/worker-hosts/{name}/update", c.startUpdate)
 	r.Delete("/worker-hosts/{name}", c.remove)
 }
@@ -145,7 +158,19 @@ func workerHostView(h workerhost.HostView) WorkerHostView {
 		WorkerLimit: h.WorkerLimit, RetentionDays: h.RetentionDays, IdleNoticeMinutes: h.IdleNoticeMinutes,
 		ProtocolVersion: h.ProtocolVersion, UpdateCommand: h.UpdateCommand,
 		Version: h.Version, UpdateAvailable: h.UpdateAvailable, Update: workerHostUpdateView(h.Update),
+		SignIns: workerHostSignIns(h.SignIns),
 	}
+}
+
+func workerHostSignIns(signIns []workerhost.SignIn) []WorkerHostSignIn {
+	if len(signIns) == 0 {
+		return nil
+	}
+	out := make([]WorkerHostSignIn, len(signIns))
+	for i, signIn := range signIns {
+		out[i] = WorkerHostSignIn{ID: signIn.ID, Label: signIn.Label, State: signIn.State, Fix: signIn.Fix}
+	}
+	return out
 }
 
 func workerHostUpdateView(u *workerhost.UpdateView) *WorkerHostUpdateView {
@@ -220,16 +245,34 @@ func (c *WorkerHostsController) update(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, WorkerHostResponse{Host: workerHostView(host)})
 }
 
-func (c *WorkerHostsController) check(w http.ResponseWriter, r *http.Request) {
-	if c.unavailable(w, r, "POST", "/api/v1/worker-hosts/{name}/check") {
+// refresh re-runs one host's full check now; concurrent refreshes share one
+// check and one within a few seconds of the last returns its result.
+func (c *WorkerHostsController) refresh(w http.ResponseWriter, r *http.Request) {
+	if c.unavailable(w, r, "POST", "/api/v1/worker-hosts/{name}/refresh") {
 		return
 	}
-	host, err := c.Svc.Check(r.Context(), chi.URLParam(r, "name"))
+	host, err := c.Svc.Refresh(r.Context(), chi.URLParam(r, "name"))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, WorkerHostResponse{Host: workerHostView(host)})
+}
+
+func (c *WorkerHostsController) refreshAll(w http.ResponseWriter, r *http.Request) {
+	if c.unavailable(w, r, "POST", "/api/v1/worker-hosts/refresh") {
+		return
+	}
+	hosts, err := c.Svc.RefreshAll(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	response := ListWorkerHostsResponse{Hosts: make([]WorkerHostView, len(hosts))}
+	for i, host := range hosts {
+		response.Hosts[i] = workerHostView(host)
+	}
+	envelope.WriteJSON(w, http.StatusOK, response)
 }
 
 // startUpdate tells the host to update itself; the update then runs there and

@@ -25,6 +25,12 @@ func (s *Service) preflightRemoteSpawn(ctx context.Context, c *client, host doma
 	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
 		return err
 	}
+	return s.preflightProject(ctx, host.Name, in)
+}
+
+// preflightProject refuses a project a server cannot start a worker for.
+func (s *Service) preflightProject(ctx context.Context, hostName string, in SpawnInput) error {
+	host := domain.WorkerHost{Name: hostName}
 	// The project's current origin, not the URL stored when it was added.
 	local, err := s.localProject(ctx, in.LocalProjectID)
 	if err != nil {

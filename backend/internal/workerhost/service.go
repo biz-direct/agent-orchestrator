@@ -30,9 +30,9 @@ var (
 var (
 	hostNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	tokenPattern    = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	// reservedHostNames are placement keywords: "local" is this computer and
-	// "default" follows the global setting.
-	reservedHostNames = map[string]bool{"local": true, "default": true}
+	// reservedHostNames are placement keywords: "local" is this computer,
+	// "default" follows the global setting and "pool" picks from a pool.
+	reservedHostNames = map[string]bool{"local": true, "default": true, "pool": true}
 )
 
 // LocalProject is what a worker host needs to know about a local project.
@@ -81,6 +81,9 @@ type Deps struct {
 	// WorkerRules are this computer's global worker rules, copied to a host
 	// before each remote worker starts; nil copies none.
 	WorkerRules WorkerRules
+	// UserTimeZone is the user's IANA zone, sent with each remote spawn and
+	// restore so the host's agent prompts name it rather than the host's own.
+	UserTimeZone func(context.Context) string
 	// TerminateOnPRMergeDefault is this computer's daemon-wide default for
 	// ending a worker once its PR work is over (AO_TERMINATE_ON_PR_MERGE);
 	// nil when unset. A remote worker follows it ahead of the server's own.
@@ -101,6 +104,7 @@ type Service struct {
 	projects      Projects
 	orchestrators Orchestrators
 	workerRules   WorkerRules
+	userTimeZone  func(context.Context) string
 	// terminateDefault is Deps.TerminateOnPRMergeDefault.
 	terminateDefault *bool
 	http             *http.Client
@@ -111,6 +115,10 @@ type Service struct {
 	pairMu sync.Mutex
 	// slots enforces each host's worker limit across concurrent spawns.
 	slots slots
+	// rotation breaks ties between equally loaded pool servers.
+	rotation poolRotation
+	// requests keeps the server a pool spawn's request id went to.
+	requests poolRequests
 
 	mirrorOnce sync.Once
 	mirror     *mirror
@@ -123,6 +131,15 @@ type Service struct {
 	updates    map[string]*UpdateView
 	reserved   map[string]bool
 	releases   map[string]string
+	// signIns are the sign-ins each server's last health check observed;
+	// also guarded by updateMu.
+	signIns map[string][]SignIn
+
+	// refreshMu guards refreshes: the refresh of each server under way, and
+	// when each server's last refresh finished.
+	refreshMu   sync.Mutex
+	refreshing  map[string]*refreshCall
+	refreshedAt map[string]time.Time
 
 	liveTransport http.RoundTripper
 	live          liveViews
@@ -143,7 +160,7 @@ func New(d Deps) *Service {
 	}
 	return &Service{
 		registry: d.Registry, credentials: &credentials{path: d.CredentialsPath}, localHostID: d.LocalHostID,
-		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, terminateDefault: d.TerminateOnPRMergeDefault, http: d.HTTP, now: d.Now, log: d.Log,
+		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, userTimeZone: d.UserTimeZone, terminateDefault: d.TerminateOnPRMergeDefault, http: d.HTTP, now: d.Now, log: d.Log,
 		updatePoll: updatePoll, liveTransport: newLiveTransport(d.HTTP.Transport, d.Live),
 	}
 }
@@ -179,6 +196,10 @@ type HostView struct {
 	// Update is the last update this computer started on the host since it
 	// started, or nil.
 	Update *UpdateView `json:"update,omitempty"`
+	// SignIns are the sign-ins the last health check observed on the host:
+	// GitHub, then each coding agent installed there. Empty until a check
+	// reached them since this daemon started, or when it could not.
+	SignIns []SignIn `json:"signIns,omitempty"`
 }
 
 // view is viewOf with the command that updates a host that is behind, its
@@ -191,6 +212,7 @@ func (s *Service) view(h domain.WorkerHost) HostView {
 	v.Version = s.releaseOf(h.Name)
 	v.UpdateAvailable = s.updateAvailable(v.State, v.ProtocolVersion, v.Version)
 	v.Update = s.updateOf(h.Name)
+	v.SignIns = s.signInsOf(h.Name)
 	return v
 }
 

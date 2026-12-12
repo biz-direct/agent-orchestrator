@@ -33,10 +33,10 @@ func TestAPIRefusesToRemoveAServerWithLiveWorkers(t *testing.T) {
 	api := newSessionsAPI(t, fake)
 	api.pair(fake)
 	placer := workerhost.NewPlacer(api.registry, appPlacement{})
-	if err := placer.SetDefault(ctx, "vm"); err != nil {
+	if err := placer.SetDefault(ctx, "vm", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := placer.SetProject(ctx, "app", "vm"); err != nil {
+	if err := placer.SetProject(ctx, "app", "vm", nil); err != nil {
 		t.Fatal(err)
 	}
 	worker := api.spawn()
@@ -85,8 +85,8 @@ func TestAPIRefusesToRemoveAServerWithLiveWorkers(t *testing.T) {
 	if settings.Default != workerhost.RunsOnLocal || settings.Projects["app"] != workerhost.RunsOnLocal {
 		t.Fatalf("the project and the global default must fall back to this computer: %+v", settings)
 	}
-	if owned, _ := api.svc.OwnsSession(ctx, worker.ID); owned {
-		t.Fatal("this computer no longer tracks the removed server's destroyed workers")
+	if got := api.call(http.MethodPost, "/sessions/"+worker.ID+"/restore", map[string]any{}); got.Status != http.StatusNotFound || got.Code != "WORKER_HOST_REMOVED" {
+		t.Fatalf("a removed server's destroyed worker is no longer tracked, and restoring it says so: %+v", got)
 	}
 	if got := api.call(http.MethodDelete, "/worker-hosts/vm", nil); got.Status != http.StatusNotFound || got.Code != "WORKER_HOST_NOT_FOUND" {
 		t.Fatalf("removing again = %+v", got)
@@ -135,10 +135,10 @@ func TestAPIForgetsAnUnreachableServerWithItsWorkers(t *testing.T) {
 	api := newSessionsAPI(t, fake)
 	api.pair(fake)
 	placer := workerhost.NewPlacer(api.registry, appPlacement{})
-	if err := placer.SetDefault(ctx, "vm"); err != nil {
+	if err := placer.SetDefault(ctx, "vm", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := placer.SetProject(ctx, "app", "vm"); err != nil {
+	if err := placer.SetProject(ctx, "app", "vm", nil); err != nil {
 		t.Fatal(err)
 	}
 	worker := api.spawn()
@@ -153,8 +153,8 @@ func TestAPIForgetsAnUnreachableServerWithItsWorkers(t *testing.T) {
 	if strings.Contains(api.credentials(), `"vm"`) {
 		t.Fatal("the stored credential must be deleted")
 	}
-	if owned, _ := api.svc.OwnsSession(ctx, worker.ID); owned {
-		t.Fatal("the forgotten server's workers must be dropped from this computer")
+	if got := api.call(http.MethodGet, "/sessions/"+worker.ID, nil); got.Status != http.StatusNotFound || got.Code != "WORKER_HOST_REMOVED" {
+		t.Fatalf("the forgotten server's workers must be dropped from this computer, and a get says why: %+v", got)
 	}
 	if _, listed := byID(api.call(http.MethodGet, "/sessions", nil).Sessions)[worker.ID]; listed {
 		t.Fatal("a forgotten worker must leave the session list")

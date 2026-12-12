@@ -72,6 +72,13 @@ type WorkerHostProject struct {
 	RemoteProjectID string
 }
 
+// RemovedRemoteWorker is a worker of a host this computer removed.
+type RemovedRemoteWorker struct {
+	SessionID string
+	Host      string
+	RemovedAt time.Time
+}
+
 // RemoteWorker is a worker session this daemon placed on a worker host.
 type RemoteWorker struct {
 	Host            string
@@ -80,4 +87,34 @@ type RemoteWorker struct {
 	LocalProjectID  string
 	DisplayName     string
 	CreatedAt       time.Time
+	// PoolChoice says why the controller chose this server, for a worker
+	// placed from a pool; nil otherwise.
+	PoolChoice *WorkerPoolChoice
+}
+
+// Pool choice rules.
+const (
+	// PoolRuleLeastLoaded picked the server with the largest share of free
+	// slots.
+	PoolRuleLeastLoaded = "least_loaded"
+	// PoolRuleRoundRobin broke a tie between equally loaded servers by
+	// rotating past the one picked last.
+	PoolRuleRoundRobin = "round_robin"
+)
+
+// WorkerPoolChoice is how a worker's server was picked from a pool.
+type WorkerPoolChoice struct {
+	Pool []string `json:"pool"`
+	Rule string   `json:"rule"`
+	// FreeSlots and WorkerLimit are the chosen server's, before this worker.
+	FreeSlots   int              `json:"freeSlots"`
+	WorkerLimit int              `json:"workerLimit"`
+	Skipped     []WorkerPoolSkip `json:"skipped,omitempty"`
+}
+
+// WorkerPoolSkip is a pool server that could not take the worker.
+type WorkerPoolSkip struct {
+	Host   string `json:"host"`
+	Code   string `json:"code"`
+	Reason string `json:"reason"`
 }

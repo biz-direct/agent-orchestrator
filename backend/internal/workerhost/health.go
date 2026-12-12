@@ -93,6 +93,10 @@ func (s *Service) checkHealthCause(ctx context.Context, host domain.WorkerHost) 
 func (s *Service) probeHealth(ctx context.Context, host domain.WorkerHost) (domain.WorkerHostHealth, unreachableCause) {
 	checkedAt := s.now().UTC()
 	health := domain.WorkerHostHealth{State: domain.WorkerHostStateUnreachable, LiveWorkers: host.Health.LiveWorkers, CheckedAt: &checkedAt}
+	// The sign-ins this check observed; none when it stopped before them, so
+	// a host that cannot be checked shows no stale sign-ins.
+	var signIns []SignIn
+	defer func() { s.setSignIns(host.Name, signIns) }()
 
 	var identity identityResponse
 	probe := &client{http: s.http, base: host.URL, timeout: healthTimeout}
@@ -137,25 +141,20 @@ func (s *Service) probeHealth(ctx context.Context, host domain.WorkerHost) (doma
 		return health, noAnswer
 	}
 
-	var missing, unconfirmed []string
-	for _, check := range []struct {
-		name   string
-		result signInResult
-	}{
-		{"GitHub", s.githubSignIn(ctx, c)},
-		{"a coding agent", s.agentSignIn(ctx, c)},
-	} {
-		switch check.result {
-		case signedOut:
-			missing = append(missing, check.name)
-		case signInUnconfirmed:
-			unconfirmed = append(unconfirmed, check.name)
-		}
+	github := s.githubSignIn(ctx, c)
+	agent, agents := s.agentSignIn(ctx, c)
+	signIns = append([]SignIn{{ID: githubSignInID, Label: "GitHub", State: github.state(), Fix: signInFixes[githubSignInID]}}, agents...)
+	var unconfirmed []string
+	if github == signInUnconfirmed {
+		unconfirmed = append(unconfirmed, "GitHub")
+	}
+	if agent == signInUnconfirmed {
+		unconfirmed = append(unconfirmed, "a coding agent")
 	}
 	switch {
-	case len(missing) > 0:
+	case github == signedOut || agent == signedOut:
 		health.State = domain.WorkerHostStateNeedsSignIn
-		health.Reason = "Sign in to " + strings.Join(missing, " and ") + " on the server"
+		health.Reason = signInReason(github, agent, agents)
 	case len(unconfirmed) > 0:
 		// A failed or inconclusive check proves nothing: keep the last sign-in
 		// observation rather than promote the host to connected.
@@ -212,11 +211,13 @@ func (s *Service) githubSignIn(ctx context.Context, c *client) signInResult {
 // single-use and a check racing a running agent would sign the account out.
 // Without this, a freshly paired host whose agent is signed in reads unknown
 // until a worker has run there.
-func (s *Service) agentSignIn(ctx context.Context, c *client) signInResult {
+func (s *Service) agentSignIn(ctx context.Context, c *client) (signInResult, []SignIn) {
 	slow := *c
 	slow.timeout = readinessTimeout
 	var readiness struct {
 		Agents []struct {
+			ID           string `json:"id"`
+			Label        string `json:"label"`
 			Installation struct {
 				State string `json:"state"`
 			} `json:"installation"`
@@ -229,24 +230,36 @@ func (s *Service) agentSignIn(ctx context.Context, c *client) signInResult {
 	body := map[string]any{"purpose": string(domain.AgentReadinessPurposeDisplay)}
 	if err := slow.do(ctx, http.MethodPost, "/api/v1/agents/readiness/ensure", nil, body, &readiness); err != nil {
 		s.log.Debug("worker hosts: agent readiness", "host", c.base, "error", err)
-		return signInUnconfirmed
+		return signInUnconfirmed, nil
 	}
 	result := signedOut
+	var agents []SignIn
 	for _, agent := range readiness.Agents {
 		installation := domain.AgentInstallationState(agent.Installation.State)
 		authentication := domain.AgentAuthenticationState(agent.Authentication.State)
-		if installation == domain.AgentInstallationInstalled && authentication == domain.AgentAuthenticationConfigured &&
-			domain.AgentAuthRenewalPending(agent.Authentication.Diagnostics) {
-			return signedIn
+		if installation == domain.AgentInstallationNotInstalled {
+			continue
 		}
+		observed := signInUnconfirmed
 		switch domain.EffectiveAgentReadiness(installation, authentication) {
 		case domain.AgentReadinessReady:
-			return signedIn
-		case domain.AgentReadinessUnknown:
+			observed = signedIn
+		case domain.AgentReadinessNotReady:
+			observed = signedOut
+		}
+		if installation == domain.AgentInstallationInstalled && authentication == domain.AgentAuthenticationConfigured &&
+			domain.AgentAuthRenewalPending(agent.Authentication.Diagnostics) {
+			observed = signedIn
+		}
+		agents = append(agents, agentSignInOf(agent.ID, agent.Label, observed))
+		switch {
+		case observed == signedIn:
+			result = signedIn
+		case observed == signInUnconfirmed && result == signedOut:
 			result = signInUnconfirmed
 		}
 	}
-	return result
+	return result, agents
 }
 
 // probeRelease records the release the host runs, which decides whether this

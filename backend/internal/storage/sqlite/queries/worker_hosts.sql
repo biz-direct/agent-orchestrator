@@ -42,8 +42,8 @@ ON CONFLICT (host_name, local_project_id) DO NOTHING;
 SELECT * FROM worker_host_sessions ORDER BY host_name, created_at, session_id;
 
 -- name: InsertWorkerHostSession :exec
-INSERT INTO worker_host_sessions (host_name, session_id, remote_project_id, local_project_id, display_name, created_at)
-VALUES (sqlc.arg(host_name), sqlc.arg(session_id), sqlc.arg(remote_project_id), sqlc.arg(local_project_id), sqlc.arg(display_name), sqlc.arg(created_at))
+INSERT INTO worker_host_sessions (host_name, session_id, remote_project_id, local_project_id, display_name, created_at, pool_choice)
+VALUES (sqlc.arg(host_name), sqlc.arg(session_id), sqlc.arg(remote_project_id), sqlc.arg(local_project_id), sqlc.arg(display_name), sqlc.arg(created_at), sqlc.arg(pool_choice))
 ON CONFLICT (host_name, session_id) DO NOTHING;
 
 -- name: ListWorkerHostRelayedReports :many
@@ -56,3 +56,14 @@ ON CONFLICT (host_name, report_id) DO NOTHING;
 
 -- name: DeleteWorkerHostRelayedReport :exec
 DELETE FROM worker_host_relayed_reports WHERE host_name = sqlc.arg(host_name) AND report_id = sqlc.arg(report_id);
+
+-- name: RecordRemovedWorkerHostSessions :exec
+INSERT INTO removed_worker_host_sessions (session_id, host_name, removed_at)
+SELECT w.session_id, w.host_name, sqlc.arg(removed_at) FROM worker_host_sessions w WHERE w.host_name = sqlc.arg(host_name)
+ON CONFLICT (session_id) DO UPDATE SET host_name = excluded.host_name, removed_at = excluded.removed_at;
+
+-- name: GetRemovedWorkerHostSession :one
+SELECT session_id, host_name, removed_at FROM removed_worker_host_sessions WHERE session_id = sqlc.arg(session_id);
+
+-- name: ForgetRemovedWorkerHostSession :exec
+DELETE FROM removed_worker_host_sessions WHERE session_id = sqlc.arg(session_id);

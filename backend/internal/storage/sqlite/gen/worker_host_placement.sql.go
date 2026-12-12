@@ -19,6 +19,58 @@ func (q *Queries) DeleteWorkerHostPlacement(ctx context.Context, projectID strin
 	return err
 }
 
+const deleteWorkerHostPlacementPool = `-- name: DeleteWorkerHostPlacementPool :exec
+DELETE FROM worker_host_placement_pool WHERE project_id = ?1
+`
+
+func (q *Queries) DeleteWorkerHostPlacementPool(ctx context.Context, projectID string) error {
+	_, err := q.db.ExecContext(ctx, deleteWorkerHostPlacementPool, projectID)
+	return err
+}
+
+const insertWorkerHostPlacementPoolHost = `-- name: InsertWorkerHostPlacementPoolHost :exec
+INSERT INTO worker_host_placement_pool (project_id, host_name)
+VALUES (?1, ?2)
+ON CONFLICT (project_id, host_name) DO NOTHING
+`
+
+type InsertWorkerHostPlacementPoolHostParams struct {
+	ProjectID string
+	HostName  string
+}
+
+func (q *Queries) InsertWorkerHostPlacementPoolHost(ctx context.Context, arg InsertWorkerHostPlacementPoolHostParams) error {
+	_, err := q.db.ExecContext(ctx, insertWorkerHostPlacementPoolHost, arg.ProjectID, arg.HostName)
+	return err
+}
+
+const listWorkerHostPlacementPools = `-- name: ListWorkerHostPlacementPools :many
+SELECT project_id, host_name FROM worker_host_placement_pool ORDER BY project_id, host_name
+`
+
+func (q *Queries) ListWorkerHostPlacementPools(ctx context.Context) ([]WorkerHostPlacementPool, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerHostPlacementPools)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkerHostPlacementPool{}
+	for rows.Next() {
+		var i WorkerHostPlacementPool
+		if err := rows.Scan(&i.ProjectID, &i.HostName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkerHostPlacements = `-- name: ListWorkerHostPlacements :many
 SELECT project_id, host_name FROM worker_host_placement ORDER BY project_id
 `

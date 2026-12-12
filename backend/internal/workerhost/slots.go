@@ -129,14 +129,24 @@ func (s *Service) claimSlot(ctx context.Context, c *client, host domain.WorkerHo
 			return func(string) {}, nil
 		}
 	}
-	limit := host.Settings.WorkerLimit
-	if limit < 1 {
-		limit = domain.DefaultWorkerHostWorkerLimit
-	}
+	limit := workerLimitOf(host)
 	starting := claims.inFlight(holders)
 	if len(holders)+starting >= limit {
 		return nil, hostFullError(host.Name, limit, holders, starting)
 	}
+	return claims.admit(self, holders), nil
+}
+
+func workerLimitOf(host domain.WorkerHost) int {
+	if host.Settings.WorkerLimit < 1 {
+		return domain.DefaultWorkerHostWorkerLimit
+	}
+	return host.Settings.WorkerLimit
+}
+
+// admit records a claim against holders, the host's listed workers. The
+// caller holds h.mu and has checked the host has a free slot.
+func (claims *hostSlots) admit(self string, holders []SlotHolder) func(started string) {
 	claim := &slotClaim{id: self, seen: make(map[string]bool, len(holders))}
 	for _, holder := range holders {
 		claim.seen[holder.ID] = true
@@ -164,7 +174,7 @@ func (s *Service) claimSlot(ctx context.Context, c *client, host domain.WorkerHo
 				claims.done[started] = true
 			}
 		})
-	}, nil
+	}
 }
 
 // liveWorkersOn lists the host's live worker sessions as slot holders.

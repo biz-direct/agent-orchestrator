@@ -119,11 +119,31 @@ func (s *Store) RecordWorkerHostHealth(ctx context.Context, name string, health 
 func (s *Store) DeleteWorkerHost(ctx context.Context, name string) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.DeleteWorkerHost(ctx, name)
+	var rows int64
+	err := s.inTx(ctx, "delete worker host "+name, func(q *gen.Queries) error {
+		if err := q.RecordRemovedWorkerHostSessions(ctx, gen.RecordRemovedWorkerHostSessionsParams{RemovedAt: time.Now().UTC(), HostName: name}); err != nil {
+			return err
+		}
+		var err error
+		rows, err = q.DeleteWorkerHost(ctx, name)
+		return err
+	})
 	if err != nil {
-		return false, errors.Errorf("delete worker host %s: %w", name, err)
+		return false, err
 	}
 	return rows > 0, nil
+}
+
+// GetRemovedRemoteWorker returns the worker of a removed host with a session id.
+func (s *Store) GetRemovedRemoteWorker(ctx context.Context, sessionID string) (domain.RemovedRemoteWorker, bool, error) {
+	row, err := s.qr.GetRemovedWorkerHostSession(ctx, sessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.RemovedRemoteWorker{}, false, nil
+	}
+	if err != nil {
+		return domain.RemovedRemoteWorker{}, false, errors.Errorf("get removed remote worker %s: %w", sessionID, err)
+	}
+	return domain.RemovedRemoteWorker{SessionID: row.SessionID, Host: row.HostName, RemovedAt: row.RemovedAt}, true, nil
 }
 
 // ListWorkerHostProjects returns every link from a local project to its
@@ -164,6 +184,7 @@ func (s *Store) ListRemoteWorkers(ctx context.Context) ([]domain.RemoteWorker, e
 		out = append(out, domain.RemoteWorker{
 			Host: row.HostName, SessionID: row.SessionID, RemoteProjectID: row.RemoteProjectID,
 			LocalProjectID: row.LocalProjectID, DisplayName: row.DisplayName, CreatedAt: row.CreatedAt,
+			PoolChoice: poolChoiceFromRow(row.PoolChoice),
 		})
 	}
 	return out, nil
@@ -180,8 +201,12 @@ func (s *Store) AddRemoteWorker(ctx context.Context, worker domain.RemoteWorker)
 	err := s.qw.InsertWorkerHostSession(ctx, gen.InsertWorkerHostSessionParams{
 		HostName: worker.Host, SessionID: worker.SessionID, RemoteProjectID: worker.RemoteProjectID,
 		LocalProjectID: worker.LocalProjectID, DisplayName: worker.DisplayName, CreatedAt: createdAt,
+		PoolChoice: poolChoiceColumn(worker.PoolChoice),
 	})
 	if err != nil {
+		return errors.Errorf("add remote worker %s/%s: %w", worker.Host, worker.SessionID, err)
+	}
+	if err := s.qw.ForgetRemovedWorkerHostSession(ctx, worker.SessionID); err != nil {
 		return errors.Errorf("add remote worker %s/%s: %w", worker.Host, worker.SessionID, err)
 	}
 	return nil

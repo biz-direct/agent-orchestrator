@@ -8,7 +8,7 @@ import { build } from "vite";
 const require = createRequire(import.meta.url);
 const electron = require("electron");
 const frontendRoot = path.resolve(import.meta.dirname, "..");
-const outputRoot = path.join(os.homedir(), ".ao", "dev", "browser-integration");
+const outputRoot = path.join(os.homedir(), ".ao-dev", "browser-integration");
 await mkdir(outputRoot, { recursive: true });
 const outputDirectory = await mkdtemp(path.join(outputRoot, "postcondition-"));
 const entry = path.join(frontendRoot, "src", "main", "browser-action-postconditions.integration.ts");

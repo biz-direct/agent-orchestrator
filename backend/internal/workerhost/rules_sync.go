@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 
@@ -54,9 +55,30 @@ func (s *Service) syncWorkerRules(ctx context.Context, c *client, hostName, loca
 		return rulesSyncFailure(hostName, "its global worker rules", err)
 	}
 	if err := s.syncProjectConfig(ctx, c, remoteProjectID, local.Config); err != nil {
+		if settingsTooNew(err) {
+			return settingsNeedUpdateError(hostName, s.version)
+		}
 		return rulesSyncFailure(hostName, "the project's settings", err)
 	}
 	return nil
+}
+
+// settingsTooNew reports a host that refused the synced settings as a body it
+// cannot decode: it reads project config strictly, so a setting this computer
+// knows and the host's release does not is refused as INVALID_JSON.
+func settingsTooNew(err error) bool {
+	var remote *RemoteError
+	return errors.As(err, &remote) && remote.Status == http.StatusBadRequest && remote.Code == "INVALID_JSON"
+}
+
+// settingsNeedUpdateError refuses a worker on a host whose release does not
+// know every worker setting this computer sends; updating the host fixes it.
+func settingsNeedUpdateError(hostName, controllerVersion string) error {
+	command := UpdateCommand(controllerVersion)
+	return apierr.Conflict("WORKER_HOST_NEEDS_UPDATE",
+		fmt.Sprintf("Server %s needs an update before it can take new workers. Its release does not know some of the project settings this computer sends. On the server, run: %s",
+			hostName, command),
+		map[string]any{"host": hostName, "updateCommand": command})
 }
 
 func (s *Service) syncProjectConfig(ctx context.Context, c *client, remoteProjectID string, localConfig domain.ProjectConfig) error {

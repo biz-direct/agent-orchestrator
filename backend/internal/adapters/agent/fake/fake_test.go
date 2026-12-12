@@ -319,6 +319,8 @@ func TestFullLifecycleSpawnToTermination(t *testing.T) {
 		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"AO_HOOK_LOG="+hookLog,
 		"AO_SESSION_ID=fake-1",
+		// The script runs under sh -l; a real ~/.profile would put ~/.local/bin/ao ahead of the stub.
+		"HOME="+dir,
 	)
 	start := time.Now()
 	if out, err := run.CombinedOutput(); err != nil {

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { appI18n } from "../i18n";
 import type { WorkerHostState } from "../types/workspace";
 import { TooltipProvider } from "./ui/tooltip";
-import { WorkerHostMark, WorkerHostUnreachableGlyph } from "./WorkerHostMark";
+import { WorkerHostMark, WorkerHostUnreachableGlyph, workerHostPoolChoiceText } from "./WorkerHostMark";
 
 function renderMark(state: WorkerHostState, variant?: "icon" | "label") {
 	return render(
@@ -65,5 +65,31 @@ describe("WorkerHostUnreachableGlyph", () => {
 		const { container } = render(<WorkerHostUnreachableGlyph />);
 		const glyph = container.querySelector("[data-session-unreachable]");
 		expect(glyph).toHaveClass("icon-wifi-off", "size-icon-xs", "text-muted-foreground");
+	});
+
+	it("says how a pool picked the server, and which servers it skipped", async () => {
+		render(
+			<TooltipProvider delayDuration={0}>
+				<WorkerHostMark
+					workerHost={{
+						name: "b",
+						state: "connected",
+						poolChoice: {
+							pool: ["a", "b", "c"], rule: "least_loaded", freeSlots: 2, workerLimit: 3,
+							skipped: [{ host: "a", code: "WORKER_HOST_FULL", reason: "" }, { host: "c", code: "WORKER_HOST_UNREACHABLE", reason: "" }],
+						},
+					}}
+				/>
+			</TooltipProvider>,
+		);
+		const why = "Picked from pool a, b, c as the least loaded (2 of 3 slots free). Skipped a (full), c (unreachable)";
+		const mark = screen.getByRole("img", { name: `Runs on b. ${why}` });
+		await userEvent.hover(mark);
+		expect(await screen.findByRole("tooltip")).toHaveTextContent(why);
+	});
+
+	it("says when a tie between equally loaded servers was taken in turn", () => {
+		expect(workerHostPoolChoiceText({ pool: ["a", "b"], rule: "round_robin", freeSlots: 3, workerLimit: 3, skipped: [] }, appI18n.t))
+			.toBe("Picked from pool a, b, next in turn among equally loaded servers (3 of 3 slots free)");
 	});
 });

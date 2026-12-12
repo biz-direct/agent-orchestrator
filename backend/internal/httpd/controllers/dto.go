@@ -790,7 +790,8 @@ type SpawnSessionRequest struct {
 	// when its PR is merged. Nil falls back to project/global defaults.
 	TerminateOnPRMerge *bool `json:"terminateOnPrMerge,omitempty"`
 	// WorkerHost is where the session runs: omitted lets placement decide,
-	// "local" keeps it on this computer, a server name runs it on that server.
+	// "local" keeps it on this computer, a server name runs it on that server,
+	// "pool" on the least-loaded server of the project's pool (or of every server).
 	WorkerHost string `json:"workerHost,omitempty" maxLength:"32"`
 	// Attachments are files pasted or dropped into the task brief. Each carries
 	// its bytes as standard base64 (no data: URL prefix). The daemon writes them
@@ -1645,6 +1646,24 @@ type CleanupSessionsResponse struct {
 	Skipped     []CleanupSkippedSession `json:"skipped"`
 }
 
+// ExpireDelegatedSessionsRequest is the body of POST /api/v1/sessions/expire-delegated.
+type ExpireDelegatedSessionsRequest struct {
+	RetentionDays int `json:"retentionDays" minimum:"1" maximum:"3650" description:"Days a destroyed remote worker is kept before it is deleted."`
+}
+
+// ExpiredDelegatedSession is one remote worker past its retention period.
+type ExpiredDelegatedSession struct {
+	SessionID    domain.SessionID `json:"sessionId"`
+	TerminatedAt time.Time        `json:"terminatedAt"`
+	Deleted      bool             `json:"deleted" description:"True when the session and its local branch were deleted."`
+	Reason       string           `json:"reason,omitempty" description:"Why the session was kept for now, tried again on the next pass; or, for a deleted session, why its local branch was kept (commits on no remote)."`
+}
+
+// ExpireDelegatedSessionsResponse is the body of POST /api/v1/sessions/expire-delegated.
+type ExpireDelegatedSessionsResponse struct {
+	Expired []ExpiredDelegatedSession `json:"expired"`
+}
+
 // SendSessionMessageRequest is the body of POST /api/v1/sessions/{sessionId}/send.
 type SendSessionMessageRequest struct {
 	// SenderSessionID is cooperative loopback attribution, not authentication.
@@ -1710,7 +1729,8 @@ type DelegateTaskRequest struct {
 	// applies.
 	Pipeline *domain.PipelineSelection `json:"pipeline,omitempty"`
 	// WorkerHost is where the task runs: omitted lets placement decide,
-	// "local" keeps it on this computer, a server name runs it on that server.
+	// "local" keeps it on this computer, a server name runs it on that server,
+	// "pool" on the least-loaded server of the project's pool (or of every server).
 	WorkerHost string `json:"workerHost,omitempty" maxLength:"32"`
 }
 

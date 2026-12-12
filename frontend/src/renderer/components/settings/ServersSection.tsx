@@ -1,5 +1,5 @@
-import { CircleAlert, CircleCheck, Plus, WifiOff } from "@/components/app-icons";
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { CircleAlert, CircleCheck, LoaderCircle, Plus, RefreshCw, WifiOff } from "@/components/app-icons";
+import { useCallback, useId, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -35,6 +35,7 @@ import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 
 export type WorkerHost = components["schemas"]["WorkerHostView"];
 type WorkerHostState = WorkerHost["state"];
+type WorkerHostSignIn = NonNullable<WorkerHost["signIns"]>[number];
 
 export const serversQueryKey = ["worker-hosts"] as const;
 
@@ -60,6 +61,85 @@ async function fetchServers(): Promise<WorkerHost[]> {
 	return data.hosts;
 }
 
+/** Puts refreshed servers into the list, keeping any the refresh did not return. */
+function mergeServers(current: WorkerHost[] | undefined, refreshed: WorkerHost[]): WorkerHost[] | undefined {
+	if (!current) return current;
+	const byName = new Map(refreshed.map((host) => [host.name, host]));
+	return current.map((host) => byName.get(host.name) ?? host);
+}
+
+/**
+ * Refreshes servers on demand: the daemon re-checks them now instead of at its
+ * next poll. It tracks which servers are being refreshed and why a refresh
+ * failed, per server, and for Refresh all.
+ */
+function useServerRefresh() {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(() => new Set());
+	const [allRefreshing, setAllRefreshing] = useState(false);
+	const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
+	const [allError, setAllError] = useState<string | null>(null);
+
+	const mark = useCallback((names: string[], on: boolean) => {
+		setRefreshing((current) => {
+			const next = new Set(current);
+			for (const name of names) {
+				if (on) next.add(name);
+				else next.delete(name);
+			}
+			return next;
+		});
+	}, []);
+	const clearErrors = useCallback((names: string[]) => {
+		setErrors((current) => {
+			const next = { ...current };
+			for (const name of names) delete next[name];
+			return next;
+		});
+	}, []);
+
+	const refresh = useCallback(
+		async (name: string) => {
+			mark([name], true);
+			clearErrors([name]);
+			try {
+				const { data, error } = await apiClient.POST("/api/v1/worker-hosts/{name}/refresh", { params: { path: { name } } });
+				if (error || !data) throw apiErrorException(error);
+				queryClient.setQueryData<WorkerHost[]>(serversQueryKey, (current) => mergeServers(current, [data.host]));
+			} catch (caught) {
+				const reason = caught instanceof Error && caught.message ? caught.message : t("settings.servers.refreshFailedFallback");
+				setErrors((current) => ({ ...current, [name]: reason }));
+			} finally {
+				mark([name], false);
+			}
+		},
+		[clearErrors, mark, queryClient, t],
+	);
+
+	const refreshAll = useCallback(
+		async (names: string[]) => {
+			setAllRefreshing(true);
+			setAllError(null);
+			mark(names, true);
+			clearErrors(names);
+			try {
+				const { data, error } = await apiClient.POST("/api/v1/worker-hosts/refresh");
+				if (error || !data) throw apiErrorException(error);
+				queryClient.setQueryData<WorkerHost[]>(serversQueryKey, (current) => mergeServers(current, data.hosts));
+			} catch (caught) {
+				setAllError(caught instanceof Error && caught.message ? caught.message : t("settings.servers.refreshFailedFallback"));
+			} finally {
+				mark(names, false);
+				setAllRefreshing(false);
+			}
+		},
+		[clearErrors, mark, queryClient, t],
+	);
+
+	return { refreshing, allRefreshing, errors, allError, refresh, refreshAll };
+}
+
 /** The registered servers, refreshed while shown; shared with the placement controls. */
 export function useServersQuery(enabled = true) {
 	return useQuery({
@@ -79,6 +159,7 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 	const [forgetting, setForgetting] = useState<WorkerHost | null>(null);
 	const [updating, setUpdating] = useState<WorkerHost | null>(null);
 	const hosts = servers.data ?? [];
+	const refresher = useServerRefresh();
 
 	return (
 		<>
@@ -88,12 +169,33 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 				titleHidden={titleHidden}
 				grouped
 				action={
-					<Button onClick={() => setAdding(true)} size="sm" type="button" variant="quiet">
-						<Plus aria-hidden="true" className="size-icon-md" />
-						{t("settings.servers.add")}
-					</Button>
+					<div className="flex items-center gap-1">
+						{hosts.length > 0 ? (
+							<Button
+								aria-busy={refresher.allRefreshing}
+								data-testid="servers-refresh-all"
+								disabled={refresher.allRefreshing}
+								onClick={() => void refresher.refreshAll(hosts.map((host) => host.name))}
+								size="sm"
+								type="button"
+								variant="quiet"
+							>
+								<RefreshIcon busy={refresher.allRefreshing} />
+								{refresher.allRefreshing ? t("settings.servers.refreshing") : t("settings.servers.refreshAll")}
+							</Button>
+						) : null}
+						<Button onClick={() => setAdding(true)} size="sm" type="button" variant="quiet">
+							<Plus aria-hidden="true" className="size-icon-md" />
+							{t("settings.servers.add")}
+						</Button>
+					</div>
 				}
 			>
+				{refresher.allError ? (
+					<div className="settings-row-bar text-xs text-error" data-testid="servers-refresh-all-error" role="alert">
+						{t("settings.servers.refreshAllFailed", { reason: refresher.allError })}
+					</div>
+				) : null}
 				{servers.isError ? (
 					<div className="settings-row-bar text-xs text-error" role="alert">
 						{servers.error.message || t("settings.servers.loadFailed")}
@@ -107,6 +209,9 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 						<ServerRow
 							key={host.name}
 							host={host}
+							refreshing={refresher.refreshing.has(host.name)}
+							refreshError={refresher.errors[host.name]}
+							onRefresh={() => void refresher.refresh(host.name)}
 							onEdit={() => setEditing(host)}
 							onRemove={() => setRemoving(host)}
 							onForget={() => setForgetting(host)}
@@ -217,9 +322,70 @@ function ServerUpdateNote({ host }: { host: WorkerHost }) {
 	}
 }
 
-function ServerRow({ host, onEdit, onRemove, onForget, onUpdate }: { host: WorkerHost; onEdit: () => void; onRemove: () => void; onForget: () => void; onUpdate: () => void }) {
+/** The refresh mark: the arrows at rest, a spinner while a refresh runs. */
+function RefreshIcon({ busy }: { busy: boolean }) {
+	return busy ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : <RefreshCw aria-hidden="true" className="size-icon-sm" />;
+}
+
+/** The sign-ins a server is missing, each with the command that signs it in there. */
+export function missingSignIns(host: WorkerHost): WorkerHostSignIn[] {
+	if (host.state !== "needs_sign_in") return [];
+	return (host.signIns ?? []).filter((signIn) => signIn.state === "signed_out");
+}
+
+/** Each missing sign-in on its own line, with the command to run on the server and a copy button. */
+function ServerSignIns({ host, signIns }: { host: WorkerHost; signIns: WorkerHostSignIn[] }) {
 	const { t } = useTranslation();
-	const detail = serverStateDetail(host, t);
+	return (
+		<span className="mt-1 grid gap-1.5" data-testid="server-sign-ins">
+			<span>{t("settings.servers.signInNeeded")}</span>
+			{signIns.map((signIn) =>
+				signIn.fix ? (
+					<span key={signIn.id} className="flex items-center gap-2" data-testid="server-sign-in">
+						<span className="shrink-0 text-foreground">{signIn.label}</span>
+						<Input
+							aria-label={t("settings.servers.signInCommand", { label: signIn.label, name: host.name })}
+							className="font-mono"
+							readOnly
+							value={signIn.fix}
+							onFocus={(event) => event.currentTarget.select()}
+						/>
+						<CopyButton text={signIn.fix} label={t("settings.servers.copyCommand")} copiedLabel={t("settings.servers.copied")} compact />
+					</span>
+				) : (
+					<span key={signIn.id} data-testid="server-sign-in">
+						{t("settings.servers.signInManual", { label: signIn.label })}
+					</span>
+				),
+			)}
+			{signIns.filter((signIn) => signIn.id !== "github").length > 1 ? <span>{t("settings.servers.signInAnyAgent")}</span> : null}
+		</span>
+	);
+}
+
+function ServerRow({
+	host,
+	refreshing,
+	refreshError,
+	onRefresh,
+	onEdit,
+	onRemove,
+	onForget,
+	onUpdate,
+}: {
+	host: WorkerHost;
+	refreshing: boolean;
+	refreshError?: string;
+	onRefresh: () => void;
+	onEdit: () => void;
+	onRemove: () => void;
+	onForget: () => void;
+	onUpdate: () => void;
+}) {
+	const { t } = useTranslation();
+	const signIns = missingSignIns(host);
+	// The sign-in list says what the reason would, command by command.
+	const detail = signIns.length > 0 ? null : serverStateDetail(host, t);
 	const command = host.state === "needs_update" ? host.updateCommand : undefined;
 	const updatable = canUpdateServer(host);
 	// The needs-update notice offers the update itself; any other row that is behind offers it beside Edit.
@@ -253,6 +419,12 @@ function ServerRow({ host, onEdit, onRemove, onForget, onUpdate }: { host: Worke
 						</>
 					) : null}
 					{detail ? <span className="mt-1 block" data-testid="server-detail">{detail}</span> : null}
+					{signIns.length > 0 ? <ServerSignIns host={host} signIns={signIns} /> : null}
+					{refreshError ? (
+						<span className="mt-1 block text-error" data-testid="server-refresh-error" role="alert">
+							{t("settings.servers.refreshFailed", { reason: refreshError })}
+						</span>
+					) : null}
 					{updateInNotice ? <span className="mt-1.5 flex">{updateButton}</span> : null}
 					<ServerUpdateNote host={host} />
 					{command ? (
@@ -270,6 +442,19 @@ function ServerRow({ host, onEdit, onRemove, onForget, onUpdate }: { host: Worke
 				</>
 			}
 		>
+			<Button
+				aria-busy={refreshing}
+				aria-label={refreshing ? t("settings.servers.refreshingLabel", { name: host.name }) : t("settings.servers.refreshLabel", { name: host.name })}
+				data-testid="server-refresh-button"
+				disabled={refreshing}
+				onClick={onRefresh}
+				size="sm"
+				type="button"
+				variant="quiet"
+			>
+				<RefreshIcon busy={refreshing} />
+				{t("settings.servers.refresh")}
+			</Button>
 			{updatable && !updateInNotice ? updateButton : null}
 			<Button aria-label={t("settings.servers.editLabel", { name: host.name })} onClick={onEdit} size="sm" type="button" variant="quiet">
 				{t("settings.servers.edit")}
