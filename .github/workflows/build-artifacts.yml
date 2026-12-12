@@ -159,6 +159,10 @@ jobs:
           MIN_FREE_GB: ${{ vars.AO_MAC_MIN_FREE_GB || '15' }}
         run: |
           set -euo pipefail
+          if ! [[ "$MIN_FREE_GB" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The repository variable AO_MAC_MIN_FREE_GB must be a positive whole number of GB, not '$MIN_FREE_GB'."
+            exit 1
+          fi
           for path in "$RUNNER_TEMP" "$GITHUB_WORKSPACE"; do
             free_kb="$(df -Pk "$path" | awk 'NR == 2 {print $4}')"
             free_gb=$((free_kb / 1024 / 1024))
@@ -471,8 +475,8 @@ jobs:
           path: frontend/dist-artifact/${{ matrix.platform }}.digest.json
           retention-days: 1
           if-no-files-found: error
-      # Delete the job's signing keychain and restore the keychain search list,
-      # also when the build failed or was cancelled. Runs before the workspace
+      # Delete the job's signing keychain and take it off the keychain search
+      # list, also when the build failed or was cancelled. Runs before the workspace
       # is emptied, since the script lives in it.
       - name: Remove the job signing keychain
         if: always() && runner.os == 'macOS' && runner.environment == 'self-hosted'

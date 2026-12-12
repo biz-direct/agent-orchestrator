@@ -6,8 +6,8 @@ name: Mac signing smoke test
 # the CSC_LINK/CSC_KEY_PASSWORD secrets (scripts/mac-signing-keychain.sh, the
 # same path build-artifacts.yml uses), signs a tiny dummy app with the
 # Developer ID identity (hardened runtime, secure timestamp), checks it with
-# codesign and Gatekeeper (spctl), then deletes the keychain and fails unless
-# the user keychain search list is exactly what it was before. No notarization:
+# codesign and Gatekeeper (spctl), then deletes the keychain and fails if it is
+# still on the user keychain search list or left on disk. No notarization:
 # Gatekeeper must recognize the Developer ID signature and report it as
 # "Unnotarized Developer ID".
 #
@@ -117,14 +117,18 @@ jobs:
       - name: Remove the job signing keychain
         if: always()
         run: bash scripts/mac-signing-keychain.sh cleanup
-      - name: Check the keychain search list was restored
+      - name: Check the job keychain is gone
         if: always()
         run: |
           set -euo pipefail
-          security list-keychains -d user > "$RUNNER_TEMP/search-list.after"
-          if [ -f "$RUNNER_TEMP/search-list.before" ] && ! diff -u "$RUNNER_TEMP/search-list.before" "$RUNNER_TEMP/search-list.after"; then
-            echo "::error::The user keychain search list was not restored."
-            exit 1
+          security list-keychains -d user | tee "$RUNNER_TEMP/search-list.after"
+          # Cleanup removes only the job keychain, so a change made to the list
+          # during the job is kept; a missing entry is reported, not failed.
+          if [ -f "$RUNNER_TEMP/search-list.before" ]; then
+            while IFS= read -r entry; do
+              grep -qxF "$entry" "$RUNNER_TEMP/search-list.after" \
+                || echo "::warning::$entry was on the search list before the job and is not now."
+            done < "$RUNNER_TEMP/search-list.before"
           fi
           if grep -q 'ao-signing-' "$RUNNER_TEMP/search-list.after"; then
             echo "::error::A job signing keychain is still on the search list."
@@ -134,7 +138,7 @@ jobs:
             echo "::error::A job signing keychain file was left in RUNNER_TEMP."
             exit 1
           fi
-          echo "Keychain search list restored."
+          echo "Job keychain removed from the search list."
       - name: Clean self-hosted workspace
         if: always()
         continue-on-error: true

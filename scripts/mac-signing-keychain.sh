@@ -12,12 +12,13 @@
 #                                     prints the keychain path and, under Actions,
 #                                     exports AO_SIGNING_KEYCHAIN to GITHUB_ENV
 #   mac-signing-keychain.sh cleanup   deletes this runner's ao-signing-* keychains and takes
-#                                     them off the user search list; never fails
+#                                     only those off the current user search list; never fails
 #
 # It never changes the default keychain and never touches the login keychain;
 # the only shared state it edits is the user keychain search list, where it
 # adds its own keychain first and removes it again (also any left behind by a
-# job that was killed before its cleanup ran).
+# job that was killed before its cleanup ran). Cleanup edits the list as it is
+# then, not a snapshot, so a change made to it during the job is kept.
 set -euo pipefail
 
 PREFIX="ao-signing-"
@@ -85,25 +86,21 @@ create() {
   rm -f "$p12"
   # Let codesign use the key without a prompt (there is no UI in this session).
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$kc" >/dev/null
-  # Remember the list as it was, then put ours first so chain building also
-  # finds the intermediates imported with the .p12.
-  local original
-  original="$(search_list)"
-  [ -n "$original" ] || die "Could not read the user keychain search list."
-  printf '%s\n' "$original" > "$RUNNER_TEMP/${PREFIX}search-list.orig"
-  write_search_list "$kc" "$original" || die "Could not update the user keychain search list."
+  # Put ours first so chain building also finds the intermediates imported
+  # with the .p12.
+  local current
+  current="$(search_list)"
+  [ -n "$current" ] || die "Could not read the user keychain search list."
+  write_search_list "$kc" "$current" || die "Could not update the user keychain search list."
 
   if [ -n "${GITHUB_ENV:-}" ]; then echo "AO_SIGNING_KEYCHAIN=$kc" >> "$GITHUB_ENV"; fi
   echo "$kc"
 }
 
 cleanup() {
-  local entry file original="" current
-  if [ -n "${RUNNER_TEMP:-}" ] && [ -f "$RUNNER_TEMP/${PREFIX}search-list.orig" ]; then
-    original="$(cat "$RUNNER_TEMP/${PREFIX}search-list.orig")"
-  fi
+  local entry file current
   current="$(search_list 2>/dev/null || true)"
-  # Our keychains still on the search list (this job's, or a killed job's).
+  # Our keychains on the search list: this job's, or one a killed job left.
   while IFS= read -r entry; do
     [ -n "$entry" ] || continue
     is_ours "$entry" || continue
@@ -120,14 +117,11 @@ cleanup() {
       rm -f "$file" 2>/dev/null || true
     done
   fi
-  # Restore the list saved by create; without one, just drop our entries.
-  if [ -n "$original" ]; then
-    write_search_list "" "$original" 2>/dev/null || true
-  else
-    current="$(search_list 2>/dev/null || true)"
-    if [ -n "$current" ] && grep -q "/${PREFIX}" <<<"$current"; then
-      write_search_list "" "$current" 2>/dev/null || true
-    fi
+  # delete-keychain normally drops the entry; if one is still listed (say its
+  # file was already gone), remove only our entries from the list as it is now.
+  current="$(search_list 2>/dev/null || true)"
+  if [ -n "$current" ] && grep -q "/${PREFIX}" <<<"$current"; then
+    write_search_list "" "$current" 2>/dev/null || true
   fi
   echo "Keychain search list after cleanup:"
   search_list 2>/dev/null || true
