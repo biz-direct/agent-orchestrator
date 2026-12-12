@@ -132,6 +132,7 @@ describe("ServersSection", () => {
 		renderSection();
 		const form = await openAddForm();
 		expect(form.getByText("Pairing takes this server over from any other computer it was paired with.")).toBeInTheDocument();
+		expect(form.getByLabelText("Worker limit")).toHaveValue(3);
 		fireEvent.change(form.getByLabelText("Worker limit"), { target: { value: "2" } });
 		get.mockResolvedValue({ data: { hosts: [host({ workerLimit: 2 })] } } as never);
 		fireEvent.click(form.getByRole("button", { name: "Add server" }));
@@ -142,11 +143,12 @@ describe("ServersSection", () => {
 		expect(await screen.findByTestId("server-slots")).toHaveTextContent("1 of 2 workers");
 	});
 
-	it("sends no worker limit when the field is left as it is, so pairing a server again keeps its limit", async () => {
+	it("prefills a paired server's limit and keeps it when the field is untouched", async () => {
 		listing([host({ workerLimit: 4 })]);
 		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: { host: host({ workerLimit: 4 }) } } as never);
 		renderSection();
 		const form = await openAddForm();
+		expect(form.getByLabelText("Worker limit")).toHaveValue(4);
 		fireEvent.click(form.getByRole("button", { name: "Add server" }));
 		await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/worker-hosts", {
 			body: { name: "build-box", url: "192.168.68.90:3011", password: "secret" },

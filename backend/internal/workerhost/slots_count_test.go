@@ -2,7 +2,10 @@ package workerhost
 
 import (
 	"context"
+	"net/http"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -13,6 +16,29 @@ import (
 func TestHostLiveCountFollowsSpawnsAndKills(t *testing.T) {
 	ctx := context.Background()
 	svc, _, _, url, _ := newTestService(t, "https://github.com/acme/app")
+	transport := svc.http.Transport
+	var killed atomic.Bool
+	listingStarted := make(chan struct{}, 1)
+	releaseListing := make(chan struct{})
+	defer close(releaseListing)
+	svc.http.Transport = countTestTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodGet && req.URL.Path == "/api/v1/sessions" && killed.Load() {
+			select {
+			case listingStarted <- struct{}{}:
+			default:
+			}
+			select {
+			case <-releaseListing:
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			}
+		}
+		response, err := transport.RoundTrip(req)
+		if err == nil && req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/kill") {
+			killed.Store(true)
+		}
+		return response, err
+	})
 	pairWithLimit(t, svc, url, 10)
 	live := func(want int, when string) {
 		t.Helper()
@@ -34,14 +60,45 @@ func TestHostLiveCountFollowsSpawnsAndKills(t *testing.T) {
 		t.Fatal(err)
 	}
 	live(4, "after a second spawn")
-	if err := svc.KillRemoteSession(ctx, first.ID); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		result := make(chan error, 1)
+		go func() { result <- svc.KillRemoteSession(ctx, first.ID) }()
+		select {
+		case err := <-result:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("kill waited for the live-worker listing")
+		}
+		live(3, "after a kill confirmation")
 	}
-	live(3, "after a kill")
+	select {
+	case <-listingStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("kill did not request a live-worker listing")
+	}
+	killed.Store(false)
 	if _, _, err := svc.RestoreRemoteSession(ctx, first.ID, RestoreInput{}); err != nil {
 		t.Fatal(err)
 	}
 	live(4, "after a restore")
+}
+
+type countTestTransport func(*http.Request) (*http.Response, error)
+
+func (f countTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestLiveCountKeepsKillConfirmationWhenOlderListingReturns(t *testing.T) {
+	var count liveCount
+	workers := []SlotHolder{{ID: "first"}, {ID: "second"}}
+	count.record(workers, count.beginListing())
+	listing := count.beginListing()
+	count.confirm("first", false)
+	count.record(workers, listing)
+	if got, _ := count.total(); got != 1 {
+		t.Fatalf("live workers = %d, want 1 after the older listing", got)
+	}
 }
 
 // The health check counts live workers exactly as a slot claim does: only

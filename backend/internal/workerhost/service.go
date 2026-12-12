@@ -231,7 +231,7 @@ type HostView struct {
 // release and its last update.
 func (s *Service) view(ctx context.Context, h domain.WorkerHost) HostView {
 	v := viewOf(h)
-	if n, ok := s.counts.of(h.Name); ok {
+	if n, ok := s.counts.of(h.Name).total(); ok {
 		v.LiveWorkers = n
 	}
 	if v.State == domain.WorkerHostStateNeedsUpdate && hostIsBehind(v.ProtocolVersion) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -191,39 +192,68 @@ func (claims *hostSlots) admit(self string, holders []SlotHolder) func(started s
 	}
 }
 
-// liveCounts remembers the newest count of each host's live workers, so the
-// count shown beside the limit is the one the limit was last checked against,
-// not the one from the last health check, which can be a spawn or a kill
-// behind.
+// liveCounts tracks each host's last observed live workers and applies confirmed changes between listings.
 type liveCounts struct {
 	mu    sync.Mutex
-	hosts map[string]liveCount
+	hosts map[string]*liveCount
 }
 
 type liveCount struct {
-	n int
-	// at is when the listing behind n was asked for; a listing asked for
-	// earlier never replaces a later one.
-	at time.Time
+	mu        sync.Mutex
+	ids       map[string]struct{}
+	requested uint64
+	applied   uint64
 }
 
-func (l *liveCounts) record(host string, n int, at time.Time) {
+func (l *liveCounts) of(host string) *liveCount {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.hosts == nil {
-		l.hosts = map[string]liveCount{}
+		l.hosts = map[string]*liveCount{}
 	}
-	if prev, ok := l.hosts[host]; ok && at.Before(prev.at) {
-		return
+	if l.hosts[host] == nil {
+		l.hosts[host] = &liveCount{}
 	}
-	l.hosts[host] = liveCount{n: n, at: at}
+	return l.hosts[host]
 }
 
-func (l *liveCounts) of(host string) (int, bool) {
+func (l *liveCount) beginListing() uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	count, ok := l.hosts[host]
-	return count.n, ok
+	l.requested++
+	return l.requested
+}
+
+func (l *liveCount) record(holders []SlotHolder, listing uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if listing < l.applied {
+		return
+	}
+	l.applied = listing
+	l.ids = make(map[string]struct{}, len(holders))
+	for _, holder := range holders {
+		l.ids[holder.ID] = struct{}{}
+	}
+}
+
+func (l *liveCount) confirm(id string, live bool) uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.requested++
+	l.applied = l.requested
+	if live && l.ids != nil {
+		l.ids[id] = struct{}{}
+	} else {
+		delete(l.ids, id)
+	}
+	return l.applied
+}
+
+func (l *liveCount) total() (int, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.ids), l.ids != nil
 }
 
 func (l *liveCounts) forget(host string) {
@@ -232,20 +262,26 @@ func (l *liveCounts) forget(host string) {
 	delete(l.hosts, host)
 }
 
-// recount lists the host's live workers again after this computer started,
-// restored or stopped one there, so its count is current at once. A failure
-// leaves the count to the next health check.
-func (s *Service) recount(ctx context.Context, c *client, host string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recountTimeout)
-	defer cancel()
-	if _, err := s.listLiveWorkers(ctx, c, host, recountTimeout); err != nil {
-		s.log.Debug("worker hosts: recount live workers", "host", host, "error", err)
-	}
+func (s *Service) recount(ctx context.Context, c *client, host, id string, live bool) {
+	count := s.counts.of(host)
+	listing := count.confirm(id, live)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recountTimeout)
+		defer cancel()
+		holders, err := s.readLiveWorkers(ctx, c, recountTimeout)
+		if err != nil {
+			s.log.Debug("worker hosts: recount live workers", "host", host, "error", err)
+			return
+		}
+		if slices.ContainsFunc(holders, func(holder SlotHolder) bool { return holder.ID == id }) == live {
+			count.record(holders, listing)
+		}
+	}()
 }
 
 // liveWorkersOn lists the host's live worker sessions as slot holders.
 func (s *Service) liveWorkersOn(ctx context.Context, c *client, host string) ([]SlotHolder, error) {
-	return s.listLiveWorkers(ctx, c, host, slotCountTimeout)
+	return s.listLiveWorkers(ctx, c, s.counts.of(host), slotCountTimeout)
 }
 
 // listLiveWorkers is the one count of a host's live workers, used by slot
@@ -253,10 +289,18 @@ func (s *Service) liveWorkersOn(ctx context.Context, c *client, host string) ([]
 // lists as a live worker, whatever it is doing (working, idle, waiting,
 // parked, with or without a PR), and nothing else. It records the count as
 // the host's newest.
-func (s *Service) listLiveWorkers(ctx context.Context, c *client, host string, timeout time.Duration) ([]SlotHolder, error) {
+func (s *Service) listLiveWorkers(ctx context.Context, c *client, live *liveCount, timeout time.Duration) ([]SlotHolder, error) {
+	listing := live.beginListing()
+	holders, err := s.readLiveWorkers(ctx, c, timeout)
+	if err == nil {
+		live.record(holders, listing)
+	}
+	return holders, err
+}
+
+func (s *Service) readLiveWorkers(ctx context.Context, c *client, timeout time.Duration) ([]SlotHolder, error) {
 	count := *c
 	count.timeout = timeout
-	asked := s.now()
 	var listed struct {
 		Sessions []struct {
 			ID           string             `json:"id"`
@@ -291,7 +335,6 @@ func (s *Service) listLiveWorkers(ctx context.Context, c *client, host string, t
 		}
 		holders = append(holders, holder)
 	}
-	s.counts.record(host, len(holders), asked)
 	return holders, nil
 }
 
