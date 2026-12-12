@@ -64,6 +64,15 @@ read -r os arch <<<"${AO_WORKER_HOST_UNAME:-$(uname -s) $(uname -m)}"
 for tool in curl sha256sum tar python3 git; do
 	command -v "$tool" >/dev/null || die "$tool is required but was not found"
 done
+# gh before 2.73.0 still asks GitHub for Projects (classic) fields, so
+# `gh pr create` and `gh pr view` fail with GraphQL errors on every repository.
+gh_min=2.73.0
+if command -v gh >/dev/null; then
+	gh_version="$(gh --version 2>/dev/null | awk 'NR == 1 {print $3}')"
+	if [[ -n "$gh_version" && "$(printf '%s\n%s\n' "$gh_min" "$gh_version" | sort -V | head -n1)" != "$gh_min" ]]; then
+		say "warning: gh $gh_version is older than $gh_min; workers' gh pr create/view will fail with GraphQL errors. Install gh from https://cli.github.com/ (the distro package is too old)"
+	fi
+fi
 
 stage="$(mktemp -d)"
 trap 'rm -rf -- "$stage"' EXIT

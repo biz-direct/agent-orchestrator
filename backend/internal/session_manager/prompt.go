@@ -742,6 +742,8 @@ func workerMultiPRPrompt() string {
 
 Right after every ` + "`gh pr create`" + ` (or other PR/MR creation), run ` + "`ao session claim-pr \"$AO_SESSION_ID\" <pr-url> --no-takeover`" + ` unless the PR already shows on this session. Branch attribution runs on a poll and can lag, so do not rely on it. If the claim is refused because another session owns the PR, report it instead of retrying without the flag.
 
+If ` + "`gh pr create`" + ` fails with a GraphQL error (gh releases before 2.73.0 still request removed Projects (classic) fields), open the PR through the REST API instead: ` + "`gh api repos/<owner>/<repo>/pulls -f title=<title> -f head=<branch> -f base=<base> -f body=<body>`" + `, then claim the returned ` + "`html_url`" + ` the same way.
+
 Orchestrator also attributes PRs to this session when the source branch is this session branch or lives under this session namespace.
 
 - If your current branch ends in ` + "`/root`" + `, create independent PR branches as siblings under the same namespace, for example ` + "`<namespace>/<topic>`" + ` from ` + "`<namespace>/root`" + `. Do not create ` + "`<namespace>/root/<topic>`" + `. Name the topic after the change, such as ` + "`<namespace>/dev-warm-cache`" + `, and open the PR from that topic branch, never from ` + "`<namespace>/root`" + ` itself.

@@ -10,6 +10,21 @@ import (
 	"time"
 )
 
+// An empty home keeps tests off a real ~/.claude/.credentials.json (Linux Claude Code keeps one).
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "agentcreds-home-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	_ = os.Setenv("HOME", home)
+	_ = os.Setenv("USERPROFILE", home)
+	_ = os.Unsetenv("CLAUDE_CONFIG_DIR")
+	code := m.Run()
+	_ = os.RemoveAll(home)
+	os.Exit(code)
+}
+
 func envFrom(values map[string]string) Env {
 	return func(name string) string { return values[name] }
 }

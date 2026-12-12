@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -229,6 +230,41 @@ type SendInput struct {
 	Attachment json.RawMessage
 }
 
+// RemotePROwner names the live remote worker whose mirrored view holds an
+// open pull request, so this computer does not give the PR a second owner.
+func (s *Service) RemotePROwner(ctx context.Context, prURL string) (domain.SessionID, bool) {
+	store, err := s.mirrorStore()
+	if err != nil {
+		return "", false
+	}
+	workers, err := store.ListMirroredRemoteWorkers(ctx)
+	if err != nil {
+		return "", false
+	}
+	want := strings.TrimSuffix(strings.TrimSpace(prURL), "/")
+	for _, worker := range workers {
+		if worker.Mirror.Gone {
+			continue
+		}
+		var view struct {
+			IsTerminated bool `json:"isTerminated"`
+			PRs          []struct {
+				URL   string `json:"url"`
+				State string `json:"state"`
+			} `json:"prs"`
+		}
+		if json.Unmarshal(worker.Mirror.Snapshot, &view) != nil || view.IsTerminated {
+			continue
+		}
+		for _, pr := range view.PRs {
+			if pr.State != "merged" && pr.State != "closed" && strings.EqualFold(strings.TrimSuffix(pr.URL, "/"), want) {
+				return domain.SessionID(worker.SessionID), true
+			}
+		}
+	}
+	return "", false
+}
+
 // SendRemoteSession delivers a message to a remote worker through its host.
 func (s *Service) SendRemoteSession(ctx context.Context, sessionID string, in SendInput) error {
 	_, c, host, err := s.owned(ctx, sessionID)
@@ -253,6 +289,26 @@ func (s *Service) SendRemoteSession(ctx context.Context, sessionID string, in Se
 	}
 	s.requestSync(host.Name, sessionID)
 	return nil
+}
+
+// ClaimRemotePR attaches a pull request to a remote worker through its host,
+// which resolves the PR against its own clone of the project. It returns the
+// host's claim response unchanged.
+func (s *Service) ClaimRemotePR(ctx context.Context, sessionID, pr string, allowTakeover bool) (json.RawMessage, error) {
+	_, c, host, err := s.owned(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if err := refuseUnreachable(host); err != nil {
+		return nil, err
+	}
+	var claimed json.RawMessage
+	body := map[string]any{"pr": pr, "allowTakeover": allowTakeover}
+	if err := c.do(ctx, http.MethodPost, sessionPath(sessionID, "pr/claim"), nil, body, &claimed); err != nil {
+		return nil, forwardFailure(err)
+	}
+	s.requestSync(host.Name, sessionID)
+	return claimed, nil
 }
 
 // KillRemoteSession terminates a remote worker on its host. Its branch stays
@@ -311,7 +367,7 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		RestoreMode string          `json:"restoreMode"`
 		Session     json.RawMessage `json:"session"`
 	}
-	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), map[string]string{domain.WorkerPlacementHeader: "1"}, body, &restored); err != nil {
+	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), s.placementHeaders(ctx), body, &restored); err != nil {
 		return RemoteSession{}, "", forwardFailure(err)
 	}
 	worker = s.recordSnapshot(ctx, worker, restored.Session)
@@ -359,6 +415,18 @@ func forwardFailure(err error) error {
 	}
 }
 
+// placementHeaders mark a call that starts a worker on the host and carry the
+// user's time zone, which the host records for its agent prompts.
+func (s *Service) placementHeaders(ctx context.Context) map[string]string {
+	headers := map[string]string{domain.WorkerPlacementHeader: "1"}
+	if s.userTimeZone != nil {
+		if zone := s.userTimeZone(ctx); zone != "" {
+			headers[clienttz.Header] = zone
+		}
+	}
+	return headers
+}
+
 // SpawnInput describes a worker to start on a host for a local project.
 type SpawnInput struct {
 	// Host is the server to start on; with Host empty, Pool lists the
@@ -384,9 +452,6 @@ type SpawnInput struct {
 	TerminateOnPRMerge *bool
 	FastMode           bool
 	AutoCompactWindow  string
-	// NormalWorker is the explicit choice of an ordinary worker over the
-	// project's default pipeline.
-	NormalWorker bool
 }
 
 // SpawnRemoteSession starts a worker on the host. On first use for a project
@@ -448,16 +513,15 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 	if in.FastMode {
 		request["fastMode"] = true
 	}
-	if in.NormalWorker {
-		request["pipeline"] = domain.PipelineSelection{Mode: domain.PipelineModeNormalWorker}
-	}
+	// A pipeline never runs on a server, so the host's default pipeline must not take the worker over.
+	request["pipeline"] = domain.PipelineSelection{Mode: domain.PipelineModeNormalWorker}
 	var spawned struct {
 		Session json.RawMessage `json:"session"`
 	}
 	if sending != nil {
 		sending()
 	}
-	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", map[string]string{domain.WorkerPlacementHeader: "1"}, request, &spawned); err != nil {
+	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", s.placementHeaders(ctx), request, &spawned); err != nil {
 		return RemoteSession{}, refusedBeforeStart(err), forwardFailure(err)
 	}
 	facts := factsOf(spawned.Session)

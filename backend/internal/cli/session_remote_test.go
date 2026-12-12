@@ -49,3 +49,30 @@ func TestSessionListNamesTheServerOfRemoteWorkers(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionListAndGetShowTheCheckedOutBranch(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	remote := sessionDTO{
+		ID: "vm-app-1", ProjectID: "app", Kind: "worker", Status: "working",
+		Branch:      "orchestrator/vm-app-1/root",
+		BranchState: &branchStateDTO{Branch: "orchestrator/vm-app-1/fix-clock", Commits: 2, Unpushed: 2},
+		WorkerHost:  &sessionWorkerHostDTO{Name: "vm", State: "connected"},
+	}
+	remote.Activity.State = "active"
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	if err := writeSessionList(cmd, []sessionDTO{remote}, nil, 0, 0, 0, now); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "orchestrator/vm-app-1/fix-clock") || strings.Contains(out.String(), "/root") {
+		t.Fatalf("the list must show the branch the worker has checked out:\n%s", out.String())
+	}
+	if got, want := formatBranchState(remote), "orchestrator/vm-app-1/fix-clock (2 commits, not pushed)"; got != want {
+		t.Fatalf("formatBranchState = %q, want %q", got, want)
+	}
+	remote.BranchState = nil
+	if got := checkedOutBranch(remote); got != "orchestrator/vm-app-1/root" {
+		t.Fatalf("without an observed branch the recorded one is shown, got %q", got)
+	}
+}

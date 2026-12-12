@@ -127,6 +127,9 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 	if err := requireRepository(prURL); err != nil {
 		return ClaimPRResult{}, err
 	}
+	if err := s.refuseRemoteOwner(ctx, prURL, id); err != nil {
+		return ClaimPRResult{}, err
+	}
 	if s.scm == nil || s.prClaimer == nil {
 		return ClaimPRResult{}, ErrSCMUnavailable
 	}
@@ -198,6 +201,94 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 		res.TakenOverFrom = []domain.SessionID{outcome.PreviousOwner}
 	}
 	return res, nil
+}
+
+// refuseRemoteOwner refuses a claim of a PR that a live worker on a server,
+// other than the claimant, owns. A server cannot hand a PR over, so taking it
+// over is refused as well.
+func (s *Service) refuseRemoteOwner(ctx context.Context, prURL string, claimant domain.SessionID) error {
+	if s.remotePROwner == nil {
+		return nil
+	}
+	owner, ok := s.remotePROwner(ctx, prURL)
+	if !ok || owner == claimant {
+		return nil
+	}
+	return apierr.Conflict("PR_CLAIMED_BY_REMOTE_WORKER",
+		"PR is owned by worker "+string(owner)+" on a server, which cannot hand it over; stop that worker first",
+		map[string]any{"ownerSessionId": string(owner)})
+}
+
+// prOwnershipStore reads and releases a PR's owner on this computer.
+type prOwnershipStore interface {
+	GetPR(ctx context.Context, url string) (domain.PullRequest, bool, error)
+	ReleasePR(ctx context.Context, url string, owner domain.SessionID) error
+}
+
+// RemotePRClaim is a claim for a worker on a server, checked against the
+// PR's owner on this computer.
+type RemotePRClaim struct {
+	URL        string
+	PR         domain.PullRequest
+	LocalOwner domain.SessionID
+	// OwnerActive reports that LocalOwner is a live session that is told the
+	// PR moved.
+	OwnerActive bool
+}
+
+// PrepareRemotePRClaim resolves a claim for a worker on a server against
+// the local project and applies the ownership rules of a local claim: a PR a
+// live session here owns is refused unless allowTakeover, and so is one
+// another server's worker owns.
+func (s *Service) PrepareRemotePRClaim(ctx context.Context, projectID domain.ProjectID, claimant domain.SessionID, ref string, allowTakeover bool) (RemotePRClaim, error) {
+	project, ok, err := s.store.GetProject(ctx, string(projectID))
+	if err != nil {
+		return RemotePRClaim{}, errors.Errorf("project %s: %w", projectID, err)
+	}
+	if !ok {
+		return RemotePRClaim{}, apierr.Invalid("PROJECT_NOT_RESOLVABLE", "Project is not registered or has no repo — register it with `ao project add`", nil)
+	}
+	prURL, _, err := normalizePRRef(ref, firstNonEmpty(project.Config.CanonicalRepoURL, project.RepoOriginURL))
+	if err != nil {
+		return RemotePRClaim{}, err
+	}
+	if err := s.refuseRemoteOwner(ctx, prURL, claimant); err != nil {
+		return RemotePRClaim{}, err
+	}
+	claim := RemotePRClaim{URL: prURL}
+	owners, ok := s.store.(prOwnershipStore)
+	if !ok {
+		return claim, nil
+	}
+	pr, found, err := owners.GetPR(ctx, prURL)
+	if err != nil || !found {
+		return claim, err
+	}
+	rec, live, err := s.store.GetSession(ctx, pr.SessionID)
+	if err != nil {
+		return RemotePRClaim{}, errors.Errorf("get %s: %w", pr.SessionID, err)
+	}
+	claim.PR, claim.LocalOwner = pr, pr.SessionID
+	claim.OwnerActive = live && !rec.IsTerminated
+	if claim.OwnerActive && !allowTakeover {
+		return RemotePRClaim{}, ports.PRClaimedByActiveSessionError{Owner: pr.SessionID}
+	}
+	return claim, nil
+}
+
+// CompleteRemotePRClaim releases the PR here once the server's worker holds
+// it, and tells a live previous owner, as a local takeover does.
+func (s *Service) CompleteRemotePRClaim(ctx context.Context, claim RemotePRClaim, claimant domain.SessionID) {
+	owners, ok := s.store.(prOwnershipStore)
+	if claim.LocalOwner == "" || !ok {
+		return
+	}
+	if err := owners.ReleasePR(ctx, claim.PR.URL, claim.LocalOwner); err != nil && s.logger != nil {
+		s.logger.Warn("claim: release pr taken by a server worker", "pr", claim.PR.URL, "session", claim.LocalOwner, "err", err)
+	}
+	if claim.OwnerActive && s.prMoved != nil {
+		s.prMoved(context.WithoutCancel(ctx), claim.LocalOwner, claimant, claim.PR)
+	}
 }
 
 // createdPRClaimTimeout bounds the background claim of one created PR,

@@ -348,5 +348,5 @@ func (m *Manager) botSystemPrompt(ctx context.Context, src SessionSource, id dom
 	if src.Kind != domain.KindBot && output == domain.RequestedOutputArtifact {
 		additional = append(additional, artifactOutputPrompt)
 	}
-	return buildBotSystemPromptText(src.Kind, src.promptContext(), userTimeZone(ctx, m.dataDir), additional)
+	return buildBotSystemPromptText(src.Kind, src.promptContext(), UserTimeZone(ctx, m.dataDir), additional)
 }

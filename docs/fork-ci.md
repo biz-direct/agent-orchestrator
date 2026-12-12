@@ -53,7 +53,7 @@ Before every push, run the full proof from the repository root:
 scripts/fork-proof.sh
 ```
 
-It runs the guard tests, the Go format check, build, vet, tests and lint, then the frontend typecheck and unit tests. The fork's own tests (pipelines, crews, work gates, Prompts and worker rules, telemetry off, archive keeps artifacts) are part of those suites. `scripts/fork-proof.sh backend`, `frontend` or `guards` runs one part. It removes the `AO_*` variables an AO session exports, and runs the two suites that load `better-sqlite3` under Node 22 when the default Node is newer.
+It runs the guard tests, the Go format check, build, vet, tests and lint, then the frontend typecheck and unit tests. The fork's own tests (pipelines, crews, work gates, Prompts and worker rules, telemetry off, archive keeps artifacts) are part of those suites. `scripts/fork-proof.sh backend`, `frontend` or `guards` runs one part. Before the frontend typecheck it runs `npm ci` in `packages/product-ui` when that install is missing or stale (the frontend tsconfig resolves `@aoagents/product-ui` from its source), and fails early with a hint when `frontend/node_modules` is missing. It removes the `AO_*` variables an AO session exports, and runs the two suites that load `better-sqlite3` under Node 22 when the default Node is newer.
 
 Any workflow can still be run by hand from the Actions tab (`workflow_dispatch`).
 

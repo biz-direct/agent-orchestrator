@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -39,6 +40,7 @@ type fakeHost struct {
 	actions []string
 	// placed lists the calls that carried the worker-placement header.
 	placed  []string
+	zones   []string
 	reports []remoteReport
 	// delay holds back the answers to the Setup calls (clone, spawn, restore)
 	// and to the session listing, to exercise the per-call timeouts.
@@ -89,6 +91,7 @@ type fakeHost struct {
 	configs           map[string]map[string]any
 	rulesFail         bool
 	configFail        bool
+	configTooNew      bool
 	calls             []string
 	// cloneRefusals makes a clone of these URLs answer 400 GIT_CLONE_FAILED
 	// with the given message, as git refusing it; cloneAttempts records the
@@ -325,6 +328,10 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			write(w, http.StatusBadRequest, map[string]any{"code": "INVALID_CONFIG", "message": "agentRulesFile not found"})
 			return
 		}
+		if f.configTooNew {
+			write(w, http.StatusBadRequest, map[string]any{"code": "INVALID_JSON", "message": "Invalid JSON body"})
+			return
+		}
 		if f.configs == nil {
 			f.configs = map[string]map[string]any{}
 		}
@@ -338,6 +345,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.calls = append(f.calls, "spawn")
 		if r.Header.Get(domain.WorkerPlacementHeader) == "1" {
 			f.placed = append(f.placed, "spawn")
+			f.zones = append(f.zones, r.Header.Get(clienttz.Header))
 		}
 		if refusal := f.spawnRefusal; refusal != nil {
 			f.mu.Unlock()
@@ -391,6 +399,24 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		}
 		write(w, http.StatusNotFound, map[string]any{"code": "SESSION_NOT_FOUND", "message": "Unknown session"})
 	}))
+	mux.HandleFunc("POST /api/v1/sessions/{id}/pr/claim", authed(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			PR            string `json:"pr"`
+			AllowTakeover bool   `json:"allowTakeover"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.session(r.PathValue("id")) == nil {
+			write(w, http.StatusNotFound, map[string]any{"code": "SESSION_NOT_FOUND", "message": "Unknown session"})
+			return
+		}
+		f.actions = append(f.actions, fmt.Sprintf("%s:claim %s takeover=%t", r.PathValue("id"), body.PR, body.AllowTakeover))
+		session := f.session(r.PathValue("id"))
+		prs, _ := session["prs"].([]any)
+		session["prs"] = append(prs, map[string]any{"url": body.PR, "number": 145, "state": "open"})
+		write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": r.PathValue("id"), "prs": []any{}, "branchChanged": true, "takenOverFrom": []any{}})
+	}))
 	mux.HandleFunc("POST /api/v1/sessions/{id}/{action}", authed(func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("action") == "restore" {
 			f.wait()
@@ -405,6 +431,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.actions = append(f.actions, r.PathValue("id")+":"+r.PathValue("action"))
 		if r.Header.Get(domain.WorkerPlacementHeader) == "1" {
 			f.placed = append(f.placed, r.PathValue("action"))
+			f.zones = append(f.zones, r.Header.Get(clienttz.Header))
 		}
 		f.calls = append(f.calls, r.PathValue("action"))
 		switch r.PathValue("action") {
@@ -1107,7 +1134,7 @@ func TestRemoteWorkersFollowThisComputersRulesAndProjectSettings(t *testing.T) {
 	keep := false
 	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{
 		Host: "vm", LocalProjectID: "app", Prompt: "do it", TrackerProvider: "gitlab", IssueID: "42",
-		TerminateOnPRMerge: &keep, FastMode: true, AutoCompactWindow: "500k", NormalWorker: true,
+		TerminateOnPRMerge: &keep, FastMode: true, AutoCompactWindow: "500k",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1194,11 +1221,12 @@ func TestRemoteWorkersFollowThisComputersRulesAndProjectSettings(t *testing.T) {
 
 func TestRemoteSpawnRefusedWhenHostRejectsRules(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		fail func(*fakeHost)
+		name, code string
+		fail       func(*fakeHost)
 	}{
-		{"global worker rules", func(h *fakeHost) { h.rulesFail = true }},
-		{"project settings", func(h *fakeHost) { h.configFail = true }},
+		{"global worker rules", "WORKER_HOST_RULES_SYNC_FAILED", func(h *fakeHost) { h.rulesFail = true }},
+		{"project settings", "WORKER_HOST_RULES_SYNC_FAILED", func(h *fakeHost) { h.configFail = true }},
+		{"settings the host's release does not know", "WORKER_HOST_NEEDS_UPDATE", func(h *fakeHost) { h.configTooNew = true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -1208,8 +1236,8 @@ func TestRemoteSpawnRefusedWhenHostRejectsRules(t *testing.T) {
 			}
 			host.set(tc.fail)
 			_, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
-			if apiCode(err) != "WORKER_HOST_RULES_SYNC_FAILED" || !strings.Contains(apiMessage(err), "Server vm did not accept") {
-				t.Fatalf("spawn error = %v, want WORKER_HOST_RULES_SYNC_FAILED", err)
+			if apiCode(err) != tc.code || !strings.Contains(apiMessage(err), "Server vm ") {
+				t.Fatalf("spawn error = %v, want %s", err, tc.code)
 			}
 			host.mu.Lock()
 			spawned := len(host.spawned)
@@ -1250,6 +1278,7 @@ func TestForgetChecksAgainBeforeCallingAServerGone(t *testing.T) {
 
 func TestRemoteSpawnAndRestoreSayTheWorkerIsPlacedByAController(t *testing.T) {
 	svc, host, _, _ := pairedWithClone(t)
+	svc.userTimeZone = func(context.Context) string { return "America/Edmonton" }
 	ctx := context.Background()
 	spawned, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
 	if err != nil {
@@ -1262,5 +1291,8 @@ func TestRemoteSpawnAndRestoreSayTheWorkerIsPlacedByAController(t *testing.T) {
 	defer host.mu.Unlock()
 	if strings.Join(host.placed, ",") != "spawn,restore" {
 		t.Fatalf("calls with the placement header = %q, want spawn and restore", host.placed)
+	}
+	if strings.Join(host.zones, ",") != "America/Edmonton,America/Edmonton" {
+		t.Fatalf("time zones sent = %q, want the user's zone on spawn and restore", host.zones)
 	}
 }
