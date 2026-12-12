@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -65,7 +67,7 @@ func (m *Manager) deleteLocalBranch(ctx context.Context, id domain.SessionID, re
 		return kept
 	}
 	current, err := aoprocess.CommandContext(ctx, "git", "-C", repo, "rev-parse", "--verify", "--quiet", ref).Output()
-	if err != nil || string(current) != string(head) {
+	if err != nil || !bytes.Equal(current, head) {
 		m.logger.Warn("delete: could not verify local branch is unchanged", "sessionID", id, "branch", branch, "error", err)
 		return fmt.Sprintf("branch %s kept: could not verify that it stayed unchanged during the check", branch)
 	}
@@ -101,7 +103,7 @@ func workerBranchOnRemote(ctx context.Context, repo, branch, tip string, prs []d
 	fetch.Env = append(fetch.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
 	aoprocess.ConfigureTreeCancellation(fetch)
 	if err := fetch.Run(); err != nil {
-		return false, fmt.Errorf("refresh origin before branch cleanup: %w", err)
+		return false, errors.Errorf("refresh origin before branch cleanup: %w", err)
 	}
 
 	args := []string{"--no-replace-objects", "-C", repo, "for-each-ref", "--count=1", "--format=%(refname)", "--contains=" + tip}
