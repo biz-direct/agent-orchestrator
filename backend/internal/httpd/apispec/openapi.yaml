@@ -23902,7 +23902,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Check a worker host's state now
+      summary: Older name of refreshWorkerHost
       tags:
       - worker-hosts
   /api/v1/worker-hosts/{name}/live/*:
@@ -24166,6 +24166,66 @@ paths:
         does not answer
       tags:
       - worker-hosts
+  /api/v1/worker-hosts/{name}/refresh:
+    post:
+      operationId: refreshWorkerHost
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Re-run a worker host's full check now (reachability, identity and protocol,
+        release and update capability, slots, sign-ins) and record it. Concurrent
+        refreshes share one check; one within a few seconds of the last returns the
+        state it recorded
+      tags:
+      - worker-hosts
   /api/v1/worker-hosts/{name}/update:
     post:
       operationId: updateWorkerHostRelease
@@ -24229,6 +24289,32 @@ paths:
         of this fork (this computer's own by default); the update runs on the host
         and the host's update field reports it. Refused with WORKER_HOST_UPDATE_WOULD_STOP_WORKERS
         (listing the sessions) when its restart would stop them, unless forced
+      tags:
+      - worker-hosts
+  /api/v1/worker-hosts/refresh:
+    post:
+      operationId: refreshAllWorkerHosts
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListWorkerHostsResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Refresh every worker host now, as refreshWorkerHost does for each,
+        and list them
       tags:
       - worker-hosts
   /api/v1/worker-placement:
@@ -30963,6 +31049,29 @@ components:
       required:
       - days
       - hours
+      type: object
+    ControllersWorkerHostSignIn:
+      properties:
+        fix:
+          description: The command to run on the host to sign in, when one is known.
+          type: string
+        id:
+          description: github, or the coding agent's id such as claude-code.
+          type: string
+        label:
+          description: The sign-in's name for the user, such as GitHub or Claude Code.
+          type: string
+        state:
+          description: 'unknown: the check failed or the host could not tell.'
+          enum:
+          - signed_in
+          - signed_out
+          - unknown
+          type: string
+      required:
+      - id
+      - label
+      - state
       type: object
     ControllersWorkerHostUpdateView:
       properties:
@@ -41979,11 +42088,18 @@ components:
           description: Days a destroyed worker's conversation and branch are kept
             on the host.
           type: integer
+        signIns:
+          description: 'The sign-ins the last check observed on the host: GitHub,
+            then each coding agent installed there. Absent until a check reached them
+            since this daemon started, or when the host could not be checked.'
+          items:
+            $ref: '#/components/schemas/ControllersWorkerHostSignIn'
+          type: array
         state:
           description: 'Last observed state. needs_sign_in means GitHub or a coding
-            agent is not signed in on the host. needs_update means the host speaks
-            a worker-host protocol this computer does not support: it takes no new
-            workers until updated.'
+            agent is not signed in on the host; signIns says which. needs_update means
+            the host speaks a worker-host protocol this computer does not support:
+            it takes no new workers until updated.'
           enum:
           - unknown
           - connected

@@ -72,6 +72,12 @@ type fakeHost struct {
 	agentAuth string
 	// agentDiagnostics, when set, are the installed agent's auth check codes.
 	agentDiagnostics []string
+	// codexAuth, when set, installs Codex with this authentication state.
+	codexAuth string
+	// identityCalls counts identity probes, one per health check;
+	// identityHold, when set, holds each probe until it is closed.
+	identityCalls int
+	identityHold  chan struct{}
 	// reportsStall, when set, holds every report listing until it is closed;
 	// reportsAsked receives a value as each listing starts waiting.
 	reportsStall chan struct{}
@@ -136,8 +142,12 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 	}
 	mux.HandleFunc("GET /api/v1/identity", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
-		id, protocol, legacy, refusal := f.identity, f.protocol, f.legacy, f.identityRefusal
+		f.identityCalls++
+		id, protocol, legacy, refusal, hold := f.identity, f.protocol, f.legacy, f.identityRefusal, f.identityHold
 		f.mu.Unlock()
+		if hold != nil {
+			<-hold
+		}
 		if refusal != nil {
 			write(w, refusal.Status, map[string]any{"code": refusal.Code, "message": refusal.Message})
 			return
@@ -183,13 +193,17 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		if f.agentAuth != "" {
 			claude = f.agentAuth
 		}
+		codex := map[string]any{"id": "codex", "installation": map[string]any{"state": "not_installed"}, "authentication": map[string]any{"state": "unknown"}}
+		if f.codexAuth != "" {
+			codex = map[string]any{"id": "codex", "label": "Codex CLI", "installation": map[string]any{"state": "installed"}, "authentication": map[string]any{"state": f.codexAuth}}
+		}
 		diagnostics := make([]map[string]any, 0, len(f.agentDiagnostics))
 		for _, code := range f.agentDiagnostics {
 			diagnostics = append(diagnostics, map[string]any{"method": "provider_validation", "code": code, "source": "credentials-file", "provider": "firstParty"})
 		}
 		write(w, http.StatusOK, map[string]any{"agents": []map[string]any{
 			{"id": "claude-code", "installation": map[string]any{"state": "installed"}, "authentication": map[string]any{"state": claude, "diagnostics": diagnostics}},
-			{"id": "codex", "installation": map[string]any{"state": "not_installed"}, "authentication": map[string]any{"state": "unknown"}},
+			codex,
 		}})
 	}))
 	mux.HandleFunc("POST /api/v1/remote-host/account-token", func(w http.ResponseWriter, r *http.Request) {

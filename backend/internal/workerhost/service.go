@@ -123,6 +123,15 @@ type Service struct {
 	updates    map[string]*UpdateView
 	reserved   map[string]bool
 	releases   map[string]string
+	// signIns are the sign-ins each server's last health check observed;
+	// also guarded by updateMu.
+	signIns map[string][]SignIn
+
+	// refreshMu guards refreshes: the refresh of each server under way, and
+	// when each server's last refresh finished.
+	refreshMu   sync.Mutex
+	refreshing  map[string]*refreshCall
+	refreshedAt map[string]time.Time
 
 	liveTransport http.RoundTripper
 	live          liveViews
@@ -179,6 +188,10 @@ type HostView struct {
 	// Update is the last update this computer started on the host since it
 	// started, or nil.
 	Update *UpdateView `json:"update,omitempty"`
+	// SignIns are the sign-ins the last health check observed on the host:
+	// GitHub, then each coding agent installed there. Empty until a check
+	// reached them since this daemon started, or when it could not.
+	SignIns []SignIn `json:"signIns,omitempty"`
 }
 
 // view is viewOf with the command that updates a host that is behind, its
@@ -191,6 +204,7 @@ func (s *Service) view(h domain.WorkerHost) HostView {
 	v.Version = s.releaseOf(h.Name)
 	v.UpdateAvailable = s.updateAvailable(v.State, v.ProtocolVersion, v.Version)
 	v.Update = s.updateOf(h.Name)
+	v.SignIns = s.signInsOf(h.Name)
 	return v
 }
 

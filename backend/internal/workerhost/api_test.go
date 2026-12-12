@@ -94,6 +94,12 @@ type hostJSON struct {
 	IdleNoticeMinutes int    `json:"idleNoticeMinutes"`
 	ProtocolVersion   int    `json:"protocolVersion"`
 	UpdateCommand     string `json:"updateCommand"`
+	SignIns           []struct {
+		ID    string `json:"id"`
+		Label string `json:"label"`
+		State string `json:"state"`
+		Fix   string `json:"fix"`
+	} `json:"signIns"`
 }
 
 type apiReply struct {
@@ -207,6 +213,7 @@ func TestAPIRefusesToPairWithItself(t *testing.T) {
 }
 
 func TestAPIReportsEachHostState(t *testing.T) {
+	workerhost.NoRefreshCooldown(t)
 	fake := workerhost.StartFakeHost(t)
 	api := newControllerAPI(t, fake, "h_local")
 	if reply := api.pair("vm", fake.URL, nil); reply.Status != http.StatusCreated {
@@ -227,9 +234,9 @@ func TestAPIReportsEachHostState(t *testing.T) {
 	fake.SetGitHubSignedOut(true)
 	check("needs_sign_in", "GitHub")
 	fake.SetAgentSignedOut(true)
-	check("needs_sign_in", "GitHub and a coding agent")
+	check("needs_sign_in", "Sign in to GitHub and Claude Code on the server: run `gh auth login` and `claude auth login` there")
 	fake.SetGitHubSignedOut(false)
-	check("needs_sign_in", "coding agent")
+	check("needs_sign_in", "Sign in to Claude Code on the server")
 	fake.SetAgentSignedOut(false)
 	check("connected", "")
 
@@ -324,6 +331,7 @@ func TestSpikePairedHostsAreCarriedOver(t *testing.T) {
 // release from before protocol versions, is shown as needs_update with the
 // command that updates it, and refuses new workers with its own code.
 func TestAPIMarksHostNeedsUpdate(t *testing.T) {
+	workerhost.NoRefreshCooldown(t)
 	fake := workerhost.StartFakeHost(t)
 	api := newControllerAPI(t, fake, "h_local")
 	paired := api.pair("vm", fake.URL, nil)
@@ -385,4 +393,44 @@ func TestAPIPairsLegacyHostAsNeedsUpdate(t *testing.T) {
 	if paired.Status != http.StatusCreated || paired.Host.State != "needs_update" || paired.Host.ProtocolVersion != 0 {
 		t.Fatalf("pair a legacy host = %d %s %+v", paired.Status, paired.Code, paired.Host)
 	}
+}
+
+// Refresh re-checks a server through the API, one or all, and says which
+// sign-in is missing with the command that fixes it.
+func TestAPIRefreshesServers(t *testing.T) {
+	fake := workerhost.StartFakeHost(t)
+	api := newControllerAPI(t, fake, "h_local")
+	// A server may be named refresh; its own routes still reach it.
+	if paired := api.pair("refresh", fake.URL, nil); paired.Status != http.StatusCreated {
+		t.Fatalf("pair status = %d (%s)", paired.Status, paired.Code)
+	}
+	if got := api.call(http.MethodGet, "/worker-hosts/refresh", nil); got.Status != http.StatusOK || got.Host.Name != "refresh" {
+		t.Fatalf("GET /worker-hosts/refresh = %d %+v", got.Status, got.Host)
+	}
+
+	fake.SetGitHubSignedOut(true)
+	one := api.call(http.MethodPost, "/worker-hosts/refresh/refresh", nil)
+	if one.Status != http.StatusOK || one.Host.State != "needs_sign_in" {
+		t.Fatalf("refresh = %d %+v", one.Status, one.Host)
+	}
+	if !strings.Contains(one.Host.StateReason, "Sign in to GitHub on the server: run `gh auth login` there") {
+		t.Fatalf("reason = %q", one.Host.StateReason)
+	}
+	if len(one.Host.SignIns) != 2 || one.Host.SignIns[0].ID != "github" || one.Host.SignIns[0].State != "signed_out" || one.Host.SignIns[0].Fix != "gh auth login" ||
+		one.Host.SignIns[1].ID != "claude-code" || one.Host.SignIns[1].State != "signed_in" {
+		t.Fatalf("sign-ins = %+v", one.Host.SignIns)
+	}
+
+	all := api.call(http.MethodPost, "/worker-hosts/refresh", nil)
+	if all.Status != http.StatusOK || len(all.Hosts) != 1 || all.Hosts[0].Name != "refresh" || all.Hosts[0].State != "needs_sign_in" {
+		t.Fatalf("refresh all = %d %+v", all.Status, all.Hosts)
+	}
+	// check is the older name of refresh.
+	if check := api.call(http.MethodPost, "/worker-hosts/refresh/check", nil); check.Status != http.StatusOK || check.Host.State != "needs_sign_in" {
+		t.Fatalf("check = %d %+v", check.Status, check.Host)
+	}
+	if missing := api.call(http.MethodPost, "/worker-hosts/nope/refresh", nil); missing.Status != http.StatusNotFound || missing.Code != "WORKER_HOST_NOT_FOUND" {
+		t.Fatalf("refresh unknown = %d %s", missing.Status, missing.Code)
+	}
+	api.assertNoCredentialLeak()
 }

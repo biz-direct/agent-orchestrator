@@ -7741,7 +7741,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Check a worker host's state now */
+        /** Older name of refreshWorkerHost */
         post: operations["checkWorkerHost"];
         delete?: never;
         options?: never;
@@ -7770,6 +7770,23 @@ export interface paths {
         patch: operations["patchWorkerHostLive"];
         trace?: never;
     };
+    "/api/v1/worker-hosts/{name}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Re-run a worker host's full check now (reachability, identity and protocol, release and update capability, slots, sign-ins) and record it. Concurrent refreshes share one check; one within a few seconds of the last returns the state it recorded */
+        post: operations["refreshWorkerHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/worker-hosts/{name}/update": {
         parameters: {
             query?: never;
@@ -7781,6 +7798,23 @@ export interface paths {
         put?: never;
         /** Tell a worker host to update itself to a checksum-verified release of this fork (this computer's own by default); the update runs on the host and the host's update field reports it. Refused with WORKER_HOST_UPDATE_WOULD_STOP_WORKERS (listing the sessions) when its restart would stop them, unless forced */
         post: operations["updateWorkerHostRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh every worker host now, as refreshWorkerHost does for each, and list them */
+        post: operations["refreshAllWorkerHosts"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10492,6 +10526,19 @@ export interface components {
             offset?: number;
             /** @description IANA time zone that days and hours are bucketed in. Defaults to UTC. */
             timeZone?: string;
+        };
+        ControllersWorkerHostSignIn: {
+            /** @description The command to run on the host to sign in, when one is known. */
+            fix?: string;
+            /** @description github, or the coding agent's id such as claude-code. */
+            id: string;
+            /** @description The sign-in's name for the user, such as GitHub or Claude Code. */
+            label: string;
+            /**
+             * @description unknown: the check failed or the host could not tell.
+             * @enum {string}
+             */
+            state: "signed_in" | "signed_out" | "unknown";
         };
         ControllersWorkerHostUpdateView: {
             /** Format: date-time */
@@ -14744,8 +14791,10 @@ export interface components {
             protocolVersion: number;
             /** @description Days a destroyed worker's conversation and branch are kept on the host. */
             retentionDays: number;
+            /** @description The sign-ins the last check observed on the host: GitHub, then each coding agent installed there. Absent until a check reached them since this daemon started, or when the host could not be checked. */
+            signIns?: components["schemas"]["ControllersWorkerHostSignIn"][];
             /**
-             * @description Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated.
+             * @description Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host; signIns says which. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated.
              * @enum {string}
              */
             state: "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
@@ -45021,6 +45070,83 @@ export interface operations {
             };
         };
     };
+    refreshWorkerHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     updateWorkerHostRelease: {
         parameters: {
             query?: never;
@@ -45093,6 +45219,44 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    refreshAllWorkerHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListWorkerHostsResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

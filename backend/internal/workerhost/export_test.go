@@ -13,6 +13,14 @@ const (
 	TestHostID   = testHostID
 )
 
+// NoRefreshCooldown lets every refresh in the test check the server, for
+// tests that change the server between refreshes.
+func NoRefreshCooldown(t *testing.T) {
+	old := refreshCooldown
+	refreshCooldown = 0
+	t.Cleanup(func() { refreshCooldown = old })
+}
+
 // FakeHost is a running fake worker host the API tests can change.
 type FakeHost struct {
 	host   *fakeHost
