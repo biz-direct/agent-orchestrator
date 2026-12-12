@@ -341,6 +341,9 @@ func (s *Service) KillRemoteSession(ctx context.Context, sessionID string) error
 	return nil
 }
 
+// longHostActions restart the worker's agent on the host, so like restore they are not bound by requestTimeout.
+var longHostActions = map[string]bool{"resume-agent": true}
+
 // UpdateRemoteSession forwards a session mutation to the worker's host and returns the updated worker and the host's answer.
 func (s *Service) UpdateRemoteSession(ctx context.Context, sessionID, method, action string, body any) (RemoteSession, json.RawMessage, error) {
 	worker, c, host, err := s.owned(ctx, sessionID)
@@ -354,8 +357,12 @@ func (s *Service) UpdateRemoteSession(ctx context.Context, sessionID, method, ac
 	if action != "" {
 		path = sessionPath(sessionID, action)
 	}
+	call := c
+	if longHostActions[action] {
+		call = c.setupCall()
+	}
 	var answer json.RawMessage
-	if err := c.do(ctx, method, path, nil, body, &answer); err != nil {
+	if err := call.do(ctx, method, path, nil, body, &answer); err != nil {
 		return RemoteSession{}, nil, forwardFailure(err)
 	}
 	var updated struct {

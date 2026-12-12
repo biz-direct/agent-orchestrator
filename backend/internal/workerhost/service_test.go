@@ -42,7 +42,7 @@ type fakeHost struct {
 	placed  []string
 	zones   []string
 	reports []remoteReport
-	// delay holds back the answers to the Setup calls (clone, spawn, restore)
+	// delay holds back the answers to the Setup calls (clone, spawn, restore, resume-agent)
 	// and to the session listing, to exercise the per-call timeouts.
 	delay time.Duration
 	// listOnArrival lists a spawned session as soon as its request arrives,
@@ -426,7 +426,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": r.PathValue("id"), "prs": []any{}, "branchChanged": true, "takenOverFrom": []any{}})
 	}))
 	mux.HandleFunc("POST /api/v1/sessions/{id}/{action}", authed(func(w http.ResponseWriter, r *http.Request) {
-		if r.PathValue("action") == "restore" {
+		if r.PathValue("action") == "restore" || r.PathValue("action") == "resume-agent" {
 			f.wait()
 		}
 		f.mu.Lock()
@@ -1031,7 +1031,7 @@ func TestSpawnReusesTheHostNamedProject(t *testing.T) {
 	}
 }
 
-// Regression: clone, spawn and restore run the host project's Setup and must
+// Regression: clone, spawn, restore and resume-agent start an agent on the host and must
 // not be cut off by the short per-call timeout that bounds other calls.
 func TestSetupCallsAreNotBoundByRequestTimeout(t *testing.T) {
 	saved := requestTimeout
@@ -1052,6 +1052,9 @@ func TestSetupCallsAreNotBoundByRequestTimeout(t *testing.T) {
 	}
 	if _, _, err := svc.RestoreRemoteSession(ctx, "vm-app-1", RestoreInput{}); err != nil {
 		t.Fatalf("a slow restore must finish: %v", err)
+	}
+	if _, _, err := svc.UpdateRemoteSession(ctx, "vm-app-1", http.MethodPost, "resume-agent", struct{}{}); err != nil {
+		t.Fatalf("a slow forwarded resume-agent must finish: %v", err)
 	}
 	// A short call stays bounded.
 	if err := svc.KillRemoteSession(ctx, "vm-app-1"); err != nil {
