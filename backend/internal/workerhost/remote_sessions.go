@@ -409,9 +409,6 @@ type SpawnInput struct {
 	TerminateOnPRMerge *bool
 	FastMode           bool
 	AutoCompactWindow  string
-	// NormalWorker is the explicit choice of an ordinary worker over the
-	// project's default pipeline.
-	NormalWorker bool
 }
 
 // SpawnRemoteSession starts a worker on the host. On first use for a project
@@ -468,9 +465,8 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	if in.FastMode {
 		request["fastMode"] = true
 	}
-	if in.NormalWorker {
-		request["pipeline"] = domain.PipelineSelection{Mode: domain.PipelineModeNormalWorker}
-	}
+	// A pipeline never runs on a server, so the host's default pipeline must not take the worker over.
+	request["pipeline"] = domain.PipelineSelection{Mode: domain.PipelineModeNormalWorker}
 	var spawned struct {
 		Session json.RawMessage `json:"session"`
 	}

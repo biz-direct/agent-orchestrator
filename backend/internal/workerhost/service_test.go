@@ -1102,7 +1102,7 @@ func TestRemoteWorkersFollowThisComputersRulesAndProjectSettings(t *testing.T) {
 	keep := false
 	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{
 		Host: "vm", LocalProjectID: "app", Prompt: "do it", TrackerProvider: "gitlab", IssueID: "42",
-		TerminateOnPRMerge: &keep, FastMode: true, AutoCompactWindow: "500k", NormalWorker: true,
+		TerminateOnPRMerge: &keep, FastMode: true, AutoCompactWindow: "500k",
 	}); err != nil {
 		t.Fatal(err)
 	}

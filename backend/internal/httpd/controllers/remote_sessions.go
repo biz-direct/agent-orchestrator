@@ -203,7 +203,6 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), IssueID: string(in.IssueID),
 		ApprovalMode: string(approval), TrackerProvider: string(in.TrackerProvider),
 		TerminateOnPRMerge: in.TerminateOnPRMerge, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
-		NormalWorker: in.Pipeline != nil,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -280,7 +279,6 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		Model: domain.SanitizeControlChars(strings.TrimSpace(in.Model)), Effort: effort, Mode: string(in.Mode),
 		Branch: domain.SanitizeControlChars(strings.TrimSpace(in.Branch)), BaseBranch: strings.TrimSpace(in.BaseBranch),
 		ApprovalMode: string(in.ApprovalMode), FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
-		NormalWorker: in.Pipeline != nil,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)

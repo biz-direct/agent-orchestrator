@@ -324,6 +324,18 @@ func TestAPIStartsAnExplicitNormalWorkerOnTheServer(t *testing.T) {
 	if pipeline, _ := spawned[0]["pipeline"].(map[string]any); pipeline["mode"] != "normal_worker" {
 		t.Fatalf("the server must run it as an ordinary worker too: %+v", spawned[0])
 	}
+	if got := api.call(http.MethodPost, "/sessions/vm-app-1/kill", map[string]any{}); got.Status != http.StatusOK {
+		t.Fatalf("kill: %+v", got)
+	}
+	if got := api.call(http.MethodPost, "/sessions", map[string]any{"projectId": "app", "workerHost": "vm"}); got.Status != http.StatusCreated {
+		t.Fatalf("spawn without a pipeline: %+v", got)
+	}
+	if spawned = fake.Spawned(); len(spawned) != 2 {
+		t.Fatalf("spawned = %+v", spawned)
+	}
+	if pipeline, _ := spawned[1]["pipeline"].(map[string]any); pipeline["mode"] != "normal_worker" {
+		t.Fatalf("a remote spawn must always ask for an ordinary worker, so the host's default pipeline cannot take it over: %+v", spawned[1])
+	}
 }
 
 func TestAPIMirrorFollowsTheHostAndShowsUnreachable(t *testing.T) {
