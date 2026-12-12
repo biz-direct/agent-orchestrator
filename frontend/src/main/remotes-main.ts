@@ -9,11 +9,11 @@ import type { RemoteRegistry } from "./remote-registry";
 import { ACCOUNT_TOKEN, DEVICE_TOKEN_PREFIX, addRemote, holdsAccountToken, holdsPairingPassword, readRemotes, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
 import { captureMainError, ExpectedIpcError } from "./main-error-capture";
 import { isUnreachableFetchError } from "./network-unreachable";
+import { resolveDesktopStateDir } from "./desktop-paths";
 
 // An isolated desktop run must not read or write the real user's credentials.
-// Without an override, keep the existing ~/.ao location.
-export function remotesFilePath(): string {
-	return path.join(process.env.AO_DATA_DIR?.trim() || path.join(os.homedir(), ".ao"), "remotes.json");
+export function remotesFilePath(isPackaged: boolean): string {
+	return path.join(process.env.AO_DATA_DIR?.trim() || resolveDesktopStateDir(os.homedir(), isPackaged), "remotes.json");
 }
 
 type RunFile = (file: string, args: string[], options: { timeout: number }) => Promise<{ stdout: string }>;

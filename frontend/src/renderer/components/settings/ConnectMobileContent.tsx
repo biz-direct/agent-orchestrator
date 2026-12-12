@@ -400,7 +400,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		options?: { ifListed?: boolean; url?: string },
 	): Promise<{ linked: string; added: string; failed: boolean }> => {
 		setLinkError("");
-		// A development build must not publish its temporary ~/.ao/dev identity
+		// A development build must not publish its temporary ~/.ao-dev identity
 		// beside the installed app's. Allow access remains available when a
 		// developer explicitly wants an account listing, and regenerating
 		// credentials refreshes that existing listing with { ifListed: true }.

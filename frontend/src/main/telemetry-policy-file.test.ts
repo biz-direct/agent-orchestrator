@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TelemetryPolicyAuthority, nodeTelemetryPolicyFileSystem, readTelemetryOptInSync, resolveDesktopDataDir } from "./telemetry-policy-file";
+import { isolateDesktopWorkerEnvironment } from "./desktop-paths";
 
 const dirs: string[] = [];
 const makeDir = async () => {
@@ -200,5 +201,20 @@ describe("TelemetryPolicyAuthority", () => {
 it("resolves one absolute data directory against the daemon launch cwd", () => {
 	expect(resolveDesktopDataDir({ AO_DATA_DIR: "relative-data" }, "/home/ao", "/work/checkout", false)).toBe("/work/checkout/relative-data");
 	expect(resolveDesktopDataDir({}, "/home/ao", "/work/checkout", true)).toBe("/home/ao/.ao/data");
-	expect(resolveDesktopDataDir({}, "/home/ao", "/work/checkout", false)).toBe("/home/ao/.ao/dev/data");
+	expect(resolveDesktopDataDir({}, "/home/ao", "/work/checkout", false)).toBe("/home/ao/.ao-dev/data");
+});
+
+it("discards inherited worker daemon paths and port only for unpackaged worker launches", () => {
+	const overrides = { AO_DATA_DIR: "/host/data", AO_RUN_FILE: "/host/running.json", AO_PORT: "3000" };
+	const worker = { ...overrides, AO_SESSION_ID: "worker-1" };
+	const packagedWorker = { ...worker };
+	const standalone = { ...overrides };
+
+	isolateDesktopWorkerEnvironment(worker, false);
+	isolateDesktopWorkerEnvironment(packagedWorker, true);
+	isolateDesktopWorkerEnvironment(standalone, false);
+
+	expect(worker).toEqual({ AO_SESSION_ID: "worker-1" });
+	expect(packagedWorker).toEqual({ ...overrides, AO_SESSION_ID: "worker-1" });
+	expect(standalone).toEqual(overrides);
 });

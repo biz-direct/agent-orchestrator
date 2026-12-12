@@ -2,15 +2,16 @@
 
 Read and follow [`AGENTS.md`](AGENTS.md) for repository layout, commands, coding conventions, and hard rules.
 
-## App state lives under `~/.ao` only
+## Installed and development app state
 
-All app state, the daemon's data dir, `running.json`, worktrees, and the Electron
-supervisor's `userData` (Chromium cache, cookies, local/session storage, crash
-dumps), must resolve under `~/.ao` (overridable via `AO_DATA_DIR`/`AO_RUN_FILE`).
+Installed app state defaults to `~/.ao`. The unpackaged desktop app defaults to
+`~/.ao-dev` so it can run on a worker host alongside the installed daemon.
+`AO_DATA_DIR` and `AO_RUN_FILE` override the daemon paths.
 Never write AO state to `~/Library/Application Support` or any other OS-default
 app-data location. The read exceptions are an explicit user-initiated import
 from a validated Chrome, Firefox, or Safari profile: read known source files
-without modifying them and keep snapshots and results under `~/.ao`; and chat
+without modifying them and keep snapshots and results in the app's state
+directory; and chat
 import reading Conductor's `com.conductor.app/conductor.db` with SQLite
 `mode=ro`, never writing or checkpointing it. One
 write exception is Chrome mode's native-messaging host manifest, which Chrome
@@ -22,8 +23,9 @@ holding only the `ao serve --foreground` command line and environment. The CLI i
 (`scripts/install.sh`) writes one `~/.local/bin/ao` launcher (or
 `$AO_INSTALL_BIN_DIR/ao`) that runs `~/.ao/host/current/resources/daemon/ao`
 and holds no AO state.
-`frontend/src/main.ts` pins Electron's `userData` to
-`~/.ao/electron`; do not remove that override. See the hard rule in `AGENTS.md`.
+`frontend/src/main.ts` pins Electron's `userData` to `~/.ao/electron` in
+packaged builds and `~/.ao-dev/electron` in development. `AO_DEV_ELECTRON_DIR`
+overrides the development profile. See the hard rule in `AGENTS.md`.
 
 ## Design system
 
