@@ -2,7 +2,7 @@ import { Server, WifiOff } from "@/components/app-icons";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { cn } from "../lib/utils";
-import type { SessionWorkerHost } from "../types/workspace";
+import type { SessionWorkerHost, WorkerPoolChoice } from "../types/workspace";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 /**
@@ -41,6 +41,33 @@ export function workerHostStateWord(workerHost: SessionWorkerHost, t: TFunction)
 	}
 }
 
+/** A skipped pool server with why, in a word: "vm (full)". */
+function poolSkipLabel(skip: WorkerPoolChoice["skipped"][number], t: TFunction): string {
+	switch (skip.code) {
+		case "WORKER_HOST_FULL":
+			return t("workerHost.poolChoice.skip.full", { host: skip.host });
+		case "WORKER_HOST_UNREACHABLE":
+			return t("workerHost.poolChoice.skip.unreachable", { host: skip.host });
+		case "WORKER_HOST_NEEDS_SIGN_IN":
+			return t("workerHost.poolChoice.skip.needsSignIn", { host: skip.host });
+		case "WORKER_HOST_NEEDS_UPDATE":
+			return t("workerHost.poolChoice.skip.needsUpdate", { host: skip.host });
+		default:
+			return t("workerHost.poolChoice.skip.other", { host: skip.host });
+	}
+}
+
+/**
+ * Why a worker placed from a pool runs on its server: the rule that picked
+ * it, the free slots it had, and the servers skipped with why.
+ */
+export function workerHostPoolChoiceText(choice: WorkerPoolChoice, t: TFunction): string {
+	const params = { pool: choice.pool.join(", "), free: choice.freeSlots, limit: choice.workerLimit };
+	const picked = choice.rule === "round_robin" ? t("workerHost.poolChoice.roundRobin", params) : t("workerHost.poolChoice.leastLoaded", params);
+	if (choice.skipped.length === 0) return picked;
+	return `${picked}. ${t("workerHost.poolChoice.skipped", { servers: choice.skipped.map((skip) => poolSkipLabel(skip, t)).join(", ") })}`;
+}
+
 /** The server needs the user (sign in, update), not just time. */
 function workerHostNeedsUser(workerHost: SessionWorkerHost): boolean {
 	return workerHost.state === "needs_sign_in" || workerHost.state === "needs_update";
@@ -66,13 +93,14 @@ export function WorkerHostMark({
 }) {
 	const { t } = useTranslation();
 	const description = workerHostDescription(workerHost, t);
+	const poolChoice = workerHost.poolChoice ? workerHostPoolChoiceText(workerHost.poolChoice, t) : undefined;
 	const stateWord = workerHostStateWord(workerHost, t);
 	const tone = workerHostNeedsUser(workerHost) ? "text-status-in-review" : "text-muted-foreground";
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<span
-					aria-label={description}
+					aria-label={poolChoice ? `${description}. ${poolChoice}` : description}
 					className={cn(
 						"inline-flex min-w-0 shrink-0 items-center gap-1",
 						variant === "label" && "max-w-1/2 shrink",
@@ -91,7 +119,14 @@ export function WorkerHostMark({
 					) : null}
 				</span>
 			</TooltipTrigger>
-			<TooltipContent side="top">{description}</TooltipContent>
+			<TooltipContent side="top">
+				{poolChoice ? (
+					<span className="flex max-w-72 flex-col gap-0.5">
+						<span>{description}</span>
+						<span>{poolChoice}</span>
+					</span>
+				) : description}
+			</TooltipContent>
 		</Tooltip>
 	);
 }

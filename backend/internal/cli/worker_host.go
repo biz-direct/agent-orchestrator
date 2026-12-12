@@ -19,21 +19,44 @@ const workerHostPasswordEnv = "AO_WORKER_HOST_PASSWORD" //nolint:gosec // the na
 
 // workerHostView mirrors a paired worker host from the daemon API.
 type workerHostView struct {
-	Name              string            `json:"name"`
-	URL               string            `json:"url"`
-	HostID            string            `json:"hostId"`
-	AddedAt           time.Time         `json:"addedAt"`
-	State             string            `json:"state"`
-	StateReason       string            `json:"stateReason,omitempty"`
-	LiveWorkers       int               `json:"liveWorkers"`
-	CheckedAt         *time.Time        `json:"checkedAt,omitempty"`
-	WorkerLimit       int               `json:"workerLimit"`
-	RetentionDays     int               `json:"retentionDays"`
-	IdleNoticeMinutes int               `json:"idleNoticeMinutes"`
-	UpdateCommand     string            `json:"updateCommand,omitempty"`
-	Version           string            `json:"version,omitempty"`
-	UpdateAvailable   bool              `json:"updateAvailable"`
-	Update            *workerHostUpdate `json:"update,omitempty"`
+	Name              string             `json:"name"`
+	URL               string             `json:"url"`
+	HostID            string             `json:"hostId"`
+	AddedAt           time.Time          `json:"addedAt"`
+	State             string             `json:"state"`
+	StateReason       string             `json:"stateReason,omitempty"`
+	LiveWorkers       int                `json:"liveWorkers"`
+	CheckedAt         *time.Time         `json:"checkedAt,omitempty"`
+	WorkerLimit       int                `json:"workerLimit"`
+	RetentionDays     int                `json:"retentionDays"`
+	IdleNoticeMinutes int                `json:"idleNoticeMinutes"`
+	UpdateCommand     string             `json:"updateCommand,omitempty"`
+	Version           string             `json:"version,omitempty"`
+	UpdateAvailable   bool               `json:"updateAvailable"`
+	Update            *workerHostUpdate  `json:"update,omitempty"`
+	SignIns           []workerHostSignIn `json:"signIns,omitempty"`
+}
+
+// workerHostSignIn mirrors one sign-in a worker needs on a host.
+type workerHostSignIn struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	State string `json:"state"`
+	Fix   string `json:"fix,omitempty"`
+}
+
+// describeWorkerHostSignIn is one line about a sign-in on a host.
+func describeWorkerHostSignIn(signIn workerHostSignIn) string {
+	switch signIn.State {
+	case "signed_in":
+		return "signed in"
+	case "signed_out":
+		if signIn.Fix != "" {
+			return "signed out; run on the server: " + signIn.Fix
+		}
+		return "signed out; sign in on the server"
+	}
+	return "could not be checked"
 }
 
 // workerHostUpdate mirrors the last update this computer started on a host.
@@ -79,6 +102,9 @@ func printWorkerHost(out io.Writer, host workerHostView) error {
 	if u := host.Update; u != nil {
 		_, _ = fmt.Fprintf(tw, "Last update:\t%s\n", describeWorkerHostUpdate(*u))
 	}
+	for _, signIn := range host.SignIns {
+		_, _ = fmt.Fprintf(tw, "%s:\t%s\n", signIn.Label, describeWorkerHostSignIn(signIn))
+	}
 	if host.CheckedAt != nil {
 		_, _ = fmt.Fprintf(tw, "Checked:\t%s\n", host.CheckedAt.Local().Format(time.RFC3339))
 	}
@@ -117,26 +143,7 @@ func newWorkerHostCommand(ctx *commandContext) *cobra.Command {
 				_, err := fmt.Fprintln(cmd.OutOrStdout(), "No worker hosts paired. Add one with `ao worker-host add <name> --url <address>`.")
 				return err
 			}
-			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			_, _ = fmt.Fprintln(tw, "NAME\tADDRESS\tSTATE\tWORKERS\tREASON")
-			for _, host := range res.Hosts {
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d/%d\t%s\n", host.Name, host.URL, workerHostStateLabel(host.State), host.LiveWorkers, host.WorkerLimit, host.StateReason)
-			}
-			if err := tw.Flush(); err != nil {
-				return err
-			}
-			for _, host := range res.Hosts {
-				if host.UpdateAvailable {
-					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nServer %s runs an older release; update it with: ao worker-host update %s\n", host.Name, host.Name); err != nil {
-						return err
-					}
-				} else if host.UpdateCommand != "" {
-					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nUpdate %s by running on it:\n  %s\n", host.Name, host.UpdateCommand); err != nil {
-						return err
-					}
-				}
-			}
-			return nil
+			return printWorkerHosts(cmd.OutOrStdout(), res.Hosts)
 		},
 	})
 	root.AddCommand(&cobra.Command{
@@ -151,24 +158,87 @@ func newWorkerHostCommand(ctx *commandContext) *cobra.Command {
 			return printWorkerHost(cmd.OutOrStdout(), res.Host)
 		},
 	})
-	root.AddCommand(&cobra.Command{
-		Use: "check <name>", Short: "Check a worker host's state now", Args: usageArgs(cobra.ExactArgs(1)),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			var res struct {
-				Host workerHostView `json:"host"`
-			}
-			if err := ctx.postJSON(cmd.Context(), "worker-hosts/"+url.PathEscape(args[0])+"/check", struct{}{}, &res); err != nil {
-				return err
-			}
-			return printWorkerHost(cmd.OutOrStdout(), res.Host)
-		},
-	})
+	root.AddCommand(newWorkerHostRefreshCommand(ctx))
 	root.AddCommand(newWorkerHostSetCommand(ctx))
 	root.AddCommand(newWorkerHostUpdateCommand(ctx))
 	root.AddCommand(newWorkerHostPlacementCommand(ctx))
 	root.AddCommand(newWorkerHostRemoveCommand(ctx))
 	root.AddCommand(newWorkerHostSpawnCommand(ctx))
 	return root
+}
+
+// printWorkerHosts lists hosts as a table, then how to update each one that
+// needs it and how to sign in on each one that needs a sign-in.
+func printWorkerHosts(out io.Writer, hosts []workerHostView) error {
+	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "NAME\tADDRESS\tSTATE\tWORKERS\tREASON")
+	for _, host := range hosts {
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d/%d\t%s\n", host.Name, host.URL, workerHostStateLabel(host.State), host.LiveWorkers, host.WorkerLimit, host.StateReason)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	for _, host := range hosts {
+		if host.UpdateAvailable {
+			if _, err := fmt.Fprintf(out, "\nServer %s runs an older release; update it with: ao worker-host update %s\n", host.Name, host.Name); err != nil {
+				return err
+			}
+		} else if host.UpdateCommand != "" {
+			if _, err := fmt.Fprintf(out, "\nUpdate %s by running on it:\n  %s\n", host.Name, host.UpdateCommand); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func newWorkerHostRefreshCommand(ctx *commandContext) *cobra.Command {
+	return &cobra.Command{
+		Use: "refresh [name]", Aliases: []string{"check"},
+		Short: "Check a worker host's state now, or every host's",
+		Long: "Re-check a worker host now instead of waiting for the next check, which runs every 30 seconds:\n" +
+			"whether it answers as itself, its release and whether this computer can update it, its live\n" +
+			"workers, and whether GitHub and a coding agent are signed in on it (and how to sign in there if\n" +
+			"not). Use it right after signing in on the server, fixing its network or updating it. Without a\n" +
+			"name it checks every paired host. Refreshes running at once share one check, and one within a\n" +
+			"few seconds of the last shows the state that check recorded.",
+		Args: usageArgs(cobra.MaximumNArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				var res struct {
+					Hosts []workerHostView `json:"hosts"`
+				}
+				if err := ctx.postJSON(cmd.Context(), "worker-hosts/refresh", struct{}{}, &res); err != nil {
+					return err
+				}
+				if len(res.Hosts) == 0 {
+					_, err := fmt.Fprintln(cmd.OutOrStdout(), "No worker hosts paired. Add one with `ao worker-host add <name> --url <address>`.")
+					return err
+				}
+				if err := printWorkerHosts(cmd.OutOrStdout(), res.Hosts); err != nil {
+					return err
+				}
+				for _, host := range res.Hosts {
+					for _, signIn := range host.SignIns {
+						if signIn.State != "signed_out" {
+							continue
+						}
+						if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\n%s on %s: %s\n", signIn.Label, host.Name, describeWorkerHostSignIn(signIn)); err != nil {
+							return err
+						}
+					}
+				}
+				return nil
+			}
+			var res struct {
+				Host workerHostView `json:"host"`
+			}
+			if err := ctx.postJSON(cmd.Context(), "worker-hosts/"+url.PathEscape(args[0])+"/refresh", struct{}{}, &res); err != nil {
+				return err
+			}
+			return printWorkerHost(cmd.OutOrStdout(), res.Host)
+		},
+	}
 }
 
 func newWorkerHostRemoveCommand(ctx *commandContext) *cobra.Command {

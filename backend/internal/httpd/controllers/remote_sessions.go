@@ -34,8 +34,9 @@ type RemoteSessionRouter interface {
 // SessionWorkerHost names the worker host a remote worker runs on and what
 // this computer last knew about that host.
 type SessionWorkerHost struct {
-	Name  string                 `json:"name" description:"Name this computer saved the worker host under."`
-	State domain.WorkerHostState `json:"state" enum:"unknown,connected,unreachable,needs_sign_in,needs_update" description:"The host's last known state. While it is unreachable the session's status is its last known one."`
+	Name       string                 `json:"name" description:"Name this computer saved the worker host under."`
+	State      domain.WorkerHostState `json:"state" enum:"unknown,connected,unreachable,needs_sign_in,needs_update" description:"The host's last known state. While it is unreachable the session's status is its last known one."`
+	PoolChoice *WorkerPoolChoiceView  `json:"poolChoice,omitempty" description:"How this server was picked, for a worker placed from a pool of servers."`
 }
 
 // remoteSessionID reports whether the request's session belongs to a worker
@@ -68,7 +69,7 @@ func (c *SessionsController) remoteSessionView(rs workerhost.RemoteSession) Sess
 	if view.PRs == nil {
 		view.PRs = []SessionPRFacts{}
 	}
-	view.WorkerHost = &SessionWorkerHost{Name: rs.Host, State: rs.HostState}
+	view.WorkerHost = &SessionWorkerHost{Name: rs.Host, State: rs.HostState, PoolChoice: poolChoiceView(rs.PoolChoice)}
 	return view
 }
 
@@ -213,12 +214,12 @@ func remoteSpawnHost(in SpawnSessionRequest) string {
 	return host
 }
 
-func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request, in SpawnSessionRequest, host string, placement *SpawnPlacement) {
+func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request, in SpawnSessionRequest, host string, pool []string, placement *SpawnPlacement) {
 	if c.Remote == nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_UNAVAILABLE", "This daemon cannot run sessions on a server", nil)
 		return
 	}
-	if refuseRemoteSpawn(w, r, host, remoteSpawnUnsupported(in.Kind, len(in.Attachments) > 0 || referencesStagedAttachments(in.Prompt), runsPipeline(in.Pipeline), in.RequestedOutput, in.AccountID)) {
+	if refuseRemoteSpawn(w, r, remoteTarget(host, pool), remoteSpawnUnsupported(in.Kind, len(in.Attachments) > 0 || referencesStagedAttachments(in.Prompt), runsPipeline(in.Pipeline), in.RequestedOutput, in.AccountID)) {
 		return
 	}
 	approval, err := c.remoteSpawnApproval(r.Context(), in)
@@ -227,7 +228,7 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	rs, err := c.Remote.SpawnRemoteSession(r.Context(), workerhost.SpawnInput{
-		Host: host, LocalProjectID: string(in.ProjectID), ClientRequestID: in.ClientRequestID,
+		Host: host, Pool: pool, LocalProjectID: string(in.ProjectID), ClientRequestID: in.ClientRequestID,
 		DisplayName: strings.TrimSpace(in.DisplayName), Prompt: in.Prompt, Harness: string(in.Harness),
 		Model: strings.TrimSpace(in.Model), Effort: strings.TrimSpace(in.Effort), Mode: string(in.Mode),
 		Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), IssueID: string(in.IssueID),
@@ -238,7 +239,7 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: c.remoteSessionView(rs), Placement: placement})
+	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: c.remoteSessionView(rs), Placement: placedFromPool(placement, rs)})
 }
 
 // remoteSpawnApproval is the approval mode a remote worker starts with. The
@@ -281,6 +282,14 @@ func remoteSpawnUnsupported(kind domain.SessionKind, attachments, pipeline bool,
 	return ""
 }
 
+// remoteTarget names where a remote spawn goes, for its refusals.
+func remoteTarget(host string, pool []string) string {
+	if host == "" && len(pool) > 0 {
+		return "the server pool (" + strings.Join(pool, ", ") + ")"
+	}
+	return host
+}
+
 func refuseRemoteSpawn(w http.ResponseWriter, r *http.Request, host, unsupported string) bool {
 	if unsupported == "" {
 		return false
@@ -291,12 +300,12 @@ func refuseRemoteSpawn(w http.ResponseWriter, r *http.Request, host, unsupported
 
 // delegateRemote starts a task from the New Task composer on a server. The
 // server's own daemon names it and picks the project's agent when none is set.
-func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Request, in DelegateTaskRequest, host string, placement *SpawnPlacement) {
+func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Request, in DelegateTaskRequest, host string, pool []string, placement *SpawnPlacement) {
 	if c.Remote == nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_UNAVAILABLE", "This daemon cannot run sessions on a server", nil)
 		return
 	}
-	if refuseRemoteSpawn(w, r, host, remoteSpawnUnsupported(domain.KindWorker, len(in.Attachments) > 0 || referencesStagedAttachments(in.Brief), runsPipeline(in.Pipeline), "", in.AccountID)) {
+	if refuseRemoteSpawn(w, r, remoteTarget(host, pool), remoteSpawnUnsupported(domain.KindWorker, len(in.Attachments) > 0 || referencesStagedAttachments(in.Brief), runsPipeline(in.Pipeline), "", in.AccountID)) {
 		return
 	}
 	effort := ""
@@ -304,7 +313,7 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		effort = strings.TrimSpace(*in.Effort)
 	}
 	rs, err := c.Remote.SpawnRemoteSession(r.Context(), workerhost.SpawnInput{
-		Host: host, LocalProjectID: string(in.ProjectID), ClientRequestID: in.ClientRequestID,
+		Host: host, Pool: pool, LocalProjectID: string(in.ProjectID), ClientRequestID: in.ClientRequestID,
 		Prompt: domain.SanitizeControlChars(in.Brief), Harness: string(in.Agent),
 		Model: domain.SanitizeControlChars(strings.TrimSpace(in.Model)), Effort: effort, Mode: string(in.Mode),
 		Branch: domain.SanitizeControlChars(strings.TrimSpace(in.Branch)), BaseBranch: strings.TrimSpace(in.BaseBranch),
@@ -314,7 +323,7 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusAccepted, DelegateTaskResponse{OK: true, WorkerID: domain.SessionID(rs.ID), Placement: placement})
+	envelope.WriteJSON(w, http.StatusAccepted, DelegateTaskResponse{OK: true, WorkerID: domain.SessionID(rs.ID), Placement: placedFromPool(placement, rs)})
 }
 
 // stagedAttachmentPath is a file the composer staged into a prepared worktree

@@ -11,7 +11,7 @@ import { SessionTopbarPortal } from "./SessionTopbarPortal";
 import { Button } from "./ui/button";
 import { Label } from "./ui/label";
 import { Textarea } from "./ui/textarea";
-import { WorkerHostMark } from "./WorkerHostMark";
+import { WorkerHostMark, workerHostPoolChoiceText } from "./WorkerHostMark";
 
 const isMac = isMacPlatform();
 const isLinux = isLinuxPlatform();
@@ -87,6 +87,11 @@ export function RemoteWorkerPane({
 						<p className="text-sm text-muted-foreground">
 							{unreachable ? t("workerHost.pane.unreachableHint", { host }) : t("workerHost.pane.description")}
 						</p>
+						{session.workerHost.poolChoice ? (
+							<p className="text-xs text-muted-foreground" data-testid="remote-worker-pool-choice">
+								{workerHostPoolChoiceText(session.workerHost.poolChoice, t)}
+							</p>
+						) : null}
 					</div>
 					<div className="flex flex-col gap-2">
 						<Label htmlFor={`remote-worker-message-${session.id}`}>{t("workerHost.pane.messageLabel")}</Label>

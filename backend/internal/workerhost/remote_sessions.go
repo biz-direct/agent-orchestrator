@@ -55,6 +55,9 @@ type RemoteSession struct {
 	HostState      domain.WorkerHostState
 	LocalProjectID string
 	Session        json.RawMessage
+	// PoolChoice is how the server was picked, for a worker placed from a
+	// pool.
+	PoolChoice *domain.WorkerPoolChoice
 }
 
 // sessionFacts are the fields of a host's session view this package reads.
@@ -88,7 +91,7 @@ func (s *Service) remoteSessionOf(worker domain.MirroredRemoteWorker, state doma
 			"createdAt": worker.CreatedAt, "updatedAt": worker.CreatedAt,
 		})
 	}
-	return RemoteSession{ID: worker.SessionID, Host: worker.Host, HostState: state, LocalProjectID: worker.LocalProjectID, Session: snapshot}
+	return RemoteSession{ID: worker.SessionID, Host: worker.Host, HostState: state, LocalProjectID: worker.LocalProjectID, Session: snapshot, PoolChoice: worker.PoolChoice}
 }
 
 // OwnsSession reports whether this daemon placed the session on a worker
@@ -426,7 +429,10 @@ func (s *Service) placementHeaders(ctx context.Context) map[string]string {
 
 // SpawnInput describes a worker to start on a host for a local project.
 type SpawnInput struct {
+	// Host is the server to start on; with Host empty, Pool lists the
+	// servers to pick the least-loaded one from.
 	Host            string
+	Pool            []string
 	LocalProjectID  string
 	ClientRequestID string
 	DisplayName     string
@@ -456,27 +462,30 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	if strings.TrimSpace(in.LocalProjectID) == "" {
 		return RemoteSession{}, apierr.Invalid("WORKER_HOST_PROJECT_REQUIRED", "A project is required to start a worker on a server", nil)
 	}
-	c, host, err := s.clientFor(ctx, in.Host)
+	if strings.TrimSpace(in.Host) == "" && len(in.Pool) > 0 {
+		return s.spawnInPool(ctx, in)
+	}
+	c, host, release, err := s.claimForSpawn(ctx, in)
 	if err != nil {
 		return RemoteSession{}, err
 	}
-	if err := s.preflightRemoteSpawn(ctx, c, host, in); err != nil {
-		return RemoteSession{}, err
-	}
-	// A full host refuses before anything is cloned or started; the worker is
-	// never run on this computer instead.
-	release, err := s.claimSlot(ctx, c, host, "")
-	if err != nil {
-		return RemoteSession{}, err
-	}
+	rs, _, err := s.startWorker(ctx, c, host, release, nil, in, nil)
+	return rs, err
+}
+
+// startWorker starts the worker on a server whose slot is claimed, and
+// releases the claim. retryable is true when the server refused before any
+// worker can exist there, so another pool server may take it. sending, when
+// set, is called just before the session request goes out.
+func (s *Service) startWorker(ctx context.Context, c *client, host domain.WorkerHost, release func(string), choice *domain.WorkerPoolChoice, in SpawnInput, sending func()) (rs RemoteSession, retryable bool, err error) {
 	started := ""
 	defer func() { release(started) }()
 	remoteProjectID, err := s.ensureRemoteProject(ctx, c, host, in.LocalProjectID)
 	if err != nil {
-		return RemoteSession{}, err
+		return RemoteSession{}, true, err
 	}
 	if err := s.syncWorkerRules(ctx, c, host.Name, in.LocalProjectID, remoteProjectID); err != nil {
-		return RemoteSession{}, err
+		return RemoteSession{}, true, err
 	}
 	clientRequestID := in.ClientRequestID
 	if clientRequestID == "" {
@@ -498,7 +507,7 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	}
 	terminate, err := s.remoteTerminateOnPRMerge(ctx, in)
 	if err != nil {
-		return RemoteSession{}, err
+		return RemoteSession{}, false, err
 	}
 	request["terminateOnPrMerge"] = terminate
 	if in.FastMode {
@@ -509,24 +518,66 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	var spawned struct {
 		Session json.RawMessage `json:"session"`
 	}
+	if sending != nil {
+		sending()
+	}
 	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", s.placementHeaders(ctx), request, &spawned); err != nil {
-		return RemoteSession{}, forwardFailure(err)
+		return RemoteSession{}, refusedBeforeStart(err), forwardFailure(err)
 	}
 	facts := factsOf(spawned.Session)
 	if facts.ID == "" {
-		return RemoteSession{}, apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The server did not return a session")
+		return RemoteSession{}, false, apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The server did not return a session")
 	}
 	started = facts.ID
 	worker := domain.MirroredRemoteWorker{RemoteWorker: domain.RemoteWorker{
 		Host: host.Name, SessionID: facts.ID, RemoteProjectID: remoteProjectID,
 		LocalProjectID: in.LocalProjectID, DisplayName: in.DisplayName, CreatedAt: s.now().UTC(),
+		PoolChoice: choice,
 	}}
 	if err := s.registry.AddRemoteWorker(ctx, worker.RemoteWorker); err != nil {
-		return RemoteSession{}, err
+		return RemoteSession{}, false, err
 	}
 	worker = s.recordSnapshot(ctx, worker, spawned.Session)
 	s.watchSession(host.Name, facts.ID)
-	return s.remoteSessionOf(worker, hostState(host)), nil
+	return s.remoteSessionOf(worker, hostState(host)), false, nil
+}
+
+// refusedBeforeStart reports a session request the server answered with a
+// refusal that proves no worker exists there, so another pool server may
+// take it: refused before the spawn was processed (credential, guard,
+// unknown project, rate limit) or a workspace the server rolled back. Any
+// other answer, no answer at all, or a refused input every server would
+// refuse, is reported as it is: the worker may already run there.
+func refusedBeforeStart(err error) bool {
+	var remote *RemoteError
+	if !errors.As(err, &remote) {
+		return false
+	}
+	switch remote.Status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests:
+		return true
+	case http.StatusConflict:
+		return remote.Code == "WORKSPACE_CREATE_FAILED" || remote.Code == "WORKSPACE_PROVISION_FAILED"
+	}
+	return false
+}
+
+// claimForSpawn checks the spawn's server and claims a slot there. A full
+// or failing server refuses before anything is cloned or started; the worker
+// is never run on this computer instead.
+func (s *Service) claimForSpawn(ctx context.Context, in SpawnInput) (*client, domain.WorkerHost, func(string), error) {
+	c, host, err := s.clientFor(ctx, in.Host)
+	if err != nil {
+		return nil, domain.WorkerHost{}, nil, err
+	}
+	if err := s.preflightRemoteSpawn(ctx, c, host, in); err != nil {
+		return nil, domain.WorkerHost{}, nil, err
+	}
+	release, err := s.claimSlot(ctx, c, host, "")
+	if err != nil {
+		return nil, domain.WorkerHost{}, nil, err
+	}
+	return c, host, release, nil
 }
 
 // RemoteProjectID is the id of a local project's clone on a worker host. A

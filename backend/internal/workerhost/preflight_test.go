@@ -197,8 +197,8 @@ func TestSpawnRefusesAHostThatNeedsASignInNamingWhichOne(t *testing.T) {
 		want          string
 	}{
 		{github: true, want: "Sign in to GitHub on the server"},
-		{agent: true, want: "Sign in to a coding agent on the server"},
-		{github: true, agent: true, want: "Sign in to GitHub and a coding agent on the server"},
+		{agent: true, want: "Sign in to Claude Code on the server"},
+		{github: true, agent: true, want: "Sign in to GitHub and Claude Code on the server"},
 	}
 	for _, tc := range cases {
 		host.mu.Lock()

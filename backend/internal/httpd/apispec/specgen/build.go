@@ -1462,8 +1462,23 @@ func workerHostOperations() []operation {
 			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostResponse{}}),
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/worker-hosts/refresh", id: "refreshAllWorkerHosts", tag: "worker-hosts",
+			summary: "Refresh every worker host now, as refreshWorkerHost does for each, and list them",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ListWorkerHostsResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/refresh", id: "refreshWorkerHost", tag: "worker-hosts",
+			summary:    "Re-run a worker host's full check now (reachability, identity and protocol, release and update capability, slots, sign-ins) and record it. Concurrent refreshes share one check; one within a few seconds of the last returns the state it recorded",
+			pathParams: []any{controllers.WorkerHostNameParam{}},
+			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostResponse{}}),
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/check", id: "checkWorkerHost", tag: "worker-hosts",
-			summary:    "Check a worker host's state now",
+			summary:    "Older name of refreshWorkerHost",
 			pathParams: []any{controllers.WorkerHostNameParam{}},
 			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostResponse{}}),
 		},
