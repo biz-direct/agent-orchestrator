@@ -236,10 +236,16 @@ func TestDelegatedParkingPolicyRequiresAccountPlacement(t *testing.T) {
 			if tc.placed {
 				req.Header.Set(domain.WorkerPlacementHeader, "1")
 			}
+			req = req.WithContext(tc.ctx(req.Context()))
 			req.Header.Set(domain.WorkerAutoParkIdleHeader, tc.header)
-			got := delegatedAutoParkIdleMinutes(req.WithContext(tc.ctx(req.Context())))
+			got := delegatedAutoParkIdleMinutes(req)
 			if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
 				t.Fatal("unexpected delegated parking policy")
+			}
+			// The same requests, and only those, skip the desktop account
+			// check on launch (issue #178).
+			if got := controllerPlaced(req); got != (tc.want != nil) {
+				t.Fatalf("controllerPlaced = %t, want %t", got, tc.want != nil)
 			}
 		})
 	}

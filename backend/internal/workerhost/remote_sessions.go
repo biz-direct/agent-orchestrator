@@ -595,6 +595,9 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 		sending()
 	}
 	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", headers, request, &spawned); err != nil {
+		if translated, refusal := hostAccountRefusal(host.Name, in.Harness, err); translated {
+			return RemoteSession{}, true, refusal
+		}
 		return RemoteSession{}, refusedBeforeStart(err), forwardFailure(err)
 	}
 	facts := factsOf(spawned.Session)
