@@ -151,9 +151,15 @@ func TestPressureParkKeepsGoingThroughWarnUntilNormal(t *testing.T) {
 }
 
 func TestPressureParkSkipsWorkersAutomaticParkingLeavesRunning(t *testing.T) {
-	cases := append(workersParkingLeavesRunning(), autoParkSkipCase{name: "pressure parking turned off", setup: func(m *Manager, _ *reportingStore, _ *viewerGate) {
+	// The daemon's switch is automatic parking and pressure parking together
+	// (daemon.pressureParkingOn); either one off reads as off here.
+	off := func(m *Manager, _ *reportingStore, _ *viewerGate) {
 		m.pressure.enabled = func(context.Context) bool { return false }
-	}})
+	}
+	cases := append(workersParkingLeavesRunning(),
+		autoParkSkipCase{name: "automatic parking turned off", setup: off},
+		autoParkSkipCase{name: "pressure parking turned off", setup: off},
+	)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m, st, _, gate := newAutoParkManager(t)

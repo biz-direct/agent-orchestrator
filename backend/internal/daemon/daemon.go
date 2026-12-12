@@ -1906,7 +1906,7 @@ func Run(buildVersion string) (retErr error) {
 		}); ok {
 			parker.SetPressureParking(readPressureLevel, func(ctx context.Context) bool {
 				settings, err := settingsSvc.Get(ctx)
-				return err == nil && settings.AutoParkPressure
+				return err == nil && pressureParkingOn(settings)
 			})
 			go func() {
 				defer sentryobs.RecoverBackground()
@@ -2570,6 +2570,12 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 		binary = resolved
 	}
 	return claudecodeagent.GateModelCatalog(ctx, binary, catalog)
+}
+
+// pressureParkingOn reports whether pressure parking runs: it is a part of
+// automatic parking, so turning automatic parking off turns it off too.
+func pressureParkingOn(settings settingssvc.Snapshot) bool {
+	return settings.AutoPark && settings.AutoParkPressure
 }
 
 // readPressureLevel is the host's memory-pressure level as normal, warn or

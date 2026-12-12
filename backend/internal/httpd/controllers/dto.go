@@ -5093,7 +5093,7 @@ type SettingsResponse struct {
 	AutoPark            bool `json:"autoPark" description:"Workers idle for autoParkIdleMinutes, or finished for two minutes after reporting done, are parked: their agent stops and resumes on its conversation when a message, a PR nudge or Wake arrives. Orchestrators and pinned workers are never parked. On by default."`
 	AutoParkIdleMinutes int  `json:"autoParkIdleMinutes" description:"Minutes a worker stays idle before it is parked automatically. 15 by default."`
 	// AutoParkPressure parks idle workers while memory pressure is critical.
-	AutoParkPressure bool `json:"autoParkPressure" description:"While the machine's memory pressure is critical, idle workers are parked one at a time, longest-idle first, until pressure is back to normal; a spawn under critical pressure parks them first. It ignores the idle period but skips every worker automatic parking skips. On by default."`
+	AutoParkPressure bool `json:"autoParkPressure" description:"While the machine's memory pressure is critical, idle workers are parked one at a time, longest-idle first, until pressure is back to normal; a spawn under critical pressure parks them first. It ignores the idle period but skips every worker automatic parking skips. It runs only while autoPark is on as well. On by default."`
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
 	// CloudEnabled reports whether the cloud offering is available: on for

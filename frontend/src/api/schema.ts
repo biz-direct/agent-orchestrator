@@ -13813,7 +13813,7 @@ export interface components {
             autoPark: boolean;
             /** @description Minutes a worker stays idle before it is parked automatically. 15 by default. */
             autoParkIdleMinutes: number;
-            /** @description While the machine's memory pressure is critical, idle workers are parked one at a time, longest-idle first, until pressure is back to normal; a spawn under critical pressure parks them first. It ignores the idle period but skips every worker automatic parking skips. On by default. */
+            /** @description While the machine's memory pressure is critical, idle workers are parked one at a time, longest-idle first, until pressure is back to normal; a spawn under critical pressure parks them first. It ignores the idle period but skips every worker automatic parking skips. It runs only while autoPark is on as well. On by default. */
             autoParkPressure: boolean;
             /** @description The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off. */
             botsExperience: boolean;

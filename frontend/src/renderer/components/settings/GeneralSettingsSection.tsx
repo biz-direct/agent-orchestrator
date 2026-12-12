@@ -284,7 +284,7 @@ function AutoParkRows() {
 					<Switch
 						aria-label={t("settings.autoPark.pressureLabel")}
 						checked={pressure}
-						disabled={isLoading || saving}
+						disabled={isLoading || saving || !enabled}
 						onCheckedChange={(next) => update({ pressure: next })}
 					/>
 				</SettingsRow>

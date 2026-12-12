@@ -150,8 +150,15 @@ describe("automatic parking", () => {
 		expect(screen.queryByRole("switch", { name: "Park workers under memory pressure" })).not.toBeInTheDocument();
 	});
 
-	it("saves the memory-pressure switch alone", async () => {
+	it("locks the memory-pressure switch while automatic parking is off", () => {
 		settingsMock.mockReturnValue(settings({ autoPark: false, autoParkIdleMinutes: 15, autoParkPressure: true }));
+		renderSection();
+
+		expect(screen.getByRole("switch", { name: "Park workers under memory pressure" })).toBeDisabled();
+	});
+
+	it("saves the memory-pressure switch alone", async () => {
+		settingsMock.mockReturnValue(settings({ autoPark: true, autoParkIdleMinutes: 15, autoParkPressure: true }));
 		renderSection();
 
 		const toggle = screen.getByRole("switch", { name: "Park workers under memory pressure" });
