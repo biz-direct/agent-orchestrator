@@ -71,8 +71,11 @@ unless the user asks.
 ## Worker limits
 
 Fixed mode counts live workers, including parked workers, against its slot
-limit. Auto mode admits with actual memory headroom and reserves memory for
-each pending start. It defaults to 80% used memory and at least 4 GB free, with
+limit. If a worker is stuck or idle with no PR, raise it with the user, who
+decides whether to kill it.
+
+Auto mode admits with actual memory headroom and reserves memory for each
+pending start. It defaults to 80% used memory and at least 4 GB free, with
 a 1.5 GB start estimate until recent worker RSS is available. The optional CPU
 gate uses five-minute load per core. Its suggested threshold is 1.5. Use 0 to
 disable the CPU gate, remove the hard cap or return the footprint to learning.
