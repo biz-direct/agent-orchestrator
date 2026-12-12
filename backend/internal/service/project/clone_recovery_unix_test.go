@@ -213,17 +213,17 @@ func TestRemoveCloneRemovesOnlyAHostClone(t *testing.T) {
 	}
 	clone()
 
-	realID, real := "vm-real", gitRepo(t)
-	if _, err := m.Add(ctx, projectsvc.AddInput{Path: real, ProjectID: &realID}); err != nil {
+	otherID, other := "vm-real", gitRepo(t)
+	if _, err := m.Add(ctx, projectsvc.AddInput{Path: other, ProjectID: &otherID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.RemoveClone(ctx, "vm-real", filepath.Join(root, "vm-real")); apiErrorCode(err) != "HOST_PROJECT_NOT_MANAGED" {
 		t.Fatalf("a project outside the folder must be refused: %v", err)
 	}
-	if _, err := os.Stat(real); err != nil {
+	if _, err := os.Stat(other); err != nil {
 		t.Fatalf("the refused project's repository must stay: %v", err)
 	}
-	if _, err := m.RemoveClone(ctx, "vm-app", filepath.Dir(real)); apiErrorCode(err) != "HOST_PROJECT_FOLDER_IN_USE" {
+	if _, err := m.RemoveClone(ctx, "vm-app", filepath.Dir(other)); apiErrorCode(err) != "HOST_PROJECT_FOLDER_IN_USE" {
 		t.Fatalf("a folder holding another project must be refused: %v", err)
 	}
 
