@@ -790,7 +790,8 @@ type SpawnSessionRequest struct {
 	// when its PR is merged. Nil falls back to project/global defaults.
 	TerminateOnPRMerge *bool `json:"terminateOnPrMerge,omitempty"`
 	// WorkerHost is where the session runs: omitted lets placement decide,
-	// "local" keeps it on this computer, a server name runs it on that server.
+	// "local" keeps it on this computer, a server name runs it on that server,
+	// "pool" on the least-loaded server of the project's pool (or of every server).
 	WorkerHost string `json:"workerHost,omitempty" maxLength:"32"`
 	// Attachments are files pasted or dropped into the task brief. Each carries
 	// its bytes as standard base64 (no data: URL prefix). The daemon writes them
@@ -1710,7 +1711,8 @@ type DelegateTaskRequest struct {
 	// applies.
 	Pipeline *domain.PipelineSelection `json:"pipeline,omitempty"`
 	// WorkerHost is where the task runs: omitted lets placement decide,
-	// "local" keeps it on this computer, a server name runs it on that server.
+	// "local" keeps it on this computer, a server name runs it on that server,
+	// "pool" on the least-loaded server of the project's pool (or of every server).
 	WorkerHost string `json:"workerHost,omitempty" maxLength:"32"`
 }
 

@@ -275,6 +275,83 @@ describe("ServersSection", () => {
 			Promise.resolve(path === "/api/v1/sessions" ? { data: { sessions } } : { data: { hosts } })) as never);
 	}
 
+	it("refreshes one server now, with a spinner until the new state arrives", async () => {
+		listing([host({ state: "needs_sign_in", stateReason: "Sign in to GitHub on the server" })]);
+		let answer: (value: unknown) => void = () => {};
+		const post = vi.spyOn(apiClient, "POST").mockReturnValue(new Promise((resolve) => (answer = resolve)) as never);
+		renderSection();
+		const button = await screen.findByRole("button", { name: "Refresh build-box" });
+		fireEvent.click(button);
+		const busy = await screen.findByRole("button", { name: "Refreshing build-box" });
+		expect(busy).toBeDisabled();
+		expect(busy).toHaveAttribute("aria-busy", "true");
+		expect(post).toHaveBeenCalledWith("/api/v1/worker-hosts/{name}/refresh", { params: { path: { name: "build-box" } } });
+		answer({ data: { host: host({ state: "connected", liveWorkers: 2 }) } });
+		const row = await screen.findByTestId("server-row");
+		await waitFor(() => expect(within(row).getByTestId("server-state")).toHaveTextContent("Connected"));
+		expect(within(row).getByTestId("server-slots")).toHaveTextContent("2 of 3 workers");
+		expect(screen.getByRole("button", { name: "Refresh build-box" })).not.toBeDisabled();
+	});
+
+	it("shows why a refresh failed on the server's row", async () => {
+		listing([host()]);
+		vi.spyOn(apiClient, "POST").mockResolvedValue(apiError("WORKER_HOST_NOT_FOUND", "Unknown worker host"));
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Refresh build-box" }));
+		const error = await screen.findByTestId("server-refresh-error");
+		expect(error).toHaveAttribute("role", "alert");
+		expect(error).toHaveTextContent("Could not refresh: Unknown worker host");
+	});
+
+	it("refreshes every server with Refresh all", async () => {
+		listing([host(), host({ name: "lab", hostId: "host-2", state: "unreachable", stateReason: "Could not reach the server" })]);
+		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({
+			data: { hosts: [host({ liveWorkers: 3 }), host({ name: "lab", hostId: "host-2", state: "connected" })] },
+		} as never);
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Refresh all" }));
+		await waitFor(() => expect(screen.getAllByTestId("server-state").map((cell) => cell.textContent)).toEqual(["Connected", "Connected"]));
+		expect(post).toHaveBeenCalledWith("/api/v1/worker-hosts/refresh");
+		expect(screen.getAllByTestId("server-slots")[0]).toHaveTextContent("3 of 3 workers");
+	});
+
+	it("offers no Refresh all with no server", async () => {
+		listing([]);
+		renderSection();
+		await screen.findByTestId("servers-empty");
+		expect(screen.queryByTestId("servers-refresh-all")).not.toBeInTheDocument();
+	});
+
+	it("lists each missing sign-in with the command that fixes it on the server", async () => {
+		listing([
+			host({
+				state: "needs_sign_in",
+				stateReason: "Sign in to GitHub and a coding agent (Claude Code or Codex) on the server",
+				signIns: [
+					{ id: "github", label: "GitHub", state: "signed_out", fix: "gh auth login" },
+					{ id: "claude-code", label: "Claude Code", state: "signed_out", fix: "claude auth login" },
+					{ id: "codex", label: "Codex", state: "signed_out", fix: "codex login --device-auth" },
+					{ id: "aider", label: "Aider", state: "unknown" },
+				],
+			}),
+		]);
+		renderSection();
+		const signIns = await screen.findByTestId("server-sign-ins");
+		expect(within(signIns).getAllByTestId("server-sign-in")).toHaveLength(3);
+		expect(within(signIns).getByLabelText("Command that signs in to GitHub on build-box")).toHaveValue("gh auth login");
+		expect(within(signIns).getByLabelText("Command that signs in to Claude Code on build-box")).toHaveValue("claude auth login");
+		expect(within(signIns).getByLabelText("Command that signs in to Codex on build-box")).toHaveValue("codex login --device-auth");
+		expect(signIns).toHaveTextContent("One signed-in coding agent is enough.");
+		expect(screen.queryByTestId("server-detail")).not.toBeInTheDocument();
+	});
+
+	it("keeps the reason when the server sent no sign-in list", async () => {
+		listing([host({ state: "needs_sign_in", stateReason: "Sign in to GitHub on the server" })]);
+		renderSection();
+		expect(await screen.findByTestId("server-detail")).toHaveTextContent("Sign in to GitHub on the server");
+		expect(screen.queryByTestId("server-sign-ins")).not.toBeInTheDocument();
+	});
+
 	it("offers Forget server only for an unreachable server", async () => {
 		listing([host({ name: "up", state: "connected" }), host({ name: "gone", state: "unreachable" })]);
 		renderSection();

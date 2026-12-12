@@ -3,6 +3,7 @@ package workerhost_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -54,9 +55,9 @@ func TestPlacementPrecedence(t *testing.T) {
 	} {
 		var err error
 		if set.project == "" {
-			err = placer.SetDefault(ctx, set.runsOn)
+			err = placer.SetDefault(ctx, set.runsOn, nil)
 		} else {
-			err = placer.SetProject(ctx, domain.ProjectID(set.project), set.runsOn)
+			err = placer.SetProject(ctx, domain.ProjectID(set.project), set.runsOn, nil)
 		}
 		if err != nil {
 			t.Fatalf("set %q to %q: %v", set.project, set.runsOn, err)
@@ -113,7 +114,7 @@ func TestPlacementPrecedence(t *testing.T) {
 		}
 	}
 
-	if err := placer.SetProject(ctx, "own-local", "default"); err != nil {
+	if err := placer.SetProject(ctx, "own-local", "default", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := placer.Place(ctx, workerhost.PlacementInput{ProjectID: "own-local"}); got.Host != "vm" || got.Reason != workerhost.PlacementGlobal {
@@ -158,14 +159,14 @@ func TestPlacementSettingsRefuseBadChoices(t *testing.T) {
 	ctx := context.Background()
 	placer, _ := newPlacer(t, "vm")
 	for name, err := range map[string]error{
-		"global default":  placer.SetDefault(ctx, "default"),
-		"empty global":    placer.SetDefault(ctx, " "),
-		"unknown server":  placer.SetDefault(ctx, "gone"),
-		"unknown project": placer.SetProject(ctx, "nope", "vm"),
-		"no project":      placer.SetProject(ctx, "", "vm"),
-		"project server":  placer.SetProject(ctx, "own-server", "gone"),
-		"no origin":       placer.SetProject(ctx, "no-origin", "vm"),
-		"workspace":       placer.SetProject(ctx, "workspace", "vm"),
+		"global default":  placer.SetDefault(ctx, "default", nil),
+		"empty global":    placer.SetDefault(ctx, " ", nil),
+		"unknown server":  placer.SetDefault(ctx, "gone", nil),
+		"unknown project": placer.SetProject(ctx, "nope", "vm", nil),
+		"no project":      placer.SetProject(ctx, "", "vm", nil),
+		"project server":  placer.SetProject(ctx, "own-server", "gone", nil),
+		"no origin":       placer.SetProject(ctx, "no-origin", "vm", nil),
+		"workspace":       placer.SetProject(ctx, "workspace", "vm", nil),
 	} {
 		if err == nil {
 			t.Errorf("%s: accepted", name)
@@ -176,6 +177,88 @@ func TestPlacementSettingsRefuseBadChoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	if settings.Default != "local" || len(settings.Projects) != 0 {
+		t.Fatalf("refused changes were saved: %+v", settings)
+	}
+}
+
+// A pool choice is kept with its servers in name order, picked by ordinary
+// placement and by the "pool" override, and loses a server that is removed.
+func TestPlacementPools(t *testing.T) {
+	ctx := context.Background()
+	placer, st := newPlacer(t, "a", "b", "c")
+	if err := placer.SetDefault(ctx, "pool", []string{"c", "a", " a "}); err != nil {
+		t.Fatal(err)
+	}
+	if err := placer.SetProject(ctx, "own-server", "pool", []string{"b", "c"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := placer.SetProject(ctx, "own-local", "local", nil); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := placer.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.Default != "pool" || !slices.Equal(settings.DefaultPool, []string{"a", "c"}) ||
+		settings.Projects["own-server"] != "pool" || !slices.Equal(settings.ProjectPools["own-server"], []string{"b", "c"}) {
+		t.Fatalf("settings = %+v", settings)
+	}
+	for _, tc := range []struct {
+		name   string
+		in     workerhost.PlacementInput
+		pool   []string
+		reason workerhost.PlacementReason
+	}{
+		{"project pool", workerhost.PlacementInput{ProjectID: "own-server"}, []string{"b", "c"}, workerhost.PlacementProject},
+		{"global pool", workerhost.PlacementInput{ProjectID: "follows-global"}, []string{"a", "c"}, workerhost.PlacementGlobal},
+		{"override uses the project's pool", workerhost.PlacementInput{ProjectID: "own-server", Override: "pool"}, []string{"b", "c"}, workerhost.PlacementOverride},
+		{"override uses the global pool", workerhost.PlacementInput{ProjectID: "follows-global", Override: "pool"}, []string{"a", "c"}, workerhost.PlacementOverride},
+		{"override on a local project uses the global pool", workerhost.PlacementInput{ProjectID: "own-local", Override: "pool"}, []string{"a", "c"}, workerhost.PlacementOverride},
+		{"an orchestrator stays here", workerhost.PlacementInput{ProjectID: "own-server", Kind: domain.KindOrchestrator}, nil, workerhost.PlacementSessionKind},
+	} {
+		got, err := placer.Place(ctx, tc.in)
+		if err != nil || got.Host != "" || !slices.Equal(got.Pool, tc.pool) || got.Reason != tc.reason {
+			t.Errorf("%s: got %+v, %v", tc.name, got, err)
+		}
+	}
+	if err := placer.SetDefault(ctx, "local", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := placer.Place(ctx, workerhost.PlacementInput{ProjectID: "own-local", Override: "pool"}); !slices.Equal(got.Pool, []string{"a", "b", "c"}) {
+		t.Fatalf("with no pool configured the override uses every server: %+v", got)
+	}
+
+	for _, name := range []string{"b", "c"} {
+		if _, err := st.DeleteWorkerHost(ctx, name); err != nil {
+			t.Fatal(err)
+		}
+		settings, _ := placer.Settings(ctx)
+		got, _ := placer.Place(ctx, workerhost.PlacementInput{ProjectID: "own-server"})
+		if name == "b" && (!slices.Equal(settings.ProjectPools["own-server"], []string{"c"}) || !slices.Equal(got.Pool, []string{"c"})) {
+			t.Fatalf("after removing b: %+v, %+v", settings, got)
+		}
+		if name == "c" && (settings.Projects["own-server"] != "local" || got.Host != "" || len(got.Pool) != 0) {
+			t.Fatalf("an emptied pool runs here: %+v, %+v", settings, got)
+		}
+	}
+}
+
+func TestPlacementSettingsRefuseBadPools(t *testing.T) {
+	ctx := context.Background()
+	placer, _ := newPlacer(t, "vm")
+	for name, err := range map[string]error{
+		"empty pool":           placer.SetDefault(ctx, "pool", nil),
+		"blank pool":           placer.SetDefault(ctx, "pool", []string{" "}),
+		"unknown pool server":  placer.SetDefault(ctx, "pool", []string{"vm", "gone"}),
+		"local in a pool":      placer.SetDefault(ctx, "pool", []string{"local"}),
+		"servers without pool": placer.SetDefault(ctx, "vm", []string{"vm"}),
+		"no origin pool":       placer.SetProject(ctx, "no-origin", "pool", []string{"vm"}),
+	} {
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if settings, _ := placer.Settings(ctx); settings.Default != "local" || len(settings.Projects) != 0 {
 		t.Fatalf("refused changes were saved: %+v", settings)
 	}
 }

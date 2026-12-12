@@ -28,6 +28,9 @@ func TestSpawnPlacementFlagsAndOutput(t *testing.T) {
 				_, _ = io.WriteString(w, `{"session":{"id":"vm-demo-1","status":"working"},"placement":{"runsOn":"vm","workerHost":"vm","reason":"override"}}`)
 			case "local":
 				_, _ = io.WriteString(w, `{"session":{"id":"demo-2","status":"working"},"placement":{"runsOn":"local","reason":"override"}}`)
+			case "pool":
+				_, _ = io.WriteString(w, `{"session":{"id":"b-demo-1","status":"working","workerHost":{"name":"b","state":"connected"}},"placement":{"runsOn":"b","workerHost":"b","pool":["a","b","c"],"reason":"override",`+
+					`"poolChoice":{"pool":["a","b","c"],"rule":"least_loaded","freeSlots":2,"workerLimit":3,"skipped":[{"host":"a","code":"WORKER_HOST_FULL","reason":"full"},{"host":"c","code":"WORKER_HOST_UNREACHABLE","reason":"down"}]}}}`)
 			default:
 				_, _ = io.WriteString(w, `{"session":{"id":"demo-3","status":"working"},"placement":{"runsOn":"local","reason":"no_hosts"}}`)
 			}
@@ -52,7 +55,12 @@ func TestSpawnPlacementFlagsAndOutput(t *testing.T) {
 	if err != nil || strings.Contains(out, "placed") {
 		t.Fatalf("no server registered must print what it did before: err=%v out=%s", err, out)
 	}
-	if len(bodies) != 3 || bodies[0].WorkerHost != "vm" || bodies[1].WorkerHost != "local" || bodies[2].WorkerHost != "" {
+	out, _, err = executeCLI(t, deps, append(base, "--worker-host", "pool")...)
+	if err != nil || !strings.Contains(out, "spawned session b-demo-1") || !strings.Contains(out, " on b") ||
+		!strings.Contains(out, "placed on server b (chosen for this session; least loaded of pool a, b, c: 2 of 3 slots were free; skipped a (full), c (unreachable))") {
+		t.Fatalf("pool override: err=%v out=%s", err, out)
+	}
+	if len(bodies) != 4 || bodies[0].WorkerHost != "vm" || bodies[1].WorkerHost != "local" || bodies[2].WorkerHost != "" || bodies[3].WorkerHost != "pool" {
 		t.Fatalf("requests: %+v", bodies)
 	}
 
@@ -64,7 +72,7 @@ func TestSpawnPlacementFlagsAndOutput(t *testing.T) {
 			t.Fatalf("%v: want usage error, got %v", args, err)
 		}
 	}
-	if len(bodies) != 3 {
+	if len(bodies) != 4 {
 		t.Fatal("refused combinations must not reach the daemon")
 	}
 }
@@ -78,14 +86,14 @@ func TestWorkerHostPlacementCommands(t *testing.T) {
 			body, _ := io.ReadAll(r.Body)
 			puts = append(puts, r.URL.Path+" "+string(body))
 		}
-		_, _ = io.WriteString(w, `{"default":"vm","projects":[{"projectId":"demo","runsOn":"local"}]}`)
+		_, _ = io.WriteString(w, `{"default":"pool","defaultPool":["a","b"],"projects":[{"projectId":"demo","runsOn":"local"}]}`)
 	}))
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
 	deps := Deps{ProcessAlive: func(int) bool { return true }}
 
 	out, _, err := executeCLI(t, deps, "worker-host", "placement")
-	if err != nil || !strings.Contains(out, "(default)") || !strings.Contains(out, "server vm") || !strings.Contains(out, "this Mac") {
+	if err != nil || !strings.Contains(out, "(default)") || !strings.Contains(out, "the least-loaded server of a, b") || !strings.Contains(out, "this Mac") {
 		t.Fatalf("show: err=%v out=%s", err, out)
 	}
 	if _, _, err := executeCLI(t, deps, "worker-host", "placement", "set", "vm"); err != nil {
@@ -94,12 +102,18 @@ func TestWorkerHostPlacementCommands(t *testing.T) {
 	if _, _, err := executeCLI(t, deps, "worker-host", "placement", "set", "default", "--project", "demo"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := executeCLI(t, deps, "worker-host", "placement", "set", "default"); err == nil || ExitCode(err) != 2 {
-		t.Fatalf("global default: want usage error, got %v", err)
+	if _, _, err := executeCLI(t, deps, "worker-host", "placement", "set", "pool", "a", "b", "--project", "demo"); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"default"}, {"pool"}, {"vm", "big"}} {
+		if _, _, err := executeCLI(t, deps, append([]string{"worker-host", "placement", "set"}, args...)...); err == nil || ExitCode(err) != 2 {
+			t.Fatalf("%v: want usage error, got %v", args, err)
+		}
 	}
 	want := []string{
 		`/api/v1/worker-placement/default {"runsOn":"vm"}`,
 		`/api/v1/worker-placement/projects/demo {"runsOn":"default"}`,
+		`/api/v1/worker-placement/projects/demo {"pool":["a","b"],"runsOn":"pool"}`,
 	}
 	if len(puts) != len(want) {
 		t.Fatalf("puts %v", puts)

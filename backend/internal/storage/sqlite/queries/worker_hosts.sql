@@ -42,8 +42,8 @@ ON CONFLICT (host_name, local_project_id) DO NOTHING;
 SELECT * FROM worker_host_sessions ORDER BY host_name, created_at, session_id;
 
 -- name: InsertWorkerHostSession :exec
-INSERT INTO worker_host_sessions (host_name, session_id, remote_project_id, local_project_id, display_name, created_at)
-VALUES (sqlc.arg(host_name), sqlc.arg(session_id), sqlc.arg(remote_project_id), sqlc.arg(local_project_id), sqlc.arg(display_name), sqlc.arg(created_at))
+INSERT INTO worker_host_sessions (host_name, session_id, remote_project_id, local_project_id, display_name, created_at, pool_choice)
+VALUES (sqlc.arg(host_name), sqlc.arg(session_id), sqlc.arg(remote_project_id), sqlc.arg(local_project_id), sqlc.arg(display_name), sqlc.arg(created_at), sqlc.arg(pool_choice))
 ON CONFLICT (host_name, session_id) DO NOTHING;
 
 -- name: ListWorkerHostRelayedReports :many

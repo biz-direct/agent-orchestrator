@@ -36,7 +36,7 @@ type Placement = { runsOn: string; workerHost?: string; reason: string };
 /** Answers the daemon's placement routes; records every resolve query. */
 function daemon({ hosts, settings = { default: "local", projects: [] }, resolve = { runsOn: "local", reason: "global" } }: {
 	hosts: WorkerHost[];
-	settings?: { default: string; projects: { projectId: string; runsOn: string }[] };
+	settings?: { default: string; defaultPool?: string[]; projects: { projectId: string; runsOn: string; pool?: string[] }[] };
 	resolve?: Placement | ((query: Record<string, unknown>) => Placement);
 }) {
 	const resolveQueries: Record<string, unknown>[] = [];
@@ -55,8 +55,8 @@ function daemon({ hosts, settings = { default: "local", projects: [] }, resolve 
 				throw new Error(`unexpected GET ${path}`);
 		}
 	}) as never);
-	const put = vi.spyOn(apiClient, "PUT").mockImplementation((async (_path: string, init: { body: { runsOn: string } }) => ({
-		data: { ...settings, default: init.body.runsOn },
+	const put = vi.spyOn(apiClient, "PUT").mockImplementation((async (_path: string, init: { body: { runsOn: string; pool?: string[] } }) => ({
+		data: { ...settings, default: init.body.runsOn, defaultPool: init.body.pool },
 	})) as never);
 	return { get, put, resolveQueries };
 }
@@ -187,6 +187,63 @@ describe("worker placement controls", () => {
 			await userEvent.click(screen.getByRole("button", { name: "Runs on: This Mac" }));
 			expect(screen.getByText("Servers can't take tasks with attached files")).toBeInTheDocument();
 			expect(screen.getByRole("menuitem", { name: "build-box" })).toHaveAttribute("aria-disabled", "true");
+		});
+	});
+
+	describe("pool of servers", () => {
+		it("starts a pool with every server, then toggles servers in and out, keeping the last", async () => {
+			const hosts = [host(), host({ name: "big-box" })];
+			const { put } = daemon({ hosts });
+			renderWith(<GlobalWorkerPlacementSection hosts={hosts} />);
+			await userEvent.click(await screen.findByRole("button", { name: "Development work runs on" }));
+			await userEvent.click(screen.getByRole("menuitem", { name: "Pool of servers" }));
+			await waitFor(() => expect(put).toHaveBeenCalledWith("/api/v1/worker-placement/default", { body: { runsOn: "pool", pool: ["big-box", "build-box"] } }));
+			expect(await screen.findByText("Each new worker goes to the server with the most free slots; equally loaded servers take turns.")).toBeInTheDocument();
+			await userEvent.click(await screen.findByRole("switch", { name: "Use build-box in the pool" }));
+			await waitFor(() => expect(put).toHaveBeenLastCalledWith("/api/v1/worker-placement/default", { body: { runsOn: "pool", pool: ["big-box"] } }));
+			await waitFor(() => expect(screen.getByRole("switch", { name: "Use big-box in the pool" })).toBeDisabled());
+			expect(screen.getByRole("switch", { name: "Use build-box in the pool" })).not.toBeChecked();
+		});
+
+		it("offers no pool with a single server", async () => {
+			const hosts = [host()];
+			daemon({ hosts });
+			renderWith(<GlobalWorkerPlacementSection hosts={hosts} />);
+			await userEvent.click(await screen.findByRole("button", { name: "Development work runs on" }));
+			expect(screen.queryByRole("menuitem", { name: "Pool of servers" })).toBeNull();
+		});
+
+		it("says when no server in the pool takes work", async () => {
+			const hosts = [host({ state: "unreachable" }), host({ name: "big-box", state: "needs_update" })];
+			daemon({ hosts, settings: { default: "pool", defaultPool: ["big-box", "build-box"], projects: [] } });
+			renderWith(<GlobalWorkerPlacementSection hosts={hosts} />);
+			expect(await screen.findByText("No server in the pool takes new work right now.")).toBeInTheDocument();
+		});
+
+		it("a project shows the global pool it follows, and can have a pool of its own", async () => {
+			const hosts = [host(), host({ name: "big-box" })];
+			const { put } = daemon({ hosts, settings: { default: "pool", defaultPool: ["big-box", "build-box"], projects: [] }, resolve: { runsOn: "pool", reason: "global" } });
+			renderWith(<ProjectWorkerPlacementSettings projectId="ao" />);
+			const trigger = await screen.findByRole("button", { name: "Development work runs on" });
+			await waitFor(() => expect(trigger).toHaveTextContent("Global default (Pool: big-box, build-box)"));
+			await userEvent.click(trigger);
+			await userEvent.click(screen.getByRole("menuitem", { name: "Pool of servers" }));
+			await waitFor(() => expect(put).toHaveBeenCalledWith("/api/v1/worker-placement/projects/{projectId}", { params: { path: { projectId: "ao" } }, body: { runsOn: "pool", pool: ["big-box", "build-box"] } }));
+		});
+
+		it("the composer shows a pool placement and can pick the pool for one task", async () => {
+			daemon({ hosts: [host(), host({ name: "big-box" })], resolve: { runsOn: "build-box", workerHost: "build-box", reason: "project" } });
+			const onPick = vi.fn();
+			const view = renderWith(<RunsOnPicker projectId="ao" onPick={onPick} />);
+			await userEvent.click(await screen.findByRole("button", { name: "Runs on: build-box" }));
+			await userEvent.click(screen.getByRole("menuitem", { name: "Pool of servers" }));
+			expect(onPick).toHaveBeenCalledWith("pool");
+			view.rerender(
+				<QueryClientProvider client={new QueryClient()}>
+					<TooltipProvider><RunsOnPicker projectId="ao" pick="pool" onPick={onPick} /></TooltipProvider>
+				</QueryClientProvider>,
+			);
+			expect(await screen.findByTestId("runs-on-trigger")).toHaveTextContent("Pool of servers");
 		});
 	});
 });

@@ -375,7 +375,7 @@ older releases) prints the password. Then, on this computer:
 ao worker-host add vm --url 192.168.1.20:3011 --password-stdin   # --worker-limit 3 by default
 ao worker-host ls                     # state, live workers / limit, and why
 ao worker-host show vm
-ao worker-host check vm               # check the state now
+ao worker-host refresh vm             # check the state now (no name: every server)
 ao worker-host set vm --worker-limit 2 --retention-days 30 --idle-notice 2h
 ao spawn --worker-host vm --project <project-id> --name "task" --prompt "..."
 ao session ls                         # remote workers show their server in HOST
@@ -393,6 +393,15 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   no longer accepts this computer's credential), **needs update** (see below),
   or **needs sign-in** (GitHub or a coding agent is not signed in on the host). `ls` also shows how many live
   worker sessions the host runs, whoever started them.
+- **Refresh** (`ao worker-host refresh [name]`, the Refresh and Refresh all
+  buttons in Settings > Servers, or `POST /api/v1/worker-hosts/{name}/refresh`
+  and `POST /api/v1/worker-hosts/refresh`) runs that check now: use it right
+  after signing in on the server, fixing its network or updating it. Needs
+  sign-in names each missing sign-in and the command to run on the server:
+  `gh auth login` for GitHub, `claude auth login` for Claude Code, `codex login
+  --device-auth` for Codex (one signed-in coding agent is enough). Refreshes
+  running at once share one check, and one within 5 seconds of the last shows
+  the state that check recorded. `ao worker-host check` is the older name.
 - Each host keeps a worker limit (default 3), a retention period (default 30
   days) and an idle-notice period (default 2 hours). The worker limit is
   enforced: every live worker session on the host counts, whoever started it.
@@ -402,6 +411,26 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   spawns racing for the last slot start one worker. Lowering the limit below
   the live count stops nothing; it only refuses new workers until enough end.
   The retention and idle-notice periods are enforced in later releases.
+- Placement can name a pool of servers instead of one, globally or per project
+  (`ao worker-host placement set pool vm big [--project <id>]`, or Settings >
+  Servers and project settings). Each new worker goes to the pool server with
+  the largest share of free slots; equally loaded servers take turns. Servers
+  that are unreachable, need sign-in or an update, or are full are skipped, and
+  the spawn result and the session say which server was chosen and why. When
+  no pool server can take the worker the spawn is refused with
+  `WORKER_HOST_POOL_UNAVAILABLE`, giving every server's reason. A server
+  that fails before any worker can exist there (it cannot clone the
+  project or take the rules, or refuses the session request with an answer
+  that proves nothing started, such as a rejected credential or a workspace
+  it rolled back) is skipped for the next one and is picked only as a last
+  resort for the next two minutes. Any other failure, including no answer,
+  a server error, or a request the server says is already starting, is
+  reported rather than retried elsewhere, so a worker is never doubled. A
+  retried request with the same client request id returns the worker the
+  first attempt started, or goes back to the same server. A restore
+  always goes back to the server that holds the worker.
+  `ao spawn --worker-host pool` uses the project's pool, else the global pool,
+  else every server.
 - Hosts live in the AO database. The password is exchanged for a scoped
   credential kept in `worker-host-credentials.json` in the AO data directory
   with owner-only access; it is never in the database, an API response or a log

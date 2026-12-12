@@ -352,6 +352,7 @@ var shippedMigrations = map[int64]string{
 	20261211194351226: "20261211194351226_fork_auto_park.sql",
 	20261211223946382: "20261211223946382_fork_delegated_sessions.sql",
 	20261212013155871: "20261212013155871_fork_auto_park_pressure.sql",
+	20261212014256738: "20261212014256738_fork_worker_host_placement_pool.sql",
 	20261212030240948: "20261212030240948_fork_worker_host_auto_update.sql",
 }
 

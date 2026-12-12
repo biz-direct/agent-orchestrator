@@ -11,7 +11,7 @@ import (
 )
 
 const listWorkerHostSessionsByID = `-- name: ListWorkerHostSessionsByID :many
-SELECT host_name, session_id, remote_project_id, local_project_id, display_name, created_at, snapshot, synced_at, gone FROM worker_host_sessions WHERE session_id = ?1 ORDER BY host_name
+SELECT host_name, session_id, remote_project_id, local_project_id, display_name, created_at, snapshot, synced_at, gone, pool_choice FROM worker_host_sessions WHERE session_id = ?1 ORDER BY host_name
 `
 
 func (q *Queries) ListWorkerHostSessionsByID(ctx context.Context, sessionID string) ([]WorkerHostSession, error) {
@@ -33,6 +33,7 @@ func (q *Queries) ListWorkerHostSessionsByID(ctx context.Context, sessionID stri
 			&i.Snapshot,
 			&i.SyncedAt,
 			&i.Gone,
+			&i.PoolChoice,
 		); err != nil {
 			return nil, err
 		}

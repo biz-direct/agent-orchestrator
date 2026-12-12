@@ -33,17 +33,17 @@ func TestHealthKeepsLastObservationWhenSignInCheckFails(t *testing.T) {
 	checkState(t, svc, domain.WorkerHostStateConnected, "")
 
 	host.set(func(h *fakeHost) { h.githubFails = false; h.agentSignedOut = true })
-	checkState(t, svc, domain.WorkerHostStateNeedsSignIn, "Sign in to a coding agent on the server")
+	checkState(t, svc, domain.WorkerHostStateNeedsSignIn, "Sign in to Claude Code on the server: run `claude auth login` there")
 
 	// The agent check now fails, GitHub is fine: still needs sign-in.
 	host.set(func(h *fakeHost) { h.readinessFails = true })
-	checkState(t, svc, domain.WorkerHostStateNeedsSignIn, "Sign in to a coding agent on the server")
+	checkState(t, svc, domain.WorkerHostStateNeedsSignIn, "Sign in to Claude Code on the server: run `claude auth login` there")
 	// An inconclusive agent snapshot behaves the same.
 	host.set(func(h *fakeHost) { h.readinessFails = false; h.agentAuth = "unknown" })
-	checkState(t, svc, domain.WorkerHostStateNeedsSignIn, "Sign in to a coding agent on the server")
+	checkState(t, svc, domain.WorkerHostStateNeedsSignIn, "Sign in to Claude Code on the server: run `claude auth login` there")
 	// Both checks failing too.
 	host.set(func(h *fakeHost) { h.githubFails = true; h.readinessFails = true })
-	checkState(t, svc, domain.WorkerHostStateNeedsSignIn, "Sign in to a coding agent on the server")
+	checkState(t, svc, domain.WorkerHostStateNeedsSignIn, "Sign in to Claude Code on the server: run `claude auth login` there")
 
 	// A definite signed-out answer still wins over a failed check.
 	host.set(func(h *fakeHost) {
