@@ -75,6 +75,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
 	"github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
+	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	"github.com/aoagents/agent-orchestrator/backend/internal/push"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -135,6 +136,11 @@ const parkWakeSweepTick = 15 * time.Second
 
 // autoParkSweepTick paces the automatic parking of idle and finished workers.
 const autoParkSweepTick = 30 * time.Second
+
+// pressureParkTick paces pressure parking. Each tick reads the kernel's
+// pressure verdict (one sysctl on macOS, PSI on Linux) and parks at most one
+// worker; sessionmanager.PressureParkSettle spaces the parks themselves.
+const pressureParkTick = 10 * time.Second
 
 // workspaceCleanupSweepTick paces the terminated-session cleanup reconcile.
 // Its work is retry and bookkeeping, not anything a user waits on.
@@ -1895,6 +1901,35 @@ func Run(buildVersion string) (retErr error) {
 				}
 			}()
 		}
+		if parker, ok := sessMgr.(interface {
+			SetPressureParking(sessionmanager.PressureReader, func(context.Context) bool)
+			PressureParkWorkers(context.Context) (domain.SessionID, error)
+		}); ok {
+			parker.SetPressureParking(readPressureLevel, func(ctx context.Context) bool {
+				settings, err := settingsSvc.Get(ctx)
+				return err == nil && pressureParkingOn(settings)
+			})
+			go func() {
+				defer sentryobs.RecoverBackground()
+				select {
+				case <-done:
+				case <-ctx.Done():
+					return
+				}
+				ticker := time.NewTicker(pressureParkTick)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+					}
+					if _, err := parker.PressureParkWorkers(ctx); err != nil && ctx.Err() == nil {
+						log.Warn("parking for memory pressure failed", "err", err)
+					}
+				}
+			}()
+		}
 		go func() {
 			defer sentryobs.RecoverBackground()
 			// The first pass runs once boot restore is done, so a wake that came
@@ -2536,4 +2571,20 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 		binary = resolved
 	}
 	return claudecodeagent.GateModelCatalog(ctx, binary, catalog)
+}
+
+// pressureParkingOn reports whether pressure parking runs: it is a part of
+// automatic parking, so turning automatic parking off turns it off too.
+func pressureParkingOn(settings settingssvc.Snapshot) bool {
+	return settings.AutoPark && settings.AutoParkPressure
+}
+
+// readPressureLevel is the host's memory-pressure level as normal, warn or
+// critical: the same verdict the board's pressure light shows.
+func readPressureLevel(context.Context) (string, error) {
+	p, err := procmem.ReadPressure()
+	if err != nil {
+		return "", err
+	}
+	return procmem.PressureLevel(p.Raw, p.Source), nil
 }

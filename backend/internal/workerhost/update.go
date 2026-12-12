@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -127,6 +126,12 @@ func (s *Service) startUpdate(ctx context.Context, c *client, name, target strin
 	if status.State == string(hostupdate.StateUpdating) {
 		return UpdateView{}, apierr.Conflict("WORKER_HOST_UPDATE_IN_PROGRESS", "Server "+name+" is already updating", nil)
 	}
+	// Never a release whose update route installs upstream, even forced.
+	if compareReleases(target, hostupdate.MinUpdateRelease) < 0 {
+		return UpdateView{}, apierr.Conflict("WORKER_HOST_UPDATE_RELEASE_TOO_OLD",
+			fmt.Sprintf("Server %s cannot be updated to %s: releases before %s cannot be updated from here again, so they are never installed this way, even when forced", name, target, hostupdate.MinUpdateRelease),
+			map[string]any{"minimum": hostupdate.MinUpdateRelease})
+	}
 	if !force && from != "" {
 		switch order := compareReleases(from, target); {
 		case order == 0:
@@ -156,7 +161,12 @@ func (s *Service) startUpdate(ctx context.Context, c *client, name, target strin
 			map[string]any{"updateCommand": UpdateCommand(target)})
 	}
 	job.Path, job.Message = UpdatePathBootstrap, "Downloading and verifying the release"
-	if err := c.bootstrapUpdate(ctx, target); err != nil {
+	if err := c.bootstrapUpdate(ctx, target, force); err != nil {
+		var unsupported *unsupportedServerError
+		if errors.As(err, &unsupported) {
+			return UpdateView{}, apierr.Conflict("WORKER_HOST_UPDATE_UNSUPPORTED",
+				fmt.Sprintf("Server %s cannot be updated from here: %s. Fork releases carry a server package for Linux x64 only; update Orchestrator on that computer instead.", name, err.Error()), nil)
+		}
 		return UpdateView{}, apierr.Unavailable("WORKER_HOST_UPDATE_FAILED", "Could not start the update on server "+name+": "+err.Error())
 	}
 	return job, nil
@@ -174,6 +184,8 @@ func updateRefusal(name string, err error) error {
 				map[string]any{"sessions": sessions})
 		case "HOST_UPDATE_IN_PROGRESS":
 			return apierr.Conflict("WORKER_HOST_UPDATE_IN_PROGRESS", "Server "+name+" is already updating", nil)
+		case "HOST_UPDATE_RELEASE_TOO_OLD":
+			return apierr.Conflict("WORKER_HOST_UPDATE_RELEASE_TOO_OLD", "Server "+name+" refused the update: "+remote.Message, map[string]any{"minimum": hostupdate.MinUpdateRelease})
 		case "HOST_UPDATE_UNSUPPORTED":
 			return apierr.Conflict("WORKER_HOST_UPDATE_UNSUPPORTED", "Server "+name+" cannot update itself: "+remote.Message, nil)
 		}
@@ -363,64 +375,4 @@ func (s *Service) updateAvailable(state domain.WorkerHostState, protocol int, re
 
 // compareReleases orders two release versions (1.2.3 or 1.2.3-rc.1, no
 // leading v) by semver precedence: -1, 0 or 1.
-func compareReleases(a, b string) int {
-	coreA, preA, _ := strings.Cut(a, "-")
-	coreB, preB, _ := strings.Cut(b, "-")
-	partsA, partsB := strings.Split(coreA, "."), strings.Split(coreB, ".")
-	for i := 0; i < 3; i++ {
-		if order := compareNumbers(part(partsA, i), part(partsB, i)); order != 0 {
-			return order
-		}
-	}
-	switch {
-	case preA == preB:
-		return 0
-	case preA == "":
-		return 1
-	case preB == "":
-		return -1
-	}
-	idsA, idsB := strings.Split(preA, "."), strings.Split(preB, ".")
-	for i := 0; i < len(idsA) && i < len(idsB); i++ {
-		numA, errA := strconv.Atoi(idsA[i])
-		numB, errB := strconv.Atoi(idsB[i])
-		var order int
-		switch {
-		case errA == nil && errB == nil:
-			order = compareInts(numA, numB)
-		case errA == nil:
-			order = -1
-		case errB == nil:
-			order = 1
-		default:
-			order = strings.Compare(idsA[i], idsB[i])
-		}
-		if order != 0 {
-			return order
-		}
-	}
-	return compareInts(len(idsA), len(idsB))
-}
-
-func part(parts []string, i int) string {
-	if i < len(parts) {
-		return parts[i]
-	}
-	return "0"
-}
-
-func compareNumbers(a, b string) int {
-	numA, _ := strconv.Atoi(a)
-	numB, _ := strconv.Atoi(b)
-	return compareInts(numA, numB)
-}
-
-func compareInts(a, b int) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
-}
+func compareReleases(a, b string) int { return hostupdate.CompareVersions(a, b) }

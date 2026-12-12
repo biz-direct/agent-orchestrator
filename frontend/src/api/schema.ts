@@ -13517,7 +13517,7 @@ export interface components {
             /** Format: date-time */
             parkedAt: string;
             /** @enum {string} */
-            reason: "manual" | "idle" | "done";
+            reason: "manual" | "idle" | "done" | "pressure";
             /** Format: date-time */
             wakeAt?: null | string;
             wakeError?: string;
@@ -13860,6 +13860,8 @@ export interface components {
             autoPark: boolean;
             /** @description Minutes a worker stays idle before it is parked automatically. 15 by default. */
             autoParkIdleMinutes: number;
+            /** @description While the machine's memory pressure is critical, idle workers are parked one at a time, longest-idle first, until pressure is back to normal; a spawn under critical pressure parks them first. It ignores the idle period but skips every worker automatic parking skips. It runs only while autoPark is on as well. On by default. */
+            autoParkPressure: boolean;
             /** @description The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off. */
             botsExperience: boolean;
             /** @description Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab. */
@@ -14111,6 +14113,12 @@ export interface components {
             /** @description The server the session runs on; absent on this computer. */
             workerHost?: string;
         };
+        SpawnPressure: {
+            /** @description Workers parked with reason pressure before the spawn, longest-idle first. */
+            parked: string[];
+            /** @description Set when memory pressure was critical and no worker could be parked. The session was spawned anyway. */
+            warning?: string;
+        };
         SpawnSessionRequest: {
             accountId?: string;
             /** @enum {string} */
@@ -14148,6 +14156,7 @@ export interface components {
         SpawnSessionResponse: {
             pipeline?: components["schemas"]["PipelineIntentView"];
             placement?: components["schemas"]["SpawnPlacement"];
+            pressure?: components["schemas"]["SpawnPressure"];
             promptBytes: number;
             session: components["schemas"]["ControllersSessionView"];
             systemPromptBytes: number;
@@ -14461,9 +14470,11 @@ export interface components {
             path: string;
         };
         UpdateAutoParkRequest: {
-            enabled: null | boolean;
-            /** @description Minutes a worker stays idle before it is parked. */
-            idleMinutes: null | number;
+            enabled?: null | boolean;
+            /** @description Minutes a worker stays idle before it is parked. Required with enabled. */
+            idleMinutes?: null | number;
+            /** @description Park idle workers while memory pressure is critical. Omit to keep the current value. */
+            pressure?: null | boolean;
         };
         UpdateAutomationRequest: {
             continueSession?: null | boolean;

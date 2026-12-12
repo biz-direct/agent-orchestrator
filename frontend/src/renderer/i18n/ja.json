@@ -3898,6 +3898,8 @@
 	"settings.autoPark.description": "アイドル期間が過ぎたワーカー、または完了を報告して 2 分経ったワーカーのエージェントを停止してメモリを解放します。メッセージ、PR の通知、または再開が届くと、元の会話のまま再開します。オーケストレーター、ピン留めしたワーカー、画面で開いているワーカーは待機させられません。",
 	"settings.autoPark.idleLabel": "アイドル中のワーカーを待機させるまで",
 	"settings.autoPark.minutes": "{{minutes}} 分",
+	"settings.autoPark.pressureLabel": "メモリ逼迫時にワーカーを待機させる",
+	"settings.autoPark.pressureDescription": "メモリ逼迫が危険レベルの間、アイドル時間が最も長いワーカーから1つずつ、通常に戻るまで待機させます。アイドル期間は待ちません。危険レベルで開始した新しいタスクは先にワーカーを待機させます。作業中、ピン留め、画面に表示中のワーカーは待機させません。",
 	"chat.versionSwitch.chip": "アップデート準備完了",
 	"chat.versionSwitch.title": "{{agent}} {{version}} をインストールしました",
 	"chat.versionSwitch.pendingBody": "このチャットはまだ以前のバージョンで動いています。エージェントが待機中になったとき、または次のメッセージ送信時に新しいバージョンへ切り替わります。",

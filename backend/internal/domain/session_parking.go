@@ -15,6 +15,9 @@ const (
 	ParkReasonIdle ParkReason = "idle"
 	// ParkReasonDone is a worker AO parked after it reported done.
 	ParkReasonDone ParkReason = "done"
+	// ParkReasonPressure is a worker AO parked to relieve critical memory
+	// pressure, or to make room for a spawn under it.
+	ParkReasonPressure ParkReason = "pressure"
 )
 
 // WorkerPlacementHeader marks a spawn or restore that a controller sends to
@@ -26,7 +29,7 @@ const WorkerPlacementHeader = "X-AO-Worker-Placement"
 // purpose, keeping what it needs to resume the exact conversation.
 type SessionParking struct {
 	ParkedAt time.Time  `json:"parkedAt"`
-	Reason   ParkReason `json:"reason" enum:"manual,idle,done"`
+	Reason   ParkReason `json:"reason" enum:"manual,idle,done,pressure"`
 	Note     string     `json:"note,omitempty"`
 	// Launch is the terminal runtime launch or Chat controller generation that
 	// was stopped. A session on a later launch is no longer parked.
