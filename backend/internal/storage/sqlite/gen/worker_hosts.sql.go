@@ -240,7 +240,7 @@ func (q *Queries) ListWorkerHostRelayedReports(ctx context.Context, hostName str
 }
 
 const listWorkerHostSessions = `-- name: ListWorkerHostSessions :many
-SELECT host_name, session_id, remote_project_id, local_project_id, display_name, created_at, snapshot, synced_at, gone, pool_choice FROM worker_host_sessions ORDER BY host_name, created_at, session_id
+SELECT host_name, session_id, remote_project_id, local_project_id, display_name, created_at, snapshot, synced_at, gone, pool_choice, gone_reason FROM worker_host_sessions ORDER BY host_name, created_at, session_id
 `
 
 func (q *Queries) ListWorkerHostSessions(ctx context.Context) ([]WorkerHostSession, error) {
@@ -263,6 +263,7 @@ func (q *Queries) ListWorkerHostSessions(ctx context.Context) ([]WorkerHostSessi
 			&i.SyncedAt,
 			&i.Gone,
 			&i.PoolChoice,
+			&i.GoneReason,
 		); err != nil {
 			return nil, err
 		}

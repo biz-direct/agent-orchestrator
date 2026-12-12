@@ -1454,6 +1454,7 @@ type WorkerHostSession struct {
 	SyncedAt        sql.NullTime
 	Gone            int64
 	PoolChoice      string
+	GoneReason      string
 }
 
 type WorkspaceRepo struct {

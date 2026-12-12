@@ -114,7 +114,7 @@ func (s *Service) beginUpdate(ctx context.Context, name string, in UpdateInput, 
 	job.Automatic = automatic
 	s.setUpdate(name, job)
 	go s.watchUpdate(context.WithoutCancel(ctx), name, c, target)
-	return s.view(host), nil
+	return s.view(ctx, host), nil
 }
 
 func (s *Service) startUpdate(ctx context.Context, c *client, name, target string, force bool) (UpdateView, error) {
