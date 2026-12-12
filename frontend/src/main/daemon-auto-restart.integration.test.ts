@@ -97,6 +97,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		openSync, closeSync: vi.fn(),
 		process: { env, platform, resourcesPath: "/owned/lab", kill },
 		os: { homedir: () => "/owned/home" }, app, ipcMain: { handle: (name: string, handler: () => unknown) => ipc.set(name, handler) },
+		desktopStateDir: "/owned/home/.ao-dev",
 		desktopDataDir: "/owned/data",
 		browserQuitRequested: false, daemonOutput: "", supervisorLink: { dispose: supervisorDisposed }, appRunId: "test-app",
 		browserRuntimeRecoveryDecision, browserRuntimeRecoveryAttempted: false,
@@ -575,6 +576,16 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		await starting;
 		expect(h.openSync).not.toHaveBeenCalled();
 		expect(h.spawn).not.toHaveBeenCalled();
+	});
+
+	it("redirects the dev keep-alive daemon to a separate stdio log", async () => {
+		const h = setup();
+		h.env.AO_KEEP_DAEMON = "1";
+
+		await h.start();
+
+		expect(h.openSync).toHaveBeenCalledExactlyOnceWith(path.join("/owned/data", "daemon-stdio.log"), "a");
+		expect(h.spawn.mock.calls[0][2].stdio).toEqual(["pipe", 73, 73]);
 	});
 
 	it("does not spawn from a normal start when quit proceeds during isolation planning", async () => {
