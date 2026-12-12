@@ -166,7 +166,7 @@ func (s *Service) resetRefusal(hostName, remoteID string, version int, err error
 				map[string]any{"host": hostName, "hostProjectId": remoteID})
 		}
 		if remote.Status == http.StatusNotFound || remote.Status == http.StatusNotImplemented {
-			return s.resetNeedsUpdate(hostName, min(version, ProtocolVersion-1))
+			return s.resetNeedsUpdate(hostName, min(version, projectResetProtocolVersion-1))
 		}
 	}
 	return remoteFailure("WORKER_HOST_PROJECT_RESET_FAILED", "Server "+hostName+" could not reset project "+remoteID, err)

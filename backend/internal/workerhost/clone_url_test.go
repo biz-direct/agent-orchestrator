@@ -305,7 +305,7 @@ func TestResetProjectNeedsAnUpdatedServerAndReportsItsRefusal(t *testing.T) {
 	ctx := context.Background()
 	svc, host := linkedThenMoved(t, "https://github.com/fork/app.git", nil)
 
-	host.set(func(f *fakeHost) { f.protocol = intPtr(ProtocolVersion - 1) })
+	host.set(func(f *fakeHost) { f.protocol = intPtr(1) })
 	_, err := svc.ResetProject(ctx, "vm", "app")
 	if apiCode(err) != "WORKER_HOST_NEEDS_UPDATE" || !strings.Contains(apiMessage(err), "ao worker-host update vm") || len(host.resets) != 0 {
 		t.Fatalf("an older server must be told to update, untouched: %v, %q", err, host.resets)
@@ -313,7 +313,7 @@ func TestResetProjectNeedsAnUpdatedServerAndReportsItsRefusal(t *testing.T) {
 
 	// A session of the project this computer does not track, still live on the server.
 	host.set(func(f *fakeHost) {
-		f.protocol = nil
+		f.protocol = intPtr(2)
 		for _, session := range f.sessions {
 			if session["projectId"] == "vm-app" {
 				session["isTerminated"], session["status"] = true, "terminated"
