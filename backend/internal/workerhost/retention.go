@@ -109,10 +109,13 @@ func (s *Service) refuseRevival(ctx context.Context, c *client, host domain.Work
 	}
 	if past, ok := expired[worker.SessionID]; ok {
 		details["deleted"] = past.Deleted
-		return apierr.New(apierr.KindNotFound, "WORKER_HOST_SESSION_EXPIRED",
-			fmt.Sprintf("Worker %s was destroyed on server %s more than %d days ago, the server's retention period, so its conversation and branch are no longer kept and it is no longer available to restore. Start a new worker instead.",
-				worker.SessionID, host.Name, retentionDays(host)),
-			details)
+		message := fmt.Sprintf("Worker %s was destroyed on server %s more than %d days ago, the server's retention period, so it is no longer available to restore.",
+			worker.SessionID, host.Name, retentionDays(host))
+		if past.Reason != "" {
+			details["reason"] = past.Reason
+			message += fmt.Sprintf(" The server reported %q.", past.Reason)
+		}
+		return apierr.New(apierr.KindNotFound, "WORKER_HOST_SESSION_EXPIRED", message+" Start a new worker instead.", details)
 	}
 	if worker.Mirror.Gone {
 		return goneRefusal(host, worker)

@@ -103,15 +103,17 @@ type fakeHost struct {
 	cloneRefusals map[string]string
 	cloneAttempts []string
 	// spawnRefusal, when set, is how the host answers a session request.
-	spawnRefusal *RemoteError
+	spawnRefusal         *RemoteError
+	sessionRouteNotFound bool
 	// expired are the sessions the host holds past retention; expireKeep
 	// names those whose delete it refuses, with the reason. expireDays records
 	// each expiry request's retention, and noExpiry answers that route 404, as
 	// a release without it.
-	expired    []string
-	expireKeep map[string]string
-	expireDays []int
-	noExpiry   bool
+	expired          []string
+	expireKeep       map[string]string
+	expireKeepBranch map[string]string
+	expireDays       []int
+	noExpiry         bool
 	// resets records each project the controller asked the host to remove;
 	// unpushed, when set, are the branches the host refuses to lose.
 	resets   []string
@@ -406,6 +408,10 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.wait()
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.sessionRouteNotFound {
+			http.NotFound(w, r)
+			return
+		}
 		if f.failing[r.PathValue("id")] {
 			write(w, http.StatusInternalServerError, map[string]any{"code": "INTERNAL", "message": "boom"})
 			return
@@ -440,6 +446,10 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if r.PathValue("action") == "restore" && f.sessionRouteNotFound {
+			http.NotFound(w, r)
+			return
+		}
 		session := f.session(r.PathValue("id"))
 		if session == nil {
 			write(w, http.StatusNotFound, map[string]any{"code": "SESSION_NOT_FOUND", "message": "Unknown session"})
@@ -540,7 +550,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 					break
 				}
 			}
-			out = append(out, map[string]any{"sessionId": id, "deleted": true})
+			out = append(out, map[string]any{"sessionId": id, "deleted": true, "reason": f.expireKeepBranch[id]})
 		}
 		f.expired = kept
 		write(w, http.StatusOK, map[string]any{"expired": out})
@@ -1547,11 +1557,24 @@ func TestRevivalPastRetentionIsRefusedWhileTheHostKeepsTheWorker(t *testing.T) {
 		f.expireKeep = map[string]string{id: "the worktree has uncommitted changes"}
 	})
 	_, _, err := svc.RestoreRemoteSession(ctx, id, RestoreInput{})
-	if api := refusal(t, err, "WORKER_HOST_SESSION_EXPIRED", "30 days"); api.Details["deleted"] != false {
+	if api := refusal(t, err, "WORKER_HOST_SESSION_EXPIRED", "30 days", "the worktree has uncommitted changes"); api.Details["deleted"] != false {
 		t.Fatalf("refusal = %+v", api)
 	}
 	if worker, _, _ := svc.registry.(MirrorStore).GetMirroredRemoteWorker(ctx, id); worker.Mirror.Gone {
 		t.Fatal("a worker the host still keeps is not marked gone")
+	}
+}
+
+func TestRevivalPastRetentionNamesTheBranchTheHostKept(t *testing.T) {
+	svc, host, id := pairedWithKilledWorker(t)
+	host.set(func(f *fakeHost) {
+		f.expired = []string{id}
+		f.expireKeepBranch = map[string]string{id: "branch feat/worker kept: could not check it for commits on no remote"}
+	})
+	_, _, err := svc.RestoreRemoteSession(context.Background(), id, RestoreInput{})
+	api := refusal(t, err, "WORKER_HOST_SESSION_EXPIRED", "branch feat/worker kept", "could not check")
+	if api.Details["deleted"] != true || strings.Contains(api.Message, "branch are no longer kept") {
+		t.Fatalf("refusal = %+v", api)
 	}
 }
 
@@ -1613,5 +1636,23 @@ func TestRestoreOfAWorkerTheHostLostMeanwhileIsRefusedAsGone(t *testing.T) {
 	refusal(t, err, "WORKER_HOST_SESSION_GONE", "no longer available")
 	if worker, _, _ := svc.registry.(MirrorStore).GetMirroredRemoteWorker(ctx, id); !worker.Mirror.Gone {
 		t.Fatal("a worker the host no longer has is marked gone")
+	}
+}
+
+func TestRestoreCanRetryAfterProxyNotFound(t *testing.T) {
+	svc, host, id := pairedWithKilledWorker(t)
+	ctx := context.Background()
+	host.set(func(f *fakeHost) { f.sessionRouteNotFound = true })
+	_, err := svc.GetRemoteSession(ctx, id)
+	refusal(t, err, "WORKER_HOST_REQUEST_FAILED")
+	_, _, err = svc.RestoreRemoteSession(ctx, id, RestoreInput{})
+	refusal(t, err, "WORKER_HOST_REQUEST_FAILED")
+	worker, found, err := svc.registry.(MirrorStore).GetMirroredRemoteWorker(ctx, id)
+	if err != nil || !found || worker.Mirror.Gone {
+		t.Fatalf("a proxy 404 must leave the worker restorable: %+v, %v, %v", worker.Mirror, found, err)
+	}
+	host.set(func(f *fakeHost) { f.sessionRouteNotFound = false })
+	if _, mode, err := svc.RestoreRemoteSession(ctx, id, RestoreInput{}); err != nil || mode != "resumed" {
+		t.Fatalf("restore after the proxy recovered = %q, %v", mode, err)
 	}
 }

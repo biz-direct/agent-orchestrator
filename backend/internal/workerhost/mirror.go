@@ -62,8 +62,7 @@ func (s *Service) syncWorker(ctx context.Context, c *client, worker domain.Mirro
 		Session json.RawMessage `json:"session"`
 	}
 	err := c.do(ctx, http.MethodGet, "/api/v1/sessions/"+url.PathEscape(worker.SessionID), nil, nil, &got)
-	var remote *RemoteError
-	if errors.As(err, &remote) && remote.Status == http.StatusNotFound {
+	if remoteSessionNotFound(err) {
 		return s.recordGone(ctx, worker), nil
 	}
 	if err != nil {
