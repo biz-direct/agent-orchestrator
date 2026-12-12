@@ -2369,6 +2369,9 @@ func (c *SessionsController) rename(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "DISPLAY_NAME_TOO_LONG", fmt.Sprintf("displayName must be %d characters or fewer", maxDisplayNameLen), nil)
 		return
 	}
+	if c.forwardedToRemote(w, r, http.MethodPatch, "", RenameSessionRequest{DisplayName: displayName}) {
+		return
+	}
 	if err := c.Svc.Rename(r.Context(), sessionID(r), displayName); err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -2384,6 +2387,9 @@ func (c *SessionsController) setMergePolicy(w http.ResponseWriter, r *http.Reque
 	var in SetSessionMergePolicyRequest
 	if err := decodeJSON(r, &in); err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if c.forwardedToRemote(w, r, http.MethodPatch, "merge-policy", in) {
 		return
 	}
 	sess, err := c.Svc.SetTerminateOnPRMerge(r.Context(), sessionID(r), in.TerminateOnPRMerge)
@@ -2407,6 +2413,9 @@ func (c *SessionsController) setAutoInjectReviewPolicy(w http.ResponseWriter, r 
 	var in SetSessionAutoInjectReviewRequest
 	if err := decodeJSON(r, &in); err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if c.forwardedToRemote(w, r, http.MethodPatch, "auto-inject-review", in) {
 		return
 	}
 	sess, err := c.Svc.SetAutoInjectReview(r.Context(), sessionID(r), in.AutoInjectReview)
@@ -2443,6 +2452,9 @@ func (c *SessionsController) setAutoInjectCIPolicy(w http.ResponseWriter, r *htt
 		return
 	}
 	autoInjectCI := *in.AutoInjectCI
+	if c.forwardedToRemote(w, r, http.MethodPatch, "auto-inject-ci", SetSessionAutoInjectCIRequest{AutoInjectCI: autoInjectCI}) {
+		return
+	}
 	sess, err := c.Svc.SetAutoInjectCI(r.Context(), sessionID(r), autoInjectCI)
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -2466,6 +2478,9 @@ func (c *SessionsController) setReviewer(w http.ResponseWriter, r *http.Request)
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	if c.forwardedToRemote(w, r, http.MethodPut, "reviewer", in) {
+		return
+	}
 	sess, err := c.Svc.SetReviewerHarness(r.Context(), sessionID(r), in.Harness, in.AgentConfig)
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -2486,6 +2501,9 @@ func (c *SessionsController) setAutoReview(w http.ResponseWriter, r *http.Reques
 	}
 	if !in.enabledPresent {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "AUTO_REVIEW_ENABLED_REQUIRED", "enabled is required", nil)
+		return
+	}
+	if c.forwardedToRemote(w, r, http.MethodPut, "auto-review", in) {
 		return
 	}
 	sess, err := c.Svc.SetAutoReview(r.Context(), sessionID(r), in.Enabled)
@@ -2534,6 +2552,9 @@ func (c *SessionsController) pin(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/pin")
 		return
 	}
+	if c.forwardedToRemote(w, r, http.MethodPost, "pin", nil) {
+		return
+	}
 	sess, err := c.Svc.Pin(r.Context(), sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -2547,6 +2568,9 @@ func (c *SessionsController) unpin(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "DELETE", "/api/v1/sessions/{sessionId}/pin")
 		return
 	}
+	if c.forwardedToRemote(w, r, http.MethodDelete, "pin", nil) {
+		return
+	}
 	sess, err := c.Svc.Unpin(r.Context(), sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -2558,6 +2582,9 @@ func (c *SessionsController) unpin(w http.ResponseWriter, r *http.Request) {
 func (c *SessionsController) resumeAgent(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/resume-agent")
+		return
+	}
+	if c.forwardedToRemote(w, r, http.MethodPost, "resume-agent", struct{}{}) {
 		return
 	}
 	out, err := c.Svc.ResumeAgent(r.Context(), sessionID(r))
@@ -2576,6 +2603,9 @@ func (c *SessionsController) resumeAgent(w http.ResponseWriter, r *http.Request)
 func (c *SessionsController) exitAgent(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/exit-agent")
+		return
+	}
+	if c.forwardedToRemote(w, r, http.MethodPost, "exit-agent", struct{}{}) {
 		return
 	}
 	out, err := c.Svc.ExitAgent(r.Context(), sessionID(r))

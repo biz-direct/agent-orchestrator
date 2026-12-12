@@ -28,6 +28,7 @@ type RemoteSessionRouter interface {
 	KillRemoteSession(ctx context.Context, sessionID string) error
 	RestoreRemoteSession(ctx context.Context, sessionID string, in workerhost.RestoreInput) (workerhost.RemoteSession, string, error)
 	SpawnRemoteSession(ctx context.Context, in workerhost.SpawnInput) (workerhost.RemoteSession, error)
+	UpdateRemoteSession(ctx context.Context, sessionID, method, action string, body any) (workerhost.RemoteSession, json.RawMessage, error)
 }
 
 // SessionWorkerHost names the worker host a remote worker runs on and what
@@ -135,6 +136,36 @@ func (c *SessionsController) sendRemote(w http.ResponseWriter, r *http.Request, 
 		response.URL = sessionLinkURL(c.HostID, domain.ProjectID(rs.LocalProjectID), sessionID(r))
 	}
 	envelope.WriteJSON(w, http.StatusOK, response)
+}
+
+// forwardedToRemote forwards a remote worker's mutation and reports whether the request was answered.
+func (c *SessionsController) forwardedToRemote(w http.ResponseWriter, r *http.Request, method, action string, body any) bool {
+	remote, handled := c.remoteSessionID(w, r)
+	if remote {
+		c.updateRemote(w, r, method, action, body)
+	}
+	return remote || handled
+}
+
+// updateRemote answers with the host's response, its session swapped for this computer's view.
+func (c *SessionsController) updateRemote(w http.ResponseWriter, r *http.Request, method, action string, body any) {
+	rs, answer, err := c.Remote.UpdateRemoteSession(r.Context(), string(sessionID(r)), method, action, body)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	fields := map[string]json.RawMessage{}
+	_ = json.Unmarshal(answer, &fields)
+	if fields == nil {
+		fields = map[string]json.RawMessage{}
+	}
+	if _, ok := fields["session"]; ok {
+		fields["session"], _ = json.Marshal(c.remoteSessionView(rs))
+	}
+	if _, ok := fields["sessionId"]; ok {
+		fields["sessionId"], _ = json.Marshal(sessionID(r))
+	}
+	envelope.WriteJSON(w, http.StatusOK, fields)
 }
 
 func (c *SessionsController) killRemote(w http.ResponseWriter, r *http.Request) {

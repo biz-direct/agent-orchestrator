@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -39,7 +40,8 @@ func (appProject) WorkerHostProject(_ context.Context, id string) (workerhost.Lo
 // nil embedded interface.
 type localSessions struct {
 	controllers.SessionService
-	sent []string
+	sent     []string
+	switched []string
 }
 
 func (l *localSessions) local() domain.Session {
@@ -67,6 +69,14 @@ func (l *localSessions) GetRecord(ctx context.Context, id domain.SessionID) (dom
 	return s.SessionRecord, err
 }
 
+func (l *localSessions) SetAutoInjectCI(_ context.Context, id domain.SessionID, on bool) (domain.Session, error) {
+	if id != "app-1" {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	l.switched = append(l.switched, fmt.Sprintf("%s:autoInjectCI=%v", id, on))
+	return l.local(), nil
+}
+
 func (l *localSessions) Send(_ context.Context, id domain.SessionID, message string, _ *ports.SpawnAttachment) error {
 	if id != "app-1" {
 		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -76,13 +86,18 @@ func (l *localSessions) Send(_ context.Context, id domain.SessionID, message str
 }
 
 type sessionJSON struct {
-	ID           string `json:"id"`
-	ProjectID    string `json:"projectId"`
-	Status       string `json:"status"`
-	Branch       string `json:"branch"`
-	IsTerminated bool   `json:"isTerminated"`
-	URL          string `json:"url"`
-	WorkerHost   *struct {
+	ID                 string `json:"id"`
+	ProjectID          string `json:"projectId"`
+	Status             string `json:"status"`
+	Branch             string `json:"branch"`
+	IsTerminated       bool   `json:"isTerminated"`
+	URL                string `json:"url"`
+	DisplayName        string `json:"displayName"`
+	AutoInjectCI       bool   `json:"autoInjectCI"`
+	AutoInjectReview   bool   `json:"autoInjectReview"`
+	AutoReviewEnabled  bool   `json:"autoReviewEnabled"`
+	TerminateOnPRMerge bool   `json:"terminateOnPrMerge"`
+	WorkerHost         *struct {
 		Name  string `json:"name"`
 		State string `json:"state"`
 	} `json:"workerHost"`
@@ -247,6 +262,51 @@ func TestAPIRemoteWorkerIsAnOrdinarySession(t *testing.T) {
 	}
 	if got := strings.Join(fake.Actions(), ","); got != "vm-app-1:send,vm-app-1:kill,vm-app-1:restore" {
 		t.Fatalf("host actions = %s", got)
+	}
+
+	// The switches `ao session claim-pr --review` sets, and the other mutations, reach the server.
+	before := len(fake.Actions())
+	for _, step := range []struct {
+		method, path string
+		body         any
+		check        func(sessionJSON) bool
+	}{
+		{http.MethodPatch, "/sessions/vm-app-1/auto-inject-ci", map[string]any{"autoInjectCI": true}, func(s sessionJSON) bool { return s.AutoInjectCI }},
+		{http.MethodPatch, "/sessions/vm-app-1/auto-inject-review", map[string]any{"autoInjectReview": true}, func(s sessionJSON) bool { return s.AutoInjectReview }},
+		{http.MethodPut, "/sessions/vm-app-1/auto-review", map[string]any{"enabled": true}, func(s sessionJSON) bool { return s.AutoReviewEnabled }},
+		{http.MethodPatch, "/sessions/vm-app-1", map[string]any{"displayName": "  renamed "}, func(s sessionJSON) bool { return s.DisplayName == "renamed" }},
+		{http.MethodPatch, "/sessions/vm-app-1/merge-policy", map[string]any{"terminateOnPrMerge": true}, func(s sessionJSON) bool { return s.TerminateOnPRMerge }},
+		{http.MethodPut, "/sessions/vm-app-1/reviewer", map[string]any{"harness": "codex"}, nil},
+		{http.MethodPost, "/sessions/vm-app-1/pin", nil, nil},
+		{http.MethodDelete, "/sessions/vm-app-1/pin", nil, nil},
+		{http.MethodPost, "/sessions/vm-app-1/exit-agent", map[string]any{}, nil},
+		{http.MethodPost, "/sessions/vm-app-1/resume-agent", map[string]any{}, nil},
+	} {
+		got := api.call(step.method, step.path, step.body)
+		if got.Status != http.StatusOK {
+			t.Fatalf("%s %s must reach the remote worker: %+v", step.method, step.path, got)
+		}
+		if step.check != nil && (got.Session.ID != "vm-app-1" || got.Session.WorkerHost == nil || got.Session.ProjectID != "app" || !step.check(got.Session)) {
+			t.Fatalf("%s %s must answer with this computer's view of the updated worker: %+v", step.method, step.path, got.Session)
+		}
+	}
+	if got := strings.Join(fake.Actions()[before:], ","); got != "vm-app-1:PATCH auto-inject-ci autoInjectCI,vm-app-1:PATCH auto-inject-review autoInjectReview,"+
+		"vm-app-1:PUT auto-review enabled,vm-app-1:PATCH displayName,vm-app-1:PATCH merge-policy terminateOnPrMerge,vm-app-1:PUT reviewer agentConfig,harness,"+
+		"vm-app-1:pin,vm-app-1:DELETE pin,vm-app-1:exit-agent,vm-app-1:resume-agent" {
+		t.Fatalf("host actions = %s", got)
+	}
+	if listed := byID(api.call(http.MethodGet, "/sessions", nil).Sessions)["vm-app-1"]; listed.DisplayName != "renamed" || !listed.AutoInjectCI {
+		t.Fatalf("the mirror must hold the updated worker: %+v", listed)
+	}
+	before = len(fake.Actions())
+	if got := api.call(http.MethodPatch, "/sessions/vm-app-1/auto-inject-ci", map[string]any{}); got.Status != http.StatusBadRequest || got.Code != "AUTO_INJECT_CI_REQUIRED" {
+		t.Fatalf("a malformed switch is refused here: %+v", got)
+	}
+	if len(fake.Actions()) != before {
+		t.Fatalf("a malformed switch must not reach the server: %v", fake.Actions()[before:])
+	}
+	if got := api.call(http.MethodPatch, "/sessions/app-1/auto-inject-ci", map[string]any{"autoInjectCI": false}); got.Status != http.StatusOK || strings.Join(api.local.switched, ",") != "app-1:autoInjectCI=false" || len(fake.Actions()) != before {
+		t.Fatalf("a local session's switch is still served locally: %+v %v", got, api.local.switched)
 	}
 
 	// The index is durable: a restarted daemon still routes the id to the host.
