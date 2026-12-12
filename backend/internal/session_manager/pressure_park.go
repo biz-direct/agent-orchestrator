@@ -111,6 +111,7 @@ func (m *Manager) PressureParkWorkers(ctx context.Context) (domain.SessionID, er
 	return id, err
 }
 
+// ParkDelegatedForPressure parks at most one eligible delegated worker per settle interval.
 func (m *Manager) ParkDelegatedForPressure(ctx context.Context, pressured func(context.Context) (bool, error)) (domain.SessionID, error) {
 	p := &m.pressure
 	p.mu.Lock()

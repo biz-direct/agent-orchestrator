@@ -15,23 +15,28 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
+// HostCapacityParker parks an eligible delegated worker when a fresh reading shows pressure.
 type HostCapacityParker interface {
 	ParkDelegatedForPressure(context.Context, func(context.Context) (bool, error)) (domain.SessionID, error)
 }
 
+// HostCapacityController serves capacity readings and delegated pressure parking.
 type HostCapacityController struct {
 	Parker HostCapacityParker
 	RSS    func(context.Context) (map[string]uint64, error)
 }
 
+// HostCapacityQuery selects which measurements the controller requests.
 type HostCapacityQuery struct {
 	WorkerRSS bool `query:"workerRss,omitempty" description:"Include measured RSS for live worker process trees."`
 }
 
+// HostCapacityParkResponse identifies the worker parked by one pressure check.
 type HostCapacityParkResponse struct {
 	ParkedSessionID domain.SessionID `json:"parkedSessionId,omitempty"`
 }
 
+// Register mounts the worker-host capacity routes.
 func (c *HostCapacityController) Register(r chi.Router) {
 	r.Get("/remote-host/capacity", c.read)
 	r.Post("/remote-host/capacity/park", c.park)

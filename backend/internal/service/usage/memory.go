@@ -91,6 +91,7 @@ func (r *MemoryReader) ListMemory(ctx context.Context, projectID domain.ProjectI
 	return r.listMemory(ctx, projectID, "")
 }
 
+// WorkerRSS samples the resident memory of live worker process trees.
 func (r *MemoryReader) WorkerRSS(ctx context.Context) (map[string]uint64, error) {
 	workers, err := r.listMemory(ctx, "", domain.KindWorker)
 	if err != nil {

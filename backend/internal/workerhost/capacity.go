@@ -13,11 +13,13 @@ import (
 )
 
 const (
+	// CapacityCapability is advertised by hosts that support auto worker limits.
 	CapacityCapability = 1
 	capacityPath       = "/api/v1/remote-host/capacity"
 	footprintWindow    = 24 * time.Hour
 )
 
+// AutoLimitChange replaces the auto policy fields supplied by the caller.
 type AutoLimitChange struct {
 	MemoryTarget *float64 `json:"memoryTarget,omitempty" minimum:"1" maximum:"100"`
 	MinFreeGB    *float64 `json:"minFreeGB,omitempty" minimum:"0"`
@@ -93,12 +95,14 @@ func invalidCapacitySetting(field, message string) error {
 	return apierr.Invalid("WORKER_HOST_SETTINGS_INVALID", message, map[string]any{"field": field})
 }
 
+// CapacityView combines the last resource reading with its current auto policy assessment.
 type CapacityView struct {
 	Resources      domain.WorkerHostResources `json:"resources"`
 	FootprintGB    float64                    `json:"footprintGB,omitempty"`
 	PressureReason string                     `json:"pressureReason,omitempty" enum:"memory,floor,load"`
 }
 
+// CapacityReading is the host resource sample and optional worker RSS measurements.
 type CapacityReading struct {
 	Resources domain.WorkerHostResources `json:"resources"`
 	WorkerRSS map[string]uint64          `json:"workerRss,omitempty"`

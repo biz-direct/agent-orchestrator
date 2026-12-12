@@ -319,8 +319,8 @@ func TestAutoLimitGatesSpawnAndRestore(t *testing.T) {
 	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app")
 	host.set(func(h *fakeHost) { h.capacity = capacityFixture(10, 4) })
 	pairWithLimit(t, svc, url, 2)
-	floor, load, cap := 5.0, 1.5, 4
-	setAutoLimit(t, svc, "vm", &AutoLimitChange{MinFreeGB: &floor, LoadPerCore: &load, MaxWorkers: &cap})
+	floor, load, maxWorkers := 5.0, 1.5, 4
+	setAutoLimit(t, svc, "vm", &AutoLimitChange{MinFreeGB: &floor, LoadPerCore: &load, MaxWorkers: &maxWorkers})
 	in := SpawnInput{Host: "vm", LocalProjectID: "app"}
 	first, err := svc.SpawnRemoteSession(ctx, in)
 	if err != nil {

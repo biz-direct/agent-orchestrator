@@ -2,6 +2,7 @@ package domain
 
 import "math"
 
+// Worker host limit modes, decimal GB units, and auto-limit defaults.
 const (
 	WorkerHostLimitFixed = "fixed"
 	WorkerHostLimitAuto  = "auto"
@@ -12,6 +13,7 @@ const (
 	DefaultWorkerHostFootprintGB  = 1.5
 )
 
+// WorkerHostAutoLimit defines the admission policy for one server.
 type WorkerHostAutoLimit struct {
 	MemoryTarget float64 `json:"memoryTarget" minimum:"1" maximum:"100"`
 	MinFreeGB    float64 `json:"minFreeGB" minimum:"0"`
@@ -20,10 +22,12 @@ type WorkerHostAutoLimit struct {
 	FootprintGB  float64 `json:"footprintGB" minimum:"0"`
 }
 
+// DefaultWorkerHostAutoLimit returns the initial auto policy with the optional gates disabled.
 func DefaultWorkerHostAutoLimit() WorkerHostAutoLimit {
 	return WorkerHostAutoLimit{MemoryTarget: DefaultWorkerHostMemoryTarget, MinFreeGB: DefaultWorkerHostMinFreeGB}
 }
 
+// InvalidField names the first invalid setting, or returns an empty string.
 func (l WorkerHostAutoLimit) InvalidField() string {
 	switch {
 	case !finiteNonnegative(l.MemoryTarget) || l.MemoryTarget < 1 || l.MemoryTarget > 100:
@@ -44,6 +48,7 @@ func finiteNonnegative(n float64) bool {
 	return n >= 0 && !math.IsInf(n, 0)
 }
 
+// WorkerHostResources is one server memory and load measurement.
 type WorkerHostResources struct {
 	TotalBytes     uint64  `json:"totalBytes"`
 	AvailableBytes uint64  `json:"availableBytes"`
@@ -51,11 +56,13 @@ type WorkerHostResources struct {
 	CPUCount       int     `json:"cpuCount"`
 }
 
+// Valid reports whether the reading has usable memory and CPU figures or an unavailable load sentinel.
 func (r WorkerHostResources) Valid() bool {
 	return r.TotalBytes > 0 && r.AvailableBytes <= r.TotalBytes &&
 		r.CPUCount > 0 && (r.Load5 == -1 || finiteNonnegative(r.Load5))
 }
 
+// ResourceLimit names the first resource gate that refuses the projected reservation.
 func (l WorkerHostAutoLimit) ResourceLimit(r WorkerHostResources, reserveGB float64) string {
 	available := float64(r.AvailableBytes) / WorkerHostGB
 	if available-reserveGB < l.TargetFreeGB(r) {
@@ -70,10 +77,12 @@ func (l WorkerHostAutoLimit) ResourceLimit(r WorkerHostResources, reserveGB floa
 	return ""
 }
 
+// TargetFreeGB is the available memory required by the used-memory target.
 func (l WorkerHostAutoLimit) TargetFreeGB(r WorkerHostResources) float64 {
 	return float64(r.TotalBytes) / WorkerHostGB * ((100 - l.MemoryTarget) / 100)
 }
 
+// PressureReason names an exceeded target based on observed usage.
 func (l WorkerHostAutoLimit) PressureReason(r WorkerHostResources) string {
 	if r.Load5 < 0 {
 		l.LoadPerCore = 0
