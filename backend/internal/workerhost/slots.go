@@ -13,9 +13,15 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
-// slotCountTimeout bounds the listing of a host's live workers behind a slot
-// claim. A variable so tests can shorten it.
-var slotCountTimeout = 30 * time.Second
+// Variables so tests can shorten them.
+var (
+	// slotCountTimeout bounds the listing of a host's live workers behind a
+	// slot claim.
+	slotCountTimeout = 30 * time.Second
+	// recountTimeout bounds the listing that refreshes a host's live-worker
+	// count after this computer started, restored or stopped a worker there.
+	recountTimeout = 5 * time.Second
+)
 
 // SlotHolder is a live worker holding one of a full host's slots.
 type SlotHolder struct {
@@ -117,10 +123,13 @@ func (s *Service) claimSlot(ctx context.Context, c *client, host domain.WorkerHo
 	defer claims.mu.Unlock()
 	// Remove takes this lock too and refuses while a claim is pending, so a
 	// host still registered here stays registered until the claim is released.
-	if _, err := s.host(ctx, host.Name); err != nil {
+	// The limit enforced is the one stored now: the caller's copy of the host
+	// was read before its checks, and the limit may have changed meanwhile.
+	current, err := s.host(ctx, host.Name)
+	if err != nil {
 		return nil, err
 	}
-	holders, err := s.liveWorkersOn(ctx, c)
+	holders, err := s.liveWorkersOn(ctx, c, host.Name)
 	if err != nil {
 		return nil, apierr.Unavailable("WORKER_HOST_UNREACHABLE", "Could not count the workers on server "+host.Name+": "+err.Error())
 	}
@@ -129,7 +138,7 @@ func (s *Service) claimSlot(ctx context.Context, c *client, host domain.WorkerHo
 			return func(string) {}, nil
 		}
 	}
-	limit := workerLimitOf(host)
+	limit := workerLimitOf(current)
 	starting := claims.inFlight(holders)
 	if len(holders)+starting >= limit {
 		return nil, hostFullError(host.Name, limit, holders, starting)
@@ -137,6 +146,11 @@ func (s *Service) claimSlot(ctx context.Context, c *client, host domain.WorkerHo
 	return claims.admit(self, holders), nil
 }
 
+// workerLimitOf is the most live workers the host may run. Its one source of
+// truth is this computer's registry (the host's settings, set when it is
+// paired or with `ao worker-host set` / Settings > Servers); the host itself
+// keeps no limit and does not enforce one. Every live worker session the
+// host lists counts against it, whoever started it.
 func workerLimitOf(host domain.WorkerHost) int {
 	if host.Settings.WorkerLimit < 1 {
 		return domain.DefaultWorkerHostWorkerLimit
@@ -177,10 +191,72 @@ func (claims *hostSlots) admit(self string, holders []SlotHolder) func(started s
 	}
 }
 
+// liveCounts remembers the newest count of each host's live workers, so the
+// count shown beside the limit is the one the limit was last checked against,
+// not the one from the last health check, which can be a spawn or a kill
+// behind.
+type liveCounts struct {
+	mu    sync.Mutex
+	hosts map[string]liveCount
+}
+
+type liveCount struct {
+	n int
+	// at is when the listing behind n was asked for; a listing asked for
+	// earlier never replaces a later one.
+	at time.Time
+}
+
+func (l *liveCounts) record(host string, n int, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.hosts == nil {
+		l.hosts = map[string]liveCount{}
+	}
+	if prev, ok := l.hosts[host]; ok && at.Before(prev.at) {
+		return
+	}
+	l.hosts[host] = liveCount{n: n, at: at}
+}
+
+func (l *liveCounts) of(host string) (int, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	count, ok := l.hosts[host]
+	return count.n, ok
+}
+
+func (l *liveCounts) forget(host string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.hosts, host)
+}
+
+// recount lists the host's live workers again after this computer started,
+// restored or stopped one there, so its count is current at once. A failure
+// leaves the count to the next health check.
+func (s *Service) recount(ctx context.Context, c *client, host string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recountTimeout)
+	defer cancel()
+	if _, err := s.listLiveWorkers(ctx, c, host, recountTimeout); err != nil {
+		s.log.Debug("worker hosts: recount live workers", "host", host, "error", err)
+	}
+}
+
 // liveWorkersOn lists the host's live worker sessions as slot holders.
-func (s *Service) liveWorkersOn(ctx context.Context, c *client) ([]SlotHolder, error) {
+func (s *Service) liveWorkersOn(ctx context.Context, c *client, host string) ([]SlotHolder, error) {
+	return s.listLiveWorkers(ctx, c, host, slotCountTimeout)
+}
+
+// listLiveWorkers is the one count of a host's live workers, used by slot
+// claims, pool placement and health checks alike: every session the host
+// lists as a live worker, whatever it is doing (working, idle, waiting,
+// parked, with or without a PR), and nothing else. It records the count as
+// the host's newest.
+func (s *Service) listLiveWorkers(ctx context.Context, c *client, host string, timeout time.Duration) ([]SlotHolder, error) {
 	count := *c
-	count.timeout = slotCountTimeout
+	count.timeout = timeout
+	asked := s.now()
 	var listed struct {
 		Sessions []struct {
 			ID           string             `json:"id"`
@@ -215,6 +291,7 @@ func (s *Service) liveWorkersOn(ctx context.Context, c *client) ([]SlotHolder, e
 		}
 		holders = append(holders, holder)
 	}
+	s.counts.record(host, len(holders), asked)
 	return holders, nil
 }
 
