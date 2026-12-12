@@ -26,6 +26,7 @@ type RemoteSessionRouter interface {
 	ListRemoteSessions(ctx context.Context, filter workerhost.RemoteListFilter) ([]workerhost.RemoteSession, error)
 	SendRemoteSession(ctx context.Context, sessionID string, in workerhost.SendInput) error
 	KillRemoteSession(ctx context.Context, sessionID string) error
+	ClaimRemotePR(ctx context.Context, sessionID, pr string, allowTakeover bool) (json.RawMessage, error)
 	RestoreRemoteSession(ctx context.Context, sessionID string, in workerhost.RestoreInput) (workerhost.RemoteSession, string, error)
 	SpawnRemoteSession(ctx context.Context, in workerhost.SpawnInput) (workerhost.RemoteSession, error)
 }
@@ -135,6 +136,24 @@ func (c *SessionsController) sendRemote(w http.ResponseWriter, r *http.Request, 
 		response.URL = sessionLinkURL(c.HostID, domain.ProjectID(rs.LocalProjectID), sessionID(r))
 	}
 	envelope.WriteJSON(w, http.StatusOK, response)
+}
+
+func (c *SessionsController) claimRemotePR(w http.ResponseWriter, r *http.Request, pr string, allowTakeover bool) {
+	raw, err := c.Remote.ClaimRemotePR(r.Context(), string(sessionID(r)), pr, allowTakeover)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	var res ClaimPRResponse
+	_ = json.Unmarshal(raw, &res)
+	res.SessionID = sessionID(r)
+	if res.PRs == nil {
+		res.PRs = []SessionPRFacts{}
+	}
+	if res.TakenOverFrom == nil {
+		res.TakenOverFrom = []domain.SessionID{}
+	}
+	envelope.WriteJSON(w, http.StatusOK, res)
 }
 
 func (c *SessionsController) killRemote(w http.ResponseWriter, r *http.Request) {

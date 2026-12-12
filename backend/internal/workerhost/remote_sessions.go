@@ -253,6 +253,26 @@ func (s *Service) SendRemoteSession(ctx context.Context, sessionID string, in Se
 	return nil
 }
 
+// ClaimRemotePR attaches a pull request to a remote worker through its host,
+// which resolves the PR against its own clone of the project. It returns the
+// host's claim response unchanged.
+func (s *Service) ClaimRemotePR(ctx context.Context, sessionID, pr string, allowTakeover bool) (json.RawMessage, error) {
+	_, c, host, err := s.owned(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if err := refuseUnreachable(host); err != nil {
+		return nil, err
+	}
+	var claimed json.RawMessage
+	body := map[string]any{"pr": pr, "allowTakeover": allowTakeover}
+	if err := c.do(ctx, http.MethodPost, sessionPath(sessionID, "pr/claim"), nil, body, &claimed); err != nil {
+		return nil, forwardFailure(err)
+	}
+	s.requestSync(host.Name, sessionID)
+	return claimed, nil
+}
+
 // KillRemoteSession terminates a remote worker on its host. Its branch stays
 // there, so it can be restored.
 func (s *Service) KillRemoteSession(ctx context.Context, sessionID string) error {

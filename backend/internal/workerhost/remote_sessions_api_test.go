@@ -226,6 +226,9 @@ func TestAPIRemoteWorkerIsAnOrdinarySession(t *testing.T) {
 	if sent := fake.Sent(); len(sent) != 1 || sent[0] != "hello" || len(api.local.sent) != 0 {
 		t.Fatalf("the message must reach the host only: host %v, local %v", sent, api.local.sent)
 	}
+	if got := api.call(http.MethodPost, "/sessions/vm-app-1/pr/claim", map[string]any{"pr": "https://github.com/acme/app/pull/145", "allowTakeover": false}); got.Status != http.StatusOK {
+		t.Fatalf("claim-pr must reach the remote worker: %+v", got)
+	}
 	if got := api.call(http.MethodPost, "/sessions/app-1/send", map[string]any{"message": "local"}); got.Status != http.StatusOK || len(api.local.sent) != 1 {
 		t.Fatalf("a local session is still served locally: %+v %v", got, api.local.sent)
 	}
@@ -245,7 +248,7 @@ func TestAPIRemoteWorkerIsAnOrdinarySession(t *testing.T) {
 	if got := api.call(http.MethodPost, "/sessions/vm-app-1/restore", map[string]any{}); got.Status != http.StatusOK || got.Session.IsTerminated || got.Session.WorkerHost == nil {
 		t.Fatalf("restore: %+v", got)
 	}
-	if got := strings.Join(fake.Actions(), ","); got != "vm-app-1:send,vm-app-1:kill,vm-app-1:restore" {
+	if got := strings.Join(fake.Actions(), ","); got != "vm-app-1:send,vm-app-1:claim https://github.com/acme/app/pull/145 takeover=false,vm-app-1:kill,vm-app-1:restore" {
 		t.Fatalf("host actions = %s", got)
 	}
 

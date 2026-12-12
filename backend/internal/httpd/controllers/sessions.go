@@ -2339,6 +2339,12 @@ func (c *SessionsController) claimPR(w http.ResponseWriter, r *http.Request) {
 	if in.AllowTakeover != nil {
 		allowTakeover = *in.AllowTakeover
 	}
+	if remote, handled := c.remoteSessionID(w, r); handled || remote {
+		if remote {
+			c.claimRemotePR(w, r, strings.TrimSpace(in.PR), allowTakeover)
+		}
+		return
+	}
 	res, err := c.Svc.ClaimPR(r.Context(), sessionID(r), in.PR, sessionsvc.ClaimPROptions{AllowTakeover: allowTakeover})
 	if err != nil {
 		writeSessionPRError(w, r, err)

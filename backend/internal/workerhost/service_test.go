@@ -370,6 +370,21 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		}
 		write(w, http.StatusNotFound, map[string]any{"code": "SESSION_NOT_FOUND", "message": "Unknown session"})
 	}))
+	mux.HandleFunc("POST /api/v1/sessions/{id}/pr/claim", authed(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			PR            string `json:"pr"`
+			AllowTakeover bool   `json:"allowTakeover"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.session(r.PathValue("id")) == nil {
+			write(w, http.StatusNotFound, map[string]any{"code": "SESSION_NOT_FOUND", "message": "Unknown session"})
+			return
+		}
+		f.actions = append(f.actions, fmt.Sprintf("%s:claim %s takeover=%t", r.PathValue("id"), body.PR, body.AllowTakeover))
+		write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": r.PathValue("id"), "prs": []any{}, "branchChanged": true, "takenOverFrom": []any{}})
+	}))
 	mux.HandleFunc("POST /api/v1/sessions/{id}/{action}", authed(func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("action") == "restore" {
 			f.wait()
