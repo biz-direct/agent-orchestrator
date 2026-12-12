@@ -177,6 +177,12 @@ npm run dev            # Electron dev mode
 npm run dev:web        # Web-only (no Electron, for quick UI iteration)
 ```
 
+Electron development defaults to `~/.ao-dev` for the daemon data and run file,
+Electron and browser state, and Cloud sign-in. Existing development state in
+`~/.ao/dev` stays where it is. With `AO_SESSION_ID` set, the dev app discards
+inherited `AO_DATA_DIR`, `AO_RUN_FILE`, and `AO_PORT`. Clear `AO_SESSION_ID`
+when passing deliberate overrides, as in the desktop dev skill's per-checkout launch.
+
 `dev:web` answers `/api` and `/mux` with a 502 instead of reaching a daemon.
 `AO_DEV_API_TARGET` forwards them to one, for example
 `AO_DEV_API_TARGET=http://127.0.0.1:3002 npm run dev:web`. This does not let

@@ -11,9 +11,9 @@ Run the Electron application from the current checkout and verify it in the nati
 
 Ask only when the request does not make the desired data source clear.
 
-- Use **isolated mode** by default for implementation and destructive testing. The default launch gives each checkout `~/.ao/dev/run-<checkout>/` (data, run file, Electron profile) and a free port from 3500-3599. The foreground fallback uses the shared port `3002`, `~/.ao/dev/running.json`, `~/.ao/dev/data`, and `~/.ao/dev/electron`.
+- Use **isolated mode** by default for implementation and destructive testing. The default launch gives each checkout `~/.ao-dev/run-<checkout>/` (data, run file, Electron profile) and a free port from 3500-3599. The foreground fallback uses the shared port `3002`, `~/.ao-dev/running.json`, `~/.ao-dev/data`, and `~/.ao-dev/electron`.
 - Use **real-data mode** only when the user explicitly asks to see this machine's actual AO projects or sessions. Start the checkout's dev daemon on the isolated dev port/run file while pointing `AO_DATA_DIR` at the real AO data directory. This is a separate daemon process using real data; do not describe it as the installed app's daemon.
-- Never set `AO_ALLOW_NEWER_SCHEMA` against real data. It is the escape hatch for switching branches on the shared isolated `~/.ao/dev/data`; in real-data mode it would let an older checkout open a database the installed app has already migrated past it, instead of refusing.
+- Never set `AO_ALLOW_NEWER_SCHEMA` against real data. It is the escape hatch for switching branches on the shared isolated `~/.ao-dev/data`; in real-data mode it would let an older checkout open a database the installed app has already migrated past it, instead of refusing.
 - Never try to attach an unpackaged Electron app directly to a packaged daemon from another checkout. The supervisor intentionally rejects daemon identity mismatches.
 - Warn before actions in real-data mode that create, terminate, rename, or otherwise mutate sessions. Merely opening and inspecting the UI is expected.
 - Real-data mode reads the same database as the installed app, and only one daemon can own a data directory. Quit the packaged app first: while its daemon runs, the dev daemon waits for the data-dir lock (9 x `AO_SHUTDOWN_TIMEOUT` + 18s, 108s by default) and then exits with code 75. The dev window is marked with an `Agent Orchestrator (dev)` title, an orange-badged `DEV` dock icon, and an in-app `dev` badge — verify those markers before acting.
@@ -44,7 +44,7 @@ Give each checkout its own data directory, run file, Electron profile and port, 
 
 ```bash
 NAME=$(basename "$(git rev-parse --show-toplevel)" | tr ".:" "--")
-BASE=$HOME/.ao/dev/run-$NAME
+BASE=$HOME/.ao-dev/run-$NAME
 PORT=$(for p in $(seq 3500 3599); do lsof -nP -iTCP:$p -sTCP:LISTEN >/dev/null || { echo $p; break; }; done)
 mkdir -p "$BASE"
 cd frontend
@@ -58,18 +58,20 @@ Without tmux, or on Windows, run Forge in the foreground with the shared isolate
 
 ```bash
 cd frontend
-env -u AO_DATA_DIR -u AO_RUN_FILE -u AO_PORT npm run dev
+env -u AO_DATA_DIR -u AO_RUN_FILE -u AO_DEV_ELECTRON_DIR -u AO_PORT npm run dev
 ```
 
 On PowerShell:
 
 ```powershell
 Set-Location frontend
-Remove-Item Env:AO_DATA_DIR, Env:AO_RUN_FILE, Env:AO_PORT -ErrorAction SilentlyContinue
+Remove-Item Env:AO_DATA_DIR, Env:AO_RUN_FILE, Env:AO_DEV_ELECTRON_DIR, Env:AO_PORT -ErrorAction SilentlyContinue
 npm run dev
 ```
 
 ### Real-data mode
+
+Use isolated mode on a worker host. Its installed AO data belongs to the host service.
 
 First resolve and report the actual data directory. In an AO worker session, `AO_DATA_DIR` normally already identifies it. Otherwise the repository default is the absolute path corresponding to `~/.ao/data`.
 
@@ -77,7 +79,7 @@ Keep the real data directory but remove inherited port/run-file overrides so the
 
 ```bash
 cd frontend
-env -u AO_RUN_FILE -u AO_PORT AO_DATA_DIR="${AO_DATA_DIR:-$HOME/.ao/data}" npm run dev
+env -u AO_SESSION_ID -u AO_RUN_FILE -u AO_PORT AO_DATA_DIR="${AO_DATA_DIR:-$HOME/.ao/data}" npm run dev
 ```
 
 PowerShell equivalent:
@@ -85,7 +87,7 @@ PowerShell equivalent:
 ```powershell
 Set-Location frontend
 $realAoData = if ($env:AO_DATA_DIR) { $env:AO_DATA_DIR } else { Join-Path $HOME ".ao/data" }
-Remove-Item Env:AO_RUN_FILE, Env:AO_PORT -ErrorAction SilentlyContinue
+Remove-Item Env:AO_SESSION_ID, Env:AO_RUN_FILE, Env:AO_PORT -ErrorAction SilentlyContinue
 $env:AO_DATA_DIR = $realAoData
 npm run dev
 ```
@@ -143,17 +145,17 @@ Once one PR merges, prefer rebasing the remaining PR onto current `main`; the no
 - `ao preview` controls the Orchestrator Browser panel; it does not launch the desktop shell.
 - `npm run dev:web` is useful for browser-only renderer work but does not provide Electron APIs or native chrome.
 - Renderer URLs can move from `5173` when a port is occupied. Trust Forge's printed URL rather than assuming one.
-- Multiple dev instances share `~/.ao/dev/electron` by default, and Chromium's
+- Multiple dev instances share `~/.ao-dev/electron` by default, and Chromium's
   singleton lock lives in the profile, so a second checkout's `npm run dev`
   loses `requestSingleInstanceLock()` and exits immediately with code 0. To run
   two worktrees at once, give each its own daemon port, profile, run file, and
   data dir:
 
   ```bash
-  AO_PORT=<free-port> \
-    AO_DEV_ELECTRON_DIR="$HOME/.ao/dev/<name>/electron" \
-    AO_RUN_FILE="$HOME/.ao/dev/<name>/running.json" \
-    AO_DATA_DIR="$HOME/.ao/dev/<name>/data" \
+  env -u AO_SESSION_ID AO_PORT=<free-port> \
+    AO_DEV_ELECTRON_DIR="$HOME/.ao-dev/<name>/electron" \
+    AO_RUN_FILE="$HOME/.ao-dev/<name>/running.json" \
+    AO_DATA_DIR="$HOME/.ao-dev/<name>/data" \
     npm run dev
   ```
 
@@ -162,7 +164,7 @@ Once one PR merges, prefer rebasing the remaining PR onto current `main`; the no
   every dev instance uses 3002, and the one that starts second shuts down the
   first one's daemon to take the port.
 - After merging `main`, `npm run dev` re-syncs `node_modules` with `package-lock.json` on its own before building. If the window still shows a Vite `Failed to resolve import` overlay for a package the merge added, stop the app, run `npm ci` in `frontend/`, and relaunch.
-- An inherited `AO_DATA_DIR` changes dev mode from isolated data to real data. Always choose and report the mode instead of inheriting it accidentally.
+- With `AO_SESSION_ID` set, the dev app discards inherited `AO_DATA_DIR`, `AO_RUN_FILE`, and `AO_PORT` from the worker environment. Clear `AO_SESSION_ID` when intentionally setting those overrides, as in the per-checkout launch above.
 - Repeated `/healthz/` 404 entries from external probes can be noisy; readiness is determined by Electron's daemon status and successful API traffic, not by log volume.
 
 ## Completion report
