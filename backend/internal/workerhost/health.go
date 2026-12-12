@@ -116,12 +116,8 @@ func (s *Service) probeHealth(ctx context.Context, host domain.WorkerHost) (doma
 	c := &client{http: s.http, base: host.URL, bearer: token, hostID: host.HostID, timeout: healthTimeout}
 	s.probeRelease(ctx, c, host.Name)
 
-	var workers struct {
-		Sessions []struct {
-			ID string `json:"id"`
-		} `json:"sessions"`
-	}
-	if err := c.do(ctx, http.MethodGet, "/api/v1/sessions?kind=worker&active=true", nil, nil, &workers); err != nil {
+	workers, err := s.listLiveWorkers(ctx, c, host.Name, healthTimeout)
+	if err != nil {
 		var remote *RemoteError
 		if errors.As(err, &remote) && (remote.Status == http.StatusUnauthorized || remote.Status == http.StatusForbidden) {
 			health.Reason = "The server no longer accepts this computer's credential (it may have been paired from another computer); pair it again"
@@ -130,7 +126,7 @@ func (s *Service) probeHealth(ctx context.Context, host domain.WorkerHost) (doma
 		health.Reason = "The server did not answer: " + err.Error()
 		return health, noAnswer
 	}
-	health.LiveWorkers = len(workers.Sessions)
+	health.LiveWorkers = len(workers)
 
 	// A host on a protocol this computer does not speak takes no new workers;
 	// that comes before any missing sign-in, which it cannot act on anyway.

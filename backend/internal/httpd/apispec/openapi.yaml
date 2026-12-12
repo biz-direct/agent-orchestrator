@@ -42375,7 +42375,9 @@ components:
           description: The release that update installed.
           type: string
         liveWorkers:
-          description: Live worker sessions on the host, whoever started them.
+          description: 'Live worker sessions on the host, whoever started them, counted
+            as the worker limit counts them: from the newest listing, refreshed after
+            each spawn, restore and stop from this computer and at each health check.'
           type: integer
         name:
           type: string
@@ -42432,7 +42434,9 @@ components:
             or for an unversioned build.
           type: string
         workerLimit:
-          description: Most live workers the host may run.
+          description: 'Most live workers the host may run. This computer''s setting
+            for the host, its only source: changed only by pairing with a limit or
+            a settings change; the host keeps none.'
           type: integer
       required:
       - name

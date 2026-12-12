@@ -268,14 +268,15 @@ func (s *Service) claimFromPool(ctx context.Context, in SpawnInput, failed []dom
 func (s *Service) countSlots(ctx context.Context, candidate *poolCandidate) error {
 	// Remove takes the claims lock too, so a host still registered here stays
 	// registered until the claim is released.
-	if _, err := s.host(ctx, candidate.host.Name); err != nil {
+	current, err := s.host(ctx, candidate.host.Name)
+	if err != nil {
 		return err
 	}
-	holders, err := s.liveWorkersOn(ctx, candidate.client)
+	holders, err := s.liveWorkersOn(ctx, candidate.client, candidate.host.Name)
 	if err != nil {
 		return apierr.Unavailable("WORKER_HOST_UNREACHABLE", "Could not count the workers on server "+candidate.host.Name+": "+err.Error())
 	}
-	limit := workerLimitOf(candidate.host)
+	limit := workerLimitOf(current)
 	starting := candidate.claims.inFlight(holders)
 	if len(holders)+starting >= limit {
 		return hostFullError(candidate.host.Name, limit, holders, starting)
