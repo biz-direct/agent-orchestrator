@@ -39,6 +39,12 @@ type SpawnConfig struct {
 	// through `ao spawn`. The daemon validates this reference and derives any
 	// inherited settings itself; callers never supply an inherited policy.
 	ParentSessionID domain.SessionID
+	// ControllerPlaced marks a worker a controller placed on this daemon as
+	// its worker host (domain.WorkerPlacementHeader over the LAN listener
+	// with an account token). The controller has already checked this host's
+	// per-agent sign-in, so the launch skips the desktop account check that
+	// sends a person to Settings here.
+	ControllerPlaced bool
 	// BotID binds the spawn to a local bot. Callers never choose it: the bot
 	// service sets it for a bot's home session, and Spawn derives it from a
 	// bot-owned parent session for everything a bot starts.

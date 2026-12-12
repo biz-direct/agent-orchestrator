@@ -22,6 +22,9 @@ func (s *Service) preflightRemoteSpawn(ctx context.Context, c *client, host doma
 	if err := s.refuseHostState(ctx, host); err != nil {
 		return err
 	}
+	if err := s.refuseAgentSignIn(ctx, host, in.Harness); err != nil {
+		return err
+	}
 	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
 		return err
 	}
@@ -164,4 +167,90 @@ func (s *Service) refuseHostState(ctx context.Context, host domain.WorkerHost) e
 			details)
 	}
 	return nil
+}
+
+// refuseAgentSignIn refuses a spawn whose agent the last health check saw
+// signed out on the host, naming that agent and how to sign it in there. It
+// re-checks first, so a host signed in since passes at once. Only the host's
+// own sign-in counts: this computer's agent accounts and logins never reach a
+// server (the controller sends no credentials to a host), so a remote spawn
+// never depends on them. An agent with no observed state (not checked yet, or
+// left to the host's project default) is left to the host to judge.
+func (s *Service) refuseAgentSignIn(ctx context.Context, host domain.WorkerHost, harness string) error {
+	harness = strings.TrimSpace(harness)
+	if harness == "" {
+		return nil
+	}
+	if agent, ok := agentSignInFor(s.signInsOf(host.Name), harness); !ok || agent.State != SignInSignedOut {
+		return nil
+	}
+	health := s.checkHealth(ctx, host)
+	s.recordHealth(ctx, host, health)
+	agent, ok := agentSignInFor(s.signInsOf(host.Name), harness)
+	if !ok || agent.State != SignInSignedOut {
+		return nil
+	}
+	return agentNeedsSignIn(host.Name, agent)
+}
+
+// agentSignInFor finds the sign-in of the coding agent harness among a host's
+// sign-ins.
+func agentSignInFor(signIns []SignIn, harness string) (SignIn, bool) {
+	for _, signIn := range signIns {
+		if signIn.ID == harness && signIn.ID != githubSignInID {
+			return signIn, true
+		}
+	}
+	return SignIn{}, false
+}
+
+// agentNeedsSignIn is the refusal of a worker whose agent is not signed in on
+// the server, such as "Server vm cannot start a Codex worker until Codex is
+// signed in there: run `codex login --device-auth` on the server, then try
+// again."
+func agentNeedsSignIn(hostName string, agent SignIn) error {
+	message := fmt.Sprintf("Server %s cannot start a %s worker until %s is signed in there", hostName, agent.Label, agent.Label)
+	if agent.Fix != "" {
+		message += ": run `" + agent.Fix + "` on the server, then try again."
+	} else {
+		message += "; sign it in on the server, then try again."
+	}
+	details := map[string]any{"host": hostName, "agent": agent.ID, "agentLabel": agent.Label}
+	if agent.Fix != "" {
+		details["fix"] = agent.Fix
+	}
+	return apierr.Conflict("WORKER_HOST_NEEDS_SIGN_IN", message, details)
+}
+
+// hostAccountRefusals are a host daemon's own launch refusals that say an
+// agent is not signed in there. Their messages send a person to Settings on
+// the machine that answered, which for a remote spawn is the server, not this
+// computer, so they are reported as the server needing a sign-in instead.
+// A server from before controller-placed spawns skipped its account check
+// still answers CODEX_ACCOUNT_AUTH_UNVERIFIED.
+var hostAccountRefusals = map[string]bool{
+	"CODEX_ACCOUNT_AUTH_UNVERIFIED":  true,
+	"AGENT_ACCOUNT_DEFAULT_UNUSABLE": true,
+}
+
+// hostAccountRefusal turns a host's refusal for want of an agent sign-in into
+// WORKER_HOST_NEEDS_SIGN_IN naming the agent; any other error is returned as
+// it is.
+func hostAccountRefusal(hostName, harness string, err error) error {
+	var remote *RemoteError
+	if !errors.As(err, &remote) || !hostAccountRefusals[remote.Code] {
+		return err
+	}
+	if harness == "" && remote.Code == "CODEX_ACCOUNT_AUTH_UNVERIFIED" {
+		harness = string(domain.HarnessCodex)
+	}
+	if harness == "" {
+		return err
+	}
+	refusal := agentNeedsSignIn(hostName, agentSignInOf(harness, "", signedOut))
+	var api *apierr.Error
+	if errors.As(refusal, &api) {
+		api.Details["hostCode"] = remote.Code
+	}
+	return refusal
 }

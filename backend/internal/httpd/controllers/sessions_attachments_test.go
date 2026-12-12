@@ -245,9 +245,15 @@ func TestSpawnMarksOnlySessionsAControllerPlacedHere(t *testing.T) {
 			if tc.placed {
 				req.Header.Set(domain.WorkerPlacementHeader, "1")
 			}
-			c.markDelegated(req.WithContext(tc.ctx(req.Context())), "ao-2")
+			req = req.WithContext(tc.ctx(req.Context()))
+			c.markDelegated(req, "ao-2")
 			if got := len(svc.marked) == 1; got != tc.want {
 				t.Fatalf("marked %v, want delegated=%t", svc.marked, tc.want)
+			}
+			// The same requests, and only those, skip the desktop account
+			// check on launch (issue #178).
+			if got := controllerPlaced(req); got != tc.want {
+				t.Fatalf("controllerPlaced = %t, want %t", got, tc.want)
 			}
 		})
 	}

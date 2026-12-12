@@ -678,7 +678,10 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		if readiness.Installation.State == domain.AgentInstallationNotInstalled {
 			return domain.Session{}, 0, 0, apierr.Invalid("AGENT_BINARY_NOT_FOUND", "The selected agent harness is not installed", map[string]any{"agentId": cfg.Harness})
 		}
-		if cfg.Harness == domain.HarnessCodex &&
+		// A worker a controller placed here relies on this host's per-agent
+		// sign-in, which the controller checked from this host's own health;
+		// the account check below is the desktop's and points at Settings.
+		if cfg.Harness == domain.HarnessCodex && !cfg.ControllerPlaced &&
 			readiness.Authentication.State == domain.AgentAuthenticationUnauthorized &&
 			readiness.Authentication.Freshness == domain.AgentReadinessFresh &&
 			(s.runsOnComputerLogin == nil || s.runsOnComputerLogin(ctx, cfg.Harness, cfg.AgentAccountID)) {
