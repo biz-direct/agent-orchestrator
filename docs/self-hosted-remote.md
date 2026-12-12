@@ -335,6 +335,32 @@ last lines of the update log. The route is `POST /api/v1/worker-hosts/{name}/upd
   user service: the command checks first and nothing is written there; the
   refusal says why.
 
+### Keep servers updated automatically
+
+Off until switched on. **Settings → Servers → Updates → Keep servers
+updated** (`ao worker-host auto-update on`) keeps every server on this
+computer's release; a server's own choice in its **Edit** dialog
+(`ao worker-host set vm --auto-update on|off|default`) overrides it. The routes
+are `GET`/`PATCH /api/v1/worker-host-settings` and `autoUpdate` on
+`PATCH /api/v1/worker-hosts/{name}`.
+
+- When this computer updates (and so whenever its daemon starts), and on each
+  30-second health check after that, every opted-in server on an older release
+  is updated to this computer's own release through the update above.
+- It never interrupts a turn: while any session on the server (whoever started
+  it) is mid-turn, it waits. It is never forced, so a server that restarts in
+  place (`KillMode=process`) is updated with its idle sessions kept, and one
+  whose restart would stop its sessions waits until it has none.
+- It never downgrades: a server on a newer release is left alone and the row
+  says to update this computer instead.
+- A failed update is retried after 5 minutes, then 15, 45 and so on, up to
+  every 6 hours. The row shows why and when the next try is, and the
+  orchestrators of the projects that ran workers on that server are told once
+  per release. A release this computer cannot install there (before 0.3.3, or
+  a macOS server) is not retried until this computer's release changes.
+- Each server row shows when it last updated, and to which release. A
+  development build of this computer (no release version) updates nothing.
+
 ### Pair and use a server
 
 The host serves its authenticated listener on the local network. A new install

@@ -60,6 +60,9 @@ type UpdateView struct {
 	From string `json:"from,omitempty"`
 	To   string `json:"to"`
 	Path string `json:"path"`
+	// Automatic is an update this computer started on its own to keep the
+	// server on its release.
+	Automatic bool `json:"automatic,omitempty"`
 	// Message is the step under way, or why the update failed.
 	Message string `json:"message,omitempty"`
 	// LogTail is the server's last update log lines.
@@ -83,6 +86,10 @@ type hostUpdateStatus struct {
 // fork and returns once the server has accepted it. The update then runs on
 // the server; its progress is the host view's Update.
 func (s *Service) StartUpdate(ctx context.Context, name string, in UpdateInput) (HostView, error) {
+	return s.beginUpdate(ctx, name, in, false)
+}
+
+func (s *Service) beginUpdate(ctx context.Context, name string, in UpdateInput, automatic bool) (HostView, error) {
 	target, err := hostupdate.NormalizeVersion(in.Version)
 	if err != nil {
 		return HostView{}, apierr.Invalid("WORKER_HOST_UPDATE_VERSION_INVALID", "The version must look like 1.2.3 or 1.2.3-rc.1", map[string]any{"field": "version"})
@@ -104,6 +111,7 @@ func (s *Service) StartUpdate(ctx context.Context, name string, in UpdateInput) 
 		s.releaseUpdate(name)
 		return HostView{}, err
 	}
+	job.Automatic = automatic
 	s.setUpdate(name, job)
 	go s.watchUpdate(context.WithoutCancel(ctx), name, c, target)
 	return s.view(host), nil
@@ -196,6 +204,7 @@ func updateRefusal(name string, err error) error {
 // watchUpdate follows an accepted update until the server answers on the
 // target release, reports a failure, or runs out of time.
 func (s *Service) watchUpdate(parent context.Context, name string, c *client, target string) {
+	defer s.updateFinished(parent, name)
 	ctx, cancel := context.WithTimeout(parent, updateLimit)
 	defer cancel()
 	poll := *c
@@ -255,6 +264,23 @@ func orUnknown(version string) string {
 		return "an unversioned build"
 	}
 	return version
+}
+
+// updateFinished records a successful update and follows up one this
+// computer started on its own.
+func (s *Service) updateFinished(ctx context.Context, name string) {
+	job := s.updateOf(name)
+	if job == nil || job.State == UpdateRunning {
+		return
+	}
+	if job.State == UpdateSucceeded && job.FinishedAt != nil {
+		if err := s.registry.RecordWorkerHostUpdated(ctx, name, job.To, *job.FinishedAt); err != nil {
+			s.log.Warn("worker hosts: record server update", "host", name, "error", err)
+		}
+	}
+	if job.Automatic {
+		s.autoFinished(ctx, name, *job)
+	}
 }
 
 // reserveUpdate claims the server's one running update.
@@ -352,6 +378,7 @@ func (s *Service) forgetUpdate(name string) {
 	defer s.updateMu.Unlock()
 	delete(s.updates, name)
 	delete(s.releases, name)
+	delete(s.autos, name)
 }
 
 // updateAvailable reports whether this computer can offer to update a server:

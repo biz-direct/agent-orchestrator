@@ -34,6 +34,17 @@ type workerHostView struct {
 	Version           string            `json:"version,omitempty"`
 	UpdateAvailable   bool              `json:"updateAvailable"`
 	Update            *workerHostUpdate `json:"update,omitempty"`
+	AutoUpdate        string            `json:"autoUpdate"`
+	AutoUpdateStatus  *workerHostAuto   `json:"autoUpdateStatus,omitempty"`
+	LastUpdatedAt     *time.Time        `json:"lastUpdatedAt,omitempty"`
+	LastUpdatedTo     string            `json:"lastUpdatedTo,omitempty"`
+}
+
+// workerHostAuto mirrors where keeping a host on this computer's release stands.
+type workerHostAuto struct {
+	State         string     `json:"state"`
+	Message       string     `json:"message,omitempty"`
+	NextAttemptAt *time.Time `json:"nextAttemptAt,omitempty"`
 }
 
 // workerHostUpdate mirrors the last update this computer started on a host.
@@ -78,6 +89,22 @@ func printWorkerHost(out io.Writer, host workerHostView) error {
 	}
 	if u := host.Update; u != nil {
 		_, _ = fmt.Fprintf(tw, "Last update:\t%s\n", describeWorkerHostUpdate(*u))
+	}
+	if host.LastUpdatedAt != nil {
+		_, _ = fmt.Fprintf(tw, "Last updated:\t%s to %s\n", host.LastUpdatedAt.Local().Format(time.RFC3339), host.LastUpdatedTo)
+	}
+	if host.AutoUpdate != "" {
+		_, _ = fmt.Fprintf(tw, "Keep updated:\t%s\n", host.AutoUpdate)
+	}
+	if a := host.AutoUpdateStatus; a != nil {
+		line := a.State
+		if a.Message != "" {
+			line += ": " + a.Message
+		}
+		if a.NextAttemptAt != nil {
+			line += "; next try " + a.NextAttemptAt.Local().Format(time.RFC3339)
+		}
+		_, _ = fmt.Fprintf(tw, "Auto update:\t%s\n", line)
 	}
 	if host.CheckedAt != nil {
 		_, _ = fmt.Fprintf(tw, "Checked:\t%s\n", host.CheckedAt.Local().Format(time.RFC3339))
@@ -164,6 +191,7 @@ func newWorkerHostCommand(ctx *commandContext) *cobra.Command {
 		},
 	})
 	root.AddCommand(newWorkerHostSetCommand(ctx))
+	root.AddCommand(newWorkerHostAutoUpdateCommand(ctx))
 	root.AddCommand(newWorkerHostUpdateCommand(ctx))
 	root.AddCommand(newWorkerHostPlacementCommand(ctx))
 	root.AddCommand(newWorkerHostRemoveCommand(ctx))
@@ -303,15 +331,55 @@ func newWorkerHostUpdateCommand(ctx *commandContext) *cobra.Command {
 	return cmd
 }
 
+// newWorkerHostAutoUpdateCommand shows or sets whether servers are kept on
+// this computer's release by default.
+func newWorkerHostAutoUpdateCommand(ctx *commandContext) *cobra.Command {
+	return &cobra.Command{
+		Use:   "auto-update [on|off]",
+		Short: "Show or set whether servers are kept on this computer's release by default",
+		Long:  "Keep servers on this computer's release: after this computer updates, or when the daemon starts, each server whose own choice is default (see ao worker-host set --auto-update) is updated to this computer's release. It never interrupts a session mid-turn, never downgrades a newer server, and retries a failed update with growing delays. Off until switched on.",
+		Args:  usageArgs(cobra.MaximumNArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var res struct {
+				AutoUpdate bool `json:"autoUpdate"`
+			}
+			if len(args) == 0 {
+				if err := ctx.getJSON(cmd.Context(), "worker-host-settings", &res); err != nil {
+					return err
+				}
+			} else {
+				var on bool
+				switch args[0] {
+				case "on":
+					on = true
+				case "off":
+				default:
+					return usageError{errors.New("usage: ao worker-host auto-update [on|off]")}
+				}
+				if err := ctx.patchJSON(cmd.Context(), "worker-host-settings", map[string]bool{"autoUpdate": on}, &res); err != nil {
+					return err
+				}
+			}
+			state := "off"
+			if res.AutoUpdate {
+				state = "on"
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Keep servers updated by default: %s\n", state)
+			return err
+		},
+	}
+}
+
 func newWorkerHostSetCommand(ctx *commandContext) *cobra.Command {
 	var workerLimit, retentionDays int
 	var idleNotice time.Duration
+	var autoUpdate string
 	cmd := &cobra.Command{
 		Use:   "set <name>",
-		Short: "Change a worker host's worker limit, retention period or idle-notice period",
+		Short: "Change a worker host's worker limit, retention period, idle-notice period or automatic updates",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			body := map[string]int{}
+			body := map[string]any{}
 			if cmd.Flags().Changed("worker-limit") {
 				body["workerLimit"] = workerLimit
 			}
@@ -324,8 +392,14 @@ func newWorkerHostSetCommand(ctx *commandContext) *cobra.Command {
 				}
 				body["idleNoticeMinutes"] = int(idleNotice / time.Minute)
 			}
+			if cmd.Flags().Changed("auto-update") {
+				if autoUpdate != "on" && autoUpdate != "off" && autoUpdate != "default" {
+					return usageError{errors.New("usage: --auto-update must be on, off or default")}
+				}
+				body["autoUpdate"] = autoUpdate
+			}
 			if len(body) == 0 {
-				return usageError{errors.New("usage: pass --worker-limit, --retention-days or --idle-notice")}
+				return usageError{errors.New("usage: pass --worker-limit, --retention-days, --idle-notice or --auto-update")}
 			}
 			var res struct {
 				Host workerHostView `json:"host"`
@@ -339,6 +413,7 @@ func newWorkerHostSetCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().IntVar(&workerLimit, "worker-limit", 0, "Most live workers the host may run (1-64)")
 	cmd.Flags().IntVar(&retentionDays, "retention-days", 0, "Days a destroyed worker's conversation and branch are kept on the host (1-3650)")
 	cmd.Flags().DurationVar(&idleNotice, "idle-notice", 0, "How long a worker with no PR may stay idle before the orchestrator is told, e.g. 2h")
+	cmd.Flags().StringVar(&autoUpdate, "auto-update", "", "Keep this server on this computer's release: on, off, or default to follow ao worker-host auto-update")
 	return cmd
 }
 

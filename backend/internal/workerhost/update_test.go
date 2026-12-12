@@ -35,7 +35,9 @@ type updateHost struct {
 	// starts, as the service restarts.
 	restartPolls int
 	// refuse makes POST /remote-host/update answer 409 with this code.
-	refuse  string
+	refuse string
+	// busy are the ids of sessions in the middle of a turn.
+	busy    []string
 	started []map[string]any
 	polls   int
 	target  string
@@ -111,6 +113,15 @@ func (h *updateHost) handler(t *testing.T) http.Handler {
 		h.target, _ = body["version"].(string)
 		h.state = "updating"
 		write(w, http.StatusAccepted, map[string]any{"version": h.version, "supported": true, "state": "updating"})
+	}))
+	mux.HandleFunc("GET /api/v1/sessions", authed(func(w http.ResponseWriter, _ *http.Request) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		sessions := []map[string]any{{"id": "vm-idle", "activity": map[string]any{"state": "idle"}}}
+		for _, id := range h.busy {
+			sessions = append(sessions, map[string]any{"id": id, "activity": map[string]any{"state": "active"}})
+		}
+		write(w, http.StatusOK, map[string]any{"sessions": sessions})
 	}))
 	mux.HandleFunc("POST /api/v1/shell-terminals", authed(func(w http.ResponseWriter, _ *http.Request) {
 		write(w, http.StatusCreated, map[string]any{"shellTerminal": map[string]any{"handleId": "shell-1"}})
@@ -203,8 +214,41 @@ func updateService(t *testing.T, version string, host *updateHost) *Service {
 // memoryRegistry keeps hosts in memory: the update flow touches only hosts
 // and their health, and a database would slow every test down.
 type memoryRegistry struct {
-	mu    sync.Mutex
-	hosts map[string]domain.WorkerHost
+	mu          sync.Mutex
+	hosts       map[string]domain.WorkerHost
+	links       []domain.WorkerHostProject
+	autoDefault bool
+}
+
+func (r *memoryRegistry) SetWorkerHostAutoUpdate(_ context.Context, name string, on *bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	host := r.hosts[name]
+	host.AutoUpdate = on
+	r.hosts[name] = host
+	return nil
+}
+
+func (r *memoryRegistry) RecordWorkerHostUpdated(_ context.Context, name, version string, at time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	host := r.hosts[name]
+	host.LastUpdatedAt, host.LastUpdatedTo = &at, version
+	r.hosts[name] = host
+	return nil
+}
+
+func (r *memoryRegistry) WorkerHostAutoUpdateDefault(context.Context) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.autoDefault, nil
+}
+
+func (r *memoryRegistry) SetWorkerHostAutoUpdateDefault(_ context.Context, on bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.autoDefault = on
+	return nil
 }
 
 func (r *memoryRegistry) ListWorkerHosts(context.Context) ([]domain.WorkerHost, error) {
@@ -252,8 +296,10 @@ func (*memoryRegistry) UpdateWorkerHostAddress(context.Context, string, string) 
 func (*memoryRegistry) UpdateWorkerHostSettings(context.Context, string, domain.WorkerHostSettings) error {
 	return nil
 }
-func (*memoryRegistry) ListWorkerHostProjects(context.Context) ([]domain.WorkerHostProject, error) {
-	return nil, nil
+func (r *memoryRegistry) ListWorkerHostProjects(context.Context) ([]domain.WorkerHostProject, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]domain.WorkerHostProject(nil), r.links...), nil
 }
 func (*memoryRegistry) AddWorkerHostProject(context.Context, domain.WorkerHostProject) error {
 	return nil
@@ -660,4 +706,201 @@ func TestNeverCallsTheUpdateRouteOfAnOlderHost(t *testing.T) {
 			})
 		})
 	}
+}
+
+// autoService is updateService with the server opted in to automatic updates,
+// its release already read, and orchestrators that record notices.
+func autoService(t *testing.T, version string, host *updateHost) (*Service, *memoryRegistry, *fakeOrchestrators) {
+	t.Helper()
+	svc := updateService(t, version, host)
+	registry := svc.registry.(*memoryRegistry)
+	orchestrators := &fakeOrchestrators{available: true}
+	svc.orchestrators = orchestrators
+	registry.links = []domain.WorkerHostProject{{Host: "vm", LocalProjectID: "app", RemoteProjectID: "vm-app"}, {Host: "other", LocalProjectID: "else"}}
+	choice := AutoUpdateOn
+	if _, err := svc.UpdateSettings(context.Background(), "vm", SettingsChange{AutoUpdate: &choice}); err != nil {
+		t.Fatal(err)
+	}
+	svc.setRelease("vm", host.version)
+	return svc, registry, orchestrators
+}
+
+func TestAutoUpdateIsOffByDefault(t *testing.T) {
+	host := &updateHost{capability: 1, version: "0.3.3", supported: true}
+	svc := updateService(t, "0.3.4", host)
+	svc.setRelease("vm", "0.3.3")
+	svc.AutoUpdateAll(context.Background())
+	host.set(func(h *updateHost) {
+		if len(h.started) != 0 {
+			t.Fatalf("a server that did not opt in was updated: %+v", h.started)
+		}
+	})
+	got, err := svc.Get(context.Background(), "vm")
+	if err != nil || got.AutoUpdate != AutoUpdateDefault || got.AutoUpdateStatus != nil {
+		t.Fatalf("view = %+v, %v", got, err)
+	}
+	// The global default opts in every server without a choice of its own.
+	if err := svc.SetAutoUpdateDefault(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	svc.AutoUpdateAll(context.Background())
+	if job := awaitUpdate(t, svc); job.State != UpdateSucceeded || !job.Automatic {
+		t.Fatalf("update after opting in globally = %+v", job)
+	}
+}
+
+func TestAutoUpdateKeepsAServerOnThisComputersRelease(t *testing.T) {
+	host := &updateHost{capability: 1, version: "0.3.3", supported: true}
+	svc, registry, _ := autoService(t, "0.3.4", host)
+	svc.AutoUpdateAll(context.Background())
+	job := awaitUpdate(t, svc)
+	if job.State != UpdateSucceeded || !job.Automatic || job.To != "0.3.4" {
+		t.Fatalf("automatic update = %+v", job)
+	}
+	host.set(func(h *updateHost) {
+		if len(h.started) != 1 || h.started[0]["force"] != nil {
+			t.Fatalf("update requests = %+v; an automatic update is never forced", h.started)
+		}
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		saved, _, _ := registry.GetWorkerHost(context.Background(), "vm")
+		if saved.LastUpdatedTo == "0.3.4" && saved.LastUpdatedAt != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("last update not recorded: %+v", saved)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	svc.AutoUpdateAll(context.Background())
+	got, _ := svc.Get(context.Background(), "vm")
+	if got.AutoUpdateStatus == nil || got.AutoUpdateStatus.State != AutoUpdateCurrent || got.LastUpdatedTo != "0.3.4" {
+		t.Fatalf("view after the update = %+v", got)
+	}
+}
+
+func TestAutoUpdateWaitsForSessionsMidTurn(t *testing.T) {
+	host := &updateHost{capability: 1, version: "0.3.3", supported: true, busy: []string{"vm-ao-1"}}
+	svc, _, _ := autoService(t, "0.3.4", host)
+	svc.AutoUpdateAll(context.Background())
+	got, _ := svc.Get(context.Background(), "vm")
+	if got.Update != nil || got.AutoUpdateStatus == nil || got.AutoUpdateStatus.State != AutoUpdateWaiting || !strings.Contains(got.AutoUpdateStatus.Message, "1 session") {
+		t.Fatalf("view while a session is mid-turn = %+v %+v", got.Update, got.AutoUpdateStatus)
+	}
+	host.set(func(h *updateHost) { h.busy = nil })
+	svc.AutoUpdateAll(context.Background())
+	if job := awaitUpdate(t, svc); job.State != UpdateSucceeded {
+		t.Fatalf("update once the turn ended = %+v", job)
+	}
+}
+
+func TestAutoUpdateNeverStopsSessions(t *testing.T) {
+	host := &updateHost{capability: 1, version: "0.3.3", supported: true, refuse: "HOST_UPDATE_WOULD_STOP_SESSIONS"}
+	svc, _, orchestrators := autoService(t, "0.3.4", host)
+	svc.AutoUpdateAll(context.Background())
+	svc.AutoUpdateAll(context.Background())
+	got, _ := svc.Get(context.Background(), "vm")
+	if got.AutoUpdateStatus == nil || got.AutoUpdateStatus.State != AutoUpdateWaiting {
+		t.Fatalf("status = %+v", got.AutoUpdateStatus)
+	}
+	host.set(func(h *updateHost) {
+		for _, body := range h.started {
+			if body["force"] != nil {
+				t.Fatalf("an automatic update was forced: %+v", h.started)
+			}
+		}
+	})
+	if got := orchestrators.notices(t, 0); len(got) != 0 {
+		t.Fatalf("waiting is not a failure, but notices were sent: %+v", got)
+	}
+}
+
+func TestAutoUpdateNeverDowngrades(t *testing.T) {
+	host := &updateHost{capability: 1, version: "0.3.5", supported: true}
+	svc, _, orchestrators := autoService(t, "0.3.4", host)
+	svc.AutoUpdateAll(context.Background())
+	svc.AutoUpdateAll(context.Background())
+	host.set(func(h *updateHost) {
+		if len(h.started) != 0 {
+			t.Fatalf("a newer server was downgraded: %+v", h.started)
+		}
+	})
+	got, _ := svc.Get(context.Background(), "vm")
+	if got.AutoUpdateStatus == nil || got.AutoUpdateStatus.State != AutoUpdateNewer || !strings.Contains(got.AutoUpdateStatus.Message, "update Orchestrator on this computer") {
+		t.Fatalf("status = %+v", got.AutoUpdateStatus)
+	}
+	if got := orchestrators.notices(t, 1); len(got) != 1 || !strings.HasPrefix(got[0], "app|") {
+		t.Fatalf("notices = %+v, want one to the project that uses the server", got)
+	}
+}
+
+func TestAutoUpdateRetriesAFailureWithBackoffAndNoticesOnce(t *testing.T) {
+	host := &updateHost{capability: 1, version: "0.3.3", supported: true, outcome: "fail"}
+	svc, _, orchestrators := autoService(t, "0.3.4", host)
+	var clock sync.Mutex
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time {
+		clock.Lock()
+		defer clock.Unlock()
+		return now
+	}
+	svc.AutoUpdateAll(context.Background())
+	awaitAuto(t, svc, 1)
+	got, _ := svc.Get(context.Background(), "vm")
+	if got.AutoUpdateStatus.State != AutoUpdateRetrying || got.AutoUpdateStatus.NextAttemptAt == nil || !got.AutoUpdateStatus.NextAttemptAt.Equal(now.Add(autoRetryFirst)) {
+		t.Fatalf("status after a failure = %+v", got.AutoUpdateStatus)
+	}
+	// Not again before the delay is up.
+	svc.AutoUpdateAll(context.Background())
+	host.set(func(h *updateHost) {
+		if len(h.started) != 1 {
+			t.Fatalf("retried before the delay: %d updates", len(h.started))
+		}
+		h.target, h.polls, h.state = "", 0, "idle"
+	})
+	clock.Lock()
+	now = now.Add(autoRetryFirst)
+	clock.Unlock()
+	svc.AutoUpdateAll(context.Background())
+	awaitAuto(t, svc, 2)
+	got, _ = svc.Get(context.Background(), "vm")
+	if want := svc.now().Add(3 * autoRetryFirst); !got.AutoUpdateStatus.NextAttemptAt.Equal(want) {
+		t.Fatalf("second retry at %v, want %v: three times the first delay", got.AutoUpdateStatus.NextAttemptAt, want)
+	}
+	if got := orchestrators.notices(t, 1); len(got) != 1 || !strings.Contains(got[0], "could not be updated automatically to 0.3.4") {
+		t.Fatalf("notices = %+v, want one per release", got)
+	}
+	if d := autoRetryDelay(20); d != autoRetryMax {
+		t.Fatalf("delay after many failures = %v, want the cap", d)
+	}
+}
+
+// notices returns the notices delivered once at least want have arrived, or
+// after a short wait.
+func (o *fakeOrchestrators) notices(t *testing.T, want int) []string {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for {
+		o.mu.Lock()
+		got := append([]string(nil), o.delivered...)
+		o.mu.Unlock()
+		if (want > 0 && len(got) >= want) || time.Now().After(deadline) {
+			return got
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// awaitAuto waits for the server's automatic updates to have failed n times.
+func awaitAuto(t *testing.T, svc *Service, failures int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if view := svc.autoViewOf("vm"); view != nil && view.Failures == failures {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("automatic update status = %+v, want %d failures", svc.autoViewOf("vm"), failures)
 }

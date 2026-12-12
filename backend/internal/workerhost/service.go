@@ -123,6 +123,7 @@ type Service struct {
 	updates    map[string]*UpdateView
 	reserved   map[string]bool
 	releases   map[string]string
+	autos      map[string]*autoState
 
 	liveTransport http.RoundTripper
 	live          liveViews
@@ -179,6 +180,15 @@ type HostView struct {
 	// Update is the last update this computer started on the host since it
 	// started, or nil.
 	Update *UpdateView `json:"update,omitempty"`
+	// AutoUpdate is the host's own choice to be kept on this computer's
+	// release: default (follow the global setting), on or off.
+	AutoUpdate string `json:"autoUpdate"`
+	// AutoUpdateStatus is where keeping the host updated stands, or nil.
+	AutoUpdateStatus *AutoUpdateView `json:"autoUpdateStatus,omitempty"`
+	// LastUpdatedAt and LastUpdatedTo are the host's last successful update
+	// from this computer.
+	LastUpdatedAt *time.Time `json:"lastUpdatedAt,omitempty"`
+	LastUpdatedTo string     `json:"lastUpdatedTo,omitempty"`
 }
 
 // view is viewOf with the command that updates a host that is behind, its
@@ -191,6 +201,7 @@ func (s *Service) view(h domain.WorkerHost) HostView {
 	v.Version = s.releaseOf(h.Name)
 	v.UpdateAvailable = s.updateAvailable(v.State, v.ProtocolVersion, v.Version)
 	v.Update = s.updateOf(h.Name)
+	v.AutoUpdateStatus = s.autoViewOf(h.Name)
 	return v
 }
 
@@ -204,6 +215,7 @@ func viewOf(h domain.WorkerHost) HostView {
 		State: state, StateReason: h.Health.Reason, LiveWorkers: h.Health.LiveWorkers, CheckedAt: h.Health.CheckedAt,
 		WorkerLimit: h.Settings.WorkerLimit, RetentionDays: h.Settings.RetentionDays, IdleNoticeMinutes: h.Settings.IdleNoticeMinutes,
 		ProtocolVersion: h.Health.ProtocolVersion,
+		AutoUpdate:      AutoUpdateChoice(h.AutoUpdate), LastUpdatedAt: h.LastUpdatedAt, LastUpdatedTo: h.LastUpdatedTo,
 	}
 }
 
@@ -426,6 +438,8 @@ type SettingsChange struct {
 	WorkerLimit       *int
 	RetentionDays     *int
 	IdleNoticeMinutes *int
+	// AutoUpdate is "default", "on" or "off".
+	AutoUpdate *string
 }
 
 // UpdateSettings changes a host's worker limit, retention period or
@@ -457,11 +471,23 @@ func (s *Service) UpdateSettings(ctx context.Context, name string, change Settin
 	if err := apply(change.IdleNoticeMinutes, "idleNoticeMinutes", domain.MaxWorkerHostIdleNoticeMinutes, &settings.IdleNoticeMinutes); err != nil {
 		return HostView{}, err
 	}
+	var autoUpdate *bool
+	if change.AutoUpdate != nil {
+		if autoUpdate, err = parseAutoUpdateChoice(*change.AutoUpdate); err != nil {
+			return HostView{}, err
+		}
+	}
 	if settings != host.Settings {
 		if err := s.registry.UpdateWorkerHostSettings(ctx, name, settings); err != nil {
 			return HostView{}, err
 		}
 		host.Settings = settings
+	}
+	if change.AutoUpdate != nil && AutoUpdateChoice(autoUpdate) != AutoUpdateChoice(host.AutoUpdate) {
+		if err := s.registry.SetWorkerHostAutoUpdate(ctx, name, autoUpdate); err != nil {
+			return HostView{}, err
+		}
+		host.AutoUpdate = autoUpdate
 	}
 	return s.view(host), nil
 }

@@ -56,3 +56,18 @@ ON CONFLICT (host_name, report_id) DO NOTHING;
 
 -- name: DeleteWorkerHostRelayedReport :exec
 DELETE FROM worker_host_relayed_reports WHERE host_name = sqlc.arg(host_name) AND report_id = sqlc.arg(report_id);
+
+-- name: UpdateWorkerHostAutoUpdate :exec
+UPDATE worker_hosts SET auto_update = sqlc.narg(auto_update) WHERE name = sqlc.arg(name);
+
+-- name: RecordWorkerHostUpdated :exec
+UPDATE worker_hosts
+SET last_updated_at = sqlc.arg(last_updated_at),
+    last_updated_to = sqlc.arg(last_updated_to)
+WHERE name = sqlc.arg(name);
+
+-- name: GetWorkerHostDefaults :one
+SELECT * FROM worker_host_defaults WHERE id = 1;
+
+-- name: UpdateWorkerHostDefaults :exec
+UPDATE worker_host_defaults SET auto_update = sqlc.arg(auto_update) WHERE id = 1;

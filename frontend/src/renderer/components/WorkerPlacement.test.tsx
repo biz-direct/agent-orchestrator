@@ -26,6 +26,7 @@ function host(overrides: Partial<WorkerHost> = {}): WorkerHost {
 		idleNoticeMinutes: 120,
 		protocolVersion: 1,
 		updateAvailable: false,
+		autoUpdate: "default",
 		...overrides,
 	};
 }

@@ -34,8 +34,12 @@ func (s *Service) Run(ctx context.Context) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		s.CheckAll(ctx)
-		every(ctx, healthInterval, s.CheckAll)
+		pass := func(ctx context.Context) {
+			s.CheckAll(ctx)
+			s.AutoUpdateAll(ctx)
+		}
+		pass(ctx)
+		every(ctx, healthInterval, pass)
 	}()
 	go func() {
 		defer wg.Done()
