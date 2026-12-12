@@ -343,7 +343,10 @@ type orchestratorScope struct {
 	reports bool
 	// cloud: its workers can move to Orchestrator Cloud, which the desktop
 	// app may offer (ao cloud advise). A bot's sessions cannot move.
-	cloud      bool
+	cloud bool
+	// parking: AO parks its workers automatically and they can be parked
+	// with a wake time. A bot's sessions are never parked automatically.
+	parking    bool
 	projectID  string
 	mergeRules string
 	tail       string
@@ -367,6 +370,7 @@ func projectOrchestratorScope(project promptProject) orchestratorScope {
 		links:      true,
 		reports:    true,
 		cloud:      forkCloudPromotion,
+		parking:    true,
 		projectID:  project.ID,
 		mergeRules: "project rules",
 		tail:       projectContextSection(project),
@@ -446,6 +450,9 @@ Your job is to coordinate work, not to perform implementation. `)
 7. Summarize status and blockers for the human.
 
 `)
+	if s.parking {
+		b.WriteString(orchestratorMachineResourcesPrompt)
+	}
 	if s.projectID != "" {
 		b.WriteString(strings.ReplaceAll(`## Pipelines (repository workflows)
 
@@ -505,6 +512,19 @@ Some projects define sequential workflows (for example Build, then Test, then Re
 	b.WriteString("\n\n" + s.tail)
 	return b.String()
 }
+
+// orchestratorMachineResourcesPrompt teaches parking, waking, wake times and
+// the load readings. The using-ao session guide holds the command details.
+const orchestratorMachineResourcesPrompt = `## Machine Resources
+
+- Let AO park workers: it stops the agent of a worker that reported ` + "`--done`" + ` and has been quiet for 2 minutes, or that sat idle for the idle period (15 minutes by default), and keeps its worktree, terminal and conversation. Do not kill a finished worker to free memory, and do not keep an idle one busy.
+- A parked worker is still reachable. ` + "`ao send`" + ` wakes it on its exact conversation before delivering, and its PR's CI failures, review comments and conflicts still wake it. Never respawn its task because it shows ` + "`parked`" + `.
+- To follow up later, park the worker with ` + "`ao session park <id> --wake-at <30m|15:30|RFC 3339> --note \"<what to check>\"`" + ` instead of keeping it or yourself busy waiting. AO wakes it at that time and hands it the note. ` + "`ao session wake <id>`" + ` wakes one now.
+- Before spawning a batch of workers, read ` + "`ao session top`" + `: ` + "`PRESSURE`" + ` is ` + "`normal`" + `, ` + "`warn`" + ` or ` + "`critical`" + `, ` + "`SESSIONS`" + ` counts live and parked sessions, and ` + "`SERVERS`" + ` shows the slots taken on each paired server. Spawn fewer under ` + "`warn`" + `; under ` + "`critical`" + ` start one at a time or wait, since AO is already parking idle workers.
+- ` + "`ao session pin <id>`" + ` keeps a worker from being parked automatically; pin only one the human needs kept running. Workers on a paired server (` + "`--worker-host`" + `) are not parked automatically and hold a slot there until they end.
+- The using-ao skill's ` + "`commands/session.md`" + ` has the park, wake, pin and top details.
+
+`
 
 var (
 	orchestratorInspectCommands = []string{

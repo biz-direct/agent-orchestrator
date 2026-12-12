@@ -2,7 +2,9 @@ package cli
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -138,5 +140,89 @@ func TestSessionTop_JSONIncludesHostReadings(t *testing.T) {
 	}
 	if h.LiveSessions != 2 || len(parsed.Data) != 3 {
 		t.Fatalf("live sessions = %d, rows = %d", h.LiveSessions, len(parsed.Data))
+	}
+}
+
+// A parked worker counts as parked, not live, and each paired server's slot
+// usage shows on its own row, so one command answers "is there room?".
+func TestSessionTop_ShowsParkedCountAndServerSlots(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var parked map[string]any
+	_ = json.Unmarshal([]byte(sessionJSON("demo-3", "demo", "worker", "idle", false)), &parked)
+	parked["status"] = "parked"
+	parked["parked"] = map[string]any{"parkedAt": "2026-12-11T10:00:00Z", "reason": "idle"}
+	parkedJSON, _ := json.Marshal(parked)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/sessions":
+			_, _ = io.WriteString(w, `{"sessions":[`+sessionJSON("demo-1", "demo", "worker", "working", false)+`,`+string(parkedJSON)+`]}`)
+		case "/api/v1/usage/sessions/memory":
+			_, _ = io.WriteString(w, topMemoryWithHostBody)
+		case "/api/v1/worker-hosts":
+			_, _ = io.WriteString(w, `{"hosts":[{"name":"vm","url":"https://vm:3001","state":"ready","liveWorkers":2,"workerLimit":3},
+				{"name":"box","url":"https://box:3001","state":"needs_sign_in","liveWorkers":0,"workerLimit":2}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "top")
+	if err != nil {
+		t.Fatalf("session top failed: %v\nstderr=%s", err, errOut)
+	}
+	for _, want := range []string{
+		"SESSIONS  1 live, 1 parked",
+		"SERVERS   vm 2 of 3 slots (ready), box 0 of 2 slots (needs sign-in)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+
+	out, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "top", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Meta struct {
+			Host        sessionTopHost         `json:"host"`
+			WorkerHosts []sessionTopWorkerHost `json:"workerHosts"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("invalid json: %v\n%s", err, out)
+	}
+	if parsed.Meta.Host.LiveSessions != 1 || parsed.Meta.Host.ParkedSessions != 1 {
+		t.Fatalf("host = %+v", parsed.Meta.Host)
+	}
+	want := []sessionTopWorkerHost{{Name: "vm", State: "ready", LiveWorkers: 2, WorkerLimit: 3}, {Name: "box", State: "needs_sign_in", LiveWorkers: 0, WorkerLimit: 2}}
+	if len(parsed.Meta.WorkerHosts) != 2 || parsed.Meta.WorkerHosts[0] != want[0] || parsed.Meta.WorkerHosts[1] != want[1] {
+		t.Fatalf("workerHosts = %+v", parsed.Meta.WorkerHosts)
+	}
+}
+
+// Without paired servers there is no SERVERS row and workerHosts is empty,
+// not null; a daemon that cannot list servers still prints the summary.
+func TestSessionTop_NoServersNoSlotRow(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := sessionTopServer(t, http.StatusOK, topMemoryWithHostBody)
+	writeRunFileFor(t, cfg, srv)
+
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "top")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "SERVERS") || strings.Contains(out, "parked") {
+		t.Fatalf("unexpected rows:\n%s", out)
+	}
+	out, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "top", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"workerHosts": []`) || !strings.Contains(out, `"parkedSessions": 0`) {
+		t.Fatalf("json missing empty workerHosts or parkedSessions:\n%s", out)
 	}
 }

@@ -541,3 +541,41 @@ func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
 		}
 	}
 }
+
+// The orchestrator manages machine resources with parking: it relies on
+// automatic parking, parks with a wake time to follow up, reads the load
+// before a batch, and treats a parked worker as reachable. The command
+// details stay in the using-ao session guide.
+func TestOrchestratorPromptTeachesMachineResources(t *testing.T) {
+	got := strings.Join(strings.Fields(orchestratorSystemPrompt(promptProject{ID: "demo"})), " ")
+	for _, want := range []string{
+		"## Machine Resources",
+		"Let AO park workers",
+		"Do not kill a finished worker to free memory",
+		"`ao send` wakes it on its exact conversation",
+		"its PR's CI failures, review comments and conflicts still wake it",
+		`ao session park <id> --wake-at <30m|15:30|RFC 3339> --note "<what to check>"`,
+		"`ao session wake <id>`",
+		"Before spawning a batch of workers, read `ao session top`",
+		"Spawn fewer under `warn`",
+		"`critical`",
+		"`SERVERS` shows the slots taken on each paired server",
+		"`ao session pin <id>`",
+		"(`--worker-host`) are not parked automatically",
+		"`commands/session.md`",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("orchestrator prompt missing %q", want)
+		}
+	}
+	// A few lines, not a copy of the command guide.
+	if bullets := strings.Count(orchestratorMachineResourcesPrompt, "\n- "); bullets > 6 {
+		t.Errorf("machine resources section has %d bullets, want a few:\n%s", bullets, orchestratorMachineResourcesPrompt)
+	}
+	if strings.Contains(botOrchestratorRole(), "## Machine Resources") {
+		t.Error("a bot's sessions are never parked automatically; its orchestrator should not be told they are")
+	}
+	if strings.Contains(workerSystemPrompt(promptProject{ID: "demo"}, true, ""), "## Machine Resources") {
+		t.Error("machine resource guidance belongs to orchestrators only")
+	}
+}

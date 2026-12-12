@@ -229,7 +229,8 @@ PRESSURE  warn (memorystatus 2)
 MEMORY    6.0 GB available of 32.0 GB
 LOAD      0.50 per core (5.00 over 10 cores)
 SWAP      2.0 MB/s (1.0 GB of 4.0 GB used)
-SESSIONS  2 live
+SESSIONS  2 live, 1 parked
+SERVERS   vm 2 of 3 slots (ready)
 ```
 
 - `PRESSURE` is the memory-pressure level the board's pressure light shows:
@@ -240,7 +241,11 @@ SESSIONS  2 live
   the CPU.
 - `SWAP` is how fast memory moved to or from swap since the daemon's previous
   reading. Sustained non-zero means the machine is swapping.
-- `SESSIONS` counts the listed sessions whose processes are running.
+- `SESSIONS` counts the listed sessions whose processes are running, then the
+  parked ones (shown only when there are any), which hold no memory.
+- `SERVERS`, shown only when servers are paired (`ao worker-host ls`), is each
+  server's slots in use out of its worker limit as of its last check, and its
+  state. A full server takes no more `--worker-host` workers.
 
 A reading the platform does not provide (load on Windows, or the swap rate
 when the daemon has no reading from the last three minutes to compare with)
@@ -260,8 +265,10 @@ time. `-` means the session's processes could not be measured.
 `--json` prints `{"data":[...],"meta":{"totalRssBytes","host"}}`. `host` has
 `pressureLevel`, `pressureSource`, `pressureRaw`, `availableBytes`,
 `totalBytes`, `cpuCount`, `load1`, `loadPerCore`, `swapBytesPerSec`,
-`swapUsedBytes`, `swapTotalBytes` and `liveSessions`. A reading that is
-unavailable is `null`.
+`swapUsedBytes`, `swapTotalBytes`, `liveSessions` and `parkedSessions`. A
+reading that is unavailable is `null`. `meta.workerHosts` lists each paired
+server as `name`, `state`, `liveWorkers` and `workerLimit`, and is `[]` when
+none is paired or the daemon could not list them.
 
 ---
 
