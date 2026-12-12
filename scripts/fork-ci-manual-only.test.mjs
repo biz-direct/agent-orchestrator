@@ -2,6 +2,7 @@
 // No workflow may start on a push or a pull request, except fork-release.yml,
 // which releases when FORK_VERSION changes on main.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -130,5 +131,43 @@ test('every job that can run on self-hosted runners checks the repository owner 
         assert.ok(condition.includes(guard), `${name} job ${id} must check ${guard}`);
       }
     }
+  }
+});
+
+// #166: the Mac signing smoke test reaches ao-mac, so it may only be
+// dispatched by hand, by the owner, from main.
+test('mac-sign-smoke.yml is a manual, owner-only, main-only ao-mac job', () => {
+  const text = readFileSync(join(dir, 'mac-sign-smoke.yml'), 'utf8');
+  assert.deepEqual(triggers(text), ['workflow_dispatch']);
+  assert.match(text, /runs-on: \["self-hosted", "macOS", "ARM64", "ao-mac"\]/);
+  const found = jobs(text);
+  assert.ok(found.length > 0, 'mac-sign-smoke.yml has no jobs');
+  for (const { id, condition } of found) {
+    for (const guard of [...ACTOR_GUARD, "github.ref == 'refs/heads/main'"]) {
+      assert.ok(condition.includes(guard), `mac-sign-smoke.yml job ${id} must check ${guard}`);
+    }
+  }
+  assert.doesNotMatch(text, /notarytool|stapler/, 'the smoke test must not notarize');
+  assert.match(text, /mac-signing-keychain\.sh cleanup/);
+});
+
+// The per-job signing keychain must leave the user's own keychains alone: it
+// never changes the default keychain, never names the login keychain, and both
+// Mac signing workflows always clean it up.
+test('the per-job signing keychain leaves the login keychain alone', () => {
+  const script = join(dirname(fileURLToPath(import.meta.url)), 'mac-signing-keychain.sh');
+  const text = readFileSync(script, 'utf8');
+  assert.doesNotMatch(text, /default-keychain/);
+  assert.doesNotMatch(text, /login\.keychain/);
+  assert.doesNotMatch(text, /list-keychains\s+-s|-d\s+(system|common|dynamic)/, 'only the user search list may change');
+  const syntax = spawnSync('bash', ['-n', script], { encoding: 'utf8' });
+  assert.equal(syntax.status, 0, syntax.stderr);
+  for (const name of ['build-artifacts.yml', 'mac-sign-smoke.yml']) {
+    const steps = readFileSync(join(dir, name), 'utf8').split(/\n(?= +- (?:name|uses):)/);
+    const uses = command => steps.filter(step => new RegExp(`mac-signing-keychain\\.sh"? ${command}\\b`).test(step));
+    assert.ok(uses('create').length > 0, `${name} must sign from the job keychain`);
+    const cleanups = uses('cleanup');
+    assert.ok(cleanups.length > 0, `${name} must remove the job keychain`);
+    for (const step of cleanups) assert.match(step, /\n\s+if: always\(\)/, `${name} must remove the job keychain even when the job fails`);
   }
 });

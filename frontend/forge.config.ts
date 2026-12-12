@@ -205,6 +205,10 @@ function macSignConfig(): MacSignConfig | undefined {
 	if (process.env.APPLE_SIGNING_IDENTITY) {
 		return {
 			identity: process.env.APPLE_SIGNING_IDENTITY,
+			// The self-hosted Mac signs from a keychain made for the CI job
+			// (scripts/mac-signing-keychain.sh, #166). The same identity is also in
+			// the login keychain, which that job cannot unlock, so look only here.
+			...(process.env.AO_SIGNING_KEYCHAIN ? { keychain: process.env.AO_SIGNING_KEYCHAIN } : {}),
 			optionsForFile: macSignOptionsForFile,
 			continueOnError: false,
 		};

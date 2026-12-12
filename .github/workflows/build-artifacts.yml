@@ -22,12 +22,13 @@ name: Desktop build artifacts
 # `linux_runners` (same-as-runners by default) overrides that for Linux only,
 # e.g. Mac on ao-mac with Linux on GitHub's ubuntu-22.04.
 # Linux always builds inside an ubuntu:22.04 container, so the glibc baseline
-# stays 22.04 whatever distro the VM runs. A self-hosted Mac signs with the
-# Developer ID identity in its own keychain and notarizes with its notarytool
-# keychain profile (AO_NOTARY_PROFILE, default ao-notary) when present, else
-# with the API-key secrets; it builds against the macOS 26.2 SDK and empties
-# its workspace afterwards. Only the repository owner may start a run: every
-# job checks github.actor and github.triggering_actor
+# stays 22.04 whatever distro the VM runs. A self-hosted Mac needs 15 GB free
+# (AO_MAC_MIN_FREE_GB), signs from a keychain made for the job from the
+# CSC_LINK/CSC_KEY_PASSWORD secrets (scripts/mac-signing-keychain.sh; its
+# runner's own session cannot use the login keychain, #166), notarizes with the
+# APPLE_API_KEY_* secrets, builds against the macOS 26.2 SDK, and afterwards
+# deletes that keychain and empties its workspace. Only the repository owner
+# may start a run: every job checks github.actor and github.triggering_actor
 # (scripts/fork-ci-manual-only.test.mjs enforces this and the triggers).
 
 on:
@@ -148,6 +149,25 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # Self-hosted Mac: a release build needs about 15 GB of scratch space and
+      # its disk is tight, so fail early instead of mid-build.
+      - name: Check free disk on the self-hosted Mac
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+        shell: bash
+        working-directory: /
+        env:
+          MIN_FREE_GB: ${{ vars.AO_MAC_MIN_FREE_GB || '15' }}
+        run: |
+          set -euo pipefail
+          for path in "$RUNNER_TEMP" "$GITHUB_WORKSPACE"; do
+            free_kb="$(df -Pk "$path" | awk 'NR == 2 {print $4}')"
+            free_gb=$((free_kb / 1024 / 1024))
+            echo "$path: ${free_gb} GB free (need $MIN_FREE_GB)"
+            if [ "$free_gb" -lt "$MIN_FREE_GB" ]; then
+              echo "::error::Only ${free_gb} GB free on the volume holding $path; the Mac build needs ${MIN_FREE_GB} GB. Free some space on this Mac, or set the repository variable AO_MAC_MIN_FREE_GB."
+              exit 1
+            fi
+          done
       # Self-hosted Mac: pin the macOS 26.2 SDK (a newer SDK makes libevent
       # weak-link pipe2 into the bundled tmux, which then crashes on macOS 26)
       # and keep every cache in RUNNER_TEMP so nothing piles up on its disk.
@@ -223,11 +243,15 @@ jobs:
         run: |
           command -v clang++-15
           echo "CXX=clang++-15" >> "$GITHUB_ENV"
-      # Self-hosted Mac: sign with the Developer ID identity already in its
-      # keychain (the repository variable AO_MAC_SIGNING_IDENTITY, else the only
-      # "Developer ID Application" identity found) and notarize with the
-      # notarytool keychain profile when it works, else with the API-key
-      # secrets. Nothing is imported into that Mac's keychain.
+      # Self-hosted Mac: the runner's launchd job has its own security session
+      # where the login keychain is locked and cannot prompt, so codesign fails
+      # there with errSecInternalComponent (#166). Import the Developer ID
+      # certificate from the CSC_LINK/CSC_KEY_PASSWORD secrets into a keychain
+      # made for this job (scripts/mac-signing-keychain.sh) and sign from it;
+      # the login keychain is never used. Notarize with the API-key secrets.
+      # The identity is the repository variable AO_MAC_SIGNING_IDENTITY, else
+      # the APPLE_SIGNING_IDENTITY secret, else the only "Developer ID
+      # Application" identity in that keychain.
       # GitHub-hosted: the six secrets, imported by macos-signing-setup.
       - name: Detect macOS signing configuration
         id: signing
@@ -236,7 +260,6 @@ jobs:
         env:
           SELF_HOSTED: ${{ runner.environment == 'self-hosted' }}
           LOCAL_IDENTITY: ${{ vars.AO_MAC_SIGNING_IDENTITY }}
-          NOTARY_PROFILE: ${{ vars.AO_NOTARY_PROFILE || 'ao-notary' }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -246,35 +269,43 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$SELF_HOSTED" = true ]; then
-            identity="$LOCAL_IDENTITY"
+            missing=()
+            for name in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER; do
+              [ -n "${!name}" ] || missing+=("$name")
+            done
+            if [ "${#missing[@]}" -gt 0 ]; then
+              echo "::error::The self-hosted Mac signs and notarizes with repository secrets; missing: ${missing[*]} (docs/macos-signing.md)."
+              exit 1
+            fi
+            # Print what create wrote (its ::add-mask:: line must reach the
+            # runner); its last line is the keychain path.
+            created="$(bash "$GITHUB_WORKSPACE/scripts/mac-signing-keychain.sh" create)"
+            printf '%s\n' "$created"
+            keychain="$(tail -n1 <<<"$created")"
+            identity="${LOCAL_IDENTITY:-$APPLE_SIGNING_IDENTITY}"
             if [ -z "$identity" ]; then
-              found="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | sort -u)"
+              found="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | sort -u)"
               count="$(printf '%s' "$found" | grep -c . || true)"
               if [ "$count" -ne 1 ]; then
-                echo "::error::Expected one Developer ID Application identity in this Mac's keychain, found $count. Set the repository variable AO_MAC_SIGNING_IDENTITY."
+                echo "::error::Expected one Developer ID Application identity in CSC_LINK, found $count. Set the repository variable AO_MAC_SIGNING_IDENTITY."
                 exit 1
               fi
               identity="$found"
             fi
-            security find-identity -v -p codesigning | grep -F "\"$identity\"" >/dev/null \
-              || { echo "::error::Identity '$identity' is not a valid code-signing identity in this Mac's keychain."; exit 1; }
-            echo "APPLE_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
-            if xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
-              echo "Notarizing with keychain profile $NOTARY_PROFILE."
-              echo "AO_NOTARY_PROFILE=$NOTARY_PROFILE" >> "$GITHUB_ENV"
-            elif [ -n "$APPLE_API_KEY_BASE64" ] && [ -n "$APPLE_API_KEY_ID" ] && [ -n "$APPLE_API_ISSUER" ]; then
-              echo "Keychain profile $NOTARY_PROFILE not usable; notarizing with the API-key secrets."
-              key_path="$RUNNER_TEMP/AuthKey.p8"
-              node -e "require('fs').writeFileSync(process.argv[1], Buffer.from(process.env.APPLE_API_KEY_BASE64, 'base64'))" "$key_path"
-              {
-                echo "APPLE_API_KEY=$key_path"
-                echo "APPLE_API_KEY_ID=$APPLE_API_KEY_ID"
-                echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"
-              } >> "$GITHUB_ENV"
-            else
-              echo "::error::No notarization credentials: keychain profile $NOTARY_PROFILE is not usable and the APPLE_API_KEY_* secrets are not set."
-              exit 1
-            fi
+            security find-identity -v -p codesigning "$keychain" | grep -F "\"$identity\"" >/dev/null \
+              || { echo "::error::Identity '$identity' is not a valid code-signing identity in the CSC_LINK certificate."; exit 1; }
+            key_path="$RUNNER_TEMP/AuthKey.p8"
+            (umask 077; node -e "require('fs').writeFileSync(process.argv[1], Buffer.from(process.env.APPLE_API_KEY_BASE64, 'base64'))" "$key_path")
+            {
+              echo "APPLE_SIGNING_IDENTITY=$identity"
+              # Forge prefers a notarytool keychain profile when this is set;
+              # the job's own session cannot read one, so keep it empty.
+              echo "AO_NOTARY_PROFILE="
+              echo "APPLE_API_KEY=$key_path"
+              echo "APPLE_API_KEY_ID=$APPLE_API_KEY_ID"
+              echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"
+            } >> "$GITHUB_ENV"
+            echo "Signing from the job keychain; notarizing with the API-key secrets."
             {
               echo "enabled=true"
               echo "mode=local"
@@ -314,8 +345,9 @@ jobs:
           # Diagnostic: the identity named by APPLE_SIGNING_IDENTITY must appear
           # here as valid, otherwise osx-sign cannot sign. The repo secret is
           # masked in logs, so a match shows as ***.
-          security find-identity -v -p codesigning
-          security find-identity -p codesigning | grep -c "CSSMERR" || true
+          # On the self-hosted Mac, only the job's own keychain is used.
+          security find-identity -v -p codesigning ${AO_SIGNING_KEYCHAIN:+"$AO_SIGNING_KEYCHAIN"}
+          security find-identity -p codesigning ${AO_SIGNING_KEYCHAIN:+"$AO_SIGNING_KEYCHAIN"} | grep -c "CSSMERR" || true
       - name: Build (signed + notarized when configured, no publish)
         shell: bash
         env:
@@ -439,6 +471,18 @@ jobs:
           path: frontend/dist-artifact/${{ matrix.platform }}.digest.json
           retention-days: 1
           if-no-files-found: error
+      # Delete the job's signing keychain and restore the keychain search list,
+      # also when the build failed or was cancelled. Runs before the workspace
+      # is emptied, since the script lives in it.
+      - name: Remove the job signing keychain
+        if: always() && runner.os == 'macOS' && runner.environment == 'self-hosted'
+        continue-on-error: true
+        shell: bash
+        working-directory: /
+        run: |
+          if [ -f "$GITHUB_WORKSPACE/scripts/mac-signing-keychain.sh" ]; then
+            bash "$GITHUB_WORKSPACE/scripts/mac-signing-keychain.sh" cleanup
+          fi
       # Self-hosted runners keep their workspace between jobs: empty it (the
       # Mac's disk is tight, and the container leaves root-owned files on the
       # VM) and drop the decoded API key.

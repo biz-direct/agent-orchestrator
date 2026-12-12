@@ -1,0 +1,144 @@
+# .github/workflows/mac-sign-smoke.yml
+name: Mac signing smoke test
+
+# FORK ONLY (#166): prove the self-hosted Mac can code-sign from a CI job
+# without building or publishing a release. It makes the per-job keychain from
+# the CSC_LINK/CSC_KEY_PASSWORD secrets (scripts/mac-signing-keychain.sh, the
+# same path build-artifacts.yml uses), signs a tiny dummy app with the
+# Developer ID identity (hardened runtime, secure timestamp), checks it with
+# codesign and Gatekeeper (spctl), then deletes the keychain and fails unless
+# the user keychain search list is exactly what it was before. No notarization:
+# Gatekeeper must recognize the Developer ID signature and report it as
+# "Unnotarized Developer ID".
+#
+# Manual only, from main only, and only the repository owner may start it
+# (scripts/fork-ci-manual-only.test.mjs enforces the trigger and the guards).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-sign-smoke
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: github.actor == 'luis-cortina' && github.triggering_actor == 'luis-cortina' && github.ref == 'refs/heads/main'
+    runs-on: ["self-hosted", "macOS", "ARM64", "ao-mac"]
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record the keychain search list
+        run: |
+          set -euo pipefail
+          security list-keychains -d user | tee "$RUNNER_TEMP/search-list.before"
+      - name: Create the job signing keychain
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          LOCAL_IDENTITY: ${{ vars.AO_MAC_SIGNING_IDENTITY }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          created="$(bash scripts/mac-signing-keychain.sh create)"
+          printf '%s\n' "$created"
+          keychain="$(tail -n1 <<<"$created")"
+          identity="${LOCAL_IDENTITY:-$APPLE_SIGNING_IDENTITY}"
+          if [ -z "$identity" ]; then
+            identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | sort -u)"
+            [ "$(printf '%s' "$identity" | grep -c .)" -eq 1 ] \
+              || { echo "::error::Expected one Developer ID Application identity in CSC_LINK. Set the repository variable AO_MAC_SIGNING_IDENTITY."; exit 1; }
+          fi
+          # Sign by SHA-1 so an expired twin with the same name cannot make it ambiguous.
+          hash="$(security find-identity -v -p codesigning "$keychain" | grep -F "\"$identity\"" | awk 'NR == 1 {print $2}')"
+          [ -n "$hash" ] || { echo "::error::Identity '$identity' is not a valid code-signing identity in the CSC_LINK certificate."; exit 1; }
+          security find-identity -v -p codesigning "$keychain"
+          {
+            echo "SIGN_IDENTITY=$identity"
+            echo "SIGN_HASH=$hash"
+          } >> "$GITHUB_ENV"
+      - name: Build a dummy app
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/smoke/AOSignSmoke.app"
+          mkdir -p "$app/Contents/MacOS"
+          printf '#include <stdio.h>\nint main(void) { puts("ao sign smoke"); return 0; }\n' > "$RUNNER_TEMP/smoke/main.c"
+          xcrun clang -O2 -o "$app/Contents/MacOS/AOSignSmoke" "$RUNNER_TEMP/smoke/main.c"
+          cat > "$app/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key><string>AOSignSmoke</string>
+            <key>CFBundleIdentifier</key><string>dev.agent-orchestrator.sign-smoke</string>
+            <key>CFBundleName</key><string>AOSignSmoke</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>1.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+          </dict>
+          </plist>
+          PLIST
+          plutil -lint "$app/Contents/Info.plist"
+          echo "SMOKE_APP=$app" >> "$GITHUB_ENV"
+      - name: Sign from the job keychain
+        run: |
+          set -euo pipefail
+          codesign --force --sign "$SIGN_HASH" --keychain "$AO_SIGNING_KEYCHAIN" \
+            --timestamp --options runtime --verbose=2 "$SMOKE_APP"
+      - name: Verify with codesign and Gatekeeper
+        run: |
+          set -euo pipefail
+          codesign --verify --deep --strict --verbose=2 "$SMOKE_APP"
+          "$SMOKE_APP/Contents/MacOS/AOSignSmoke"
+          details="$(codesign -dvv "$SMOKE_APP" 2>&1)"
+          echo "$details" | grep -E 'Authority=|TeamIdentifier=|Timestamp=|flags='
+          team="$(sed -n 's/.*(\([A-Z0-9]\{10\}\)).*/\1/p' <<<"$SIGN_IDENTITY" | head -n1)"
+          grep -q "^Authority=${SIGN_IDENTITY}\$" <<<"$details" \
+            || { echo "::error::The app is not signed by the expected identity."; exit 1; }
+          grep -q "^TeamIdentifier=${team}\$" <<<"$details" \
+            || { echo "::error::The app does not carry team ${team}."; exit 1; }
+          grep -q '^Timestamp=' <<<"$details" \
+            || { echo "::error::The signature has no secure timestamp."; exit 1; }
+          grep -Eq 'flags=.*runtime' <<<"$details" \
+            || { echo "::error::The signature lacks the hardened runtime."; exit 1; }
+          # Not notarized on purpose, so Gatekeeper rejects it, but it must
+          # name the Developer ID signature as the source.
+          assessment="$(spctl --assess --type execute --verbose=4 "$SMOKE_APP" 2>&1 || true)"
+          echo "$assessment"
+          grep -Eq 'source=(Unnotarized Developer ID|Notarized Developer ID)' <<<"$assessment" \
+            || { echo "::error::Gatekeeper does not see a Developer ID signature."; exit 1; }
+          echo "### Mac signing smoke test passed" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove the job signing keychain
+        if: always()
+        run: bash scripts/mac-signing-keychain.sh cleanup
+      - name: Check the keychain search list was restored
+        if: always()
+        run: |
+          set -euo pipefail
+          security list-keychains -d user > "$RUNNER_TEMP/search-list.after"
+          if [ -f "$RUNNER_TEMP/search-list.before" ] && ! diff -u "$RUNNER_TEMP/search-list.before" "$RUNNER_TEMP/search-list.after"; then
+            echo "::error::The user keychain search list was not restored."
+            exit 1
+          fi
+          if grep -q 'ao-signing-' "$RUNNER_TEMP/search-list.after"; then
+            echo "::error::A job signing keychain is still on the search list."
+            exit 1
+          fi
+          if ls "$RUNNER_TEMP"/ao-signing-* >/dev/null 2>&1; then
+            echo "::error::A job signing keychain file was left in RUNNER_TEMP."
+            exit 1
+          fi
+          echo "Keychain search list restored."
+      - name: Clean self-hosted workspace
+        if: always()
+        continue-on-error: true
+        working-directory: /
+        run: |
+          rm -rf "$RUNNER_TEMP/smoke" || true
+          find "$GITHUB_WORKSPACE" -mindepth 1 -delete || true
