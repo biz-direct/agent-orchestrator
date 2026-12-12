@@ -2,11 +2,13 @@ package session
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // parkCommander keeps parking optional for focused service fakes.
@@ -148,4 +150,25 @@ func (s *Service) MarkDelegated(ctx context.Context, id domain.SessionID) error 
 		return nil
 	}
 	return marker.MarkSessionDelegated(ctx, id)
+}
+
+// pressureReliever is the manager's parking before a spawn under pressure.
+type pressureReliever interface {
+	RelievePressureForSpawn(ctx context.Context) (sessionmanager.SpawnPressureRelief, error)
+}
+
+// RelievePressureForSpawn runs before a spawn on this machine: under critical
+// memory pressure it parks eligible idle workers, longest-idle first, and
+// returns them, or a warning when none could be parked. A failure to park is
+// logged, never returned: the spawn goes ahead either way.
+func (s *Service) RelievePressureForSpawn(ctx context.Context) ([]domain.SessionID, string) {
+	reliever, ok := s.manager.(pressureReliever)
+	if !ok {
+		return nil, ""
+	}
+	relief, err := reliever.RelievePressureForSpawn(ctx)
+	if err != nil {
+		slog.Default().Warn("spawn: parking for memory pressure failed", "err", err)
+	}
+	return relief.Parked, relief.Warning
 }

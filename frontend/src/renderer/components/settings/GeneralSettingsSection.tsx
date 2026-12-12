@@ -243,8 +243,8 @@ const AUTO_PARK_IDLE_MINUTES = [5, 15, 30, 60, 120];
 
 /**
  * Automatic parking of idle and finished workers, and how long a worker stays
- * idle first. Daemon-owned: the daemon does the parking. Hidden on a daemon
- * that predates it.
+ * idle first, and parking for critical memory pressure. Daemon-owned: the
+ * daemon does the parking. Hidden on a daemon that predates it.
  */
 function AutoParkRows() {
 	const { t } = useTranslation();
@@ -252,6 +252,7 @@ function AutoParkRows() {
 	const { update, saving, error } = useUpdateAutoPark();
 	const enabled = settings?.autoPark;
 	const minutes = settings?.autoParkIdleMinutes;
+	const pressure = settings?.autoParkPressure;
 	if (enabled === undefined || minutes === undefined) return null;
 	const choices = AUTO_PARK_IDLE_MINUTES.includes(minutes) ? AUTO_PARK_IDLE_MINUTES : [...AUTO_PARK_IDLE_MINUTES, minutes].sort((a, b) => a - b);
 	const options: SettingsOption<string>[] = choices.map((choice) => ({ value: String(choice), label: t("settings.autoPark.minutes", { minutes: choice }) }));
@@ -278,6 +279,16 @@ function AutoParkRows() {
 					disabled={isLoading || saving || !enabled}
 				/>
 			</SettingsRow>
+			{pressure === undefined ? null : (
+				<SettingsRow label={t("settings.autoPark.pressureLabel")} description={t("settings.autoPark.pressureDescription")}>
+					<Switch
+						aria-label={t("settings.autoPark.pressureLabel")}
+						checked={pressure}
+						disabled={isLoading || saving || !enabled}
+						onCheckedChange={(next) => update({ pressure: next })}
+					/>
+				</SettingsRow>
+			)}
 		</>
 	);
 }

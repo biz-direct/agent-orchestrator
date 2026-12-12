@@ -163,7 +163,8 @@ func (h *updateHost) handler(t *testing.T) http.Handler {
 // after the script path.
 func versionIn(line string) string {
 	_, rest, _ := strings.Cut(line, `/bin/bash "$f" `)
-	version, _, _ := strings.Cut(rest, ";")
+	args, _, _ := strings.Cut(rest, ";")
+	version, _, _ := strings.Cut(args, " ")
 	return version
 }
 
@@ -354,6 +355,14 @@ func TestStartUpdateRefusals(t *testing.T) {
 		{name: "already updating", version: "0.3.3", host: &updateHost{capability: 1, version: "0.3.2", state: "updating"}, code: "WORKER_HOST_UPDATE_IN_PROGRESS"},
 		{name: "workers would stop", version: "0.3.3", host: &updateHost{capability: 1, version: "0.3.2", refuse: "HOST_UPDATE_WOULD_STOP_SESSIONS"}, code: "WORKER_HOST_UPDATE_WOULD_STOP_WORKERS"},
 		{name: "an older host not installed as a service", version: "0.3.3", host: &updateHost{version: "0.3.2", supported: false}, code: "WORKER_HOST_UPDATE_UNSUPPORTED"},
+		// A release from before the update route, even forced: it would
+		// re-expose the route that installs upstream's release.
+		{name: "a release without the update route", version: "0.3.3", host: &updateHost{capability: 1, version: "0.3.3"}, input: UpdateInput{Version: "0.3.2", Force: true}, code: "WORKER_HOST_UPDATE_RELEASE_TOO_OLD"},
+		{name: "a prerelease before the floor", version: "0.3.3", host: &updateHost{capability: 1, version: "0.3.3"}, input: UpdateInput{Version: "0.3.3-rc.1", Force: true}, code: "WORKER_HOST_UPDATE_RELEASE_TOO_OLD"},
+		{name: "an older host to a release without the route", version: "0.3.3", host: &updateHost{version: "0.3.0", supported: true}, input: UpdateInput{Version: "0.3.2", Force: true}, code: "WORKER_HOST_UPDATE_RELEASE_TOO_OLD"},
+		{name: "the host's own floor", version: "0.3.4", host: &updateHost{capability: 1, version: "0.3.3", refuse: "HOST_UPDATE_RELEASE_TOO_OLD"}, code: "WORKER_HOST_UPDATE_RELEASE_TOO_OLD"},
+		{name: "an older macOS host", version: "0.3.3", host: &updateHost{version: "0.3.2", supported: true, terminalOut: "AO_UPDATE_RESULT:95\r\n"}, input: UpdateInput{Force: true}, code: "WORKER_HOST_UPDATE_UNSUPPORTED"},
+		{name: "an older host without systemd", version: "0.3.3", host: &updateHost{version: "0.3.2", supported: true, terminalOut: "AO_UPDATE_RESULT:96\r\n"}, code: "WORKER_HOST_UPDATE_UNSUPPORTED"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -367,6 +376,16 @@ func TestStartUpdateRefusals(t *testing.T) {
 			}
 			if c.code == "WORKER_HOST_UPDATE_WOULD_STOP_WORKERS" && !strings.Contains(err.Error(), "force") {
 				t.Errorf("the refusal does not say how to go ahead: %v", err)
+			}
+			if c.name == "an older macOS host" && !strings.Contains(err.Error(), "launchd") {
+				t.Errorf("the refusal does not say why: %v", err)
+			}
+			if c.name == "a release without the update route" {
+				c.host.set(func(h *updateHost) {
+					if len(h.started) != 0 || len(h.typed) != 0 {
+						t.Errorf("a refused release was started: %+v %q", h.started, h.typed)
+					}
+				})
 			}
 		})
 	}
@@ -424,6 +443,20 @@ func TestStartUpdateBootstrapsAnOlderHost(t *testing.T) {
 	})
 }
 
+func TestBootstrapPassesForce(t *testing.T) {
+	host := &updateHost{version: "0.3.3", supported: true, restartPolls: 2, terminalOut: "AO_UPDATE_RESULT:0\r\n"}
+	svc := updateService(t, "0.3.3", host)
+	if _, err := svc.StartUpdate(context.Background(), "vm", UpdateInput{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	awaitUpdate(t, svc)
+	host.set(func(h *updateHost) {
+		if len(h.typed) != 1 || !strings.Contains(h.typed[0], `/bin/bash "$f" 0.3.3 --force;`) {
+			t.Errorf("typed = %q", h.typed)
+		}
+	})
+}
+
 func TestBootstrapReportsAFailedStart(t *testing.T) {
 	host := &updateHost{version: "0.3.2", supported: true, terminalOut: "Failed to connect to bus: No medium found\r\nAO_UPDATE_RESULT:1\r\n"}
 	svc := updateService(t, "0.3.3", host)
@@ -442,7 +475,7 @@ func TestPlainTextJoinsAMarkerSplitByEscapes(t *testing.T) {
 	if got := plainText("\x1b[32mAO_UPDATE_\x1b[0mRESULT:0\r\n"); !bootstrapResult.MatchString(got) {
 		t.Fatalf("plainText = %q", got)
 	}
-	if bootstrapResult.MatchString(plainText(bootstrapCommand("0.3.3"))) {
+	if bootstrapResult.MatchString(plainText(bootstrapCommand("0.3.3", false))) {
 		t.Fatal("the typed line contains the marker, so its echo would pass for a result")
 	}
 }
@@ -454,6 +487,13 @@ func TestBootstrapCommandRuns(t *testing.T) {
 		t.Skip("base64 is not installed")
 	}
 	home, bin := t.TempDir(), t.TempDir()
+	unitDir := filepath.Join(home, ".config", "systemd", "user")
+	if err := os.MkdirAll(unitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unitDir, "ao-self-hosted.service"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	record := filepath.Join(t.TempDir(), "systemd-run.args")
 	for name, body := range map[string]string{
 		"systemctl":   "#!/bin/sh\nexit 0\n",
@@ -463,9 +503,11 @@ func TestBootstrapCommandRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	line := strings.TrimSuffix(strings.TrimPrefix(bootstrapCommand("0.3.3"), " "), "\r")
+	line := strings.TrimSuffix(strings.TrimPrefix(bootstrapCommand("0.3.3", false), " "), "\r")
 	cmd := exec.Command("sh", "-c", line)
-	cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", "XDG_RUNTIME_DIR=/run/user/1000"}
+	// A host set up with a custom data directory and port: the unit gets
+	// them, a path with spaces kept whole.
+	cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", "XDG_RUNTIME_DIR=/run/user/1000", "AO_DATA_DIR=/srv/ao data", "AO_PORT=4123"}
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "AO_UPDATE_RESULT:0") {
 		t.Fatalf("output = %s, err = %v", out, err)
@@ -475,10 +517,24 @@ func TestBootstrapCommandRuns(t *testing.T) {
 		t.Fatalf("written script = %q, %v", script, err)
 	}
 	args, _ := os.ReadFile(record)
-	for _, want := range []string{"--user", "--unit=" + bootstrapUnit, "--description=Orchestrator worker host update", "--property=RuntimeMaxSec=30min", "/bin/bash", filepath.Join(home, ".ao", "host", "update-bootstrap.sh"), "0.3.3"} {
+	for _, want := range []string{"--user", "--unit=" + bootstrapUnit, "--description=Orchestrator worker host update", "--property=RuntimeMaxSec=30min",
+		"--setenv=AO_DATA_DIR=/srv/ao data", "--setenv=AO_PORT=4123", "/bin/bash", filepath.Join(home, ".ao", "host", "update-bootstrap.sh"), "0.3.3"} {
 		if !strings.Contains("\n"+string(args), "\n"+want+"\n") {
 			t.Errorf("systemd-run args missing %q:\n%s", want, args)
 		}
+	}
+	if strings.Contains(string(args), "AO_RUN_FILE") || strings.Contains(string(args), "--force") {
+		t.Errorf("systemd-run got an unset variable or an unasked force:\n%s", args)
+	}
+
+	// Forced: the installer reinstalls.
+	cmd = exec.Command("sh", "-c", strings.TrimSuffix(strings.TrimPrefix(bootstrapCommand("0.3.3", true), " "), "\r"))
+	cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "AO_UPDATE_RESULT:0") {
+		t.Fatalf("forced output = %s, err = %v", out, err)
+	}
+	if args, _ := os.ReadFile(record); !strings.HasSuffix(string(args), "\n0.3.3\n--force\n") {
+		t.Errorf("forced systemd-run args:\n%s", args)
 	}
 	if check := exec.Command("bash", "-n", filepath.Join(home, ".ao", "host", "update-bootstrap.sh")); check.Run() != nil {
 		t.Error("the bootstrap script does not parse")
@@ -497,6 +553,55 @@ func TestBootstrapCommandRuns(t *testing.T) {
 	if !strings.Contains(string(out), "AO_UPDATE_RESULT:1") {
 		t.Fatalf("failed start output = %s", out)
 	}
+}
+
+// TestBootstrapCommandRefusesOtherHosts: a macOS server (launchd) or one
+// without a systemd user service gets its own result, and nothing written.
+func TestBootstrapCommandRefusesOtherHosts(t *testing.T) {
+	if _, err := exec.LookPath("base64"); err != nil {
+		t.Skip("base64 is not installed")
+	}
+	line := strings.TrimSuffix(strings.TrimPrefix(bootstrapCommand("0.3.3", true), " "), "\r")
+	for name, c := range map[string]struct {
+		uname, want string
+	}{
+		"macOS":      {uname: "Darwin", want: "AO_UPDATE_RESULT:95"},
+		"no systemd": {uname: "Linux", want: "AO_UPDATE_RESULT:96"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, bin := t.TempDir(), t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "uname"), []byte("#!/bin/sh\necho "+c.uname+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("sh", "-c", line)
+			// No systemd-run on PATH: only the stand-in uname and the tools.
+			cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":" + toolDir(t)}
+			out, _ := cmd.CombinedOutput()
+			if !strings.Contains(string(out), c.want) {
+				t.Fatalf("output = %s", out)
+			}
+			if _, err := os.Stat(filepath.Join(home, ".ao", "host", "update-bootstrap.sh")); !os.IsNotExist(err) {
+				t.Errorf("the script was written on a refused host: %v", err)
+			}
+		})
+	}
+}
+
+// toolDir links the few tools the typed command uses into a directory, so
+// the test controls whether systemd-run is found.
+func toolDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"sh", "id", "base64", "mkdir", "systemctl"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		if err := os.Symlink(path, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
 }
 
 func TestUpdateAvailable(t *testing.T) {
@@ -535,7 +640,7 @@ func TestNeverCallsTheUpdateRouteOfAnOlderHost(t *testing.T) {
 		"bootstrap succeeds":    {version: "0.3.2", supported: true, terminalOut: "AO_UPDATE_RESULT:0\r\n"},
 		"bootstrap fails":       {version: "0.3.2", supported: true, terminalOut: "Failed to connect to bus\r\nAO_UPDATE_RESULT:1\r\n"},
 		"not a service":         {version: "0.3.2", supported: false},
-		"already on the target": {version: "0.3.3", supported: true},
+		"already on the target": {version: "0.3.3", supported: true, terminalOut: "AO_UPDATE_RESULT:0\r\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc := updateService(t, "0.3.3", host)

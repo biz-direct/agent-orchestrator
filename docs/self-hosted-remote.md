@@ -303,12 +303,18 @@ last lines of the update log. The route is `POST /api/v1/worker-hosts/{name}/upd
   `install-worker-host.sh`. The install runs in the transient
   `ao-self-hosted-update` systemd user unit, so it outlives the service
   restart it causes; read it with
-  `journalctl --user -u ao-self-hosted-update.service --no-pager`.
+  `journalctl --user -u ao-self-hosted-update.service --no-pager`. The
+  package (about 100 MB) and script are downloaded to `~/.ao/host/updates`
+  and removed once the install succeeds; a failed update's stay until the
+  next update replaces them.
 - The update is in place: the service restarts on the same address, running
   workers keep going (`KillMode=process`) and the pairing stays. A service
   whose restart would stop its sessions is refused, listing them; `--force`
   (**Update anyway** in the app) goes ahead. `--force` also reinstalls the
-  release the server runs, or installs an older one.
+  release the server runs, or installs an older one, but never one before
+  0.3.3 (`WORKER_HOST_UPDATE_RELEASE_TOO_OLD`, and `HOST_UPDATE_RELEASE_TOO_OLD`
+  on the server itself): those releases have the update route that installs
+  upstream's release, so the server could not be updated from here again.
 - The restarted service runs with `UMask=0022`: new installs write it into the
   unit, and an update adds it to an older unit as a drop-in (#138).
 - **A server from before this update route (0.3.2 and older)**: its own update
@@ -318,9 +324,16 @@ last lines of the update log. The route is `POST /api/v1/worker-hosts/{name}/upd
   `install-worker-host.sh --version <version>` from this fork in the
   `ao-self-hosted-update` unit, which verifies the checksum and updates in
   place as above. It is written to `~/.ao/host/update-bootstrap.sh` on the
-  server. After that one update the server has the route and is updated
-  through it. A server not installed as a service by the installer cannot be
-  updated from here; the refusal gives the command to run on it.
+  server. The unit gets the server's `AO_DATA_DIR`, `AO_RUN_FILE` and
+  `AO_PORT` when its shell has them, so a server set up with a custom data
+  directory or port updates too; `--force` reinstalls through
+  `install-worker-host.sh --force`. After that one update the server has the
+  route and is updated through it. A server not installed as a service by the
+  installer cannot be updated from here; the refusal gives the command to run
+  on it. Neither can a macOS server (its service runs under launchd, and fork
+  releases carry a server package for Linux x64 only) or one without a systemd
+  user service: the command checks first and nothing is written there; the
+  refusal says why.
 
 ### Pair and use a server
 

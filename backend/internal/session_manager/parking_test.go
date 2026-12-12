@@ -512,13 +512,17 @@ func TestAutoParkTreatsAWorkerDirectedAfterDoneAsIdle(t *testing.T) {
 	}
 }
 
-func TestAutoParkSkipsWorkersItMustLeaveRunning(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		setup func(m *Manager, st *reportingStore, gate *viewerGate)
-		idle  AutoParkPolicy
-	}{
-		{name: "turned off", idle: AutoParkPolicy{Idle: 15 * time.Minute}},
+// autoParkSkipCase is a worker automatic parking must leave running.
+type autoParkSkipCase struct {
+	name  string
+	setup func(m *Manager, st *reportingStore, gate *viewerGate)
+	idle  AutoParkPolicy
+}
+
+// workersParkingLeavesRunning are the workers no automatic parking, idle or
+// pressure, may park, whatever its timing.
+func workersParkingLeavesRunning() []autoParkSkipCase {
+	return []autoParkSkipCase{
 		{name: "terminal on screen", setup: func(_ *Manager, _ *reportingStore, gate *viewerGate) {
 			gate.onScreen = true
 		}},
@@ -560,12 +564,18 @@ func TestAutoParkSkipsWorkersItMustLeaveRunning(t *testing.T) {
 			project.Config.AutoPark.Disabled = true
 			st.projects["mer"] = project
 		}},
+	}
+}
+
+func TestAutoParkSkipsWorkersItMustLeaveRunning(t *testing.T) {
+	for _, tc := range append(workersParkingLeavesRunning(), []autoParkSkipCase{
+		{name: "turned off", idle: AutoParkPolicy{Idle: 15 * time.Minute}},
 		{name: "project idle period not reached", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
 			project := st.projects["mer"]
 			project.Config.AutoPark.IdleMinutes = 60
 			st.projects["mer"] = project
 		}},
-	} {
+	}...) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, st, now, gate := newAutoParkManager(t)
 			if tc.setup != nil {
