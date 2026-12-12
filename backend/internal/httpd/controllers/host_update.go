@@ -55,6 +55,8 @@ func (c *HostUpdateController) start(w http.ResponseWriter, r *http.Request) {
 	switch err := c.Updater.StartRelease(r.Context(), in.Version, in.Force); {
 	case errors.Is(err, hostupdate.ErrInvalidVersion):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "HOST_UPDATE_VERSION_INVALID", err.Error(), nil)
+	case errors.Is(err, hostupdate.ErrBelowFloor):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "HOST_UPDATE_RELEASE_TOO_OLD", err.Error(), map[string]any{"minimum": hostupdate.MinUpdateRelease})
 	case errors.Is(err, hostupdate.ErrCurrent):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "HOST_UPDATE_CURRENT", err.Error(), nil)
 	case errors.Is(err, hostupdate.ErrReleaseUnavailable):
