@@ -1,0 +1,168 @@
+package integration
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// A remote worker is a session a controller placed on this daemon as its
+// worker host (#78, #89). Its PR decides when it is destroyed: merged, or all
+// closed without merging, once its agent is quiet. An open PR or no PR keeps
+// it alive however long it idles.
+
+// spawnWorker starts a worker with terminate-on-PR-merge on, as a controller
+// sends it, and marks it delegated when remote.
+func spawnWorker(t *testing.T, st *stack, branch string, remote bool) domain.SessionID {
+	t.Helper()
+	ctx := context.Background()
+	terminate := true
+	sess, _, _, err := st.sm.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Branch: branch, Prompt: "do it", TerminateOnPRMerge: &terminate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remote {
+		if err := st.store.MarkSessionDelegated(ctx, sess.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return sess.ID
+}
+
+func setActivity(t *testing.T, st *stack, id domain.SessionID, state domain.ActivityState) {
+	t.Helper()
+	ctx := context.Background()
+	rec, ok, err := st.store.GetSession(ctx, id)
+	if err != nil || !ok {
+		t.Fatalf("get %s: ok=%v err=%v", id, ok, err)
+	}
+	rec.Activity = domain.Activity{State: state, LastActivityAt: time.Now().UTC()}
+	if err := st.store.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func observePR(t *testing.T, st *stack, id domain.SessionID, o ports.PRObservation) {
+	t.Helper()
+	o.Fetched = true
+	if err := st.prm.ApplyObservation(context.Background(), id, o); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func terminated(t *testing.T, st *stack, id domain.SessionID) bool {
+	t.Helper()
+	rec, ok, err := st.store.GetSession(context.Background(), id)
+	if err != nil || !ok {
+		t.Fatalf("get %s: ok=%v err=%v", id, ok, err)
+	}
+	return rec.IsTerminated
+}
+
+func TestRemoteWorkerTerminatedWhenPRMerged(t *testing.T) {
+	st := newStack(t)
+	id := spawnWorker(t, st, "b", true)
+	observePR(t, st, id, ports.PRObservation{URL: "pr1", Number: 1, Merged: true})
+	if !terminated(t, st, id) {
+		t.Fatal("remote worker with its PR merged was not terminated")
+	}
+	if st.rt.destroyed != 1 || st.ws.destroyed != 1 {
+		t.Fatalf("teardown runtime=%d workspace=%d, want 1/1", st.rt.destroyed, st.ws.destroyed)
+	}
+}
+
+func TestRemoteWorkerTerminatedWhenAllPRsClosedWithoutMergeOnceQuiet(t *testing.T) {
+	st := newStack(t)
+	id := spawnWorker(t, st, "b", true)
+	observePR(t, st, id, ports.PRObservation{URL: "pr1", Number: 1})
+	observePR(t, st, id, ports.PRObservation{URL: "pr2", Number: 2})
+
+	// One closed, one still open: the PR work is not over.
+	observePR(t, st, id, ports.PRObservation{URL: "pr1", Number: 1, Closed: true})
+	if terminated(t, st, id) {
+		t.Fatal("remote worker terminated while one of its PRs is still open")
+	}
+
+	// Both closed while the agent is still working: wait for it to be quiet.
+	setActivity(t, st, id, domain.ActivityActive)
+	observePR(t, st, id, ports.PRObservation{URL: "pr2", Number: 2, Closed: true})
+	if terminated(t, st, id) {
+		t.Fatal("remote worker terminated while its agent was still working")
+	}
+
+	// The observer polls the closed PR again once the agent is idle.
+	setActivity(t, st, id, domain.ActivityIdle)
+	observePR(t, st, id, ports.PRObservation{URL: "pr2", Number: 2, Closed: true})
+	if !terminated(t, st, id) {
+		t.Fatal("quiet remote worker with all PRs closed without merge was not terminated")
+	}
+	if st.rt.destroyed != 1 || st.ws.destroyed != 1 {
+		t.Fatalf("teardown runtime=%d workspace=%d, want 1/1", st.rt.destroyed, st.ws.destroyed)
+	}
+}
+
+func TestRemoteWorkerWithOpenPRIsNotTerminatedHoweverLongItIdles(t *testing.T) {
+	st := newStack(t)
+	id := spawnWorker(t, st, "b", true)
+	observePR(t, st, id, ports.PRObservation{URL: "pr1", Number: 1})
+	ctx := context.Background()
+	rec, _, _ := st.store.GetSession(ctx, id)
+	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now().Add(-30 * 24 * time.Hour)}
+	if err := st.store.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	observePR(t, st, id, ports.PRObservation{URL: "pr1", Number: 1})
+	if terminated(t, st, id) {
+		t.Fatal("remote worker with an open PR was terminated")
+	}
+	if st.rt.destroyed != 0 || st.ws.destroyed != 0 {
+		t.Fatalf("teardown runtime=%d workspace=%d, want 0/0", st.rt.destroyed, st.ws.destroyed)
+	}
+}
+
+func TestRemoteWorkerWithNoPRIsNeverTerminated(t *testing.T) {
+	st := newStack(t)
+	id := spawnWorker(t, st, "b", true)
+	setActivity(t, st, id, domain.ActivityActive)
+	setActivity(t, st, id, domain.ActivityIdle)
+	// A closed PR that belongs to another worker says nothing about this one.
+	other := spawnWorker(t, st, "c", true)
+	observePR(t, st, other, ports.PRObservation{URL: "pr9", Number: 9})
+	observePR(t, st, other, ports.PRObservation{URL: "pr9", Number: 9, Closed: true})
+	if terminated(t, st, id) {
+		t.Fatal("remote worker with no PR was terminated")
+	}
+	if !terminated(t, st, other) {
+		t.Fatal("control: the other worker's closed PR did not end it")
+	}
+}
+
+func TestRemoteWorkerKeepsLivingWhenPolicyIsOff(t *testing.T) {
+	st := newStack(t)
+	id := spawnWorker(t, st, "b", true)
+	if ok, err := st.store.SetSessionTerminateOnPRMerge(context.Background(), id, false, time.Now().UTC()); err != nil || !ok {
+		t.Fatalf("turn terminate-on-merge off: ok=%v err=%v", ok, err)
+	}
+	observePR(t, st, id, ports.PRObservation{URL: "pr1", Number: 1, Closed: true})
+	if terminated(t, st, id) {
+		t.Fatal("remote worker with terminate-on-PR-merge off was terminated")
+	}
+}
+
+// Local workers keep the merged-only bar: closing a PR on this computer
+// never ends its worker.
+func TestLocalWorkerNotTerminatedWhenPRClosedWithoutMerge(t *testing.T) {
+	st := newStack(t)
+	id := spawnWorker(t, st, "b", false)
+	observePR(t, st, id, ports.PRObservation{URL: "pr1", Number: 1, Closed: true})
+	if terminated(t, st, id) {
+		t.Fatal("local worker was terminated when its PR closed without merge")
+	}
+	observePR(t, st, id, ports.PRObservation{URL: "pr2", Number: 2, Merged: true})
+	if !terminated(t, st, id) {
+		t.Fatal("local worker with one PR merged and none open was not terminated")
+	}
+}

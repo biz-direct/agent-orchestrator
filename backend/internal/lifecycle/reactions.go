@@ -125,7 +125,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	}
 	// A PR reaching a terminal state (merged or closed) no longer ends the
 	// session on its own: a session may own several PRs. Terminate only when no
-	// open PR remains and at least one of them merged. The observer persists the
+	// open PR remains and at least one of them merged (or, for a remote worker,
+	// all of them closed; see sessionComplete). The observer persists the
 	// PR row before calling lifecycle, so the store already reflects this
 	// transition when sessionComplete reads it.
 	if o.Merged || o.Closed {
@@ -463,11 +464,17 @@ func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.Sessi
 	if terminator == nil {
 		return errors.Errorf("terminate completed session %s: session terminator is not configured", id)
 	}
+	reason := m.completionEndReason(ctx, id)
 	before, live := m.liveBeforeEnd(ctx, id)
+	// Kill keeps the session row, its branch and its conversation; only the
+	// workspace goes (and one with uncommitted changes is preserved). That is
+	// what `ao session restore` needs to revive a remote worker, so a worker
+	// host's retention clean-up (#91), not this teardown, deletes them, keyed
+	// on the row's terminated_at.
 	_, err := terminator.Kill(ctx, id)
 	// Cleanup can fail after the terminal write; the row decides whether the
 	// session ended (the report is claimed once per termination).
-	m.reportEndIfTerminated(ctx, before, live, err, deliverytelemetry.EndPRMerged)
+	m.reportEndIfTerminated(ctx, before, live, err, reason)
 	if err != nil {
 		return errors.Errorf("terminate completed session %s: %w", id, err)
 	}
@@ -477,10 +484,19 @@ func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.Sessi
 // sessionComplete reports whether the session has reached the multi-PR
 // completion bar: at least one PR merged and no PR still open. A session with no
 // PRs, or with any open PR, is not complete.
+//
+// A remote worker (a session a controller delegated to this daemon as its
+// worker host) is also complete when all of its PRs were closed without
+// merging: its PR work is over and it holds one of the host's limited worker
+// slots. Local sessions keep the merged-only bar, so closing a PR on this
+// computer never ends its worker.
 func (m *Manager) sessionComplete(ctx context.Context, id domain.SessionID) (bool, error) {
 	prs, err := m.store.ListPRsBySession(ctx, id)
 	if err != nil {
 		return false, err
+	}
+	if len(prs) == 0 {
+		return false, nil
 	}
 	merged := false
 	for _, pr := range prs {
@@ -491,7 +507,41 @@ func (m *Manager) sessionComplete(ctx context.Context, id domain.SessionID) (boo
 			merged = true
 		}
 	}
-	return merged, nil
+	if merged {
+		return true, nil
+	}
+	return m.sessionDelegated(ctx, id)
+}
+
+// delegatedSessionReader is the optional store read that tells a remote
+// worker apart from a local session.
+type delegatedSessionReader interface {
+	IsSessionDelegated(ctx context.Context, id domain.SessionID) (bool, error)
+}
+
+// sessionDelegated reports whether a controller placed the session on this
+// daemon as a remote worker. A store that cannot tell has none.
+func (m *Manager) sessionDelegated(ctx context.Context, id domain.SessionID) (bool, error) {
+	reader, ok := m.store.(delegatedSessionReader)
+	if !ok {
+		return false, nil
+	}
+	return reader.IsSessionDelegated(ctx, id)
+}
+
+// completionEndReason is the telemetry reason for a completed session's
+// teardown: merged when any of its PRs merged, closed otherwise.
+func (m *Manager) completionEndReason(ctx context.Context, id domain.SessionID) deliverytelemetry.EndReason {
+	prs, err := m.store.ListPRsBySession(ctx, id)
+	if err != nil {
+		return deliverytelemetry.EndPRMerged
+	}
+	for _, pr := range prs {
+		if pr.Merged {
+			return deliverytelemetry.EndPRMerged
+		}
+	}
+	return deliverytelemetry.EndPRClosed
 }
 
 // commentNudgeKey identifies one review comment's nudge. It must be unique per
