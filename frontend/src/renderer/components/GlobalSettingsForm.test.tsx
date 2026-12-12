@@ -270,7 +270,11 @@ beforeEach(async () => {
 	document.documentElement.lang = "en";
 });
 
-describe("GlobalSettingsForm", () => {
+// UpdatesSection (and others) are lazy chunks; a cold compile on a loaded or slow host can take well over
+// the default 5s, so lazy-section queries and their tests get a generous ceiling. Fast hosts still return instantly.
+const LAZY_SECTION_TIMEOUT_MS = 30_000;
+
+describe("GlobalSettingsForm", { timeout: LAZY_SECTION_TIMEOUT_MS + 10_000 }, () => {
 	it("offers open orchestrator on project click on by default and saves the switch", async () => {
 		const user = userEvent.setup();
 		captureRendererEventMock.mockClear();
@@ -374,7 +378,7 @@ describe("GlobalSettingsForm", () => {
 		expect(screen.getByText("Language")).toBeInTheDocument();
 		// UpdatesSection is lazy-loaded and can take longer than the default async query timeout.
 		// Its sections are "Version" and "Preferences" ("Updates" is the page title).
-		expect(await screen.findByRole("heading", { name: "Version" }, { timeout: 5_000 })).toBeInTheDocument();
+		expect(await screen.findByRole("heading", { name: "Version" }, { timeout: LAZY_SECTION_TIMEOUT_MS })).toBeInTheDocument();
 		expect(screen.getByRole("heading", { name: "Preferences" })).toBeInTheDocument();
 		expect(screen.getByText("Advanced")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Report a problem" })).toBeInTheDocument();
@@ -390,7 +394,7 @@ describe("GlobalSettingsForm", () => {
 		await user.click(toggle);
 		expect(window.localStorage.getItem("ao.developerMode")).toBe("true");
 		expect(setMacDifferentialUpdates).toHaveBeenCalledWith(true);
-		await user.click(await screen.findByLabelText("Updates channel", {}, { timeout: 5_000 }));
+		await user.click(await screen.findByLabelText("Updates channel", {}, { timeout: LAZY_SECTION_TIMEOUT_MS }));
 		expect(await screen.findByRole("menuitem", { name: "Feature Releases" })).toBeInTheDocument();
 	});
 
@@ -473,7 +477,7 @@ describe("GlobalSettingsForm", () => {
 		useUiStore.getState().setDeveloperMode(true);
 		renderForm();
 
-		await user.click(await screen.findByLabelText("Updates channel", {}, { timeout: 5_000 }));
+		await user.click(await screen.findByLabelText("Updates channel", {}, { timeout: LAZY_SECTION_TIMEOUT_MS }));
 		await user.click(await screen.findByRole("menuitem", { name: "Feature Releases" }));
 		expect(await screen.findByText("No live feature releases.")).toBeInTheDocument();
 		expect(featListBuilds).toHaveBeenCalled();
@@ -1067,7 +1071,7 @@ describe("GlobalSettingsForm", () => {
 		});
 		renderForm();
 
-		const returnBtn = await screen.findByRole("button", { name: "Return to Stable" }, { timeout: 5_000 });
+		const returnBtn = await screen.findByRole("button", { name: "Return to Stable" }, { timeout: LAZY_SECTION_TIMEOUT_MS });
 		await userEvent.click(returnBtn);
 
 		await waitFor(() => expect(updReturnHome).toHaveBeenCalledWith(expect.any(String)));
