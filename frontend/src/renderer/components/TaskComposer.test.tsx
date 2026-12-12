@@ -4998,6 +4998,43 @@ describe("useTaskLaunch on the new chat page", () => {
 		},
 	);
 
+	it("leaves the model of a task picked onto a server to that server unless one was picked (#178)", async () => {
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [] } };
+			if (path.includes("/models")) {
+				return { data: { agent: "codex", selectionMode: "catalog", models: [{ id: "gpt-default", label: "GPT Default", isDefault: true }], allowCustom: false, refreshRecommended: false } };
+			}
+			return { data: { status: "ok", project: { config: { worker: { agent: "codex" } } } } };
+		});
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
+			? { data: { workerId: "build-box-proj-1-1" } }
+			: { data: {} });
+		let launch!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			launch = useTaskLaunch({ projectId: "proj-1" });
+			return null;
+		}
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(launch.canSubmit).toBe(true));
+		const bodies = () => h.post.mock.calls.filter(([path]) => path === "/api/v1/orchestrators/delegate").map(([, init]) => init.body);
+
+		// On this computer the catalog default shown is sent.
+		await waitFor(() => expect(launch.model.value).toBe("gpt-default"));
+		await act(async () => { await launch.launch("Fix the build", { clientRequestId: "req-1" }); });
+		expect(bodies().at(-1)).toMatchObject({ model: "gpt-default" });
+
+		// On a server, this computer's default means nothing: the server picks.
+		act(() => launch.runsOn?.choose("build-box"));
+		await act(async () => { await launch.launch("Fix the build", { clientRequestId: "req-2" }); });
+		expect(bodies().at(-1)).toMatchObject({ workerHost: "build-box" });
+		expect(bodies().at(-1)).not.toHaveProperty("model");
+
+		// A model the person picks is theirs, and goes to the server as picked.
+		act(() => launch.model.onModelChange("gpt-default"));
+		await act(async () => { await launch.launch("Fix the build", { clientRequestId: "req-3" }); });
+		expect(bodies().at(-1)).toMatchObject({ workerHost: "build-box", model: "gpt-default" });
+	});
+
 	it("sends the Runs on pick for this task only, repeats it on a retry, and drops it with the project", async () => {
 		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
 			? { data: { workerId: "build-box-proj-1-1" } }

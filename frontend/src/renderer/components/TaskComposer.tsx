@@ -1068,7 +1068,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const selectedMode = mode || (modelTouched ? (catalogUsesModes ? catalogPick : "") : defaultModeForSelectedAgent);
 	const selectedModelOrMode = (selectedModel || selectedMode).trim();
 	const projectModelOrMode = projectModelForSelectedAgent || projectModeForSelectedAgent;
-	const requestedModel = isCloudProject
+	// Fork: a task picked onto a server runs that server's agent, whose models
+	// this computer's catalog does not know. Only a model the person picked is
+	// sent; otherwise the server starts on its own default and checks the model
+	// against its own agent (#178).
+	const runsOnServer = workerHost !== undefined && workerHost !== "local";
+	const requestedModel = runsOnServer
+		? (modelTouched && isConcreteModelID(selectedModelOrMode) ? selectedModelOrMode : undefined)
+		: isCloudProject
 		// A cloud task sends the model shown; Default sends none.
 		? (isConcreteModelID(selectedModelOrMode) ? selectedModelOrMode : undefined)
 		: isStandalone
