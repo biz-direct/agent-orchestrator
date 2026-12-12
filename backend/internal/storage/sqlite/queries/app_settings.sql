@@ -60,3 +60,6 @@ UPDATE app_settings SET bots_experience = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetAutoPark :exec
 UPDATE app_settings SET auto_park = ?, auto_park_idle_minutes = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetAutoParkPressure :exec
+UPDATE app_settings SET auto_park_pressure = ?, updated_at = ? WHERE id = 1;

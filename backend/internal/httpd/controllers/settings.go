@@ -254,6 +254,11 @@ type AutoParkSettings interface {
 	SetAutoPark(ctx context.Context, enabled bool, idleMinutes int) (settingssvc.Snapshot, error)
 }
 
+// AutoParkPressureSettings switches parking for memory pressure.
+type AutoParkPressureSettings interface {
+	SetAutoParkPressure(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+}
+
 func (c *SettingsController) registerAutoPark(r chi.Router) {
 	r.Patch("/settings/auto-park", c.setAutoPark)
 }
@@ -268,12 +273,25 @@ func (c *SettingsController) setAutoPark(w http.ResponseWriter, r *http.Request)
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	if req.Enabled == nil || req.IdleMinutes == nil {
+	idleGiven := req.Enabled != nil || req.IdleMinutes != nil
+	if (idleGiven && (req.Enabled == nil || req.IdleMinutes == nil)) || (!idleGiven && req.Pressure == nil) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
-			"AUTO_PARK_INVALID", "enabled and idleMinutes are required", nil)
+			"AUTO_PARK_INVALID", "enabled and idleMinutes are required together, or pressure alone", nil)
 		return
 	}
-	snapshot, err := svc.SetAutoPark(r.Context(), *req.Enabled, *req.IdleMinutes)
+	var snapshot settingssvc.Snapshot
+	var err error
+	if idleGiven {
+		snapshot, err = svc.SetAutoPark(r.Context(), *req.Enabled, *req.IdleMinutes)
+	}
+	if err == nil && req.Pressure != nil {
+		pressure, ok := c.Svc.(AutoParkPressureSettings)
+		if !ok {
+			apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/auto-park")
+			return
+		}
+		snapshot, err = pressure.SetAutoParkPressure(r.Context(), *req.Pressure)
+	}
 	if errors.Is(err, settingssvc.ErrAutoParkUnsupported) {
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/auto-park")
 		return
@@ -439,6 +457,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		AccountHandoff:          snapshot.AccountHandoff,
 		AutoPark:                snapshot.AutoPark,
 		AutoParkIdleMinutes:     snapshot.AutoParkIdleMinutes,
+		AutoParkPressure:        snapshot.AutoParkPressure,
 		CloudControlPlaneURL:    offering.CloudControlPlaneURL,
 		TrackerIntakeEnabled:    offering.TrackerIntakeEnabled,
 	}

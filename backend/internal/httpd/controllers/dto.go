@@ -850,6 +850,17 @@ type SpawnSessionResponse struct {
 	// Placement says where the session runs and why. Absent when this daemon
 	// does not place sessions.
 	Placement *SpawnPlacement `json:"placement,omitempty"`
+	// Pressure says what the spawn did first because the machine's memory
+	// pressure was critical. Absent when pressure was not critical.
+	Pressure *SpawnPressure `json:"pressure,omitempty"`
+}
+
+// SpawnPressure is what a spawn under critical memory pressure did first.
+type SpawnPressure struct {
+	// Parked lists the idle workers parked, longest-idle first, to make room.
+	Parked []string `json:"parked" description:"Workers parked with reason pressure before the spawn, longest-idle first."`
+	// Warning is set when no worker could be parked; the spawn still ran.
+	Warning string `json:"warning,omitempty" description:"Set when memory pressure was critical and no worker could be parked. The session was spawned anyway."`
 }
 
 // StageSessionAttachmentsRequest attaches files to a session that is already
@@ -5081,6 +5092,8 @@ type SettingsResponse struct {
 	// AutoPark parks idle and finished workers.
 	AutoPark            bool `json:"autoPark" description:"Workers idle for autoParkIdleMinutes, or finished for two minutes after reporting done, are parked: their agent stops and resumes on its conversation when a message, a PR nudge or Wake arrives. Orchestrators and pinned workers are never parked. On by default."`
 	AutoParkIdleMinutes int  `json:"autoParkIdleMinutes" description:"Minutes a worker stays idle before it is parked automatically. 15 by default."`
+	// AutoParkPressure parks idle workers while memory pressure is critical.
+	AutoParkPressure bool `json:"autoParkPressure" description:"While the machine's memory pressure is critical, idle workers are parked one at a time, longest-idle first, until pressure is back to normal; a spawn under critical pressure parks them first. It ignores the idle period but skips every worker automatic parking skips. On by default."`
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
 	// CloudEnabled reports whether the cloud offering is available: on for
@@ -5192,8 +5205,13 @@ type UpdateChatHibernationRequest struct {
 
 // UpdateAutoParkRequest switches automatic parking and sets its idle period.
 type UpdateAutoParkRequest struct {
-	Enabled     *bool `json:"enabled"`
-	IdleMinutes *int  `json:"idleMinutes" description:"Minutes a worker stays idle before it is parked." minimum:"1" maximum:"1440"`
+	// Enabled and IdleMinutes are sent together, or both left out to change
+	// only Pressure.
+	Enabled     *bool `json:"enabled,omitempty"`
+	IdleMinutes *int  `json:"idleMinutes,omitempty" description:"Minutes a worker stays idle before it is parked. Required with enabled." minimum:"1" maximum:"1440"`
+	// Pressure switches parking for memory pressure. Optional: send it alone
+	// to change only it, or with enabled and idleMinutes.
+	Pressure *bool `json:"pressure,omitempty" description:"Park idle workers while memory pressure is critical. Omit to keep the current value."`
 }
 
 // UpdateBotsExperienceRequest switches the Bots Experience setting.

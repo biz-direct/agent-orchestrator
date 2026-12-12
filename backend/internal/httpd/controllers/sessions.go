@@ -492,13 +492,16 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
+	// Parking stops an agent and then records it as parked: a client that
+	// hangs up must not cancel it between the two.
+	pressure := c.relieveSpawnPressure(context.WithoutCancel(r.Context()))
 	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
 	c.markDelegated(r, sess.ID)
-	resp := SpawnSessionResponse{Session: sessionView(r, c.HostID, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes, Placement: placement}
+	resp := SpawnSessionResponse{Session: sessionView(r, c.HostID, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes, Placement: placement, Pressure: pressure}
 	if c.Pipelines != nil && in.Kind == domain.KindWorker && sess.ProjectID != "" {
 		requester := domain.PipelineRequestedByUser
 		if in.ParentSessionID != "" {
@@ -4102,6 +4105,27 @@ func (c *SessionsController) listKeptArtifacts(w http.ResponseWriter, r *http.Re
 // so with WorkerPlacementHeader, over the LAN listener with an account token.
 // The header alone decides, because a person's own `ao spawn --host` and
 // desktop remotes use the same token; those workers are parked as usual.
+// relieveSpawnPressure parks idle workers before a spawn on this machine when
+// its memory pressure is critical, and says what it did. Nil when pressure
+// was not critical or the service cannot park.
+func (c *SessionsController) relieveSpawnPressure(ctx context.Context) *SpawnPressure {
+	reliever, ok := c.Svc.(interface {
+		RelievePressureForSpawn(context.Context) ([]domain.SessionID, string)
+	})
+	if !ok {
+		return nil
+	}
+	parked, warning := reliever.RelievePressureForSpawn(ctx)
+	if len(parked) == 0 && warning == "" {
+		return nil
+	}
+	out := &SpawnPressure{Parked: make([]string, 0, len(parked)), Warning: warning}
+	for _, id := range parked {
+		out.Parked = append(out.Parked, string(id))
+	}
+	return out
+}
+
 func (c *SessionsController) markDelegated(r *http.Request, id domain.SessionID) {
 	marker, ok := c.Svc.(interface {
 		MarkDelegated(context.Context, domain.SessionID) error

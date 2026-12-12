@@ -3971,6 +3971,8 @@
 	"settings.autoPark.description": "Detiene el agente de un worker que lleva inactivo ese tiempo, o dos minutos después de informar que terminó, para liberar memoria. Retoma su propia conversación cuando llega un mensaje, un aviso de PR o Reactivar. Los orquestadores, los workers fijados y los abiertos en pantalla nunca se aparcan.",
 	"settings.autoPark.idleLabel": "Aparcar workers inactivos tras",
 	"settings.autoPark.minutes": "{{minutes}} minutos",
+	"settings.autoPark.pressureLabel": "Aparcar workers con presión de memoria",
+	"settings.autoPark.pressureDescription": "Mientras la presión de memoria sea crítica, aparca los workers inactivos de uno en uno, primero el que lleva más tiempo inactivo, hasta que vuelva a la normalidad, sin esperar el periodo de inactividad. Una tarea nueva iniciada con presión crítica los aparca primero. Nunca se aparcan workers ocupados, fijados o abiertos en pantalla.",
 	"chat.versionSwitch.chip": "Actualización lista",
 	"chat.versionSwitch.title": "{{agent}} {{version}} está instalado",
 	"chat.versionSwitch.pendingBody": "Este chat todavía usa la versión anterior. Pasará a la nueva cuando el agente esté inactivo o con tu próximo mensaje.",

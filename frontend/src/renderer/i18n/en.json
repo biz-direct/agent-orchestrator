@@ -2698,6 +2698,8 @@
 	"settings.autoPark.description": "Stops the agent of a worker that has been idle for the idle period, or two minutes after it reports done, to free memory. It resumes on its own conversation when a message, a PR nudge or Wake arrives. Orchestrators, pinned workers and workers open on screen are never parked.",
 	"settings.autoPark.idleLabel": "Park idle workers after",
 	"settings.autoPark.minutes": "{{minutes}} minutes",
+	"settings.autoPark.pressureLabel": "Park workers under memory pressure",
+	"settings.autoPark.pressureDescription": "While this computer's memory pressure is critical, parks idle workers one at a time, longest-idle first, until it is back to normal, without waiting for the idle period. A new task started under critical pressure parks them first. Workers that are busy, pinned or open on screen are never parked.",
 	"chat.versionSwitch.chip": "Update ready",
 	"chat.versionSwitch.title": "{{agent}} {{version}} is installed",
 	"chat.versionSwitch.pendingBody": "This chat still runs the previous version. It moves to the new one when the agent is idle, or with your next message.",

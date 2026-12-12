@@ -82,7 +82,11 @@ type Snapshot struct {
 	// shortly after they report done (Settings, General). On by default.
 	AutoPark            bool
 	AutoParkIdleMinutes int
-	UpdatedAt           time.Time
+	// AutoParkPressure parks idle workers, longest-idle first, while memory
+	// pressure is critical, and before a spawn under it (Settings, General).
+	// On by default.
+	AutoParkPressure bool
+	UpdatedAt        time.Time
 }
 
 // Offering reports which AO offerings this daemon exposes to clients. It is
@@ -360,6 +364,24 @@ func (s *Service) SetAutoPark(ctx context.Context, enabled bool, idleMinutes int
 		return Snapshot{}, apierr.Invalid("AUTO_PARK_INVALID", fmt.Sprintf("idleMinutes must be between 1 and %d", maxAutoParkIdleMinutes), nil)
 	}
 	if err := store.SetAutoPark(ctx, enabled, idleMinutes, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// AutoParkPressureStore persists parking for memory pressure.
+type AutoParkPressureStore interface {
+	SetAutoParkPressure(ctx context.Context, enabled bool, now time.Time) error
+}
+
+// SetAutoParkPressure switches parking idle workers under critical memory
+// pressure.
+func (s *Service) SetAutoParkPressure(ctx context.Context, enabled bool) (Snapshot, error) {
+	store, ok := s.store.(AutoParkPressureStore)
+	if !ok {
+		return Snapshot{}, ErrAutoParkUnsupported
+	}
+	if err := store.SetAutoParkPressure(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

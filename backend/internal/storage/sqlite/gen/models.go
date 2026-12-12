@@ -202,6 +202,7 @@ type AppSetting struct {
 	SuggestNextMessage      bool
 	AutoPark                bool
 	AutoParkIdleMinutes     int64
+	AutoParkPressure        bool
 }
 
 type Automation struct {
