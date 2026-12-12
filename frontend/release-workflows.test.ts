@@ -315,6 +315,25 @@ run: |
     }
   });
 
+  it("trusts the workspace in the container Linux jobs and keeps VCS stamping", async () => {
+    const builder = await readFile(artifactBuilder, "utf8");
+    const release = await readFile(path.join(workflowsDirectory, forkReleaseWorkflow), "utf8");
+
+    for (const contents of [builder, release]) {
+      const checkout = contents.indexOf("uses: actions/checkout@v4");
+      const trust = contents.indexOf('git config --global --add safe.directory "$GITHUB_WORKSPACE"');
+      const build = contents.indexOf("Build worker host package") >= 0
+        ? contents.indexOf("Build worker host package")
+        : contents.indexOf("Build (signed + notarized");
+      expect(checkout).toBeGreaterThan(-1);
+      expect(trust).toBeGreaterThan(checkout);
+      expect(trust).toBeLessThan(build);
+      expect(contents).not.toMatch(/-buildvcs=false/);
+    }
+    // One build matrix must not cancel another (a Linux failure may not kill the Mac).
+    expect(builder).toMatch(/strategy:\n\s+fail-fast: false/);
+  });
+
   it("limits the fork release publisher to unsigned v* tag builds", async () => {
     const contents = await readFile(
       path.join(workflowsDirectory, forkReleaseWorkflow),
