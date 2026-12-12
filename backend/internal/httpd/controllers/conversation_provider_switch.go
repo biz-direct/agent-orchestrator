@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/rulesfile"
 )
 
 func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.Request) {
@@ -183,6 +184,11 @@ func catalogEfforts(catalog ports.AgentModelCatalog) []string {
 var switchCatalogLookupLimit = 3 * time.Second
 
 func writeProviderSwitchError(w http.ResponseWriter, r *http.Request, err error) {
+	var rulesErr *rulesfile.Error
+	if errors.As(err, &rulesErr) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", rulesErr.Code(), rulesErr.Error(), rulesErr.Details())
+		return
+	}
 	var refusal *domain.ProviderSwitchError
 	if !errors.As(err, &refusal) {
 		writeConversationError(w, r, err)

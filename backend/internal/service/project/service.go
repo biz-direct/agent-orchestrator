@@ -1486,6 +1486,11 @@ func (m *Service) SetInstructions(ctx context.Context, id domain.ProjectID, in S
 	if in.AgentRules == nil && in.OrchestratorRules == nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_INSTRUCTIONS", "Provide agentRules and/or orchestratorRules", nil)
 	}
+	if in.OrchestratorRules != nil {
+		if err := domain.ValidateOrchestratorRulesSize(*in.OrchestratorRules); err != nil {
+			return Project{}, invalidConfigError(err)
+		}
+	}
 	normalize := func(v *string) *string {
 		if v == nil {
 			return nil

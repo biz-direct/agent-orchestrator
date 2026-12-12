@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
@@ -2757,6 +2757,31 @@ describe("ProjectSettingsForm", () => {
 			orchestrator: { agent: "claude-code" },
 		});
 		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it("saves prompts without retrying a failed orchestrator switch or changing other config", async () => {
+		const project = projectForSync();
+		mockProject(project);
+		applySelectionMock.mockRejectedValueOnce(new Error("target failed to start"));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		client.setQueryData(workspaceQueryKey, runningWorkspace());
+		const page = (section: ProjectSettingsSection) => <TooltipProvider>
+			<QueryClientProvider client={client}><TestProjectSettings projectId="proj-1" section={section} /></QueryClientProvider>
+		</TooltipProvider>;
+		const view = render(page("agents"));
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		await screen.findAllByText(/target failed to start/);
+		expect(putMock).not.toHaveBeenCalled();
+
+		view.rerender(page("prompts"));
+		fireEvent.change(await screen.findByLabelText("Project orchestrator prompt"), { target: { value: "Delegate implementation." } });
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled());
+		expect(putMock).toHaveBeenCalledTimes(1);
+		expect(putMock.mock.calls[0][1].body.config).toEqual({ ...project.config, orchestratorRules: "Delegate implementation." });
+		await act(() => new Promise((resolve) => setTimeout(resolve, 750)));
+		expect(applySelectionMock).toHaveBeenCalledTimes(1);
 	});
 
 	describe("worker prompt section", () => {

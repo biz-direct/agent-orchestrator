@@ -59,6 +59,12 @@ export type ProjectPromptValues = Pick<ProjectSettingsDraft, "orchestratorRules"
 export type CommitProjectPrompts = (values: ProjectPromptValues) => Promise<void>;
 const PROMPT_KEYS = ["orchestratorRules", "orchestratorRulesFile", "skipGlobalOrchestratorRules", "agentRules", "agentRulesFile", "skipGlobalWorkerRules"] as const;
 
+function settingsDraftKey(draft: ProjectSettingsDraft): string {
+	const settings = { ...draft };
+	for (const key of PROMPT_KEYS) delete settings[key];
+	return JSON.stringify(settings);
+}
+
 const roles = ["worker", "orchestrator", "reviewer"] as const;
 export type ProjectSettingsRole = typeof roles[number];
 export type ProjectAgentPickerProps = {
@@ -125,7 +131,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	/** The issue intake row's description, for an intake with rules of its own. */
 	intakeDescription?: string;
 	/** The saved baseline stays authoritative while project queries catch up. */
-	save: (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => Promise<{ values?: ProjectSettingsDraft; replacementError?: string | null }>;
+	save: (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft, promptsOnly?: true) => Promise<{ values?: ProjectSettingsDraft; replacementError?: string | null }>;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 	saveUnchanged?: boolean;
 	/** Follow Chat choices without overwriting an edited orchestrator selection. */
@@ -163,9 +169,18 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const [showSaving, setShowSaving] = useState(false);
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
 	const mutation = useMutation({
-		mutationFn: (values: ProjectSettingsDraft) => save(values, JSON.parse(saved.current) as ProjectSettingsDraft),
+		mutationFn: ({ values, promptsOnly }: { values: ProjectSettingsDraft; promptsOnly: boolean }) => {
+			const baseline = JSON.parse(saved.current) as ProjectSettingsDraft;
+			return promptsOnly ? save(values, baseline, true) : save(values, baseline);
+		},
 		onMutate: () => orchestratorRefreshVersion.current,
-		onSuccess: (result, values, startedAtVersion) => {
+		onSuccess: (result, { values, promptsOnly }, startedAtVersion) => {
+			if (promptsOnly) {
+				const prompts = Object.fromEntries(PROMPT_KEYS.map((key) => [key, values[key]]));
+				saved.current = JSON.stringify({ ...JSON.parse(saved.current), ...prompts });
+				setDraft((current) => ({ ...current, ...prompts }));
+				return;
+			}
 			const newerRefresh = refreshOrchestratorDefaults && startedAtVersion !== undefined && startedAtVersion !== orchestratorRefreshVersion.current;
 			const latest = upstreamOrchestrator.current;
 			const normalized = newerRefresh
@@ -178,21 +193,21 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 				if (newerRefresh && current.orchestratorAgent === values.orchestratorAgent && current.orchestratorModel === values.orchestratorModel) {
 					return { ...current, orchestratorAgent: latest.agent, orchestratorModel: latest.model };
 				}
-				// Prompt fields are committed from the Prompts page, never typed into the draft.
-				return { ...current, ...Object.fromEntries(PROMPT_KEYS.map((key) => [key, normalized[key]])) };
+				return current;
 			});
 			setReplacementError(result.replacementError ?? undefined);
 			setDidSave(true);
 		},
-		onError: (cause, values) => {
-			failedKey.current = { draft: JSON.stringify(values) };
+		onError: (cause, { values, promptsOnly }) => {
+			if (promptsOnly) return;
+			failedKey.current = { draft: settingsDraftKey(values) };
 			setError(cause instanceof Error ? cause.message : t("settings.project.saveFailed"));
 		},
 	});
 	const dirty = JSON.stringify(draft) !== saved.current;
 	const savedValues = JSON.parse(saved.current) as ProjectSettingsDraft;
 	const failed = failedKey.current;
-	const failedDraft = failed !== undefined && failed.draft === JSON.stringify(draft) &&
+	const failedDraft = failed !== undefined && failed.draft === settingsDraftKey(draft) &&
 		(failed.validity === undefined || failed.validity === JSON.stringify(validity)) &&
 		(failed.section === undefined || failed.section === section);
 	const inlineError = failedDraft ? error : undefined;
@@ -221,32 +236,20 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		return undefined;
 	};
 	const submit = () => {
-		if (disabled || mutation.isPending || intakeIncomplete || (!dirty && !saveUnchanged)) return;
+		if (section === "prompts" || disabled || mutation.isPending || intakeIncomplete || (!dirty && !saveUnchanged)) return;
 		const problem = validate();
 		setError(problem?.message);
 		if (problem) {
-			failedKey.current = { draft: JSON.stringify(draft), validity: JSON.stringify(validity), section, field: problem.field };
+			failedKey.current = { draft: settingsDraftKey(draft), validity: JSON.stringify(validity), section, field: problem.field };
 			return;
 		}
 		setReplacementError(undefined);
 		setDidSave(false);
-		mutation.mutate(draft);
+		mutation.mutate({ values: draft, promptsOnly: false });
 	};
-	// Saves the Prompts page on demand. Other pending fields ride along; the
-	// prompt values never enter the draft (so autosave cannot persist them) until here.
 	const commitPrompts: CommitProjectPrompts = async (values) => {
 		if (disabled) throw new Error(t("remote.hostOffline"));
-		const problem = validate();
-		if (problem) throw new Error(problem.message);
-		setDidSave(false);
-		setError(undefined);
-		try {
-			await mutation.mutateAsync({ ...draft, ...values });
-		} catch (cause) {
-			// The Prompts page shows this inline; keep the dialog out of a failed state.
-			setError(undefined);
-			throw cause;
-		}
+		await mutation.mutateAsync({ values: { ...savedValues, ...values }, promptsOnly: true });
 	};
 	useEffect(() => {
 		if (error && !failedDraft) {
@@ -255,7 +258,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		}
 	}, [draft, error, failedDraft, validity, section]);
 	useEffect(() => {
-		if (disabled || !dirty || mutation.isPending || failedDraft) return;
+		if (section === "prompts" || disabled || !dirty || mutation.isPending || failedDraft) return;
 		const timeout = window.setTimeout(submit, 650);
 		return () => window.clearTimeout(timeout);
 	}, [disabled, draft, dirty, mutation.isPending, validity, failedDraft, section]);
@@ -269,8 +272,10 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	// of waiting forever for a save that validation refuses.
 	const unsaveable = dirty && !intakeIncomplete && validate() !== undefined;
 	useEffect(() => {
-		onSaveState?.({ phase: error ? "failed" : mutation.isPending ? showSaving ? "saving" : "pending" : dirty && !intakeIncomplete ? "pending" : didSave ? "saved" : "idle", dirty: dirty && !intakeIncomplete, requestPending: mutation.isPending, error, replacementError, unsaveable });
-	}, [dirty, didSave, error, intakeIncomplete, mutation.isPending, onSaveState, replacementError, showSaving, unsaveable]);
+		const pendingSettings = section !== "prompts" && dirty && !intakeIncomplete;
+		const phase = mutation.isPending ? showSaving ? "saving" : "pending" : section === "prompts" ? "idle" : error ? "failed" : pendingSettings ? "pending" : didSave ? "saved" : "idle";
+		onSaveState?.({ phase, dirty: pendingSettings, requestPending: mutation.isPending, error, replacementError, unsaveable });
+	}, [section, dirty, didSave, error, intakeIncomplete, mutation.isPending, onSaveState, replacementError, showSaving, unsaveable]);
 	useEffect(() => {
 		if (!didSave) return;
 		const timeout = window.setTimeout(() => setDidSave(false), 1800);

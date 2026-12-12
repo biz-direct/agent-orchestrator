@@ -198,10 +198,18 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const activeOrchestrator = newestActiveOrchestrator(workspace?.sessions ?? []);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
 	useEnsureAgentReadiness({ hostId });
-	const persist = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => {
-		// Validate a changed file through the owning daemon before persisting it.
+	const updateSettings = async (displayName: string, config: ProjectConfig) => {
+		const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PUT("/api/v1/projects/{id}", {
+			params: { path: { id: projectId } },
+			body: { displayName, config },
+		});
+		if (error) throw apiErrorException(error);
+		queryClient.setQueryData(projectQueryKey(projectId, hostId), { ...project, ...data?.project, name: data?.project?.name ?? displayName, config: data?.project?.config ?? config });
+		return data?.project?.config;
+	};
+	const persistPrompts = async (values: ProjectPromptValues, baseline: ProjectPromptValues) => {
 		const file = values.orchestratorRulesFile?.trim() ?? "";
-		if (file && file !== (config.orchestratorRulesFile ?? "").trim()) {
+		if (file) {
 			try {
 				await fetchOrchestratorRulesFile(projectId, hostId, file);
 			} catch (error) {
@@ -219,6 +227,18 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			}
 		}
 		setRulesFileError(null);
+		await updateSettings(project.name, {
+			...config,
+			...(values.orchestratorRules !== baseline.orchestratorRules && { orchestratorRules: values.orchestratorRules?.trim() || undefined }),
+			...(values.orchestratorRulesFile !== baseline.orchestratorRulesFile && { orchestratorRulesFile: file || undefined }),
+			...(values.skipGlobalOrchestratorRules !== baseline.skipGlobalOrchestratorRules && { skipGlobalOrchestratorRules: values.skipGlobalOrchestratorRules || undefined }),
+			...(values.agentRules !== baseline.agentRules && { agentRules: values.agentRules?.trim() || undefined }),
+			...(values.agentRulesFile !== baseline.agentRulesFile && { agentRulesFile: agentFile || undefined }),
+			...(values.skipGlobalWorkerRules !== baseline.skipGlobalWorkerRules && { skipGlobalWorkerRules: values.skipGlobalWorkerRules || undefined }),
+		});
+		return {};
+	};
+	const persist = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => {
 		const displayName = values.displayName.trim();
 		const { model: _legacyModel, mode: _legacyMode, effort: _legacyEffort, permissions: _legacyPermissions, ...sharedAgentConfig } = config.agentConfig ?? {};
 		const existingReviewer = config.reviewers?.[0];
@@ -246,12 +266,6 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 						...sharedAgentConfig,
 						permissions: undefined,
 					}),
-					orchestratorRules: values.orchestratorRules?.trim() || undefined,
-					orchestratorRulesFile: file || undefined,
-					skipGlobalOrchestratorRules: values.skipGlobalOrchestratorRules || undefined,
-					agentRules: values.agentRules?.trim() || undefined,
-					agentRulesFile: agentFile || undefined,
-					skipGlobalWorkerRules: values.skipGlobalWorkerRules || undefined,
 				}
 			: {
 					...config,
@@ -277,12 +291,6 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 						...sharedAgentConfig,
 						permissions: undefined,
 					}),
-					orchestratorRules: values.orchestratorRules?.trim() || undefined,
-					orchestratorRulesFile: file || undefined,
-					skipGlobalOrchestratorRules: values.skipGlobalOrchestratorRules || undefined,
-					agentRules: values.agentRules?.trim() || undefined,
-					agentRulesFile: agentFile || undefined,
-					skipGlobalWorkerRules: values.skipGlobalWorkerRules || undefined,
 					reviewers: values.reviewerHarness
 						? [
 								{
@@ -324,17 +332,12 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			const model = await applyOrchestratorSelection(activeOrchestrator, { agent: values.orchestratorAgent, model: values.orchestratorModel }, hostId);
 			next.orchestrator = { ...next.orchestrator, agentConfig: { ...next.orchestrator?.agentConfig, model } };
 		}
-		const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PUT("/api/v1/projects/{id}", {
-			params: { path: { id: projectId } },
-			body: { displayName, config: next },
-		});
-		if (error) throw apiErrorException(error);
-		const stored = data?.project?.config?.orchestrator;
+		const stored = (await updateSettings(displayName, next))?.orchestrator;
 		return { values: { ...values, orchestratorAgent: stored?.agent ?? values.orchestratorAgent, orchestratorModel: stored?.agentConfig?.model ?? next.orchestrator?.agentConfig?.model ?? "" } };
 	};
-	const save = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => {
+	const save = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft, promptsOnly = false) => {
 		try {
-			const result = await persist(values, baseline);
+			const result = promptsOnly ? await persistPrompts(values, baseline) : await persist(values, baseline);
 			void captureRendererEvent("ao.settings.saved", { project_id: projectId });
 			return result;
 		} catch (error) {
@@ -344,7 +347,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) });
 			void queryClient.invalidateQueries({ queryKey: hostId ? ["project-config", hostId, projectId] : ["project-config", projectId] });
 			void onSaved();
-			if (activeOrchestrator) {
+			if (!promptsOnly && activeOrchestrator) {
 				void queryClient.invalidateQueries({ queryKey: conversationQueryKey(activeOrchestrator.id, hostId) });
 				invalidateConversationProviderCatalogs(queryClient, activeOrchestrator.id, hostId);
 			}

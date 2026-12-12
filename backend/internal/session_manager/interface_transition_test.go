@@ -2826,6 +2826,36 @@ func TestInterfaceTransitionChatToTUIFailsBeforeBackgroundWorkWhenArmFails(t *te
 	}
 }
 
+func TestInterfaceTransitionReportsOrchestratorRulesFileBeforeStoppingSource(t *testing.T) {
+	for _, source := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		t.Run(string(source), func(t *testing.T) {
+			manager, store, runtime, _, log := newTransitionManager(t, source)
+			rec := store.sessions["session-1"]
+			rec.Kind = domain.KindOrchestrator
+			store.sessions[rec.ID] = rec
+			project := store.projects[string(rec.ProjectID)]
+			project.Path = t.TempDir()
+			project.Config.OrchestratorRulesFile = "missing-rules.md"
+			store.projects[string(rec.ProjectID)] = project
+
+			transition, err := manager.StartInterfaceTransition(context.Background(), rec.ID, oppositeSessionMode(source),
+				domain.SessionInterfaceTransitionInterrupt, domain.SessionInterfaceTransitionHistoryStrict)
+			if err != nil {
+				t.Fatal(err)
+			}
+			settled := awaitTransition(t, store, transition.ID)
+			if settled.Phase != domain.SessionInterfaceTransitionFailed ||
+				settled.ErrorCode != "ORCHESTRATOR_RULES_FILE_INVALID" ||
+				!strings.Contains(settled.ErrorDetail, "missing-rules.md") {
+				t.Fatalf("unexpected transition: %+v", settled)
+			}
+			if runtime.created != 0 || runtime.destroyed != 0 || len(*log) != 0 {
+				t.Fatalf("rules preflight changed controllers: runtime=%d/%d log=%v", runtime.created, runtime.destroyed, *log)
+			}
+		})
+	}
+}
+
 func TestInterfaceTransitionChatToTUIPreflightFailureReopensArmedSource(t *testing.T) {
 	manager, store, runtime, chat, log := newTransitionManager(t, domain.SessionModeChat)
 	manager.agents = singleAgent{agent: failingRestoreTransitionAgent{

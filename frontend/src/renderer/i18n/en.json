@@ -7407,6 +7407,7 @@
 	"settings.prompts.project.skipGlobal": "Skip global orchestrator prompt",
 	"settings.prompts.project.label": "Project orchestrator prompt",
 	"settings.prompts.project.takesEffect": "Changes take effect the next time this project's orchestrator is spawned or restored.",
+	"settings.prompts.project.cloudScope": "AO Cloud and Coder sessions use the inline orchestrator prompt from Project Instructions. Global prompts, the skip setting, and rules files apply to self-hosted projects.",
 	"settings.prompts.untitled": "Untitled section",
 	"settings.prompts.copy": "Copy",
 	"settings.prompts.copyAll": "Copy all",

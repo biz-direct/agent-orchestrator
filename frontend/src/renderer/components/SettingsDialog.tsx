@@ -48,6 +48,8 @@ import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } 
 import { findSettingsTarget, highlightSettingsTarget, SETTINGS_FOCUS_HIGHLIGHT_MS } from "../lib/settings-focus";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { SettingsBrowserLinkContext, SettingsBrowserOverlay } from "./settings/SettingsBrowserOverlay";
+import { SettingsRow } from "./settings/SettingsRow";
+import { SettingsSection } from "./settings/SettingsSection";
 
 function initialProjectSaveState(): ProjectSettingsSaveState {
 	return { phase: "idle" };
@@ -187,10 +189,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	}> = [
 		{ id: "general", label: t("settings.project.general"), icon: MonitorCog },
 		{ id: "agents", label: t("settings.project.agents"), icon: Bot },
+		{ id: "prompts", label: t("settings.prompts"), icon: ScrollText },
 	];
-	if (!isCloudProjectSettings) {
-		projectSections.push({ id: "prompts", label: t("settings.prompts"), icon: ScrollText });
-	}
 	// Scripts and environment are project settings on local and Cloud projects
 	// alike (a Cloud session's worker runs and gets them); remote hosts expose
 	// neither.
@@ -337,10 +337,13 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	}, [queryClient, settingsModal?.scope]);
 
 	const selectProjectSection = (id: ProjectSettingsSection, navigate = () => projectHistory.visit(id)) => {
-		if (projectSaveState.dirty && !projectSaveState.unsaveable && id !== activeProjectSection) {
+		const promptsAfterFailedAgentSave = id === "prompts" && activeProjectSection === "agents" &&
+			(projectSaveState.phase === "failed" || projectSaveState.replacementError !== undefined);
+		if (!promptsAfterFailedAgentSave && projectSaveState.dirty && !projectSaveState.unsaveable && id !== activeProjectSection) {
 			setPendingProjectSection({ navigate });
 			(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
 		} else {
+			setPendingProjectSection(null);
 			navigate();
 		}
 	};
@@ -420,6 +423,13 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 			}
 			if (displaySettings?.scope === "project" && isCloudProjectSettings && cloudOrgId !== undefined && activeProjectSection === "repositories") {
 				return <CloudProjectRepositoriesSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />;
+			}
+			if (isCloudProjectSettings && activeProjectSection === "prompts") {
+				return <SettingsSection title={t("settings.prompts")} titleHidden grouped>
+					<SettingsRow label={t("settings.prompts.project.orchestratorHeading")} description={t("settings.prompts.project.cloudScope")}>
+						<Button type="button" variant="quiet" size="sm" onClick={() => selectProjectSection("instructions")}>{t("settings.project.instructions")}</Button>
+					</SettingsRow>
+				</SettingsSection>;
 			}
 			if (displaySettings?.scope === "project" && canShareProject && cloudOrgId !== undefined && activeProjectSection === "sharing") {
 				return <CloudProjectSharingSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} />;
