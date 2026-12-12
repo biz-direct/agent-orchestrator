@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -202,6 +204,7 @@ func updateService(t *testing.T, version string, host *updateHost) *Service {
 	registry := &memoryRegistry{hosts: map[string]domain.WorkerHost{}}
 	svc := New(Deps{Registry: registry, CredentialsPath: filepath.Join(dataDir, "creds.json"), LocalHostID: "h_local", Version: version, HTTP: server.Client()})
 	svc.updatePoll = 5 * time.Millisecond
+	svc.releasePublished = func(context.Context, string) (bool, error) { return true, nil }
 	ctx := context.Background()
 	if err := registry.InsertWorkerHost(ctx, domain.WorkerHost{Name: "vm", URL: server.URL, HostID: testHostID, AddedAt: time.Now().UTC(), Settings: domain.DefaultWorkerHostSettings()}); err != nil {
 		t.Fatal(err)
@@ -917,4 +920,84 @@ func awaitAuto(t *testing.T, svc *Service, failures int) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("automatic update status = %+v, want %d failures", svc.autoViewOf("vm"), failures)
+}
+
+// releaseChecks makes the release check answer from answer and counts it.
+func releaseChecks(svc *Service, answer func(string) (bool, error)) *atomic.Int32 {
+	var calls atomic.Int32
+	svc.releasePublished = func(_ context.Context, version string) (bool, error) {
+		calls.Add(1)
+		return answer(version)
+	}
+	return &calls
+}
+
+func TestAutoUpdateBlocksAReleaseThatIsNotPublished(t *testing.T) {
+	// An unstamped build reports upstream's version, which the fork never released.
+	host := &updateHost{capability: 1, version: "0.3.3", supported: true}
+	svc, _, orchestrators := autoService(t, "0.15.3", host)
+	calls := releaseChecks(svc, func(string) (bool, error) { return false, nil })
+	for range 3 {
+		svc.AutoUpdateAll(context.Background())
+	}
+	host.set(func(h *updateHost) {
+		if len(h.started) != 0 {
+			t.Fatalf("an unpublished release was installed: %+v", h.started)
+		}
+	})
+	got, _ := svc.Get(context.Background(), "vm")
+	if got.AutoUpdateStatus == nil || got.AutoUpdateStatus.State != AutoUpdateBlocked || !strings.Contains(got.AutoUpdateStatus.Message, "No matching release") || got.AutoUpdateStatus.NextAttemptAt != nil {
+		t.Fatalf("status = %+v", got.AutoUpdateStatus)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("release checked %d times, want once", n)
+	}
+	if got := orchestrators.notices(t, 0); len(got) != 0 {
+		t.Fatalf("notices = %+v, want none", got)
+	}
+}
+
+func TestAutoUpdateWaitsWhenTheReleaseCannotBeChecked(t *testing.T) {
+	host := &updateHost{capability: 1, version: "0.3.3", supported: true}
+	svc, _, orchestrators := autoService(t, "0.3.4", host)
+	reachable := false
+	releaseChecks(svc, func(version string) (bool, error) {
+		if !reachable {
+			return false, errors.New("dial tcp: lookup github.com: no such host")
+		}
+		return version == "0.3.4", nil
+	})
+	svc.AutoUpdateAll(context.Background())
+	got, _ := svc.Get(context.Background(), "vm")
+	if got.AutoUpdateStatus == nil || got.AutoUpdateStatus.State != AutoUpdateWaiting || got.AutoUpdateStatus.Failures != 0 {
+		t.Fatalf("status while the check fails = %+v", got.AutoUpdateStatus)
+	}
+	reachable = true
+	svc.AutoUpdateAll(context.Background())
+	if job := awaitUpdate(t, svc); job.State != UpdateSucceeded || job.To != "0.3.4" {
+		t.Fatalf("update once the release is confirmed = %+v", job)
+	}
+	if got := orchestrators.notices(t, 0); len(got) != 0 {
+		t.Fatalf("notices = %+v, want none", got)
+	}
+}
+
+func TestAutoUpdateNeverRunsFromAnUnpackagedBuild(t *testing.T) {
+	host := &updateHost{capability: 1, version: "0.3.3", supported: true}
+	svc, _, _ := autoService(t, "0.3.4", host)
+	svc.unpackagedBuild = true
+	calls := releaseChecks(svc, func(string) (bool, error) { return true, nil })
+	svc.AutoUpdateAll(context.Background())
+	host.set(func(h *updateHost) {
+		if len(h.started) != 0 {
+			t.Fatalf("an unpackaged build updated a server: %+v", h.started)
+		}
+	})
+	got, _ := svc.Get(context.Background(), "vm")
+	if got.AutoUpdateStatus == nil || got.AutoUpdateStatus.State != AutoUpdateBlocked || !strings.Contains(got.AutoUpdateStatus.Message, "development build") {
+		t.Fatalf("status = %+v", got.AutoUpdateStatus)
+	}
+	if calls.Load() != 0 {
+		t.Fatal("an unpackaged build checked for its release")
+	}
 }

@@ -150,6 +150,12 @@ func (s *Service) autoUpdate(ctx context.Context, host domain.WorkerHost, mine s
 	if job := s.updateOf(name); job != nil && job.State == UpdateRunning {
 		return
 	}
+	if s.unpackagedBuild {
+		s.setAuto(name, mine, func(a *autoState) {
+			a.view = AutoUpdateView{State: AutoUpdateBlocked, Message: "This computer runs a development build of Orchestrator, which never updates servers on its own"}
+		})
+		return
+	}
 	if host.Health.State == domain.WorkerHostStateUnreachable {
 		s.setAuto(name, mine, func(a *autoState) {
 			if a.view.State != AutoUpdateRetrying && a.view.State != AutoUpdateBlocked {
@@ -172,6 +178,9 @@ func (s *Service) autoUpdate(ctx context.Context, host domain.WorkerHost, mine s
 	}
 	a := s.autoOf(name, mine)
 	if a.view.State == AutoUpdateBlocked || s.now().Before(a.next) {
+		return
+	}
+	if !s.releaseReady(ctx, name, mine) {
 		return
 	}
 	c, _, err := s.clientFor(ctx, name)
@@ -208,6 +217,36 @@ func (s *Service) autoUpdate(ctx context.Context, host domain.WorkerHost, mine s
 	default:
 		s.autoFailed(ctx, name, mine, errorMessage(err))
 	}
+}
+
+// releaseReady reports whether this computer's release is published, so a
+// server can install it. The answer is asked once per release; an
+// unpublished one blocks the server without a notice, and a failed check
+// waits for the next pass.
+func (s *Service) releaseReady(ctx context.Context, name, mine string) bool {
+	s.updateMu.Lock()
+	published, known := s.published[mine]
+	s.updateMu.Unlock()
+	if !known {
+		var err error
+		if published, err = s.releasePublished(ctx, mine); err != nil {
+			s.autoWait(name, mine, "Waiting to confirm that release "+mine+" is published: "+err.Error())
+			return false
+		}
+		s.updateMu.Lock()
+		if s.published == nil {
+			s.published = map[string]bool{}
+		}
+		s.published[mine] = published
+		s.updateMu.Unlock()
+	}
+	if !published {
+		s.setAuto(name, mine, func(a *autoState) {
+			a.view = AutoUpdateView{State: AutoUpdateBlocked, Message: fmt.Sprintf("No matching release: this computer runs %s, which is not a published release of this fork with a server package, so servers are not updated to it", mine)}
+		})
+		return false
+	}
+	return true
 }
 
 // autoFinished follows up an update this computer started on its own.

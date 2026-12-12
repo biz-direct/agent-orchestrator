@@ -241,6 +241,36 @@ func checkScheme(target *url.URL) error {
 	return errors.Errorf("refusing a non-https download from %s", target.Redacted())
 }
 
+// ReleasePublished reports whether the fork release version is published
+// with its worker host package's checksum, the asset a server's update
+// fetches first. An error means it could not tell.
+func ReleasePublished(ctx context.Context, version string) (bool, error) {
+	if !versionPattern.MatchString(strings.TrimPrefix(version, "v")) {
+		return false, nil
+	}
+	version = strings.TrimPrefix(version, "v")
+	c := (&Updater{}).client()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, forkReleasesURL+"/download/v"+version+"/"+forkHostAsset+".sha256", http.NoBody)
+	if err != nil {
+		return false, err
+	}
+	if err := checkScheme(req.URL); err != nil {
+		return false, err
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return false, err
+	}
+	_ = resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return true, nil
+	case http.StatusNotFound:
+		return false, nil
+	}
+	return false, errors.Errorf("HTTP %d", resp.StatusCode)
+}
+
 // latestRelease reads the newest fork release from the redirect GitHub
 // answers /releases/latest with.
 func (u *Updater) latestRelease(ctx context.Context) (string, error) {

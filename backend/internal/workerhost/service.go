@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/hostupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -75,9 +76,12 @@ type Deps struct {
 	LocalHostID string
 	// Version is this daemon's release, named in the command that updates a
 	// host that needs an update. Empty for a development build.
-	Version       string
-	Projects      Projects
-	Orchestrators Orchestrators
+	Version string
+	// UnpackagedBuild is a desktop run from a checkout: its version is not a
+	// release of this fork, so it never updates servers on its own.
+	UnpackagedBuild bool
+	Projects        Projects
+	Orchestrators   Orchestrators
 	// WorkerRules are this computer's global worker rules, copied to a host
 	// before each remote worker starts; nil copies none.
 	WorkerRules WorkerRules
@@ -127,7 +131,12 @@ type Service struct {
 	updates    map[string]*UpdateView
 	reserved   map[string]bool
 	releases   map[string]string
-	autos      map[string]*autoState
+	// published caches whether each release servers would be updated to is
+	// published; releasePublished asks.
+	published        map[string]bool
+	releasePublished func(context.Context, string) (bool, error)
+	unpackagedBuild  bool
+	autos            map[string]*autoState
 	// signIns are the sign-ins each server's last health check observed;
 	// also guarded by updateMu.
 	signIns map[string][]SignIn
@@ -158,7 +167,7 @@ func New(d Deps) *Service {
 	return &Service{
 		registry: d.Registry, credentials: &credentials{path: d.CredentialsPath}, localHostID: d.LocalHostID,
 		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, terminateDefault: d.TerminateOnPRMergeDefault, http: d.HTTP, now: d.Now, log: d.Log,
-		updatePoll: updatePoll, liveTransport: newLiveTransport(d.HTTP.Transport, d.Live),
+		updatePoll: updatePoll, releasePublished: hostupdate.ReleasePublished, unpackagedBuild: d.UnpackagedBuild, liveTransport: newLiveTransport(d.HTTP.Transport, d.Live),
 	}
 }
 

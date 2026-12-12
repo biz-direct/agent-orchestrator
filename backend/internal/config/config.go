@@ -42,6 +42,10 @@ const EnvComputerUseTarget = "AO_COMPUTER_USE_TARGET"
 // auto-terminate when their PR is merged.
 const EnvTerminateOnPRMerge = "AO_TERMINATE_ON_PR_MERGE"
 
+// EnvUnpackagedBuild is set to 1 by a desktop run from a checkout, whose
+// version is not a release of this fork.
+const EnvUnpackagedBuild = "AO_UNPACKAGED_BUILD"
+
 const (
 	// LoopbackHost is the only host the daemon ever binds. There is deliberately
 	// no AO_HOST env var: the daemon has no auth/CORS/TLS and a stray
@@ -266,6 +270,9 @@ type Config struct {
 	// TerminateOnPRMerge is the daemon-wide default for whether sessions auto-terminate
 	// when their PR is merged (AO_TERMINATE_ON_PR_MERGE). Nil falls back to hardcoded false.
 	TerminateOnPRMerge *bool
+	// UnpackagedBuild is a desktop run from a checkout (EnvUnpackagedBuild): it
+	// never updates servers on its own.
+	UnpackagedBuild bool
 }
 
 // Addr returns the host:port the HTTP server binds. It uses net.JoinHostPort so
@@ -476,6 +483,7 @@ func Load() (Config, error) {
 		}
 		cfg.HarnessUpdateInterval = d
 	}
+	cfg.UnpackagedBuild = strings.TrimSpace(os.Getenv(EnvUnpackagedBuild)) == "1"
 	if raw, present := os.LookupEnv(EnvTerminateOnPRMerge); present && strings.TrimSpace(raw) != "" {
 		v, err := parseToggleEnv(EnvTerminateOnPRMerge, raw)
 		if err != nil {

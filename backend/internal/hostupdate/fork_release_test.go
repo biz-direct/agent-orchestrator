@@ -420,3 +420,18 @@ func TestStatusLogTail(t *testing.T) {
 		t.Fatalf("idle status = %+v", idle)
 	}
 }
+
+func TestReleasePublished(t *testing.T) {
+	releaseServer(t, releaseFiles("0.3.4", "package", ""))
+	ctx := context.Background()
+	if ok, err := ReleasePublished(ctx, "0.3.4"); err != nil || !ok {
+		t.Fatalf("published release: %v, %v", ok, err)
+	}
+	// An unstamped build reports upstream's version, which the fork never released.
+	if ok, err := ReleasePublished(ctx, "0.15.3"); err != nil || ok {
+		t.Fatalf("unpublished release: %v, %v", ok, err)
+	}
+	if ok, err := ReleasePublished(ctx, "not a version"); err != nil || ok {
+		t.Fatalf("invalid version: %v, %v", ok, err)
+	}
+}

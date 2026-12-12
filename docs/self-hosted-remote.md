@@ -358,8 +358,12 @@ are `GET`/`PATCH /api/v1/worker-host-settings` and `autoUpdate` on
   orchestrators of the projects that ran workers on that server are told once
   per release. A release this computer cannot install there (before 0.3.3, or
   a macOS server) is not retried until this computer's release changes.
-- Each server row shows when it last updated, and to which release. A
-  development build of this computer (no release version) updates nothing.
+- Each server row shows when it last updated, and to which release.
+- Only a release build updates servers. A desktop run from a checkout updates
+  nothing (it reports upstream's version, not a fork release), and before the
+  first update to a release this computer confirms that release is published
+  with its `ao-host-linux-x64.tar.gz.sha256`. A release that is not is shown as
+  "No matching release" once, with no retries and no notice.
 
 ### Pair and use a server
 

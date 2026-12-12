@@ -14836,7 +14836,7 @@ export interface components {
             /** Format: date-time */
             nextAttemptAt?: null | string;
             /**
-             * @description current: the host runs this computer's release. waiting: an update is due but would interrupt a session mid-turn, would stop sessions on restart, or the host is not answering. retrying: the last update failed and is tried again at nextAttemptAt. newer: the host runs a newer release and is never downgraded; update this computer. blocked: the host cannot be updated to this release from here.
+             * @description current: the host runs this computer's release. waiting: an update is due but would interrupt a session mid-turn, would stop sessions on restart, or the host is not answering. retrying: the last update failed and is tried again at nextAttemptAt. newer: the host runs a newer release and is never downgraded; update this computer. blocked: nothing is tried until this computer's release changes: it is a development build, its release is not published with a server package, or the host cannot be updated to it from here.
              * @enum {string}
              */
             state: "current" | "waiting" | "retrying" | "newer" | "blocked";

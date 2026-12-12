@@ -66,7 +66,7 @@ type WorkerHostView struct {
 // WorkerHostAutoUpdate is where keeping a worker host on this computer's
 // release stands.
 type WorkerHostAutoUpdate struct {
-	State         string     `json:"state" enum:"current,waiting,retrying,newer,blocked" description:"current: the host runs this computer's release. waiting: an update is due but would interrupt a session mid-turn, would stop sessions on restart, or the host is not answering. retrying: the last update failed and is tried again at nextAttemptAt. newer: the host runs a newer release and is never downgraded; update this computer. blocked: the host cannot be updated to this release from here."`
+	State         string     `json:"state" enum:"current,waiting,retrying,newer,blocked" description:"current: the host runs this computer's release. waiting: an update is due but would interrupt a session mid-turn, would stop sessions on restart, or the host is not answering. retrying: the last update failed and is tried again at nextAttemptAt. newer: the host runs a newer release and is never downgraded; update this computer. blocked: nothing is tried until this computer's release changes: it is a development build, its release is not published with a server package, or the host cannot be updated to it from here."`
 	Message       string     `json:"message,omitempty" description:"Why, in words for the user."`
 	Failures      int        `json:"failures,omitempty" description:"Updates to this release that failed in a row."`
 	NextAttemptAt *time.Time `json:"nextAttemptAt,omitempty"`
