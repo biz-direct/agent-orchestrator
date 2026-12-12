@@ -75,6 +75,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
 	"github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
+	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	"github.com/aoagents/agent-orchestrator/backend/internal/push"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -135,6 +136,11 @@ const parkWakeSweepTick = 15 * time.Second
 
 // autoParkSweepTick paces the automatic parking of idle and finished workers.
 const autoParkSweepTick = 30 * time.Second
+
+// pressureParkTick paces pressure parking. Each tick reads the kernel's
+// pressure verdict (one sysctl on macOS, PSI on Linux) and parks at most one
+// worker; sessionmanager.PressureParkSettle spaces the parks themselves.
+const pressureParkTick = 10 * time.Second
 
 // workspaceCleanupSweepTick paces the terminated-session cleanup reconcile.
 // Its work is retry and bookkeeping, not anything a user waits on.
@@ -1551,7 +1557,8 @@ func Run(buildVersion string) (retErr error) {
 	// Devices are a Developer mode preview: the desktop turns them on through
 	// PUT /devices/availability, and only then do new sessions hear of them.
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
-	workerHosts := startWorkerHosts(ctx, cfg.DataDir, store, hostIdentity.HostID, cfg.Telemetry.AppVersion, projectSvc, sessionSvc, settingsSvc, cfg.TerminateOnPRMerge, log)
+	workerHosts := startWorkerHosts(ctx, cfg.DataDir, store, hostIdentity.HostID, cfg.Telemetry.AppVersion, projectSvc, sessionSvc, settingsSvc, cfg.TerminateOnPRMerge,
+		cfg.WorkerHostLiveDialTimeout, cfg.WorkerHostLiveResponseTimeout, log)
 	hostUpdater := hostupdate.New(cfg.Telemetry.AppVersion, cfg.DataDir, browserBroker)
 	// FORK: a host update that would stop live sessions is refused over them.
 	hostUpdater.SetLiveSessions(liveSessionIDs(sessionSvc))
@@ -1890,6 +1897,35 @@ func Run(buildVersion string) (retErr error) {
 					policy := sessionmanager.AutoParkPolicy{Enabled: settings.AutoPark, Idle: time.Duration(settings.AutoParkIdleMinutes) * time.Minute}
 					if err := parker.AutoParkWorkers(ctx, policy); err != nil && ctx.Err() == nil {
 						log.Warn("automatic parking failed", "err", err)
+					}
+				}
+			}()
+		}
+		if parker, ok := sessMgr.(interface {
+			SetPressureParking(sessionmanager.PressureReader, func(context.Context) bool)
+			PressureParkWorkers(context.Context) (domain.SessionID, error)
+		}); ok {
+			parker.SetPressureParking(readPressureLevel, func(ctx context.Context) bool {
+				settings, err := settingsSvc.Get(ctx)
+				return err == nil && pressureParkingOn(settings)
+			})
+			go func() {
+				defer sentryobs.RecoverBackground()
+				select {
+				case <-done:
+				case <-ctx.Done():
+					return
+				}
+				ticker := time.NewTicker(pressureParkTick)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+					}
+					if _, err := parker.PressureParkWorkers(ctx); err != nil && ctx.Err() == nil {
+						log.Warn("parking for memory pressure failed", "err", err)
 					}
 				}
 			}()
@@ -2535,4 +2571,20 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 		binary = resolved
 	}
 	return claudecodeagent.GateModelCatalog(ctx, binary, catalog)
+}
+
+// pressureParkingOn reports whether pressure parking runs: it is a part of
+// automatic parking, so turning automatic parking off turns it off too.
+func pressureParkingOn(settings settingssvc.Snapshot) bool {
+	return settings.AutoPark && settings.AutoParkPressure
+}
+
+// readPressureLevel is the host's memory-pressure level as normal, warn or
+// critical: the same verdict the board's pressure light shows.
+func readPressureLevel(context.Context) (string, error) {
+	p, err := procmem.ReadPressure()
+	if err != nil {
+		return "", err
+	}
+	return procmem.PressureLevel(p.Raw, p.Source), nil
 }

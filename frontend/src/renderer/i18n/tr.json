@@ -2703,6 +2703,8 @@
 	"settings.autoPark.description": "Bu süre boyunca boşta kalan ya da bitti bildirdikten iki dakika sonra bir çalışanın ajanını durdurarak bellek açar. Bir mesaj, PR bildirimi veya Uyandır geldiğinde kendi konuşmasından devam eder. Orkestratörler, sabitlenen ve ekranda açık olan çalışanlar asla park edilmez.",
 	"settings.autoPark.idleLabel": "Boştaki çalışanları şu süreden sonra park et",
 	"settings.autoPark.minutes": "{{minutes}} dakika",
+	"settings.autoPark.pressureLabel": "Bellek baskısında çalışanları park et",
+	"settings.autoPark.pressureDescription": "Bellek baskısı kritik olduğu sürece boşta olan çalışanları, en uzun süredir boşta olandan başlayarak tek tek, normale dönene kadar park eder; boşta kalma süresini beklemez. Kritik baskı altında başlatılan yeni bir görev önce onları park eder. Meşgul, sabitlenmiş veya ekranda açık çalışanlar asla park edilmez.",
 	"chat.versionSwitch.chip": "Güncelleme hazır",
 	"chat.versionSwitch.title": "{{agent}} {{version}} yüklendi",
 	"chat.versionSwitch.pendingBody": "Bu sohbet hâlâ önceki sürümde çalışıyor. Aracı boşta kaldığında veya sonraki mesajınızla yeni sürüme geçer.",

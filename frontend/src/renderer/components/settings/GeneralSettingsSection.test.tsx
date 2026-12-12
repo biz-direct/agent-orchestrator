@@ -142,6 +142,32 @@ describe("automatic parking", () => {
 		expect(menu).toHaveTextContent("45 minutes");
 		expect(menu).toBeDisabled();
 	});
+
+	it("hides the memory-pressure switch on a daemon that predates it", () => {
+		settingsMock.mockReturnValue(settings({ autoPark: true, autoParkIdleMinutes: 15 }));
+		renderSection();
+
+		expect(screen.queryByRole("switch", { name: "Park workers under memory pressure" })).not.toBeInTheDocument();
+	});
+
+	it("locks the memory-pressure switch while automatic parking is off", () => {
+		settingsMock.mockReturnValue(settings({ autoPark: false, autoParkIdleMinutes: 15, autoParkPressure: true }));
+		renderSection();
+
+		expect(screen.getByRole("switch", { name: "Park workers under memory pressure" })).toBeDisabled();
+	});
+
+	it("saves the memory-pressure switch alone", async () => {
+		settingsMock.mockReturnValue(settings({ autoPark: true, autoParkIdleMinutes: 15, autoParkPressure: true }));
+		renderSection();
+
+		const toggle = screen.getByRole("switch", { name: "Park workers under memory pressure" });
+		expect(toggle).toBeChecked();
+		expect(toggle).toBeEnabled();
+		await userEvent.click(toggle);
+
+		expect(updateAutoParkMock).toHaveBeenCalledWith({ pressure: false });
+	});
 });
 
 describe("Orchestrator attribution beta switch", () => {

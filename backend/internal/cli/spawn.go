@@ -113,6 +113,29 @@ type spawnResult struct {
 		Detail       string `json:"detail"`
 	} `json:"pipeline,omitempty"`
 	Placement *spawnPlacementView `json:"placement,omitempty"`
+	Pressure  *spawnPressureView  `json:"pressure,omitempty"`
+}
+
+// spawnPressureView is what a spawn under critical memory pressure did first.
+type spawnPressureView struct {
+	Parked  []string `json:"parked"`
+	Warning string   `json:"warning,omitempty"`
+}
+
+// pressureLines say which workers a spawn parked for memory pressure, or warn
+// that it could park none.
+func pressureLines(p *spawnPressureView) []string {
+	if p == nil {
+		return nil
+	}
+	var lines []string
+	if len(p.Parked) > 0 {
+		lines = append(lines, "memory pressure is critical: parked "+strings.Join(p.Parked, ", ")+" first")
+	}
+	if p.Warning != "" {
+		lines = append(lines, "warning: "+p.Warning)
+	}
+	return lines
 }
 
 func newSpawnCommand(ctx *commandContext) *cobra.Command {
@@ -339,6 +362,11 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				return err
 			}
 			if line := placementLine(res.Placement); line != "" {
+				if _, err := fmt.Fprintln(out, line); err != nil {
+					return err
+				}
+			}
+			for _, line := range pressureLines(res.Pressure) {
 				if _, err := fmt.Fprintln(out, line); err != nil {
 					return err
 				}

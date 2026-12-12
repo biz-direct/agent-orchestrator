@@ -3899,6 +3899,8 @@
 	"settings.autoPark.description": "유휴 기간 동안 유휴 상태였거나 완료를 보고한 지 2분이 지난 워커의 에이전트를 중지해 메모리를 확보합니다. 메시지, PR 알림 또는 재개가 도착하면 원래 대화에서 다시 시작합니다. 오케스트레이터, 고정된 워커, 화면에 열린 워커는 대기시키지 않습니다.",
 	"settings.autoPark.idleLabel": "유휴 워커를 대기시키기까지",
 	"settings.autoPark.minutes": "{{minutes}}분",
+	"settings.autoPark.pressureLabel": "메모리 압박 시 워커 대기시키기",
+	"settings.autoPark.pressureDescription": "메모리 압박이 위험 수준인 동안 가장 오래 유휴 상태인 워커부터 하나씩, 정상으로 돌아올 때까지 대기시킵니다. 유휴 기간을 기다리지 않습니다. 위험 수준에서 시작한 새 작업은 먼저 워커를 대기시킵니다. 작업 중이거나 고정되었거나 화면에 열린 워커는 대기시키지 않습니다.",
 	"chat.versionSwitch.chip": "업데이트 준비됨",
 	"chat.versionSwitch.title": "{{agent}} {{version}} 설치됨",
 	"chat.versionSwitch.pendingBody": "이 채팅은 아직 이전 버전으로 실행 중입니다. 에이전트가 유휴 상태가 되거나 다음 메시지를 보낼 때 새 버전으로 전환됩니다.",

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -221,7 +222,9 @@ func TestStartReleaseRefusals(t *testing.T) {
 	if err := forkUpdater(t, &forkSystemd{state: "active", killMode: "process"}, nil).StartRelease(ctx, "0.3.3", false); !errors.Is(err, ErrInProgress) {
 		t.Errorf("running update err = %v", err)
 	}
-	if err := forkUpdater(t, f, nil).StartRelease(ctx, "v0.3.2", false); !errors.Is(err, ErrCurrent) {
+	current := forkUpdater(t, f, nil)
+	current.version = "0.3.3"
+	if err := current.StartRelease(ctx, "v0.3.3", false); !errors.Is(err, ErrCurrent) {
 		t.Errorf("current release err = %v", err)
 	}
 
@@ -245,14 +248,106 @@ func TestStartReleaseRefusals(t *testing.T) {
 }
 
 func TestStartReleaseForce(t *testing.T) {
-	releaseServer(t, releaseFiles("0.3.2", "pkg", ""))
+	releaseServer(t, releaseFiles("0.3.3", "pkg", ""))
 	f := &forkSystemd{killMode: "control-group"}
 	u := forkUpdater(t, f, []string{"vm-ao-1"})
-	if err := u.StartRelease(context.Background(), "0.3.2", true); err != nil {
+	u.version = "0.3.3"
+	if err := u.StartRelease(context.Background(), "0.3.3", true); err != nil {
 		t.Fatalf("forced reinstall err = %v", err)
 	}
 	if status := waitPrepared(t, u); status.Error != "" {
 		t.Fatalf("status = %+v", status)
+	}
+}
+
+// TestStartReleaseRefusesReleasesBeforeTheFloor: a release without
+// workerHostUpdate:1 is never installed, even forced, named or as the
+// newest release: its update route would install upstream's release.
+func TestStartReleaseRefusesReleasesBeforeTheFloor(t *testing.T) {
+	ctx := context.Background()
+	files := releaseFiles("0.3.2", "pkg", "")
+	files["latest"] = "v0.3.2"
+	releaseServer(t, files)
+	for _, c := range []struct {
+		version string
+		force   bool
+	}{{"0.3.2", false}, {"v0.3.2", true}, {"0.2.8", true}, {"0.3.3-rc.1", true}, {"", true}} {
+		f := &forkSystemd{killMode: "process"}
+		u := forkUpdater(t, f, nil)
+		u.version = "0.3.3"
+		if err := u.StartRelease(ctx, c.version, c.force); !errors.Is(err, ErrBelowFloor) {
+			t.Errorf("StartRelease(%q, force=%v) err = %v", c.version, c.force, err)
+		}
+		if _, err := os.Stat(filepath.Join(u.root, updatesDir)); !os.IsNotExist(err) || f.systemdRun() != nil {
+			t.Errorf("StartRelease(%q) downloaded or started something", c.version)
+		}
+	}
+	for _, c := range []struct {
+		a, b string
+		want int
+	}{
+		{"0.3.2", "0.3.3", -1}, {"0.3.10", "0.3.9", 1}, {"1.0.0", "1.0.0", 0}, {"0.4.0", "0.3.99", 1}, {"0.3.3-rc.1", "0.3.3", -1},
+	} {
+		if got := CompareVersions(c.a, c.b); got != c.want {
+			t.Errorf("CompareVersions(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+// TestUpdateRemovesItsDownloads: the unit drops the package and script once
+// the install succeeds, and a host back idle on the target release drops
+// what an earlier release's unit left behind. The target file stays.
+func TestUpdateRemovesItsDownloads(t *testing.T) {
+	if !strings.Contains(forkServiceRun, "--upgrade\nrm -f -- \"$2\" \"$1\"") {
+		t.Errorf("the update unit does not remove its downloads after installing:\n%s", forkServiceRun)
+	}
+	// Run the unit's script with a stand-in setup script: removed on
+	// success, kept on failure.
+	for name, setupExit := range map[string]string{"success": "0", "failure": "3"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			setup, bundle := filepath.Join(dir, "setup-self-hosted.sh"), filepath.Join(dir, forkHostAsset)
+			if err := os.WriteFile(setup, []byte("exit "+setupExit+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(bundle, []byte("pkg"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_ = exec.Command("bash", "-c", forkServiceRun, "ao-host-update", setup, bundle).Run()
+			_, err := os.Stat(bundle)
+			if removed := os.IsNotExist(err); removed != (setupExit == "0") {
+				t.Errorf("bundle removed = %v after a %s", removed, name)
+			}
+		})
+	}
+
+	u := forkUpdater(t, &forkSystemd{state: "inactive"}, nil)
+	dir := filepath.Join(u.root, updatesDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(target string) {
+		for name, data := range map[string]string{targetFile: target + "\n", forkHostAsset: "pkg", "setup-self-hosted.sh": "exit 0\n"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// A failed update to another release keeps its files for inspection.
+	write("0.4.0")
+	if status := u.Status(context.Background()); status.Target != "0.4.0" {
+		t.Fatalf("status = %+v", status)
+	}
+	if _, err := os.Stat(filepath.Join(dir, forkHostAsset)); err != nil {
+		t.Errorf("the package of an update that did not install was removed: %v", err)
+	}
+	write("0.3.2")
+	if status := u.Status(context.Background()); status.Target != "0.3.2" {
+		t.Fatalf("status = %+v", status)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 || entries[0].Name() != targetFile {
+		t.Errorf("updates dir after a finished update = %v", entries)
 	}
 }
 

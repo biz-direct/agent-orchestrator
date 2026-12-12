@@ -3969,6 +3969,8 @@
 	"settings.autoPark.description": "工作者空闲达到该时长，或报告完成两分钟后，停止其代理以释放内存。收到消息、PR 提醒或唤醒时，它会在原有对话中继续。编排者、已置顶的工作者和在屏幕上打开的工作者不会被暂停。",
 	"settings.autoPark.idleLabel": "空闲多久后暂停工作者",
 	"settings.autoPark.minutes": "{{minutes}} 分钟",
+	"settings.autoPark.pressureLabel": "内存压力下暂停工作者",
+	"settings.autoPark.pressureDescription": "内存压力处于严重级别时，从空闲最久的开始逐个暂停空闲的工作者，直到恢复正常，无需等待空闲时长。在严重压力下启动的新任务会先暂停它们。忙碌、已固定或在屏幕上打开的工作者不会被暂停。",
 	"chat.versionSwitch.chip": "更新已就绪",
 	"chat.versionSwitch.title": "已安装 {{agent}} {{version}}",
 	"chat.versionSwitch.pendingBody": "此对话仍在使用之前的版本。代理空闲时或你发送下一条消息时，将切换到新版本。",

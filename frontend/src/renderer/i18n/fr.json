@@ -3984,6 +3984,8 @@
 	"settings.autoPark.description": "Arrête l'agent d'un worker inactif depuis cette durée, ou deux minutes après qu'il a signalé avoir terminé, pour libérer de la mémoire. Il reprend sa propre conversation à l'arrivée d'un message, d'une relance de PR ou de Reprendre. Les orchestrateurs, les workers épinglés et ceux ouverts à l'écran ne sont jamais mis en pause.",
 	"settings.autoPark.idleLabel": "Mettre en pause les workers inactifs après",
 	"settings.autoPark.minutes": "{{minutes}} minutes",
+	"settings.autoPark.pressureLabel": "Mettre en pause les workers sous pression mémoire",
+	"settings.autoPark.pressureDescription": "Tant que la pression mémoire est critique, met en pause les workers inactifs un par un, le plus longtemps inactif d'abord, jusqu'au retour à la normale, sans attendre la durée d'inactivité. Une nouvelle tâche lancée sous pression critique les met d'abord en pause. Les workers occupés, épinglés ou ouverts à l'écran ne sont jamais mis en pause.",
 	"chat.versionSwitch.chip": "Mise à jour prête",
 	"chat.versionSwitch.title": "{{agent}} {{version}} est installé",
 	"chat.versionSwitch.pendingBody": "Ce chat utilise encore la version précédente. Il passera à la nouvelle quand l’agent sera inactif ou avec votre prochain message.",

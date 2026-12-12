@@ -8,6 +8,7 @@ package hostupdate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -46,6 +47,8 @@ const (
 	// POST /api/v1/remote-host/update. A host without it must not be sent
 	// that request: its update installs upstream's newest release instead.
 	UpdateCapability = 1
+	// MinUpdateRelease is the oldest release ever installed: older ones' update route installs upstream.
+	MinUpdateRelease = "0.3.3"
 
 	maxAssetBytes    = 1 << 30
 	maxChecksumBytes = 4 << 10
@@ -57,9 +60,11 @@ const (
 	// forkServiceRun is the transient unit's script: install the verified
 	// package with the release's own setup script. It runs outside the
 	// daemon's service, so it survives the restart it causes.
+	// After a successful install only the target file stays in updatesDir.
 	forkServiceRun = `set -euo pipefail
 umask 077
-bash "$1" --bundle "$2" --upgrade`
+bash "$1" --bundle "$2" --upgrade
+rm -f -- "$2" "$1"`
 )
 
 var versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
@@ -70,6 +75,7 @@ var (
 	ErrReleaseUnavailable = errors.New("the release has no worker host package")
 	ErrChecksum           = errors.New("the worker host package does not match its SHA-256")
 	ErrCurrent            = errors.New("this host already runs that release")
+	ErrBelowFloor         = errors.New("releases before " + MinUpdateRelease + " cannot update this host from the Mac again, so they are never installed this way, even when forced")
 )
 
 // SessionsError refuses an update whose service restart would stop the
@@ -132,6 +138,9 @@ func (u *Updater) StartRelease(ctx context.Context, version string, force bool) 
 		if version, err = u.latestRelease(ctx); err != nil {
 			return err
 		}
+	}
+	if CompareVersions(version, MinUpdateRelease) < 0 {
+		return errors.Errorf("%w (%s)", ErrBelowFloor, version)
 	}
 	if version == strings.TrimPrefix(u.version, "v") && !force {
 		return errors.Errorf("%w (%s)", ErrCurrent, version)
@@ -378,6 +387,18 @@ func (u *Updater) forkStatus(ctx context.Context, status *Status) {
 	}
 	if status.State != StateIdle {
 		status.LogTail = u.logTail(ctx)
+		return
+	}
+	if status.Target != "" && status.Target == strings.TrimPrefix(u.version, "v") {
+		u.removeDownloads()
+	}
+}
+
+// removeDownloads catches leftovers of an update unit that did not remove them (0.3.3).
+func (u *Updater) removeDownloads() {
+	dir := filepath.Join(u.root, updatesDir)
+	for _, name := range []string{forkHostAsset, "setup-self-hosted.sh"} {
+		_ = os.Remove(filepath.Join(dir, name))
 	}
 }
 
@@ -395,4 +416,57 @@ func (u *Updater) logTail(ctx context.Context) []string {
 		return nil
 	}
 	return strings.Split(text, "\n")
+}
+
+// CompareVersions orders two release versions (no leading v) by semver precedence.
+func CompareVersions(a, b string) int {
+	coreA, preA, _ := strings.Cut(a, "-")
+	coreB, preB, _ := strings.Cut(b, "-")
+	partsA, partsB := strings.Split(coreA, "."), strings.Split(coreB, ".")
+	for i := 0; i < 3; i++ {
+		if order := compareNumbers(versionPart(partsA, i), versionPart(partsB, i)); order != 0 {
+			return order
+		}
+	}
+	switch {
+	case preA == preB:
+		return 0
+	case preA == "":
+		return 1
+	case preB == "":
+		return -1
+	}
+	idsA, idsB := strings.Split(preA, "."), strings.Split(preB, ".")
+	for i := 0; i < len(idsA) && i < len(idsB); i++ {
+		numA, errA := strconv.Atoi(idsA[i])
+		numB, errB := strconv.Atoi(idsB[i])
+		var order int
+		switch {
+		case errA == nil && errB == nil:
+			order = cmp.Compare(numA, numB)
+		case errA == nil:
+			order = -1
+		case errB == nil:
+			order = 1
+		default:
+			order = strings.Compare(idsA[i], idsB[i])
+		}
+		if order != 0 {
+			return order
+		}
+	}
+	return cmp.Compare(len(idsA), len(idsB))
+}
+
+func versionPart(parts []string, i int) string {
+	if i < len(parts) {
+		return parts[i]
+	}
+	return "0"
+}
+
+func compareNumbers(a, b string) int {
+	numA, _ := strconv.Atoi(a)
+	numB, _ := strconv.Atoi(b)
+	return cmp.Compare(numA, numB)
 }

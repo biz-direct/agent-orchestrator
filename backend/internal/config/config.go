@@ -164,6 +164,9 @@ type Config struct {
 	// ShutdownTimeout is the hard graceful-shutdown deadline.
 	ShutdownTimeout          time.Duration
 	InstallerShutdownTimeout time.Duration
+	// Zero takes the worker-host defaults.
+	WorkerHostLiveDialTimeout     time.Duration
+	WorkerHostLiveResponseTimeout time.Duration
 	// RunFilePath is where the PID + port handshake file (running.json) is
 	// written so the Electron supervisor can discover and reap the daemon.
 	RunFilePath string
@@ -362,6 +365,22 @@ func Load() (Config, error) {
 			return Config{}, err
 		}
 		cfg.InstallerShutdownTimeout = d
+	}
+
+	if raw := os.Getenv("AO_WORKER_HOST_LIVE_DIAL_TIMEOUT"); raw != "" {
+		d, err := parsePositiveDuration("AO_WORKER_HOST_LIVE_DIAL_TIMEOUT", raw)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.WorkerHostLiveDialTimeout = d
+	}
+
+	if raw := os.Getenv("AO_WORKER_HOST_LIVE_RESPONSE_TIMEOUT"); raw != "" {
+		d, err := parsePositiveDuration("AO_WORKER_HOST_LIVE_RESPONSE_TIMEOUT", raw)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.WorkerHostLiveResponseTimeout = d
 	}
 
 	if raw := os.Getenv("AO_AGENT"); raw != "" {
