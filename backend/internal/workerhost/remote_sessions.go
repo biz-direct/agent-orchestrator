@@ -325,6 +325,11 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		Session     json.RawMessage `json:"session"`
 	}
 	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), map[string]string{domain.WorkerPlacementHeader: "1"}, body, &restored); err != nil {
+		var remote *RemoteError
+		if errors.As(err, &remote) && remote.Status == http.StatusNotFound {
+			s.recordGone(ctx, worker)
+			return RemoteSession{}, "", goneRefusal(host, sessionID)
+		}
 		return RemoteSession{}, "", forwardFailure(err)
 	}
 	worker = s.recordSnapshot(ctx, worker, restored.Session)

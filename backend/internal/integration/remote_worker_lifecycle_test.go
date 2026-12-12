@@ -180,14 +180,19 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 
 // A destroyed remote worker is deleted with its local branch once the
 // retention period a controller asks for has passed since its destruction,
-// whether its PR ended it or it was killed by hand. Local workers and workers
-// within retention are kept.
+// whether its PR ended it or it was killed by hand. A branch with commits no
+// remote has is kept, so code that exists nowhere else is never lost. Local
+// workers and workers within retention are kept.
 func TestExpireDelegatedDeletesRemoteWorkersPastRetentionWithTheirBranch(t *testing.T) {
 	st := newStack(t)
 	ctx := context.Background()
 	repo := t.TempDir()
 	gitIn(t, repo, "init", "-q", "-b", "main")
 	gitIn(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
+	origin := t.TempDir()
+	gitIn(t, origin, "init", "-q", "--bare")
+	gitIn(t, repo, "remote", "add", "origin", origin)
+	gitIn(t, repo, "push", "-q", "origin", "main")
 	project, _, err := st.store.GetProject(ctx, "mer")
 	if err != nil {
 		t.Fatal(err)
@@ -198,12 +203,16 @@ func TestExpireDelegatedDeletesRemoteWorkersPastRetentionWithTheirBranch(t *test
 	}
 	merged := spawnWorker(t, st, "merged", true)
 	killed := spawnWorker(t, st, "killed", true)
+	unpushed := spawnWorker(t, st, "unpushed", true)
 	local := spawnWorker(t, st, "local", false)
-	for _, branch := range []string{"merged", "killed", "local"} {
+	for _, branch := range []string{"merged", "killed", "unpushed", "local"} {
 		gitIn(t, repo, "branch", branch)
 	}
+	gitIn(t, repo, "switch", "-q", "unpushed")
+	gitIn(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "work on no remote")
+	gitIn(t, repo, "switch", "-q", "main")
 	observePR(t, st, merged, ports.PRObservation{URL: "pr1", Number: 1, Merged: true})
-	for _, id := range []domain.SessionID{killed, local} {
+	for _, id := range []domain.SessionID{killed, unpushed, local} {
 		if _, err := st.sm.Kill(ctx, id); err != nil {
 			t.Fatal(err)
 		}
@@ -220,14 +229,17 @@ func TestExpireDelegatedDeletesRemoteWorkersPastRetentionWithTheirBranch(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	deleted := map[domain.SessionID]bool{}
+	deleted, reasons := map[domain.SessionID]bool{}, map[domain.SessionID]string{}
 	for _, e := range expired {
-		deleted[e.ID] = e.Deleted
+		deleted[e.ID], reasons[e.ID] = e.Deleted, e.Reason
 	}
-	if len(expired) != 2 || !deleted[merged] || !deleted[killed] {
-		t.Fatalf("both destroyed remote workers expire: %+v", expired)
+	if len(expired) != 3 || !deleted[merged] || !deleted[killed] || !deleted[unpushed] {
+		t.Fatalf("every destroyed remote worker expires: %+v", expired)
 	}
-	for _, id := range []domain.SessionID{merged, killed} {
+	if reasons[merged] != "" || !strings.Contains(reasons[unpushed], "commits that are on no remote") {
+		t.Fatalf("only the unpushed branch is kept, and says why: %+v", expired)
+	}
+	for _, id := range []domain.SessionID{merged, killed, unpushed} {
 		if _, ok, _ := st.store.GetSession(ctx, id); ok {
 			t.Fatalf("%s is still on the host", id)
 		}
@@ -235,7 +247,7 @@ func TestExpireDelegatedDeletesRemoteWorkersPastRetentionWithTheirBranch(t *test
 	if _, ok, _ := st.store.GetSession(ctx, local); !ok {
 		t.Fatal("a local worker is never expired")
 	}
-	if got := gitIn(t, repo, "branch", "--format=%(refname:short)"); got != "local\nmain" {
-		t.Fatalf("branches left = %q, want local and main", got)
+	if got := gitIn(t, repo, "branch", "--format=%(refname:short)"); got != "local\nmain\nunpushed" {
+		t.Fatalf("branches left = %q, want local, main and unpushed", got)
 	}
 }

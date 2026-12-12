@@ -1402,3 +1402,22 @@ func TestRestoreOfAWorkerOnARemovedServerSaysSo(t *testing.T) {
 	}
 }
 func boolPtr(v bool) *bool { return &v }
+
+func TestRestoreOfAWorkerTheHostLostMeanwhileIsRefusedAsGone(t *testing.T) {
+	svc, host, id := pairedWithKilledWorker(t)
+	ctx := context.Background()
+	host.set(func(f *fakeHost) {
+		f.noExpiry = true
+		for i, session := range f.sessions {
+			if session["id"] == id {
+				f.sessions = append(f.sessions[:i], f.sessions[i+1:]...)
+				break
+			}
+		}
+	})
+	_, _, err := svc.RestoreRemoteSession(ctx, id, RestoreInput{})
+	refusal(t, err, "WORKER_HOST_SESSION_GONE", "no longer available")
+	if worker, _, _ := svc.registry.(MirrorStore).GetMirroredRemoteWorker(ctx, id); !worker.Mirror.Gone {
+		t.Fatal("a worker the host no longer has is marked gone")
+	}
+}

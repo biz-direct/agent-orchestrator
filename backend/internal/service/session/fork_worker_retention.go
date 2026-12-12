@@ -14,11 +14,12 @@ type terminatedDelegatedLister interface {
 }
 
 type sessionAndBranchDeleter interface {
-	DeleteSessionAndBranch(ctx context.Context, id domain.SessionID, cleanup bool) error
+	DeleteSessionAndBranch(ctx context.Context, id domain.SessionID, cleanup bool) (keptBranch string, err error)
 }
 
 // ExpiredDelegatedSession is a remote worker past its retention period.
-// Reason is set when it could not be deleted now.
+// Reason says why it could not be deleted now, or why its deleted session's
+// branch was kept.
 type ExpiredDelegatedSession struct {
 	ID           domain.SessionID
 	TerminatedAt time.Time
@@ -29,7 +30,8 @@ type ExpiredDelegatedSession struct {
 // ExpireDelegated permanently deletes, with their local branch, the sessions
 // a controller placed here that were terminated at least retention ago. A
 // delete refused now, such as for a worktree with uncommitted changes, is
-// reported and left for a later pass.
+// reported and left for a later pass; a branch with commits on no remote is
+// kept and reported.
 func (s *Service) ExpireDelegated(ctx context.Context, retention time.Duration) ([]ExpiredDelegatedSession, error) {
 	lister, ok := s.store.(terminatedDelegatedLister)
 	deleter, canDelete := s.manager.(sessionAndBranchDeleter)
@@ -53,11 +55,14 @@ func (s *Service) ExpireDelegated(ctx context.Context, retention time.Duration) 
 			continue
 		}
 		expired := ExpiredDelegatedSession{ID: sess.ID, TerminatedAt: sess.ArchivedAt}
-		err := toAPIError(deleter.DeleteSessionAndBranch(ctx, sess.ID, true))
+		keptBranch, err := deleter.DeleteSessionAndBranch(ctx, sess.ID, true)
+		if err != nil {
+			err = toAPIError(err)
+		}
 		var apiErr *apierr.Error
 		switch {
 		case err == nil:
-			expired.Deleted = true
+			expired.Deleted, expired.Reason = true, keptBranch
 			s.cancelTitleRefinement(sess.ID)
 			s.deleteArtifactDir(ctx, sess.ID)
 			s.forgetKeptArtifacts(ctx, sess.ID)

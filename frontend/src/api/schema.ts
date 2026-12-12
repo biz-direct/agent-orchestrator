@@ -10046,7 +10046,7 @@ export interface components {
         ControllersExpiredDelegatedSession: {
             /** @description True when the session and its local branch were deleted. */
             deleted: boolean;
-            /** @description Why the session was kept for now; it is tried again on the next pass. */
+            /** @description Why the session was kept for now, tried again on the next pass; or, for a deleted session, why its local branch was kept (commits on no remote). */
             reason?: string;
             sessionId: string;
             /** Format: date-time */

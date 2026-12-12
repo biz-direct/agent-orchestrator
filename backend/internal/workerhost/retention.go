@@ -3,6 +3,7 @@ package workerhost
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"time"
 
@@ -50,8 +51,8 @@ func (s *Service) expireOnHost(ctx context.Context, c *client, host domain.Worke
 	expired := make(map[string]expiredWorker, len(answer.Expired))
 	for _, worker := range answer.Expired {
 		expired[worker.SessionID] = worker
-		if !worker.Deleted {
-			s.log.Info("worker hosts: expired worker kept for now", "host", host.Name, "session", worker.SessionID, "reason", worker.Reason)
+		if worker.Reason != "" {
+			s.log.Info("worker hosts: expired worker or its branch kept", "host", host.Name, "session", worker.SessionID, "deleted", worker.Deleted, "reason", worker.Reason)
 		}
 	}
 	if len(expired) == 0 {
@@ -101,7 +102,7 @@ func (s *Service) refuseRevival(ctx context.Context, c *client, host domain.Work
 	expired, err := s.expireOnHost(ctx, c, host)
 	if err != nil {
 		var remote *RemoteError
-		if !errors.As(err, &remote) {
+		if !errors.As(err, &remote) && !timedOut(err) {
 			return forwardFailure(err)
 		}
 		s.log.Debug("worker hosts: expire before restore", "host", host.Name, "error", err)
@@ -114,9 +115,14 @@ func (s *Service) refuseRevival(ctx context.Context, c *client, host domain.Work
 			details)
 	}
 	if worker.Mirror.Gone {
-		return apierr.New(apierr.KindNotFound, "WORKER_HOST_SESSION_GONE", goneMessage(host, worker.SessionID), details)
+		return goneRefusal(host, worker.SessionID)
 	}
 	return nil
+}
+
+func goneRefusal(host domain.WorkerHost, sessionID string) error {
+	return apierr.New(apierr.KindNotFound, "WORKER_HOST_SESSION_GONE", goneMessage(host, sessionID),
+		map[string]any{"host": host.Name, "sessionId": sessionID, "retentionDays": retentionDays(host)})
 }
 
 func goneMessage(host domain.WorkerHost, sessionID string) string {
@@ -139,4 +145,9 @@ func (s *Service) removedHostError(ctx context.Context, sessionID string) (refus
 	return apierr.New(apierr.KindNotFound, "WORKER_HOST_REMOVED",
 		fmt.Sprintf("Worker %s ran on server %s, which was removed from this computer, so it can no longer be reached or restored from here. Start a new worker instead.", sessionID, removed.Host),
 		map[string]any{"host": removed.Host, "sessionId": sessionID}), nil
+}
+
+func timedOut(err error) bool {
+	var netErr net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout()
 }
