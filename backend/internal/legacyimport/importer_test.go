@@ -74,27 +74,55 @@ func TestRun_EndToEnd(t *testing.T) {
 	}
 }
 
-func TestRun_WorkerRulesByteLimit(t *testing.T) {
+func TestRun_PromptRules(t *testing.T) {
 	root := t.TempDir()
 	atLimit := strings.Repeat("é", domain.MaxWorkerRulesBytes/2)
 	mustWrite(t, filepath.Join(root, "config.yaml"), `projects:
   fits:
     path: /repos/fits
     agentRules: " `+atLimit+` "
+    agentRulesFile: " docs/worker.md "
+    orchestratorRules: " `+atLimit+` "
+    orchestratorRulesFile: " docs/orchestrator.md "
   exceeds:
     path: /repos/exceeds
     agentRules: "`+atLimit+`x"
+    agentRulesFile: ../escape.md
+    orchestratorRules: "`+atLimit+`x"
+    orchestratorRulesFile: /absolute.md
+  absent:
+    path: /repos/absent
+    agentRules:
+    agentRulesFile: null
+    orchestratorRules:
+    orchestratorRulesFile: null
 `)
 	store := newFakeStore()
 	report, err := Run(context.Background(), store, runOpts(root))
-	if err != nil || report.ProjectsImported != 2 {
+	if err != nil || report.ProjectsImported != 3 {
 		t.Fatalf("import: %+v, %v", report, err)
 	}
-	if got := store.projects["fits"].Config.AgentRules; got != " "+atLimit+" " {
-		t.Fatalf("rules at the trimmed byte limit were changed, got %d bytes", len(got))
+	fits := store.projects["fits"].Config
+	if fits.AgentRules != " "+atLimit+" " || fits.OrchestratorRules != " "+atLimit+" " {
+		t.Fatalf("inline rules changed at the trimmed byte limit: worker %d bytes, orchestrator %d bytes", len(fits.AgentRules), len(fits.OrchestratorRules))
 	}
-	if store.projects["exceeds"].Config.AgentRules != "" || !strings.Contains(strings.Join(report.Notes, "\n"), "exceeds: agentRules dropped: worker rules exceed 32768 bytes") {
-		t.Fatalf("oversized rules were not dropped and reported: %+v", report)
+	if fits.AgentRulesFile != "docs/worker.md" || fits.OrchestratorRulesFile != "docs/orchestrator.md" {
+		t.Fatalf("rules files changed: worker %q, orchestrator %q", fits.AgentRulesFile, fits.OrchestratorRulesFile)
+	}
+	for _, id := range []string{"exceeds", "absent"} {
+		cfg := store.projects[id].Config
+		if cfg.AgentRules != "" || cfg.AgentRulesFile != "" || cfg.OrchestratorRules != "" || cfg.OrchestratorRulesFile != "" {
+			t.Fatalf("%s: invalid or absent fields were imported", id)
+		}
+	}
+	if len(report.Notes) != 4 {
+		t.Fatalf("expected four validation notes: %v", report.Notes)
+	}
+	notes := strings.Join(report.Notes, "\n")
+	for _, field := range []string{"agentRules", "agentRulesFile", "orchestratorRules", "orchestratorRulesFile"} {
+		if !strings.Contains(notes, "exceeds: "+field+" dropped:") {
+			t.Errorf("missing validation note for %s: %v", field, report.Notes)
+		}
 	}
 }
 
