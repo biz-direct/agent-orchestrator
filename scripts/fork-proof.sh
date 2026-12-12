@@ -73,7 +73,26 @@ find_node22() {
   return 1
 }
 
+# The frontend tsconfig maps @aoagents/product-ui to its source, whose imports
+# resolve from packages/product-ui/node_modules, so a fresh clone needs both.
+npm_deps_current() {
+  [ -d "$1/node_modules" ] && npm ls --prefix "$1" --all >/dev/null 2>&1
+}
+
+install_product_ui() {
+  npm_deps_current packages/product-ui && return 0
+  npm ci --prefix packages/product-ui
+}
+
+check_frontend_deps() {
+  npm_deps_current frontend && return 0
+  printf 'frontend/node_modules is missing or does not match package-lock.json; run npm ci (or npm run dev:warm) in frontend/\n'
+  return 1
+}
+
 frontend() {
+  step "frontend dependencies installed" check_frontend_deps
+  step "product UI dependencies (packages/product-ui)" install_product_ui
   step "frontend typecheck" npm --prefix frontend run typecheck
   if [ "$(node -p 'process.versions.node.split(".")[0]')" = "22" ]; then
     step "frontend unit tests" bash -c 'cd frontend && npx vitest run --config vite.renderer.config.ts'
