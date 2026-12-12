@@ -430,3 +430,72 @@ func TestInstallManaged_RefreshesItsOwnCopyAndKeepsAForeignOne(t *testing.T) {
 		t.Fatal("install replaced a using-ao folder the user made after removing ours")
 	}
 }
+
+// The orchestrator guide and the worker-host guide teach placement, the
+// overrides, refusals that are retried or raised and never worked around,
+// reviving a destroyed remote worker, server refresh and updates, and raising
+// stuck or slot-holding workers with the user.
+func TestEmbeddedGuidanceTeachesRemoteWorkers(t *testing.T) {
+	read := func(name string) string {
+		body, err := files.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return strings.Join(strings.Fields(string(body)), " ")
+	}
+	catalog := read("using-ao/SKILL.md")
+	for _, required := range []string{
+		"[commands/worker-host.md](commands/worker-host.md)",
+		`"Remote workers" in [commands/orchestrator.md](commands/orchestrator.md)`,
+	} {
+		if !strings.Contains(catalog, required) {
+			t.Errorf("SKILL.md missing %q", required)
+		}
+	}
+	_, section, ok := strings.Cut(read("using-ao/commands/orchestrator.md"), "## Remote workers")
+	if !ok {
+		t.Fatal("orchestrator guide has no remote workers section")
+	}
+	section, _, _ = strings.Cut(section, " ## ")
+	for _, required := range []string{
+		"[worker-host.md](worker-host.md)",
+		"`ao worker-host placement`",
+		"`--local`, `--worker-host <name>` or `--worker-host pool`",
+		"never falls back",
+		"never work around it",
+		"`ao worker-host refresh <name>`",
+		"`ao worker-host update <name>`",
+		"Raise a stuck worker, or one idle with no PR, with the user",
+		"`ao session restore <id>` revives a destroyed remote worker",
+	} {
+		if !strings.Contains(section, required) {
+			t.Errorf("orchestrator remote workers section missing %q", required)
+		}
+	}
+	if words := len(strings.Fields(section)); words > 250 {
+		t.Errorf("orchestrator remote workers section is %d words; leave details to worker-host.md", words)
+	}
+	guide := read("using-ao/commands/worker-host.md")
+	for _, required := range []string{
+		"ao worker-host placement set <local|<server>|pool <server>...|default> [--project <id>]",
+		"| `--local` (same as `--worker-host local`) |",
+		"| `--worker-host pool` |",
+		"never falls back to this computer or another server",
+		"`WORKER_HOST_FULL`",
+		"`WORKER_HOST_POOL_UNAVAILABLE`",
+		"`WORKER_HOST_NEEDS_SIGN_IN`",
+		"`WORKER_HOST_NEEDS_UPDATE`",
+		"`WORKER_HOST_BRANCH_NOT_PUSHED`",
+		"Retry or raise a refusal; never work around it.",
+		"raise it with the user, who decides whether to kill it",
+		"`ao session restore <id>` brings a destroyed remote worker back on the same server",
+		"`WORKER_HOST_SESSION_EXPIRED`",
+		"`refresh [name]` checks now",
+		"never pass `--force` on your own",
+		"`auto-update on`",
+	} {
+		if !strings.Contains(guide, required) {
+			t.Errorf("worker-host guide missing %q", required)
+		}
+	}
+}

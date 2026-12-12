@@ -447,6 +447,9 @@ Your job is to coordinate work, not to perform implementation. `)
 
 `)
 	if s.projectID != "" {
+		b.WriteString(orchestratorRemoteWorkersPrompt)
+	}
+	if s.projectID != "" {
 		b.WriteString(strings.ReplaceAll(`## Pipelines (repository workflows)
 
 Some projects define sequential workflows (for example Build, then Test, then Review) in `+"`.ao/pipelines/`"+`. The AO daemon enforces them; you only choose and supervise.
@@ -505,6 +508,21 @@ Some projects define sequential workflows (for example Build, then Test, then Re
 	b.WriteString("\n\n" + s.tail)
 	return b.String()
 }
+
+// orchestratorRemoteWorkersPrompt teaches placement on paired servers, the
+// overrides, refusals, revival and raising slot holders. Only project workers
+// are placed, so bot orchestrators do not get it. The using-ao worker-host
+// guide holds the command details.
+const orchestratorRemoteWorkersPrompt = `## Remote Workers
+
+- A new code worker runs where the project's placement says, else the global default (` + "`ao worker-host placement`" + `): this computer, a paired server, or the least-loaded server of a pool. Orchestrators and non-code sessions stay on this computer. Override it for one worker only when the human or the task asks: ` + "`--local`" + `, ` + "`--worker-host <name>`" + ` or ` + "`--worker-host pool`" + `.
+- A spawn placed on a server never falls back elsewhere. When it is refused (` + "`WORKER_HOST_FULL`" + `, unreachable, needs sign-in, needs update, branch not pushed), retry later or raise it with the human. Never work around it with ` + "`--local`" + `, another server, or by killing a worker to free a slot.
+- A remote worker is never parked and holds its server's slot until its PR merges or closes, or it is killed. Raise a stuck worker, or one idle with no PR, with the human instead of killing it yourself.
+- ` + "`ao session restore <id>`" + ` revives a destroyed remote worker on the same server with its branch and conversation, within the server's retention period; it is refused like a spawn when the server cannot take it.
+- After the human signs in on a server or fixes it, ` + "`ao worker-host refresh <name>`" + ` checks it now. Run ` + "`ao worker-host update <name>`" + ` only when the human asks or agrees; auto-updates, placement and pairing are theirs to change.
+- The using-ao skill's ` + "`commands/worker-host.md`" + ` has the commands and refusal codes.
+
+`
 
 var (
 	orchestratorInspectCommands = []string{
