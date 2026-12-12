@@ -175,3 +175,21 @@ func (s *Store) IsSessionDelegated(ctx context.Context, id domain.SessionID) (bo
 	}
 	return delegated, nil
 }
+
+// ListTerminatedDelegatedSessions lists the terminated sessions another AO
+// daemon started, each with when it was terminated.
+func (s *Store) ListTerminatedDelegatedSessions(ctx context.Context) ([]domain.ArchivedSession, error) {
+	rows, err := s.qr.ListTerminatedDelegatedSessions(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list terminated delegated sessions: %w", err)
+	}
+	out := make([]domain.ArchivedSession, 0, len(rows))
+	for _, row := range rows {
+		terminatedAt := row.UpdatedAt
+		if row.TerminatedAt.Valid {
+			terminatedAt = row.TerminatedAt.Time
+		}
+		out = append(out, domain.ArchivedSession{ID: row.ID, ArchivedAt: terminatedAt})
+	}
+	return out, nil
+}
