@@ -10621,6 +10621,54 @@ paths:
         device's own token
       tags:
       - mobile
+  /api/v1/remote-host/projects/{id}:
+    delete:
+      operationId: removeRemoteHostProject
+      parameters:
+      - description: The host project's id, <server>-<project>.
+        in: path
+        name: id
+        required: true
+        schema:
+          description: The host project's id, <server>-<project>.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoveHostProjectCloneResult'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove a project a controller cloned on this worker host, with its
+        folder under ~/ao-projects, so the controller's next spawn clones its current
+        origin. Refused with HOST_PROJECT_HAS_LIVE_SESSIONS while the project has
+        live sessions, and HOST_PROJECT_NOT_MANAGED for a project outside ~/ao-projects/{id}
+      tags:
+      - identity
   /api/v1/remote-host/update:
     get:
       operationId: getRemoteHostUpdate
@@ -24320,6 +24368,73 @@ paths:
         does not answer
       tags:
       - worker-hosts
+  /api/v1/worker-hosts/{name}/projects/{projectId}/reset:
+    post:
+      operationId: resetWorkerHostProject
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      - description: This computer's project id; the server's copy is <name>-<projectId>.
+        in: path
+        name: projectId
+        required: true
+        schema:
+          description: This computer's project id; the server's copy is <name>-<projectId>.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostProjectReset'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Remove a server's copy of a project (its registration and clone), so
+        the next spawn there clones the project's current origin. Refused with WORKER_HOST_PROJECT_HAS_LIVE_WORKERS
+        (listing them) while workers of the project run there, and with WORKER_HOST_NEEDS_UPDATE
+        on a server from before worker-host protocol 2
+      tags:
+      - worker-hosts
   /api/v1/worker-hosts/{name}/refresh:
     post:
       operationId: refreshWorkerHost
@@ -37407,6 +37522,19 @@ components:
       - supported
       - state
       type: object
+    RemoveHostProjectCloneResult:
+      properties:
+        projectId:
+          type: string
+        removedFolder:
+          type: boolean
+        unregistered:
+          type: boolean
+      required:
+      - projectId
+      - unregistered
+      - removedFolder
+      type: object
     RemoveProjectResult:
       properties:
         projectId:
@@ -42420,6 +42548,34 @@ components:
       required:
       - state
       type: object
+    WorkerHostProjectReset:
+      properties:
+        endedWorkers:
+          description: 'This computer''s ended workers of the project there, now gone:
+            they can no longer be restored.'
+          items:
+            type: string
+          type: array
+        host:
+          type: string
+        hostProjectId:
+          description: The server's project id, <host>-<projectId>.
+          type: string
+        projectId:
+          type: string
+        removedFolder:
+          description: The server deleted its clone folder.
+          type: boolean
+        unregistered:
+          description: The server had the project registered and removed it.
+          type: boolean
+      required:
+      - host
+      - projectId
+      - hostProjectId
+      - unregistered
+      - removedFolder
+      type: object
     WorkerHostResponse:
       properties:
         host:
@@ -42484,6 +42640,13 @@ components:
           type: integer
         name:
           type: string
+        projects:
+          description: This computer's projects linked to a copy on the host; POST
+            /api/v1/worker-hosts/{name}/projects/{projectId}/reset removes a copy,
+            and the project's next spawn there clones it again.
+          items:
+            type: string
+          type: array
         protocolVersion:
           description: Worker-host protocol the host last announced; 0 for a release
             from before protocol versions.

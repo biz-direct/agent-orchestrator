@@ -298,6 +298,8 @@ var safeErrorCodes = map[string]struct{}{
 	"DEVICE_UNPAIR_FAILED":                {},
 	"EVENT_CURSOR_FAILED":                 {},
 	"HOST_UPDATE_FAILED":                  {},
+	"HOST_PROJECT_REMOVE_FAILED":          {},
+	"HOST_PROJECT_FOLDER_REMOVE_FAILED":   {},
 	"LINK_PREVIEW_FETCH_FAILED":           {},
 	"MOBILE_BROWSER_CONTROL":              {},
 	"MOBILE_DISABLE":                      {},

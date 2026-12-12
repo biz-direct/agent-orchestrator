@@ -193,7 +193,9 @@ func (h *hostSettings) get() string {
 
 type localRules string
 
-func (r localRules) GlobalWorkerRules(context.Context) (string, error) { return string(r), nil }
+func (r localRules) Get(context.Context) (settingssvc.Snapshot, error) {
+	return settingssvc.Snapshot{GlobalWorkerRules: string(r)}, nil
+}
 
 // The controller's worker-host client is run against a real daemon API, so
 // the fake host the other tests use cannot drift from the real contract.

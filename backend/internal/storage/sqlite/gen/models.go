@@ -528,8 +528,9 @@ type CrewBatonEvent struct {
 }
 
 type DelegatedSession struct {
-	SessionID         string
-	ControllerAccount string
+	SessionID           string
+	AutoParkIdleMinutes int64
+	ControllerAccount   string
 }
 
 type DeletedSessionAccountUsage struct {
@@ -1455,6 +1456,7 @@ type WorkerHostSession struct {
 	SyncedAt        sql.NullTime
 	Gone            int64
 	PoolChoice      string
+	GoneReason      string
 }
 
 type WorkspaceRepo struct {

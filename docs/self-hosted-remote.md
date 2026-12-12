@@ -367,6 +367,50 @@ are `GET`/`PATCH /api/v1/worker-host-settings` and `autoUpdate` on
   again after an hour, so a release published later is picked up. A check
   that gets no answer within 15 seconds waits for the next pass.
 
+### Reset a server's copy of a project
+
+The first spawn of a project on a server clones its `origin` there as the
+project `<server>-<project>`, in `~/ao-projects/<server>-<project>`. When the
+project's `origin` later moves to a different repository, spawns there are
+refused with `WORKER_HOST_PROJECT_MISMATCH`. Remove the server's copy from this
+computer, with no shell on the server, and the next spawn clones the current
+`origin`:
+
+```sh
+ao worker-host project reset vm --project app
+```
+
+In the desktop app, **Settings → Servers** offers **Reset project copy** on a
+server that has copies of this computer's projects (`projects` in
+`GET /api/v1/worker-hosts/{name}`); pick the project and confirm. The route is
+`POST /api/v1/worker-hosts/{name}/projects/{projectId}/reset`.
+
+- It is refused with `WORKER_HOST_PROJECT_HAS_LIVE_WORKERS`, listing them,
+  while a worker of the project that this computer started runs on the server
+  (the server is read again first, so a worker that already finished does not
+  block) or a spawn there is starting. The server refuses on its own while any
+  session of that project is live there, whoever started it.
+- The server unregisters `<server>-<project>` (as `ao project rm` does) and
+  deletes `~/ao-projects/<server>-<project>`, through its
+  `DELETE /api/v1/remote-host/projects/{id}` route. It removes only a project
+  registered inside that folder, and only a folder that holds no other
+  project (`HOST_PROJECT_NOT_MANAGED`), so a project added on the server itself
+  is never touched.
+- It is also refused with `WORKER_HOST_PROJECT_HAS_UNPUSHED_BRANCHES` while
+  any local branch in the server's copy has commits that are on no remote, or
+  cannot be checked (the same `git rev-list <branch> --not --remotes` check
+  the retention clean-up uses). The refusal lists each branch with the
+  sessions that worked on it, such as an ended worker that can still be
+  restored: restore it and push its branch, then reset again.
+- After a reset, this computer's ended workers of the project there are
+  marked gone, with the reset as the reason, so they are no longer offered
+  for restore (`WORKER_HOST_SESSION_GONE`). The reset lists them
+  (`endedWorkers`). This computer keeps its link to the server's project, so
+  the next spawn clones the current `origin` under the same id.
+- The route came with worker-host protocol 2. A server on an older release is
+  marked "needs update" and the reset is refused with
+  `WORKER_HOST_NEEDS_UPDATE`; update it first (`ao worker-host update`).
+
 ### Pair and use a server
 
 The host serves its authenticated listener on the local network. A new install
@@ -386,6 +430,8 @@ ao worker-host set vm --worker-limit 2 --retention-days 30 --idle-notice 2h
 ao spawn --worker-host vm --project <project-id> --name "task" --prompt "..."
 ao session ls                         # remote workers show their server in HOST
 ao send --session <session> --message "..."
+ao session park <session>
+ao session wake <session>
 ao session kill <session>             # the branch is kept on the host
 ao session restore <session>
 ao worker-host rm vm                  # forgets the host; its sessions keep running
@@ -394,6 +440,10 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
 - AO connects straight to the host's LAN address; no tunnel is needed. Pairing
   pins the host's identity, every call checks it, and pairing this computer's
   own daemon is refused.
+- Compatible servers park and wake workers started from this computer.
+  The server applies this computer's global auto-park setting and project
+  override when a worker is placed or restored, and this computer shows the
+  parked state. A parked worker still counts toward the server's worker limit.
 - Each host has a state, checked about every 30 seconds: **connected**,
   **unreachable** (no answer, a different machine at that address, or the host
   no longer accepts this computer's credential), **needs update** (see below),
@@ -473,9 +523,11 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   same repository id (a rename or transfer; the host's clone still reaches it
   through GitHub's redirect). Any other origin is refused with
   `WORKER_HOST_PROJECT_MISMATCH`, naming both URLs: set origin back, or, once
-  no worker of the project runs there, run `ao project rm <host>-<project> -y`
-  and `rm -rf ~/ao-projects/<host>-<project>` on the host, and the next spawn
-  clones the new origin.
+  no worker of the project runs there, reset the host's copy from this
+  computer (`ao worker-host project reset <host> --project <project>`, or
+  **Reset project copy** in Settings → Servers; see
+  [Reset a server's copy of a project](#reset-a-servers-copy-of-a-project)),
+  and the next spawn clones the new origin.
 - Before a remote spawn AO checks what would otherwise fail later, and refuses
   with its own code and nothing started: `WORKER_HOST_UNREACHABLE` (the host
   does not answer), `WORKER_HOST_NEEDS_SIGN_IN` (naming GitHub or a coding
@@ -493,7 +545,8 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   unreachable.
 - A host announces a worker-host protocol version, which changes only when
   the contract between this computer and its hosts changes, not with every
-  release. A host on a version this computer does not support, or on a release
+  release; version 2 added the project reset route. A host on a version this
+  computer does not support, or on a release
   from before protocol versions, is marked "needs update": new workers and
   restores there are refused with `WORKER_HOST_NEEDS_UPDATE`, while workers
   already running there can still be listed, messaged and killed. A host on an

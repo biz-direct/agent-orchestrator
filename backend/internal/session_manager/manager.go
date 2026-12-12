@@ -1433,6 +1433,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		rec = prep.record
 	} else {
 		seed := m.seedRecord(cfg, project.Config, m.clock())
+		seed.DelegatedAutoParkIdleMinutes = cfg.DelegatedAutoParkIdleMinutes
+		seed.DelegatedControllerAccount = cfg.DelegatedControllerAccount
 		seed.Metadata.Model = resolvedSelection.Model
 		seed.Metadata.Effort = resolvedSelection.Effort
 		if cfg.ParentSessionID != "" {
@@ -2080,6 +2082,9 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	resolved := applySpawnAgentConfig(base, requested)
 	modelChangedWithoutExplicitEffort := requested.Model != "" && requested.Model != base.Model &&
 		!cfg.EffortOverride && requested.Effort == ""
+	if cfg.Harness == domain.HarnessCodex {
+		resolved.Model = m.codexCatalogModelID(ctx, cfg.ProjectID, resolved.Model)
+	}
 	// Role or project settings may carry a stale Pi, Prime Agent, OMP, or Open
 	// Interpreter effort that the selected model does not advertise. Clear it instead of failing
 	// the launch; terminals let the CLI judge levels the catalog cannot confirm.
@@ -2226,6 +2231,37 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		return ports.AgentConfig{}, errors.Errorf("%w %q for model %q", ports.ErrUnsupportedEffort, resolved.Effort, modelID)
 	}
 	return resolved, nil
+}
+
+// codexCatalogModelID turns a Codex model named by its display name, or by
+// its id in another case, into the id the saved catalog lists, such as
+// "GPT-6.2-Sol" into "gpt-6.2-sol". Codex takes only ids, and a display name
+// can reach a launch from settings written elsewhere, such as a project
+// config a controller synced to this worker host (#178). A model the catalog
+// does not list, or a catalog that cannot be read, leaves it as it is: Codex
+// has the final say. Only the saved catalog is read; a spawn never waits on
+// live discovery.
+func (m *Manager) codexCatalogModelID(ctx context.Context, projectID domain.ProjectID, model string) string {
+	trimmed := strings.TrimSpace(model)
+	if trimmed == "" || m.modelCatalog == nil {
+		return model
+	}
+	catalog, err := m.modelCatalog.Models(ctx, string(domain.HarnessCodex), string(projectID), false)
+	if err != nil {
+		return model
+	}
+	byID, byLabel := "", ""
+	for _, item := range catalog.Models {
+		switch {
+		case item.ID == trimmed:
+			return item.ID
+		case byID == "" && strings.EqualFold(item.ID, trimmed):
+			byID = item.ID
+		case byLabel == "" && strings.EqualFold(strings.TrimSpace(item.Label), trimmed):
+			byLabel = item.ID
+		}
+	}
+	return cmp.Or(byID, byLabel, model)
 }
 
 // codexAccountHomes resolves the CODEX_HOME a Codex session runs under on an
@@ -3937,8 +3973,10 @@ type chatModelSaver interface {
 // RestoreSettings are the model and effort a restore relaunches on in place
 // of the saved ones. Empty fields keep the saved choice.
 type RestoreSettings struct {
-	Model  string
-	Effort string
+	Model                        string
+	Effort                       string
+	DelegatedAutoParkIdleMinutes *int
+	DelegatedControllerAccount   string
 }
 
 // RestoreWithSettings restores as RestoreWithMode does, on picks validated as
@@ -3973,7 +4011,7 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 	}
 	picks.Model, picks.Effort = strings.TrimSpace(picks.Model), strings.TrimSpace(picks.Effort)
 	savePicks := func() error { return nil }
-	if picks != (RestoreSettings{}) {
+	if picks.Model != "" || picks.Effort != "" {
 		// Checked before anything is written, so a refused pick changes nothing.
 		if !rec.IsTerminated {
 			return RestoreResult{}, errors.Errorf("restore %s: %w", id, ErrNotRestorable)
@@ -4032,6 +4070,14 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
+	}
+	marker, canMark := m.store.(interface {
+		MarkSessionDelegated(context.Context, domain.SessionID, int, string) error
+	})
+	if idle := picks.DelegatedAutoParkIdleMinutes; idle != nil && canMark {
+		if err := marker.MarkSessionDelegated(ctx, id, *idle, picks.DelegatedControllerAccount); err != nil {
+			return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
+		}
 	}
 	if rec.NeedsImportResume() {
 		// Restore pending imports to idle; opening the chat performs native adoption.

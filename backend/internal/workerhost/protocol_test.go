@@ -137,6 +137,8 @@ func TestUpdateCommandNamesTheControllerRelease(t *testing.T) {
 // the settings as an invalid body.
 var syncedSettingsShapes = map[int]string{
 	1: "c92325fde6cdbb1a",
+	2: "c92325fde6cdbb1a",
+	3: "1f93517543507b06",
 }
 
 func TestSyncedSettingsShapeChangesBumpTheProtocol(t *testing.T) {
@@ -153,6 +155,9 @@ func TestSyncedSettingsShapeChangesBumpTheProtocol(t *testing.T) {
 			t.Fatalf("synced field %q is not a project config field", name)
 		}
 		lines = append(lines, settingsShape(field.Type, name, map[reflect.Type]bool{})...)
+	}
+	if ProtocolVersion >= parkingProtocolVersion {
+		lines = append(lines, "placement header "+domain.WorkerAutoParkIdleHeader+": integer minutes, zero disables")
 	}
 	sort.Strings(lines)
 	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))

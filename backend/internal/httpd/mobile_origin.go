@@ -7,7 +7,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 )
 
-const hostUpdatePath = "/api/v1/remote-host/update"
+const (
+	hostUpdatePath   = "/api/v1/remote-host/update"
+	hostProjectsPath = "/api/v1/remote-host/projects/"
+)
 
 // Mobile controls create remote access and disclose pairing credentials. They
 // require exact renderer origins even when other APIs allow paired mobile clients.
@@ -25,7 +28,7 @@ func mobileControlOriginMiddleware(allowedOrigins []string) func(http.Handler) h
 	allowed := exactAllowedOrigins(allowedOrigins)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			hostUpdate := r.URL.Path == hostUpdatePath || r.URL.Path == hostUpdatePath+"/check"
+			hostUpdate := r.URL.Path == hostUpdatePath || r.URL.Path == hostUpdatePath+"/check" || strings.HasPrefix(r.URL.Path, hostProjectsPath)
 			if !remoteAccessControlPath(r.URL.Path) && !hostUpdate {
 				next.ServeHTTP(w, r)
 				return
@@ -41,7 +44,7 @@ func mobileControlOriginMiddleware(allowedOrigins []string) func(http.Handler) h
 			if !trusted {
 				message := "Origin is not allowed to manage remote access or agent tokens"
 				if hostUpdate {
-					message = "Origin is not allowed to update this host"
+					message = "Origin is not allowed to update this host or its projects"
 				}
 				envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "ORIGIN_FORBIDDEN", message, nil)
 				return

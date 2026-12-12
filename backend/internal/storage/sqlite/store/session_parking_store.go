@@ -144,10 +144,12 @@ func parkingFromRow(row gen.SessionParking) domain.SessionParking {
 
 // MarkSessionDelegated records that another AO daemon started the session
 // through the LAN listener.
-func (s *Store) MarkSessionDelegated(ctx context.Context, id domain.SessionID, controllerAccount string) error {
+func (s *Store) MarkSessionDelegated(ctx context.Context, id domain.SessionID, idleMinutes int, controllerAccount string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.MarkSessionDelegated(ctx, gen.MarkSessionDelegatedParams{SessionID: string(id), ControllerAccount: controllerAccount}); err != nil {
+	if err := s.qw.MarkSessionDelegated(ctx, gen.MarkSessionDelegatedParams{
+		SessionID: string(id), AutoParkIdleMinutes: int64(idleMinutes), ControllerAccount: controllerAccount,
+	}); err != nil {
 		return errors.Errorf("mark session %s delegated: %w", id, err)
 	}
 	return nil
@@ -165,15 +167,15 @@ func (s *Store) DelegatingController(ctx context.Context, id domain.SessionID) (
 	return owner, true, nil
 }
 
-// ListDelegatedSessions lists the sessions another AO daemon started.
-func (s *Store) ListDelegatedSessions(ctx context.Context) ([]domain.SessionID, error) {
-	ids, err := s.qr.ListDelegatedSessions(ctx)
+// ListDelegatedSessions lists the sessions another AO daemon started and their idle periods.
+func (s *Store) ListDelegatedSessions(ctx context.Context) (map[domain.SessionID]time.Duration, error) {
+	rows, err := s.qr.ListDelegatedSessions(ctx)
 	if err != nil {
 		return nil, errors.Errorf("list delegated sessions: %w", err)
 	}
-	out := make([]domain.SessionID, len(ids))
-	for i, id := range ids {
-		out[i] = domain.SessionID(id)
+	out := make(map[domain.SessionID]time.Duration, len(rows))
+	for _, row := range rows {
+		out[domain.SessionID(row.SessionID)] = time.Duration(row.AutoParkIdleMinutes) * time.Minute
 	}
 	return out, nil
 }

@@ -504,12 +504,14 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	// Parking stops an agent and then records it as parked: a client that
 	// hangs up must not cancel it between the two.
 	pressure := c.relieveSpawnPressure(context.WithoutCancel(r.Context()))
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(workerPlacementContext(r), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(workerPlacementContext(r), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, ControllerPlaced: controllerPlaced(r), TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
+		DelegatedAutoParkIdleMinutes: delegatedAutoParkIdleMinutes(r),
+		DelegatedControllerAccount:   c.delegatedControllerAccount(r),
+	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	c.markDelegated(r, sess.ID)
 	resp := SpawnSessionResponse{Session: sessionView(r, c.HostID, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes, Placement: placement, Pressure: pressure}
 	if c.Pipelines != nil && in.Kind == domain.KindWorker && sess.ProjectID != "" {
 		requester := domain.PipelineRequestedByUser
@@ -2560,12 +2562,13 @@ func (c *SessionsController) restore(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	picks.DelegatedAutoParkIdleMinutes = delegatedAutoParkIdleMinutes(r)
+	picks.DelegatedControllerAccount = c.delegatedControllerAccount(r)
 	out, err := c.Svc.RestoreWithSettings(workerPlacementContext(r), sessionID(r), picks)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	c.markDelegated(r, sessionID(r))
 	envelope.WriteJSON(w, http.StatusOK, RestoreSessionResponse{OK: true, SessionID: sessionID(r), RestoreMode: out.Mode, Session: sessionView(r, c.HostID, out.Session)})
 }
 
@@ -2658,13 +2661,6 @@ func (c *SessionsController) parker(w http.ResponseWriter, r *http.Request, rout
 }
 
 func (c *SessionsController) park(w http.ResponseWriter, r *http.Request) {
-	parker, ok := c.parker(w, r, "/api/v1/sessions/{sessionId}/park")
-	if !ok {
-		return
-	}
-	if c.refuseRemote(w, r, "park") {
-		return
-	}
 	var in ParkSessionRequest
 	if err := decodeJSON(r, &in); err != nil && !errors.Is(err, io.EOF) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
@@ -2672,6 +2668,13 @@ func (c *SessionsController) park(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(in.Note) > maxParkNoteBytes {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "PARK_NOTE_TOO_LONG", "The note is longer than 4096 bytes", nil)
+		return
+	}
+	if c.forwardedToRemote(w, r, http.MethodPost, "park", in) {
+		return
+	}
+	parker, ok := c.parker(w, r, "/api/v1/sessions/{sessionId}/park")
+	if !ok {
 		return
 	}
 	session, err := parker.Park(r.Context(), sessionID(r), in.Note, in.WakeAt)
@@ -2683,11 +2686,11 @@ func (c *SessionsController) park(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *SessionsController) wake(w http.ResponseWriter, r *http.Request) {
-	parker, ok := c.parker(w, r, "/api/v1/sessions/{sessionId}/wake")
-	if !ok {
+	if c.forwardedToRemote(w, r, http.MethodPost, "wake", nil) {
 		return
 	}
-	if c.refuseRemote(w, r, "wake") {
+	parker, ok := c.parker(w, r, "/api/v1/sessions/{sessionId}/wake")
+	if !ok {
 		return
 	}
 	session, err := parker.Wake(r.Context(), sessionID(r))
@@ -4189,10 +4192,6 @@ func (c *SessionsController) listKeptArtifacts(w http.ResponseWriter, r *http.Re
 	envelope.WriteJSON(w, http.StatusOK, ListKeptArtifactsResponse{Sets: out})
 }
 
-// markDelegated records a session a controller placed on this host: it says
-// so with WorkerPlacementHeader, over the LAN listener with an account token.
-// The header alone decides, because a person's own `ao spawn --host` and
-// desktop remotes use the same token; those workers are parked as usual.
 // relieveSpawnPressure parks idle workers before a spawn on this machine when
 // its memory pressure is critical, and says what it did. Nil when pressure
 // was not critical or the service cannot park.
@@ -4214,13 +4213,26 @@ func (c *SessionsController) relieveSpawnPressure(ctx context.Context) *SpawnPre
 	return out
 }
 
-func isWorkerPlacement(r *http.Request) bool {
+// controllerPlaced reports a spawn or restore a controller placed on this
+// host: WorkerPlacementHeader, over the LAN listener with an account token.
+func controllerPlaced(r *http.Request) bool {
 	return r.Header.Get(domain.WorkerPlacementHeader) == "1" && requestscope.IsLAN(r.Context()) &&
 		requestscope.CredentialFrom(r.Context()).Kind == requestscope.CredentialAccount
 }
 
+func delegatedAutoParkIdleMinutes(r *http.Request) *int {
+	if !controllerPlaced(r) {
+		return nil
+	}
+	minutes, err := strconv.Atoi(r.Header.Get(domain.WorkerAutoParkIdleHeader))
+	if err != nil || minutes < 0 || minutes > domain.MaxAutoParkIdleMinutes {
+		minutes = 0
+	}
+	return &minutes
+}
+
 func workerPlacementContext(r *http.Request) context.Context {
-	if !isWorkerPlacement(r) {
+	if !controllerPlaced(r) {
 		return r.Context()
 	}
 	orchestrator := strings.TrimSpace(r.Header.Get(domain.WorkerOrchestratorHeader))
@@ -4230,21 +4242,16 @@ func workerPlacementContext(r *http.Request) context.Context {
 	return sessionmanager.WithRemoteWorkerPrompt(r.Context(), orchestrator)
 }
 
-func (c *SessionsController) markDelegated(r *http.Request, id domain.SessionID) {
-	marker, ok := c.Svc.(interface {
-		MarkDelegated(context.Context, domain.SessionID, string) error
-	})
-	if !ok || !isWorkerPlacement(r) {
-		return
+func (c *SessionsController) delegatedControllerAccount(r *http.Request) string {
+	if !controllerPlaced(r) || c.MessageRelay == nil {
+		return ""
 	}
 	owner, err := controllerAccount(r, c.MessageRelay)
 	if err != nil {
-		slog.Default().Warn("spawn: could not read the delegated session's controller", "session_id", id, "err", err)
+		slog.Default().Warn("worker placement: could not read the controller account", "err", err)
 	}
-	if owner == "" && c.MessageRelay != nil {
-		owner = "unpaired"
+	if owner == "" {
+		return "unpaired"
 	}
-	if err := marker.MarkDelegated(context.WithoutCancel(r.Context()), id, owner); err != nil {
-		slog.Default().Warn("spawn: could not record a delegated session", "session_id", id, "err", err)
-	}
+	return owner
 }

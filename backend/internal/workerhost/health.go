@@ -44,7 +44,7 @@ func (s *Service) Check(ctx context.Context, name string) (HostView, error) {
 	if err := s.registry.RecordWorkerHostHealth(ctx, host.Name, host.Health); err != nil {
 		return HostView{}, err
 	}
-	return s.view(host), nil
+	return s.view(ctx, host), nil
 }
 
 func (s *Service) recordHealth(ctx context.Context, host domain.WorkerHost, health domain.WorkerHostHealth) {

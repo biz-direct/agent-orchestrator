@@ -18,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
@@ -40,6 +41,7 @@ type fakeHost struct {
 	actions []string
 	// placed lists the calls that carried the worker-placement header.
 	placed         []string
+	autoPark       []string
 	zones          []string
 	reports        []remoteReport
 	messages       []RelayMessage
@@ -110,6 +112,10 @@ type fakeHost struct {
 	expireKeep map[string]string
 	expireDays []int
 	noExpiry   bool
+	// resets records each project the controller asked the host to remove;
+	// unpushed, when set, are the branches the host refuses to lose.
+	resets   []string
+	unpushed []map[string]any
 }
 
 // set changes the fake host's state under its lock.
@@ -356,6 +362,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		if r.Header.Get(domain.WorkerPlacementHeader) == "1" {
 			f.placed = append(f.placed, "spawn")
 			f.zones = append(f.zones, r.Header.Get(clienttz.Header))
+			f.autoPark = append(f.autoPark, r.Header.Get(domain.WorkerAutoParkIdleHeader))
 		}
 		if refusal := f.spawnRefusal; refusal != nil {
 			f.mu.Unlock()
@@ -442,6 +449,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		if r.Header.Get(domain.WorkerPlacementHeader) == "1" {
 			f.placed = append(f.placed, r.PathValue("action"))
 			f.zones = append(f.zones, r.Header.Get(clienttz.Header))
+			f.autoPark = append(f.autoPark, r.Header.Get(domain.WorkerAutoParkIdleHeader))
 		}
 		f.calls = append(f.calls, r.PathValue("action"))
 		switch r.PathValue("action") {
@@ -461,9 +469,50 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		case "restore":
 			session["isTerminated"], session["status"] = false, "working"
 			write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": session["id"], "restoreMode": "resumed", "session": session})
+		case "park":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			session["parked"] = map[string]any{"reason": "manual", "note": body["note"], "wakeAt": body["wakeAt"]}
+			session["status"] = "parked"
+			write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": session["id"], "session": session})
+		case "wake":
+			delete(session, "parked")
+			session["status"] = "idle"
+			write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": session["id"], "session": session})
 		default:
 			write(w, http.StatusOK, map[string]any{"ok": true})
 		}
+	}))
+	mux.HandleFunc("DELETE /api/v1/remote-host/projects/{id}", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		id := r.PathValue("id")
+		f.resets = append(f.resets, id)
+		live := []string{}
+		for _, session := range f.sessions {
+			if session["projectId"] == id && session["isTerminated"] != true {
+				live = append(live, fmt.Sprint(session["id"]))
+			}
+		}
+		if len(live) > 0 {
+			write(w, http.StatusConflict, map[string]any{"code": "HOST_PROJECT_HAS_LIVE_SESSIONS", "message": "live", "details": map[string]any{"sessions": live}})
+			return
+		}
+		if len(f.unpushed) > 0 {
+			write(w, http.StatusConflict, map[string]any{"code": "HOST_PROJECT_HAS_UNPUSHED_BRANCHES",
+				"message": "The copy of project " + id + " has branches with commits that are on no remote, which removing it would lose: feat/x (vm-app-1)",
+				"details": map[string]any{"branches": f.unpushed}})
+			return
+		}
+		unregistered := false
+		for i, p := range f.projects {
+			if p["id"] == id {
+				f.projects = append(f.projects[:i], f.projects[i+1:]...)
+				unregistered = true
+				break
+			}
+		}
+		write(w, http.StatusOK, map[string]any{"projectId": id, "unregistered": unregistered, "removedFolder": unregistered})
 	}))
 	mux.HandleFunc("POST /api/v1/sessions/expire-delegated", authed(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -598,9 +647,15 @@ func (p fakeProjects) WorkerHostProject(_ context.Context, id string) (LocalProj
 }
 
 // fakeRules are this computer's global worker rules.
-type fakeRules struct{ rules string }
+type fakeRules struct {
+	rules   string
+	enabled bool
+	idle    int
+}
 
-func (r *fakeRules) GlobalWorkerRules(context.Context) (string, error) { return r.rules, nil }
+func (r *fakeRules) Get(context.Context) (settingssvc.Snapshot, error) {
+	return settingssvc.Snapshot{GlobalWorkerRules: r.rules, AutoPark: r.enabled, AutoParkIdleMinutes: r.idle}, nil
+}
 
 type fakeOrchestrators struct {
 	mu        sync.Mutex
@@ -1395,11 +1450,14 @@ func TestForgetChecksAgainBeforeCallingAServerGone(t *testing.T) {
 func TestRemoteSpawnAndRestoreSayTheWorkerIsPlacedByAController(t *testing.T) {
 	svc, host, _, _ := pairedWithClone(t)
 	svc.userTimeZone = func(context.Context) string { return "America/Edmonton" }
+	rules := &fakeRules{enabled: true, idle: 15}
+	svc.workerRules = rules
 	ctx := context.Background()
 	spawned, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	rules.enabled = false
 	if _, _, err := svc.RestoreRemoteSession(ctx, spawned.ID, RestoreInput{}); err != nil {
 		t.Fatal(err)
 	}
@@ -1410,6 +1468,9 @@ func TestRemoteSpawnAndRestoreSayTheWorkerIsPlacedByAController(t *testing.T) {
 	}
 	if strings.Join(host.zones, ",") != "America/Edmonton,America/Edmonton" {
 		t.Fatalf("time zones sent = %q, want the user's zone on spawn and restore", host.zones)
+	}
+	if got := strings.Join(host.autoPark, ","); got != "15,0" {
+		t.Fatalf("auto-park idle minutes sent on spawn and restore = %q, want 15,0", got)
 	}
 }
 

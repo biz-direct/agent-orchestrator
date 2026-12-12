@@ -159,7 +159,7 @@ func (s *Service) GetRemoteSession(ctx context.Context, sessionID string) (Remot
 		return RemoteSession{}, forwardFailure(err)
 	}
 	if synced.Mirror.Gone {
-		return RemoteSession{}, apierr.NotFound("SESSION_NOT_FOUND", goneMessage(host, sessionID))
+		return RemoteSession{}, apierr.NotFound("SESSION_NOT_FOUND", goneMessage(host, synced))
 	}
 	return s.remoteSessionOf(synced, state), nil
 }
@@ -343,7 +343,7 @@ func (s *Service) KillRemoteSession(ctx context.Context, sessionID string) error
 }
 
 // longHostActions restart the worker's agent on the host, so like restore they are not bound by requestTimeout.
-var longHostActions = map[string]bool{"resume-agent": true}
+var longHostActions = map[string]bool{"resume-agent": true, "wake": true}
 
 // UpdateRemoteSession forwards a session mutation to the worker's host and returns the updated worker and the host's answer.
 func (s *Service) UpdateRemoteSession(ctx context.Context, sessionID, method, action string, body any) (RemoteSession, json.RawMessage, error) {
@@ -353,6 +353,17 @@ func (s *Service) UpdateRemoteSession(ctx context.Context, sessionID, method, ac
 	}
 	if err := refuseUnreachable(host); err != nil {
 		return RemoteSession{}, nil, err
+	}
+	if action == "park" || action == "wake" {
+		version, err := hostProtocol(ctx, c)
+		if err != nil {
+			return RemoteSession{}, nil, forwardFailure(err)
+		}
+		if version < parkingProtocolVersion {
+			return RemoteSession{}, nil, apierr.Conflict("SESSION_ON_WORKER_HOST",
+				action+" is not supported for server workers on this host. Use ao send to reach the worker.",
+				map[string]any{"action": action})
+		}
 	}
 	path := "/api/v1/sessions/" + url.PathEscape(sessionID)
 	if action != "" {
@@ -408,7 +419,8 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		return RemoteSession{}, "", err
 	}
 	defer release(sessionID)
-	if err := s.syncWorkerRules(ctx, c, host.Name, worker.LocalProjectID, worker.RemoteProjectID); err != nil {
+	headers, err := s.syncWorkerRules(ctx, c, host.Name, worker.LocalProjectID, worker.RemoteProjectID)
+	if err != nil {
 		return RemoteSession{}, "", err
 	}
 	body := map[string]any{}
@@ -422,11 +434,10 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		RestoreMode string          `json:"restoreMode"`
 		Session     json.RawMessage `json:"session"`
 	}
-	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), s.placementHeaders(ctx, worker.LocalProjectID), body, &restored); err != nil {
+	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), headers, body, &restored); err != nil {
 		var remote *RemoteError
 		if errors.As(err, &remote) && remote.Status == http.StatusNotFound {
-			s.recordGone(ctx, worker)
-			return RemoteSession{}, "", goneRefusal(host, sessionID)
+			return RemoteSession{}, "", goneRefusal(host, s.recordGone(ctx, worker))
 		}
 		return RemoteSession{}, "", forwardFailure(err)
 	}
@@ -460,11 +471,11 @@ func forwardFailure(err error) error {
 	}
 	switch remote.Status {
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
-		return apierr.Invalid(code, message, nil)
+		return apierr.Invalid(code, message, remote.Details)
 	case http.StatusNotFound:
 		return apierr.NotFound(code, message)
 	case http.StatusConflict:
-		return apierr.Conflict(code, message, nil)
+		return apierr.Conflict(code, message, remote.Details)
 	case http.StatusForbidden:
 		return apierr.Forbidden(code, message)
 	case http.StatusTooManyRequests:
@@ -553,7 +564,8 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 	if err != nil {
 		return RemoteSession{}, true, err
 	}
-	if err := s.syncWorkerRules(ctx, c, host.Name, in.LocalProjectID, remoteProjectID); err != nil {
+	headers, err := s.syncWorkerRules(ctx, c, host.Name, in.LocalProjectID, remoteProjectID)
+	if err != nil {
 		return RemoteSession{}, true, err
 	}
 	clientRequestID := in.ClientRequestID
@@ -590,7 +602,10 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 	if sending != nil {
 		sending()
 	}
-	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", s.placementHeaders(ctx, in.LocalProjectID), request, &spawned); err != nil {
+	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", headers, request, &spawned); err != nil {
+		if translated, refusal := hostAccountRefusal(host.Name, in.Harness, err); translated {
+			return RemoteSession{}, true, refusal
+		}
 		return RemoteSession{}, refusedBeforeStart(err), forwardFailure(err)
 	}
 	facts := factsOf(spawned.Session)
@@ -751,9 +766,9 @@ func (s *Service) checkHostProjectRepo(ctx context.Context, hostName, remoteID, 
 	return apierr.Conflict("WORKER_HOST_PROJECT_MISMATCH",
 		fmt.Sprintf("Server %s already has project %s cloned from %s, but this project's origin is now %s, and AO cannot tell they are the same repository. "+
 			"If the origin change was a mistake, set it back (git remote set-url origin %s). "+
-			"Otherwise, once no worker of this project runs on %s, remove the server's copy so the next spawn clones the new origin: on the server run ao project rm %s -y, then rm -rf %s/%s.",
-			hostName, remoteID, hostRepo, local.Repo, hostRepo, hostName, remoteID, RemoteProjectsDir, remoteID),
-		map[string]any{"host": hostName, "projectId": local.ID, "hostProjectId": remoteID, "hostRepo": hostRepo, "origin": local.Repo})
+			"Otherwise, once no worker of this project runs on %s, reset the server's copy from this computer so the next spawn clones the new origin: ao worker-host project reset %s --project %s (or Reset project copy in Settings > Servers).",
+			hostName, remoteID, hostRepo, local.Repo, hostRepo, hostName, hostName, local.ID),
+		map[string]any{"host": hostName, "projectId": local.ID, "hostProjectId": remoteID, "hostRepo": hostRepo, "origin": local.Repo, "resetCommand": "ao worker-host project reset " + hostName + " --project " + local.ID})
 }
 
 // cloneOnHost clones a local project's origin as the host's project remoteID,

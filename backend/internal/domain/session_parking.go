@@ -21,12 +21,17 @@ const (
 )
 
 // WorkerPlacementHeader marks a spawn or restore that a controller sends to
-// the AO daemon it uses as a worker host, so that daemon leaves the session's
-// parking to the controller.
+// the AO daemon it uses as a worker host.
 const WorkerPlacementHeader = "X-AO-Worker-Placement"
 
 // WorkerOrchestratorHeader carries the controller's orchestrator id for the worker prompt.
 const WorkerOrchestratorHeader = "X-AO-Worker-Orchestrator"
+
+// WorkerAutoParkIdleHeader carries the controller's effective idle minutes, with zero meaning disabled.
+const WorkerAutoParkIdleHeader = "X-AO-Worker-Auto-Park-Idle-Minutes"
+
+// MaxAutoParkIdleMinutes bounds both global settings and worker idle overrides.
+const MaxAutoParkIdleMinutes = 24 * 60
 
 // SessionParking is the durable fact that AO stopped a worker's agent on
 // purpose, keeping what it needs to resume the exact conversation.

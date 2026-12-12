@@ -54,9 +54,9 @@ commands, refusal codes and server upkeep.
 - After the user signs in on a server or fixes it, `ao worker-host refresh
   <name>` checks it now. `ao worker-host update <name>`, `auto-update`,
   placement and pairing are the user's decisions.
-- A remote worker is never parked and holds its server's slot until its PR
-  merges or closes, or it is killed. Raise a stuck worker, or one idle with no
-  PR, with the user instead of killing it yourself.
+- A remote worker holds its server's slot until the session ends, including
+  while parked. Raise a stuck worker, or one idle with no PR, with the user
+  instead of killing it yourself.
 - `ao session restore <id>` revives a destroyed remote worker on the same
   server with its branch and conversation, within the server's retention
   period. It is refused like a spawn when the server cannot take it.
@@ -83,10 +83,8 @@ commands and their rules are in [session.md](session.md) (`ao session park`,
   its task.
 - `ao session pin <id>` keeps a worker from being parked automatically. Pin
   only one the user needs kept running.
-- Park and wake work only on workers on this computer; pin and unpin also
-  reach a worker on a paired server. A worker on a paired server
-  (`--worker-host`) is never parked and holds one of that server's slots
-  until it ends. It answers park or wake with
-  `SESSION_ON_WORKER_HOST` (`SESSION_NOT_FOUND` from an older daemon). Neither
-  means it ended, so do not respawn it: follow it up with `ao send`, and its
-  PR nudges still reach it.
+- Park, wake, pin and unpin also reach workers on compatible paired servers
+  (`--worker-host`). A server auto-parks workers using the controller’s parking
+  settings from spawn or restore. Older servers answer park or wake with
+  `SESSION_ON_WORKER_HOST`. Reach those workers with `ao send` and keep their
+  existing sessions.

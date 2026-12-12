@@ -73,7 +73,7 @@ func (s *Service) syncWorker(ctx context.Context, c *client, worker domain.Mirro
 }
 
 func (s *Service) recordSnapshot(ctx context.Context, worker domain.MirroredRemoteWorker, snapshot json.RawMessage) domain.MirroredRemoteWorker {
-	if len(snapshot) == 0 || factsOf(snapshot).ID != worker.SessionID {
+	if len(snapshot) == 0 || factsOf(snapshot).ID != worker.SessionID || worker.Mirror.GoneReason != "" {
 		return worker
 	}
 	now := s.now().UTC()

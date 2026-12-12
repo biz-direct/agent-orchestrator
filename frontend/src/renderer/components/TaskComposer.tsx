@@ -1068,7 +1068,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const selectedMode = mode || (modelTouched ? (catalogUsesModes ? catalogPick : "") : defaultModeForSelectedAgent);
 	const selectedModelOrMode = (selectedModel || selectedMode).trim();
 	const projectModelOrMode = projectModelForSelectedAgent || projectModeForSelectedAgent;
-	const requestedModel = isCloudProject
+	// Fork: a task picked onto a server runs that server's agent, whose models
+	// this computer's catalog does not know. Only a model the person picked is
+	// sent; otherwise the server starts on its own default and checks the model
+	// against its own agent (#178).
+	const runsOnServer = workerHost !== undefined && workerHost !== "local";
+	const requestedModel = runsOnServer
+		? (modelTouched && isConcreteModelID(selectedModelOrMode) ? selectedModelOrMode : undefined)
+		: isCloudProject
 		// A cloud task sends the model shown; Default sends none.
 		? (isConcreteModelID(selectedModelOrMode) ? selectedModelOrMode : undefined)
 		: isStandalone
@@ -1347,6 +1354,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// a preference, and remembering it would freeze it over the project's and
 	// the orchestrator's from then on. A local project saves what it always did.
 	const rememberedPreference = (on: "launch" | "agent-switch"): TaskComposerAgentPreference => {
+		const preference = preferenceToRemember(on);
+		// Fork: a task on a server sends no model unless one was picked (#178).
+		// That says nothing about this computer's choice, so an untouched
+		// server launch or agent switch keeps the remembered model and mode.
+		return runsOnServer && !modelTouched ? { ...preference, model: rememberedModel, mode: rememberedMode } : preference;
+	};
+	const preferenceToRemember = (on: "launch" | "agent-switch"): TaskComposerAgentPreference => {
 		const modelChosen = modelTouched || rememberedModelIsValid || rememberedModeIsValid;
 		if (!isCloudProject) {
 			const keepModel = on === "agent-switch" || modelChosen;

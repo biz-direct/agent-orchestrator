@@ -186,6 +186,9 @@ func (s *Service) claimFromPool(ctx context.Context, in SpawnInput, failed []dom
 			err = s.refuseHostState(ctx, host)
 		}
 		if err == nil {
+			err = s.refuseAgentSignIn(ctx, host, in.Harness)
+		}
+		if err == nil {
 			err = s.requireProtocol(ctx, c, host.Name)
 		}
 		if err != nil {

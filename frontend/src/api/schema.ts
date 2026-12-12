@@ -3848,6 +3848,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/remote-host/projects/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a project a controller cloned on this worker host, with its folder under ~/ao-projects, so the controller's next spawn clones its current origin. Refused with HOST_PROJECT_HAS_LIVE_SESSIONS while the project has live sessions, and HOST_PROJECT_NOT_MANAGED for a project outside ~/ao-projects/{id} */
+        delete: operations["removeRemoteHostProject"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/remote-host/update": {
         parameters: {
             query?: never;
@@ -7820,6 +7837,23 @@ export interface paths {
         head?: never;
         /** Forward a PATCH to a worker host for a remote worker's live view; the host's credential stays in this daemon. UPSTREAM_UNAVAILABLE when the host does not answer */
         patch: operations["patchWorkerHostLive"];
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}/projects/{projectId}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove a server's copy of a project (its registration and clone), so the next spawn there clones the project's current origin. Refused with WORKER_HOST_PROJECT_HAS_LIVE_WORKERS (listing them) while workers of the project run there, and with WORKER_HOST_NEEDS_UPDATE on a server from before worker-host protocol 2 */
+        post: operations["resetWorkerHostProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/worker-hosts/{name}/refresh": {
@@ -12945,6 +12979,11 @@ export interface components {
             target?: string;
             version: string;
         };
+        RemoveHostProjectCloneResult: {
+            projectId: string;
+            removedFolder: boolean;
+            unregistered: boolean;
+        };
         RemoveProjectResult: {
             projectId: string;
             removedStorageDir: boolean;
@@ -14912,6 +14951,18 @@ export interface components {
              */
             state: "current" | "waiting" | "retrying" | "newer" | "blocked";
         };
+        WorkerHostProjectReset: {
+            /** @description This computer's ended workers of the project there, now gone: they can no longer be restored. */
+            endedWorkers?: string[];
+            host: string;
+            /** @description The server's project id, <host>-<projectId>. */
+            hostProjectId: string;
+            projectId: string;
+            /** @description The server deleted its clone folder. */
+            removedFolder: boolean;
+            /** @description The server had the project registered and removed it. */
+            unregistered: boolean;
+        };
         WorkerHostResponse: {
             host: components["schemas"]["WorkerHostView"];
         };
@@ -14948,6 +14999,8 @@ export interface components {
             /** @description Live worker sessions on the host, whoever started them, counted as the worker limit counts them: from the newest listing, refreshed after each spawn, restore and stop from this computer and at each health check. */
             liveWorkers: number;
             name: string;
+            /** @description This computer's projects linked to a copy on the host; POST /api/v1/worker-hosts/{name}/projects/{projectId}/reset removes a copy, and the project's next spawn there clones it again. */
+            projects?: string[];
             /** @description Worker-host protocol the host last announced; 0 for a release from before protocol versions. */
             protocolVersion: number;
             /** @description Days a destroyed worker's conversation and branch are kept on the host. */
@@ -29118,6 +29171,65 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    removeRemoteHostProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The host project's id, <server>-<project>. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoveHostProjectCloneResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -45422,6 +45534,85 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    resetWorkerHostProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+                /** @description This computer's project id; the server's copy is <name>-<projectId>. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostProjectReset"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

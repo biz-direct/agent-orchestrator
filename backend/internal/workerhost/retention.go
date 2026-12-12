@@ -115,17 +115,24 @@ func (s *Service) refuseRevival(ctx context.Context, c *client, host domain.Work
 			details)
 	}
 	if worker.Mirror.Gone {
-		return goneRefusal(host, worker.SessionID)
+		return goneRefusal(host, worker)
 	}
 	return nil
 }
 
-func goneRefusal(host domain.WorkerHost, sessionID string) error {
-	return apierr.New(apierr.KindNotFound, "WORKER_HOST_SESSION_GONE", goneMessage(host, sessionID),
-		map[string]any{"host": host.Name, "sessionId": sessionID, "retentionDays": retentionDays(host)})
+func goneRefusal(host domain.WorkerHost, worker domain.MirroredRemoteWorker) error {
+	details := map[string]any{"host": host.Name, "sessionId": worker.SessionID, "retentionDays": retentionDays(host)}
+	if worker.Mirror.GoneReason != "" {
+		details["reason"] = worker.Mirror.GoneReason
+	}
+	return apierr.New(apierr.KindNotFound, "WORKER_HOST_SESSION_GONE", goneMessage(host, worker), details)
 }
 
-func goneMessage(host domain.WorkerHost, sessionID string) string {
+func goneMessage(host domain.WorkerHost, worker domain.MirroredRemoteWorker) string {
+	if reason := worker.Mirror.GoneReason; reason != "" {
+		return fmt.Sprintf("Server %s no longer has worker %s, so it is no longer available to restore: %s. Start a new worker instead.", host.Name, worker.SessionID, reason)
+	}
+	sessionID := worker.SessionID
 	return fmt.Sprintf("Server %s no longer has worker %s, so it is no longer available to restore: a destroyed worker is kept there for %d days and then deleted. Start a new worker instead.",
 		host.Name, sessionID, retentionDays(host))
 }
