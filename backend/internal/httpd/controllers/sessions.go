@@ -450,9 +450,13 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		placement, in.WorkerHost = spawnPlacement(placed), placed.Host
+		if len(placed.Pool) > 0 {
+			c.spawnRemote(w, r, in, "", placed.Pool, placement)
+			return
+		}
 	}
 	if host := remoteSpawnHost(in); host != "" {
-		c.spawnRemote(w, r, in, host, placement)
+		c.spawnRemote(w, r, in, host, nil, placement)
 		return
 	}
 	if in.Pipeline != nil {
@@ -2894,9 +2898,13 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 			return
 		}
 		placement, remoteHost = spawnPlacement(placed), placed.Host
+		if len(placed.Pool) > 0 {
+			c.delegateRemote(w, r, in, "", placed.Pool, placement)
+			return
+		}
 	}
 	if remoteHost != "" && remoteHost != LocalWorkerHost {
-		c.delegateRemote(w, r, in, remoteHost, placement)
+		c.delegateRemote(w, r, in, remoteHost, nil, placement)
 		return
 	}
 	in.WorkerHost = ""

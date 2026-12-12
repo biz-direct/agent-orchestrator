@@ -10514,6 +10514,27 @@ export interface components {
             /** @description The release being installed. */
             to: string;
         };
+        ControllersWorkerPoolChoiceView: {
+            /** @description The chosen server's free slots before this worker. */
+            freeSlots: number;
+            /** @description The pool's servers. */
+            pool: string[];
+            /**
+             * @description least_loaded: the server with the largest share of free slots; round_robin: a tie between equally loaded servers, broken by rotating past the one picked last.
+             * @enum {string}
+             */
+            rule: "least_loaded" | "round_robin";
+            /** @description Pool servers that could not take the worker, with why. */
+            skipped: components["schemas"]["ControllersWorkerPoolSkipView"][];
+            /** @description The chosen server's worker limit. */
+            workerLimit: number;
+        };
+        ControllersWorkerPoolSkipView: {
+            /** @description The refusal's error code, such as WORKER_HOST_FULL or WORKER_HOST_UNREACHABLE. */
+            code: string;
+            host: string;
+            reason: string;
+        };
         ConversationAccountPayload: {
             authFailureId?: string;
             authMode?: string;
@@ -12564,8 +12585,10 @@ export interface components {
             sessionPrefix: string;
         };
         ProjectWorkerPlacement: {
+            /** @description The servers of the project's pool, when runsOn is "pool". */
+            pool?: string[];
             projectId: string;
-            /** @description "local" for this computer, or a server name. */
+            /** @description "local" for this computer, "pool" for the least-loaded server of pool, or a server name. */
             runsOn: string;
         };
         PromoteQueuedTurnResponse: {
@@ -13587,6 +13610,8 @@ export interface components {
         SessionWorkerHost: {
             /** @description Name this computer saved the worker host under. */
             name: string;
+            /** @description How this server was picked, for a worker placed from a pool of servers. */
+            poolChoice?: components["schemas"]["ControllersWorkerPoolChoiceView"];
             /**
              * @description The host's last known state. While it is unreachable the session's status is its last known one.
              * @enum {string}
@@ -13803,7 +13828,9 @@ export interface components {
             enabled: null | boolean;
         };
         SetWorkerPlacementRequest: {
-            /** @description "local" for this computer, a server name, or for a project "default" to follow the global choice. */
+            /** @description With runsOn "pool": the servers each new worker is placed on, the least-loaded first. */
+            pool?: string[];
+            /** @description "local" for this computer, a server name, "pool" with pool, or for a project "default" to follow the global choice. */
             runsOn: string;
         };
         SettingsResponse: {
@@ -14054,14 +14081,18 @@ export interface components {
             orchestrator: components["schemas"]["OrchestratorResponse"];
         };
         SpawnPlacement: {
+            /** @description The servers the session is placed among, least-loaded first. */
+            pool?: string[];
+            /** @description How the server was picked from the pool, once it was. */
+            poolChoice?: components["schemas"]["ControllersWorkerPoolChoiceView"];
             /**
              * @description The input that decided: an explicit override, no server registered, a session kind or requested output that stays on this computer, a pipeline, attachments, an agent account on this computer, a project with no git origin or a multi-repo workspace, the project's choice, or the global choice.
              * @enum {string}
              */
             reason: "override" | "no_hosts" | "session_kind" | "standalone" | "requested_output" | "pipeline" | "attachments" | "account" | "no_origin" | "workspace" | "project" | "global";
-            /** @description "local" for this computer, or the server's name. */
+            /** @description "local" for this computer, the server's name, or "pool" before a server of pool is picked. */
             runsOn: string;
-            /** @description The server the session runs on; absent on this computer. */
+            /** @description The server the session runs on; absent on this computer and before a pool server is picked. */
             workerHost?: string;
         };
         SpawnSessionRequest: {
@@ -14754,8 +14785,10 @@ export interface components {
             workerLimit: number;
         };
         WorkerPlacementView: {
-            /** @description "local" for this computer, or a server name. Projects without a choice of their own use it. */
+            /** @description "local" for this computer, "pool" for the least-loaded server of defaultPool, or a server name. Projects without a choice of their own use it. */
             default: string;
+            /** @description The servers of the global pool, when default is "pool". */
+            defaultPool?: string[];
             projects: components["schemas"]["ProjectWorkerPlacement"][];
         };
         WorkspaceBranchResponse: {
@@ -45261,7 +45294,7 @@ export interface operations {
                 kind?: "worker" | "orchestrator";
                 /** @description Requested deliverable; omitted is code and a PR. */
                 requestedOutput?: "artifact" | "onboarding";
-                /** @description Override: "local" or a server name. */
+                /** @description Override: "local", "pool" or a server name. */
                 workerHost?: string;
                 /** @description The session starts with attached files. */
                 attachments?: boolean;

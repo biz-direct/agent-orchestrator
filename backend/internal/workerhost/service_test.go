@@ -211,13 +211,16 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			return
 		}
 		f.mu.Lock()
-		bad := f.badCredential
+		bad, id := f.badCredential, f.identity
 		f.mu.Unlock()
+		if id == "" {
+			id = testHostID
+		}
 		if bad {
-			write(w, http.StatusOK, map[string]any{"hostId": testHostID, "token": "short"})
+			write(w, http.StatusOK, map[string]any{"hostId": id, "token": "short"})
 			return
 		}
-		write(w, http.StatusOK, map[string]any{"hostId": testHostID, "token": testToken})
+		write(w, http.StatusOK, map[string]any{"hostId": id, "token": testToken})
 	})
 	// The real list returns project summaries, which carry no origin; only the
 	// project details do.

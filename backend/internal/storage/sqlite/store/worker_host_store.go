@@ -164,6 +164,7 @@ func (s *Store) ListRemoteWorkers(ctx context.Context) ([]domain.RemoteWorker, e
 		out = append(out, domain.RemoteWorker{
 			Host: row.HostName, SessionID: row.SessionID, RemoteProjectID: row.RemoteProjectID,
 			LocalProjectID: row.LocalProjectID, DisplayName: row.DisplayName, CreatedAt: row.CreatedAt,
+			PoolChoice: poolChoiceFromRow(row.PoolChoice),
 		})
 	}
 	return out, nil
@@ -180,6 +181,7 @@ func (s *Store) AddRemoteWorker(ctx context.Context, worker domain.RemoteWorker)
 	err := s.qw.InsertWorkerHostSession(ctx, gen.InsertWorkerHostSessionParams{
 		HostName: worker.Host, SessionID: worker.SessionID, RemoteProjectID: worker.RemoteProjectID,
 		LocalProjectID: worker.LocalProjectID, DisplayName: worker.DisplayName, CreatedAt: createdAt,
+		PoolChoice: poolChoiceColumn(worker.PoolChoice),
 	})
 	if err != nil {
 		return errors.Errorf("add remote worker %s/%s: %w", worker.Host, worker.SessionID, err)

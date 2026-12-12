@@ -2,6 +2,7 @@ package workerhost
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -14,6 +15,8 @@ const (
 	RunsOnLocal = "local"
 	// RunsOnDefault makes a project follow the global placement.
 	RunsOnDefault = "default"
+	// RunsOnPool runs each worker on the least-loaded server of a pool.
+	RunsOnPool = "pool"
 )
 
 // PlacementReason names the input that decided where a session runs.
@@ -37,7 +40,8 @@ const (
 
 // PlacementInput is what a spawn asks for that bears on where it runs.
 type PlacementInput struct {
-	// Override is "" to let placement decide, RunsOnLocal, or a host name.
+	// Override is "" to let placement decide, RunsOnLocal, RunsOnPool or a
+	// host name.
 	Override        string
 	ProjectID       domain.ProjectID
 	Kind            domain.SessionKind
@@ -48,18 +52,34 @@ type PlacementInput struct {
 	HasAccount bool
 }
 
-// Placement is where a session runs: Host is empty for this computer.
+// Placement is where a session runs: one Host, a Pool the spawn picks a
+// server from, or neither for this computer.
 type Placement struct {
 	Host   string
+	Pool   []string
 	Reason PlacementReason
 }
 
 // PlacementSettings are the global and per-project placement choices. Values
-// are RunsOnLocal or a host name; a project absent from Projects follows
-// Default.
+// are RunsOnLocal, RunsOnPool or a host name; a project absent from Projects
+// follows Default. A RunsOnPool choice has its servers in DefaultPool or
+// ProjectPools.
 type PlacementSettings struct {
-	Default  string
-	Projects map[string]string
+	Default      string
+	DefaultPool  []string
+	Projects     map[string]string
+	ProjectPools map[string][]string
+}
+
+// poolOf is the pool a project's workers use: its own, else the global one.
+func (s PlacementSettings) poolOf(projectID string) []string {
+	if s.Projects[projectID] == RunsOnPool {
+		return s.ProjectPools[projectID]
+	}
+	if s.Default == RunsOnPool {
+		return s.DefaultPool
+	}
+	return nil
 }
 
 // ProjectPlacementInfo is what placement needs to know about a local project.
@@ -114,38 +134,48 @@ func (p *Placer) Settings(ctx context.Context) (PlacementSettings, error) {
 	if err != nil {
 		return PlacementSettings{}, err
 	}
-	settings := PlacementSettings{Default: RunsOnLocal, Projects: map[string]string{}}
+	settings := PlacementSettings{Default: RunsOnLocal, Projects: map[string]string{}, ProjectPools: map[string][]string{}}
 	for _, row := range rows {
 		runsOn := row.Host
-		if runsOn == "" {
+		switch {
+		case len(row.Pool) > 0:
+			runsOn = RunsOnPool
+		case runsOn == "":
 			runsOn = RunsOnLocal
 		}
 		if row.ProjectID == "" {
 			settings.Default = runsOn
+			if runsOn == RunsOnPool {
+				settings.DefaultPool = row.Pool
+			}
 		} else {
 			settings.Projects[row.ProjectID] = runsOn
+			if runsOn == RunsOnPool {
+				settings.ProjectPools[row.ProjectID] = row.Pool
+			}
 		}
 	}
 	return settings, nil
 }
 
 // SetDefault sets where development work runs for projects without a choice
-// of their own: RunsOnLocal or a host name.
-func (p *Placer) SetDefault(ctx context.Context, runsOn string) error {
+// of their own: RunsOnLocal, a host name, or RunsOnPool with its servers.
+func (p *Placer) SetDefault(ctx context.Context, runsOn string, pool []string) error {
 	runsOn = strings.TrimSpace(runsOn)
 	if runsOn == RunsOnDefault {
-		return apierr.Invalid("WORKER_PLACEMENT_INVALID", `The global choice is "local" or a server name`, nil)
+		return apierr.Invalid("WORKER_PLACEMENT_INVALID", `The global choice is "local", "pool" or a server name`, nil)
 	}
-	host, err := p.hostFor(ctx, runsOn)
+	placement, err := p.placementFor(ctx, runsOn, pool)
 	if err != nil {
 		return err
 	}
-	return p.store.SetWorkerHostPlacement(ctx, domain.WorkerHostPlacement{Host: host})
+	return p.store.SetWorkerHostPlacement(ctx, placement)
 }
 
 // SetProject sets where a project's development work runs: RunsOnLocal, a
-// host name, or RunsOnDefault to follow the global choice.
-func (p *Placer) SetProject(ctx context.Context, projectID domain.ProjectID, runsOn string) error {
+// host name, RunsOnPool with its servers, or RunsOnDefault to follow the
+// global choice.
+func (p *Placer) SetProject(ctx context.Context, projectID domain.ProjectID, runsOn string, pool []string) error {
 	id := strings.TrimSpace(string(projectID))
 	if id == "" {
 		return apierr.Invalid("WORKER_PLACEMENT_PROJECT_REQUIRED", "A project is required", nil)
@@ -161,14 +191,46 @@ func (p *Placer) SetProject(ctx context.Context, projectID domain.ProjectID, run
 	if runsOn == RunsOnDefault {
 		return p.store.ClearWorkerHostPlacement(ctx, id)
 	}
-	host, err := p.hostFor(ctx, runsOn)
+	placement, err := p.placementFor(ctx, runsOn, pool)
 	if err != nil {
 		return err
 	}
-	if _, local := info.localOnly(); local && host != "" {
+	if _, local := info.localOnly(); local && (placement.Host != "" || len(placement.Pool) > 0) {
 		return apierr.Invalid("WORKER_PLACEMENT_PROJECT_LOCAL_ONLY", "A server cannot run this project's workers: it needs a single git repository with an origin", nil)
 	}
-	return p.store.SetWorkerHostPlacement(ctx, domain.WorkerHostPlacement{ProjectID: id, Host: host})
+	placement.ProjectID = id
+	return p.store.SetWorkerHostPlacement(ctx, placement)
+}
+
+// placementFor checks a choice: a pool must name one or more known servers,
+// and only a pool may name any.
+func (p *Placer) placementFor(ctx context.Context, runsOn string, pool []string) (domain.WorkerHostPlacement, error) {
+	if runsOn != RunsOnPool {
+		if len(pool) > 0 {
+			return domain.WorkerHostPlacement{}, apierr.Invalid("WORKER_PLACEMENT_INVALID", `Only "pool" takes a list of servers`, nil)
+		}
+		host, err := p.hostFor(ctx, runsOn)
+		return domain.WorkerHostPlacement{Host: host}, err
+	}
+	members := make([]string, 0, len(pool))
+	for _, name := range pool {
+		name = strings.TrimSpace(name)
+		if name == "" || slices.Contains(members, name) {
+			continue
+		}
+		if _, err := p.hostFor(ctx, name); err != nil || name == RunsOnLocal || name == RunsOnPool {
+			if err == nil {
+				err = apierr.Invalid("WORKER_PLACEMENT_INVALID", "A pool lists servers by name", nil)
+			}
+			return domain.WorkerHostPlacement{}, err
+		}
+		members = append(members, name)
+	}
+	if len(members) == 0 {
+		return domain.WorkerHostPlacement{}, apierr.Invalid("WORKER_PLACEMENT_POOL_EMPTY", "A pool needs at least one server", nil)
+	}
+	slices.Sort(members)
+	return domain.WorkerHostPlacement{Pool: members}, nil
 }
 
 func (p *Placer) hostFor(ctx context.Context, runsOn string) (string, error) {
@@ -190,6 +252,9 @@ func (p *Placer) hostFor(ctx context.Context, runsOn string) (string, error) {
 // computer: whether the host can take the worker is the spawn's concern.
 func (p *Placer) Place(ctx context.Context, in PlacementInput) (Placement, error) {
 	override := strings.TrimSpace(in.Override)
+	if override == RunsOnPool {
+		return p.overridePool(ctx, string(in.ProjectID))
+	}
 	if override != "" && override != RunsOnLocal {
 		if _, err := p.hostFor(ctx, override); err != nil {
 			return Placement{}, err
@@ -229,6 +294,29 @@ func (p *Placer) Place(ctx context.Context, in PlacementInput) (Placement, error
 	return decideBySettings(settings, string(in.ProjectID)), nil
 }
 
+// overridePool places a spawn that asks for the pool: the project's pool, or
+// the global one, or else every server.
+func (p *Placer) overridePool(ctx context.Context, projectID string) (Placement, error) {
+	settings, err := p.Settings(ctx)
+	if err != nil {
+		return Placement{}, err
+	}
+	pool := settings.poolOf(projectID)
+	if len(pool) == 0 {
+		hosts, err := p.store.ListWorkerHosts(ctx)
+		if err != nil {
+			return Placement{}, err
+		}
+		for _, host := range hosts {
+			pool = append(pool, host.Name)
+		}
+	}
+	if len(pool) == 0 {
+		return Placement{}, apierr.Invalid("WORKER_PLACEMENT_POOL_EMPTY", "No server is registered, so there is no pool to place the session in", nil)
+	}
+	return Placement{Pool: pool, Reason: PlacementOverride}, nil
+}
+
 // staysLocal reports the first input that keeps a spawn on this computer
 // whatever the settings say.
 func staysLocal(in PlacementInput) (PlacementReason, bool) {
@@ -254,8 +342,15 @@ func decideBySettings(settings PlacementSettings, projectID string) Placement {
 	if own, ok := settings.Projects[projectID]; ok {
 		runsOn, reason = own, PlacementProject
 	}
-	if runsOn == RunsOnLocal {
+	switch runsOn {
+	case RunsOnLocal:
 		return Placement{Reason: reason}
+	case RunsOnPool:
+		pool := settings.poolOf(projectID)
+		if len(pool) == 0 {
+			return Placement{Reason: reason}
+		}
+		return Placement{Pool: pool, Reason: reason}
 	}
 	return Placement{Host: runsOn, Reason: reason}
 }

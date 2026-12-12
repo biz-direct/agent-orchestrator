@@ -391,7 +391,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.claimPR, "claim-pr", "", "Claim PR ownership metadata only for the spawned session; does not check out the PR branch")
 	f.StringVar(&opts.pipeline, "pipeline", "", "Run this repository workflow on the new task (see `ao pipeline ls`); overrides the project default for this task")
 	f.BoolVar(&opts.noPipeline, "no-pipeline", false, "Run this task as an ordinary worker even when the project has a default workflow")
-	f.StringVar(&opts.workerHost, "worker-host", "", "Run this session on the named server (see ao worker-host ls), or \"local\" for this Mac, instead of where placement would put it (see ao worker-host placement); a server worker branches from the project's origin")
+	f.StringVar(&opts.workerHost, "worker-host", "", "Run this session on the named server (see ao worker-host ls), \"pool\" for the least-loaded server of the project's pool (or of every server), or \"local\" for this Mac, instead of where placement would put it (see ao worker-host placement); a server worker branches from the project's origin")
 	f.BoolVar(&opts.local, "local", false, "Run this session on this Mac whatever the placement settings say (same as --worker-host local)")
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
@@ -701,7 +701,7 @@ func (c *commandContext) placedOnServer(ctx context.Context, opts spawnOptions, 
 	if err := c.getJSON(ctx, "worker-placement/resolve?projectId="+url.QueryEscape(opts.project), &placed); err != nil {
 		return false
 	}
-	return placed.WorkerHost != ""
+	return placed.WorkerHost != "" || len(placed.Pool) > 0
 }
 
 // agentNotInstalledError is a launch preflight that found no agent CLI here.
