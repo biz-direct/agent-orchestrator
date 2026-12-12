@@ -7505,7 +7505,7 @@ func isDefaultDevDataDir(dataDir string) bool {
 	if err != nil {
 		return false
 	}
-	want, err := filepath.Abs(filepath.Join(home, ".ao", "dev", "data"))
+	root, err := filepath.Abs(home)
 	if err != nil {
 		return false
 	}
@@ -7513,7 +7513,7 @@ func isDefaultDevDataDir(dataDir string) bool {
 	if err != nil {
 		return false
 	}
-	return filepath.Clean(got) == filepath.Clean(want)
+	return got == filepath.Join(root, ".ao-dev", "data") || got == filepath.Join(root, ".ao", "dev", "data")
 }
 
 func buildPrompt(cfg ports.SpawnConfig) string {

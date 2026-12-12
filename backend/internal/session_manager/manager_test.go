@@ -7134,7 +7134,7 @@ func TestSpawn_DefaultsBranchUnderDevNamespaceForDevDataDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	m, st, _, _ := newManager()
-	m.dataDir = filepath.Join(home, ".ao", "dev", "data")
+	m.dataDir = filepath.Join(home, ".ao-dev", "data")
 
 	worker, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
 	if err != nil {

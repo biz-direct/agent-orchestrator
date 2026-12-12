@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
+import { resolveDesktopStateDir } from "./desktop-paths";
 import { isWebDistinctId, type CloudAccount, type CloudSignInContext } from "../shared/cloud-account";
 // Static import (not dynamic): the dynamic import created a static+dynamic
 // import cycle with cloud-auth-local that made the bundler split chunks
@@ -218,7 +219,7 @@ export function withAuthMutation<T>(
  * Where the Cloud sign-in is kept. An AO_DATA_DIR override gives that data
  * dir its own sign-in, as it gives it its own daemon data, so two instances
  * with different data dirs never share an account. Otherwise ~/.ao, or
- * ~/.ao/dev for a development build.
+ * ~/.ao-dev for a development build.
  */
 export function resolveCloudAuthDir(
   env: Record<string, string | undefined>,
@@ -228,7 +229,7 @@ export function resolveCloudAuthDir(
 ): string {
   const configured = env.AO_DATA_DIR?.trim();
   if (configured) return path.resolve(launchWorkingDirectory, configured);
-  return isPackaged ? path.join(homeDir, ".ao") : path.join(homeDir, ".ao", "dev");
+  return resolveDesktopStateDir(homeDir, isPackaged);
 }
 
 function storePath(dataDir: string): string {
