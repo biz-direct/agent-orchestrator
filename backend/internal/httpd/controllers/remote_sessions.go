@@ -31,6 +31,7 @@ type RemoteSessionRouter interface {
 	ClaimRemotePR(ctx context.Context, sessionID, pr string, allowTakeover bool) (json.RawMessage, error)
 	RestoreRemoteSession(ctx context.Context, sessionID string, in workerhost.RestoreInput) (workerhost.RemoteSession, string, error)
 	SpawnRemoteSession(ctx context.Context, in workerhost.SpawnInput) (workerhost.RemoteSession, error)
+	UpdateRemoteSession(ctx context.Context, sessionID, method, action string, body any) (workerhost.RemoteSession, json.RawMessage, error)
 }
 
 // SessionWorkerHost names the worker host a remote worker runs on and what
@@ -58,6 +59,24 @@ func (c *SessionsController) remoteSessionID(w http.ResponseWriter, r *http.Requ
 		return false, true
 	}
 	return owned, false
+}
+
+// refuseRemote answers SESSION_ON_WORKER_HOST when the request's session runs
+// on a worker host and the action is not forwarded there (park, wake).
+// Without it the local lookup answers SESSION_NOT_FOUND, which reads as if the
+// worker had ended. It reports whether the request was answered.
+func (c *SessionsController) refuseRemote(w http.ResponseWriter, r *http.Request, action string) bool {
+	remote, handled := c.remoteSessionID(w, r)
+	if handled {
+		return true
+	}
+	if !remote {
+		return false
+	}
+	envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "SESSION_ON_WORKER_HOST",
+		action+" is not supported for server workers: this session runs on a worker host and is still running there. Use ao send to reach it.",
+		map[string]any{"action": action})
+	return true
 }
 
 func (c *SessionsController) remoteSessionView(rs workerhost.RemoteSession) SessionView {
@@ -187,6 +206,36 @@ func (c *SessionsController) claimRemotePR(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, res)
+}
+
+// forwardedToRemote forwards a remote worker's mutation and reports whether the request was answered.
+func (c *SessionsController) forwardedToRemote(w http.ResponseWriter, r *http.Request, method, action string, body any) bool {
+	remote, handled := c.remoteSessionID(w, r)
+	if remote {
+		c.updateRemote(w, r, method, action, body)
+	}
+	return remote || handled
+}
+
+// updateRemote answers with the host's response, its session swapped for this computer's view.
+func (c *SessionsController) updateRemote(w http.ResponseWriter, r *http.Request, method, action string, body any) {
+	rs, answer, err := c.Remote.UpdateRemoteSession(r.Context(), string(sessionID(r)), method, action, body)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	fields := map[string]json.RawMessage{}
+	_ = json.Unmarshal(answer, &fields)
+	if fields == nil {
+		fields = map[string]json.RawMessage{}
+	}
+	if _, ok := fields["session"]; ok {
+		fields["session"], _ = json.Marshal(c.remoteSessionView(rs))
+	}
+	if _, ok := fields["sessionId"]; ok {
+		fields["sessionId"], _ = json.Marshal(sessionID(r))
+	}
+	envelope.WriteJSON(w, http.StatusOK, fields)
 }
 
 func (c *SessionsController) killRemote(w http.ResponseWriter, r *http.Request) {

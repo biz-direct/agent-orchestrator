@@ -1842,3 +1842,33 @@ func TestParkedSessionShowsItsWakeTime(t *testing.T) {
 		t.Fatalf("session get lacks %q:\n%s", want, out.String())
 	}
 }
+
+// Park of a worker on a server comes back as "not supported for server
+// workers", never "Unknown session", so a caller does not take the worker for
+// gone and respawn its task.
+func TestSessionParkOfServerWorkerSaysUnsupported(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		action := strings.TrimPrefix(r.URL.Path, "/api/v1/sessions/vm-app-1/")
+		if action != "park" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":"conflict","code":"SESSION_ON_WORKER_HOST","message":"`+action+
+			` is not supported for server workers: this session runs on a worker host and is still running there. Use ao send to reach it.","details":{"action":"`+action+`"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	for _, args := range [][]string{
+		{"session", "park", "vm-app-1", "--wake-at", "30m", "--note", "check CI"},
+	} {
+		_, _, err := executeCLI(t, deps, args...)
+		if err == nil || !strings.Contains(err.Error(), "not supported for server workers") || strings.Contains(err.Error(), "Unknown session") {
+			t.Errorf("%v: err=%v, want the server-worker refusal", args, err)
+		}
+	}
+}

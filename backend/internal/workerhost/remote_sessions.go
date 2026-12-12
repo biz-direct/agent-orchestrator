@@ -341,6 +341,44 @@ func (s *Service) KillRemoteSession(ctx context.Context, sessionID string) error
 	return nil
 }
 
+// longHostActions restart the worker's agent on the host, so like restore they are not bound by requestTimeout.
+var longHostActions = map[string]bool{"resume-agent": true}
+
+// UpdateRemoteSession forwards a session mutation to the worker's host and returns the updated worker and the host's answer.
+func (s *Service) UpdateRemoteSession(ctx context.Context, sessionID, method, action string, body any) (RemoteSession, json.RawMessage, error) {
+	worker, c, host, err := s.owned(ctx, sessionID)
+	if err != nil {
+		return RemoteSession{}, nil, err
+	}
+	if err := refuseUnreachable(host); err != nil {
+		return RemoteSession{}, nil, err
+	}
+	path := "/api/v1/sessions/" + url.PathEscape(sessionID)
+	if action != "" {
+		path = sessionPath(sessionID, action)
+	}
+	call := c
+	if longHostActions[action] {
+		call = c.setupCall()
+	}
+	var answer json.RawMessage
+	if err := call.do(ctx, method, path, nil, body, &answer); err != nil {
+		return RemoteSession{}, nil, forwardFailure(err)
+	}
+	var updated struct {
+		Session json.RawMessage `json:"session"`
+	}
+	_ = json.Unmarshal(answer, &updated)
+	if len(updated.Session) > 0 && factsOf(updated.Session).ID == sessionID {
+		worker = s.recordSnapshot(ctx, worker, updated.Session)
+	} else if synced, err := s.syncWorker(ctx, c, worker); err == nil {
+		worker = synced
+	} else {
+		s.log.Debug("worker hosts: read updated worker", "session", sessionID, "error", err)
+	}
+	return s.remoteSessionOf(worker, hostState(host)), answer, nil
+}
+
 // RestoreInput carries the restore route's optional model and effort picks.
 type RestoreInput struct {
 	Model  string
