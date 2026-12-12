@@ -918,12 +918,12 @@ type recordingWorkerMessageDeliverer struct {
 	deliveries chan RelayMessage
 }
 
-func (o recordingWorkerMessageDeliverer) DeliverWorkerMessage(_ context.Context, message RelayMessage) (domain.ProjectID, error) {
+func (o recordingWorkerMessageDeliverer) DeliverWorkerMessage(_ context.Context, projectID domain.ProjectID, message RelayMessage) error {
 	o.deliveries <- message
-	if message.TargetID != "app-1" {
-		return "", apierr.NotFound("SESSION_NOT_FOUND", "Unknown session on the worker's controller")
+	if projectID != "app" || message.TargetID != "app-1" {
+		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session on the worker's controller")
 	}
-	return "app", nil
+	return nil
 }
 
 func TestRelayWorkerMessagesThroughPairedHost(t *testing.T) {

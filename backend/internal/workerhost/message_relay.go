@@ -159,7 +159,7 @@ func (m *MessageRelay) Complete(owner string, result RelayMessageResult) {
 }
 
 type workerMessageDeliverer interface {
-	DeliverWorkerMessage(context.Context, RelayMessage) (domain.ProjectID, error)
+	DeliverWorkerMessage(context.Context, domain.ProjectID, RelayMessage) error
 }
 
 func (s *Service) relayMessages(ctx context.Context, c *client, workers map[string]domain.RemoteWorker) {
@@ -180,20 +180,24 @@ func (s *Service) relayMessages(ctx context.Context, c *client, workers map[stri
 	}
 	var deliveries sync.WaitGroup
 	for _, message := range pulled.Messages[:min(len(pulled.Messages), messageRelayCapacity)] {
-		if _, owned := workers[string(message.WorkerID)]; !owned || message.ID == "" {
+		worker, owned := workers[string(message.WorkerID)]
+		if !owned || message.ID == "" {
 			continue
 		}
 		deliveries.Go(func() {
 			deliveryCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 			defer cancel()
-			project, err := deliverer.DeliverWorkerMessage(deliveryCtx, message)
-			result := RelayMessageResult{ID: message.ID, ProjectID: project, HostID: s.localHostID}
+			projectID := domain.ProjectID(worker.LocalProjectID)
+			err := deliverer.DeliverWorkerMessage(deliveryCtx, projectID, message)
+			result := RelayMessageResult{ID: message.ID, HostID: s.localHostID}
 			if err != nil {
 				result.Kind, result.Code, result.Message = apierr.KindInternal, "WORKER_MESSAGE_DELIVERY_FAILED", "The controller could not deliver the message"
 				var apiErr *apierr.Error
 				if errors.As(err, &apiErr) {
 					result.Kind, result.Code, result.Message = apiErr.Kind, apiErr.Code, apiErr.Message
 				}
+			} else {
+				result.ProjectID = projectID
 			}
 			if err := connection.do(ctx, http.MethodPost, messageRelayPath, nil, RelayMessagesRequest{Result: &result}, nil); err != nil {
 				s.log.Debug("worker hosts: acknowledge worker message", "error", err)

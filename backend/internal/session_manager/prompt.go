@@ -215,12 +215,12 @@ func buildSystemPromptSections(cfg systemPromptConfig) []PromptSection {
 		}
 		orchestratorID := strings.TrimSpace(cfg.OrchestratorSessionID)
 		builtin(workerSystemPrompt(cfg.Project, orchestratorID != "", strings.TrimSpace(cfg.ParentSessionID)))
-		if cfg.RemoteWorker {
-			if orchestratorID == "" {
-				orchestratorID = "<controller-session-id>"
-			}
+		switch {
+		case cfg.RemoteWorker && orchestratorID == "":
+			builtin("## Orchestrator Agent Coordination\n\nNo orchestrator was active on the controller when this worker started. Use `ao report` for progress, blockers, and completion.")
+		case cfg.RemoteWorker:
 			builtin(fmt.Sprintf("## Orchestrator Agent Coordination\n\nThis worker runs on a worker host. To message the orchestrator on the controller, use `ao send --session %s --message \"<message>\"`. Use `ao report` for durable progress, blockers, and completion.", orchestratorID))
-		} else if orchestratorID != "" {
+		case orchestratorID != "":
 			builtin(workerOrchestratorPrompt(orchestratorID))
 		}
 		if strings.TrimSpace(cfg.Project.Repo) != "" {

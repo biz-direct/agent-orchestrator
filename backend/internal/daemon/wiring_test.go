@@ -20,12 +20,66 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
+
+type workerRelayRecipient struct {
+	sessionmanager.Manager
+	id     domain.SessionID
+	text   string
+	sender string
+}
+
+func (m *workerRelayRecipient) SendWithOptions(_ context.Context, id domain.SessionID, text string, _ *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error {
+	m.id, m.text, m.sender = id, text, options.SenderSessionID
+	return nil
+}
+
+func TestDeliverWorkerMessageStaysInWorkersProject(t *testing.T) {
+	ctx := t.Context()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	createOrchestrator := func(projectID domain.ProjectID) domain.SessionID {
+		t.Helper()
+		if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: string(projectID), Path: t.TempDir()}); err != nil {
+			t.Fatal(err)
+		}
+		record, err := store.CreateSession(ctx, domain.SessionRecord{ProjectID: projectID, Kind: domain.KindOrchestrator})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record.ID
+	}
+	ownTarget, otherTarget := createOrchestrator("app"), createOrchestrator("other")
+	recipient := &workerRelayRecipient{}
+	orchestrators := workerHostOrchestrators{sessions: sessionsvc.NewWithDeps(sessionsvc.Deps{Manager: recipient, Store: store})}
+	message := workerhost.RelayMessage{WorkerID: "vm-app-1", TargetID: ownTarget, Text: "hello"}
+	if err := orchestrators.DeliverWorkerMessage(ctx, "app", message); err != nil {
+		t.Fatal(err)
+	}
+	if recipient.id != ownTarget || recipient.text != "hello" || recipient.sender != "vm-app-1" {
+		t.Fatalf("same-project delivery = %+v", recipient)
+	}
+	for _, target := range []domain.SessionID{otherTarget, "missing"} {
+		message.TargetID = target
+		err := orchestrators.DeliverWorkerMessage(ctx, "app", message)
+		var refusal *apierr.Error
+		if !errors.As(err, &refusal) || refusal.Kind != apierr.KindNotFound || refusal.Code != "SESSION_NOT_FOUND" ||
+			refusal.Message != "Unknown session on the worker's controller" || recipient.id != ownTarget {
+			t.Fatalf("delivery to %s: err=%v, recipient=%s", target, err, recipient.id)
+		}
+	}
+}
 
 type wiringReadinessProvider struct {
 	snapshot domain.AgentReadinessSnapshot

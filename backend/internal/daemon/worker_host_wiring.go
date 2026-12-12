@@ -87,20 +87,17 @@ func (o workerHostOrchestrators) ActiveOrchestrator(ctx context.Context, project
 	return target.ID, nil
 }
 
-func (o workerHostOrchestrators) DeliverWorkerMessage(ctx context.Context, message workerhost.RelayMessage) (domain.ProjectID, error) {
+func (o workerHostOrchestrators) DeliverWorkerMessage(ctx context.Context, projectID domain.ProjectID, message workerhost.RelayMessage) error {
 	target, err := o.sessions.GetRecord(ctx, message.TargetID)
-	if err != nil {
+	if err != nil || projectID == "" || target.ProjectID != projectID {
 		var apiErr *apierr.Error
-		if errors.As(err, &apiErr) && apiErr.Code == "SESSION_NOT_FOUND" {
-			return "", apierr.NotFound("SESSION_NOT_FOUND", "Unknown session on the worker's controller")
+		if err == nil || errors.As(err, &apiErr) && apiErr.Code == "SESSION_NOT_FOUND" {
+			return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session on the worker's controller")
 		}
-		return "", err
+		return err
 	}
-	if err := o.sessions.SendWithOptions(ctx, target.ID, domain.SanitizeControlChars(message.Text), nil,
-		ports.MessageDeliveryOptions{SenderSessionID: string(message.WorkerID)}); err != nil {
-		return "", err
-	}
-	return target.ProjectID, nil
+	return o.sessions.SendWithOptions(ctx, target.ID, domain.SanitizeControlChars(message.Text), nil,
+		ports.MessageDeliveryOptions{SenderSessionID: string(message.WorkerID)})
 }
 
 // startWorkerHosts builds the worker-host service, carries over hosts paired
