@@ -81,9 +81,14 @@ type Deps struct {
 	// WorkerRules are this computer's global worker rules, copied to a host
 	// before each remote worker starts; nil copies none.
 	WorkerRules WorkerRules
-	HTTP        *http.Client
-	Now         func() time.Time
-	Log         *slog.Logger
+	// TerminateOnPRMergeDefault is this computer's daemon-wide default for
+	// ending a worker once its PR work is over (AO_TERMINATE_ON_PR_MERGE);
+	// nil when unset. A remote worker follows it ahead of the server's own.
+	TerminateOnPRMergeDefault *bool
+	HTTP                      *http.Client
+	Now                       func() time.Time
+	Log                       *slog.Logger
+	Live                      LiveTimeouts
 }
 
 // Service pairs worker hosts, tracks their health and runs worker sessions on
@@ -96,9 +101,11 @@ type Service struct {
 	projects      Projects
 	orchestrators Orchestrators
 	workerRules   WorkerRules
-	http          *http.Client
-	now           func() time.Time
-	log           *slog.Logger
+	// terminateDefault is Deps.TerminateOnPRMergeDefault.
+	terminateDefault *bool
+	http             *http.Client
+	now              func() time.Time
+	log              *slog.Logger
 	// pairMu serializes pairing, settings changes and removal, which read a
 	// host and then write it.
 	pairMu sync.Mutex
@@ -125,6 +132,9 @@ type Service struct {
 	refreshMu   sync.Mutex
 	refreshing  map[string]*refreshCall
 	refreshedAt map[string]time.Time
+
+	liveTransport http.RoundTripper
+	live          liveViews
 }
 
 // New constructs a Service.
@@ -142,8 +152,8 @@ func New(d Deps) *Service {
 	}
 	return &Service{
 		registry: d.Registry, credentials: &credentials{path: d.CredentialsPath}, localHostID: d.LocalHostID,
-		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, http: d.HTTP, now: d.Now, log: d.Log,
-		updatePoll: updatePoll,
+		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, terminateDefault: d.TerminateOnPRMergeDefault, http: d.HTTP, now: d.Now, log: d.Log,
+		updatePoll: updatePoll, liveTransport: newLiveTransport(d.HTTP.Transport, d.Live),
 	}
 }
 
