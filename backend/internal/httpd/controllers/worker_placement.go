@@ -73,6 +73,7 @@ type WorkerPoolChoiceView struct {
 	Rule        string               `json:"rule" enum:"least_loaded,round_robin" description:"least_loaded: the server with the largest share of free slots; round_robin: a tie between equally loaded servers, broken by rotating past the one picked last."`
 	FreeSlots   int                  `json:"freeSlots" description:"The chosen server's free slots before this worker."`
 	WorkerLimit int                  `json:"workerLimit" description:"The chosen server's worker limit."`
+	HeadroomGB  *float64             `json:"headroomGB,omitempty" description:"Available memory within the auto limit, after reservations and before this worker."`
 	Skipped     []WorkerPoolSkipView `json:"skipped" description:"Pool servers that could not take the worker, with why."`
 }
 
@@ -87,7 +88,7 @@ func poolChoiceView(choice *domain.WorkerPoolChoice) *WorkerPoolChoiceView {
 	if choice == nil {
 		return nil
 	}
-	view := &WorkerPoolChoiceView{Pool: choice.Pool, Rule: choice.Rule, FreeSlots: choice.FreeSlots, WorkerLimit: choice.WorkerLimit, Skipped: []WorkerPoolSkipView{}}
+	view := &WorkerPoolChoiceView{Pool: choice.Pool, Rule: choice.Rule, FreeSlots: choice.FreeSlots, WorkerLimit: choice.WorkerLimit, HeadroomGB: choice.HeadroomGB, Skipped: []WorkerPoolSkipView{}}
 	for _, skip := range choice.Skipped {
 		view.Skipped = append(view.Skipped, WorkerPoolSkipView(skip))
 	}

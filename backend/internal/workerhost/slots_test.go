@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -288,5 +289,120 @@ func TestInFlightCountsEachPendingWorkerOnce(t *testing.T) {
 	}
 	if got := slots.inFlight(holders("x", "b", "r")); got != 1 {
 		t.Fatalf("a listed restore is not counted twice, nor taken for the spawn: %d", got)
+	}
+}
+
+func capacityFixture(available float64, load5 float64) *CapacityReading {
+	return &CapacityReading{Resources: domain.WorkerHostResources{
+		TotalBytes: 20 * domain.WorkerHostGB, AvailableBytes: uint64(available * domain.WorkerHostGB),
+		Load5: load5, CPUCount: 4,
+	}}
+}
+
+func setAutoLimit(t *testing.T, svc *Service, name string, policy *AutoLimitChange) {
+	t.Helper()
+	if _, err := svc.UpdateSettings(t.Context(), name, SettingsChange{LimitMode: "auto", AutoLimit: policy}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertCapacityRefusal(t *testing.T, err error, reason string) {
+	t.Helper()
+	var api *apierr.Error
+	if !errors.As(err, &api) || api.Code != "WORKER_HOST_AT_CAPACITY" || api.Details["reason"] != reason {
+		t.Fatalf("want %s capacity refusal, got %v", reason, err)
+	}
+}
+
+func TestAutoLimitGatesSpawnAndRestore(t *testing.T) {
+	ctx := t.Context()
+	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app")
+	host.set(func(h *fakeHost) { h.capacity = capacityFixture(10, 4) })
+	pairWithLimit(t, svc, url, 2)
+	floor, load, cap := 5.0, 1.5, 4
+	setAutoLimit(t, svc, "vm", &AutoLimitChange{MinFreeGB: &floor, LoadPerCore: &load, MaxWorkers: &cap})
+	in := SpawnInput{Host: "vm", LocalProjectID: "app"}
+	first, err := svc.SpawnRemoteSession(ctx, in)
+	if err != nil {
+		t.Fatalf("auto limit should ignore the fixed limit and admit with headroom: %v", err)
+	}
+	for _, c := range []struct {
+		available, load5 float64
+		reason           string
+	}{
+		{5, 4, "memory"},
+		{6, 4, "floor"},
+		{10, 6, "load"},
+	} {
+		host.set(func(h *fakeHost) { h.capacity = capacityFixture(c.available, c.load5) })
+		_, err := svc.SpawnRemoteSession(ctx, in)
+		assertCapacityRefusal(t, err, c.reason)
+	}
+	if err := svc.KillRemoteSession(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = svc.RestoreRemoteSession(ctx, first.ID, RestoreInput{})
+	assertCapacityRefusal(t, err, "load")
+	host.set(func(h *fakeHost) { h.capacity = capacityFixture(10, 4) })
+	if _, _, err := svc.RestoreRemoteSession(ctx, first.ID, RestoreInput{}); err != nil {
+		t.Fatalf("restore with headroom: %v", err)
+	}
+	if _, err := svc.SpawnRemoteSession(ctx, in); err != nil {
+		t.Fatalf("last worker under cap: %v", err)
+	}
+	_, err = svc.SpawnRemoteSession(ctx, in)
+	assertCapacityRefusal(t, err, "cap")
+
+	host.set(func(h *fakeHost) { h.capacity = nil })
+	_, err = svc.SpawnRemoteSession(ctx, in)
+	fullDetails(t, err)
+}
+
+func TestAutoLimitReservesMemoryWhileSpawnRowIsAlreadyListed(t *testing.T) {
+	ctx := t.Context()
+	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app")
+	arrived, hold := make(chan struct{}, 8), make(chan struct{})
+	var release sync.Once
+	defer release.Do(func() { close(hold) })
+	host.set(func(h *fakeHost) {
+		h.capacity = capacityFixture(6, 2)
+		h.spawnArrived, h.spawnHold = arrived, hold
+	})
+	pairWithLimit(t, svc, url, 3)
+	setAutoLimit(t, svc, "vm", nil)
+	in := SpawnInput{Host: "vm", LocalProjectID: "app"}
+	first := make(chan error, 1)
+	go func() {
+		_, err := svc.SpawnRemoteSession(ctx, in)
+		first <- err
+	}()
+	select {
+	case <-arrived:
+	case err := <-first:
+		t.Fatalf("first worker was not admitted: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("first spawn did not reach host")
+	}
+	const contenders = 4
+	refusals := make(chan error, contenders)
+	for range contenders {
+		go func() {
+			_, err := svc.SpawnRemoteSession(ctx, in)
+			refusals <- err
+		}()
+	}
+	for range contenders {
+		select {
+		case err := <-refusals:
+			assertCapacityRefusal(t, err, "memory")
+		case <-arrived:
+			t.Fatal("another worker was admitted on the same headroom")
+		case <-time.After(5 * time.Second):
+			t.Fatal("admission did not finish")
+		}
+	}
+	release.Do(func() { close(hold) })
+	if err := <-first; err != nil {
+		t.Fatal(err)
 	}
 }

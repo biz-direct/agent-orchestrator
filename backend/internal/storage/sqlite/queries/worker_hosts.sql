@@ -5,8 +5,8 @@ SELECT * FROM worker_hosts ORDER BY name;
 SELECT * FROM worker_hosts WHERE name = sqlc.arg(name);
 
 -- name: InsertWorkerHost :exec
-INSERT INTO worker_hosts (name, url, host_id, worker_limit, retention_days, idle_notice_minutes, added_at)
-VALUES (sqlc.arg(name), sqlc.arg(url), sqlc.arg(host_id), sqlc.arg(worker_limit), sqlc.arg(retention_days), sqlc.arg(idle_notice_minutes), sqlc.arg(added_at));
+INSERT INTO worker_hosts (name, url, host_id, worker_limit, retention_days, idle_notice_minutes, added_at, auto_limit)
+VALUES (sqlc.arg(name), sqlc.arg(url), sqlc.arg(host_id), sqlc.arg(worker_limit), sqlc.arg(retention_days), sqlc.arg(idle_notice_minutes), sqlc.arg(added_at), sqlc.arg(auto_limit));
 
 -- name: UpdateWorkerHostAddress :exec
 UPDATE worker_hosts SET url = sqlc.arg(url) WHERE name = sqlc.arg(name);
@@ -15,7 +15,8 @@ UPDATE worker_hosts SET url = sqlc.arg(url) WHERE name = sqlc.arg(name);
 UPDATE worker_hosts
 SET worker_limit = sqlc.arg(worker_limit),
     retention_days = sqlc.arg(retention_days),
-    idle_notice_minutes = sqlc.arg(idle_notice_minutes)
+    idle_notice_minutes = sqlc.arg(idle_notice_minutes),
+    auto_limit = sqlc.arg(auto_limit)
 WHERE name = sqlc.arg(name);
 
 -- name: UpdateWorkerHostHealth :exec

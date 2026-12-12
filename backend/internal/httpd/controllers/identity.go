@@ -22,7 +22,8 @@ const MobileAPIVersion = 1
 // machine answered before it presents a credential. Everything it returns is
 // therefore non-secret by construction — an opaque host id and versions.
 type IdentityController struct {
-	HostID string
+	HostID    string
+	AutoLimit bool
 }
 
 // Register mounts the identity route on the supplied router.
@@ -35,10 +36,14 @@ func (c *IdentityController) identity(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/identity")
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, IdentityResponse{
+	out := IdentityResponse{
 		HostID:             c.HostID,
 		APIVersion:         MobileAPIVersion,
 		WorkerHostProtocol: workerhost.ProtocolVersion,
 		WorkerHostUpdate:   hostupdate.UpdateCapability,
-	})
+	}
+	if c.AutoLimit {
+		out.WorkerHostCapacity = workerhost.CapacityCapability
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
 }

@@ -10572,6 +10572,76 @@ paths:
         a device token
       tags:
       - mobile
+  /api/v1/remote-host/capacity:
+    get:
+      operationId: getRemoteHostCapacity
+      parameters:
+      - description: Include measured RSS for live worker process trees.
+        in: query
+        name: workerRss
+        schema:
+          description: Include measured RSS for live worker process trees.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostCapacityReading'
+          description: OK
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Measure host memory and five-minute load for worker admission
+      tags:
+      - identity
+  /api/v1/remote-host/capacity/park:
+    post:
+      operationId: parkRemoteHostForCapacity
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkerHostAutoLimit'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostCapacityParkResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Recheck server pressure and park at most one eligible delegated worker,
+        oldest-idle first
+      tags:
+      - identity
   /api/v1/remote-host/devices:
     post:
       operationId: pairRemoteHostDevice
@@ -31433,6 +31503,12 @@ components:
         freeSlots:
           description: The chosen server's free slots before this worker.
           type: integer
+        headroomGB:
+          description: Available memory within the auto limit, after reservations
+            and before this worker.
+          type:
+          - "null"
+          - number
         pool:
           description: The pool's servers.
           items:
@@ -33809,12 +33885,21 @@ components:
           maxItems: 20000
           type: array
       type: object
+    HostCapacityParkResponse:
+      properties:
+        parkedSessionId:
+          type: string
+      type: object
     IdentityResponse:
       properties:
         apiVersion:
           type: integer
         hostId:
           type: string
+        workerHostCapacity:
+          description: 1 when this host supports worker auto limits; absent on older
+            hosts.
+          type: integer
         workerHostProtocol:
           type: integer
         workerHostUpdate:
@@ -39607,6 +39692,8 @@ components:
       type: object
     SessionWorkerHost:
       properties:
+        capacity:
+          $ref: '#/components/schemas/WorkerHostCapacity'
         name:
           description: Name this computer saved the worker host under.
           type: string
@@ -42036,6 +42123,8 @@ components:
       type: object
     UpdateWorkerHostRequest:
       properties:
+        autoLimit:
+          $ref: '#/components/schemas/WorkerHostAutoLimitChange'
         autoUpdate:
           description: 'Keep this server on this computer''s release: on, off, or
             default to follow the global setting.'
@@ -42052,6 +42141,11 @@ components:
           type:
           - "null"
           - integer
+        limitMode:
+          enum:
+          - fixed
+          - auto
+          type: string
         retentionDays:
           maximum: 3650
           minimum: 1
@@ -42531,6 +42625,69 @@ components:
       required:
       - kind
       type: object
+    WorkerHostAutoLimit:
+      properties:
+        footprintGB:
+          format: double
+          minimum: 0
+          type: number
+        loadPerCore:
+          format: double
+          minimum: 0
+          type: number
+        maxWorkers:
+          maximum: 64
+          minimum: 0
+          type: integer
+        memoryTarget:
+          format: double
+          maximum: 100
+          minimum: 1
+          type: number
+        minFreeGB:
+          format: double
+          minimum: 0
+          type: number
+      required:
+      - memoryTarget
+      - minFreeGB
+      - loadPerCore
+      - maxWorkers
+      - footprintGB
+      type: object
+    WorkerHostAutoLimitChange:
+      properties:
+        footprintGB:
+          description: Zero uses the learned estimate or its default.
+          minimum: 0
+          type:
+          - "null"
+          - number
+        loadPerCore:
+          description: Zero disables the CPU gate.
+          minimum: 0
+          type:
+          - "null"
+          - number
+        maxWorkers:
+          description: Zero disables the hard cap.
+          maximum: 64
+          minimum: 0
+          type:
+          - "null"
+          - integer
+        memoryTarget:
+          maximum: 100
+          minimum: 1
+          type:
+          - "null"
+          - number
+        minFreeGB:
+          minimum: 0
+          type:
+          - "null"
+          - number
+      type: object
     WorkerHostAutoUpdate:
       properties:
         failures:
@@ -42563,6 +42720,34 @@ components:
       required:
       - state
       type: object
+    WorkerHostCapacity:
+      properties:
+        footprintGB:
+          format: double
+          type: number
+        pressureReason:
+          enum:
+          - memory
+          - floor
+          - load
+          type: string
+        resources:
+          $ref: '#/components/schemas/WorkerHostResources'
+      required:
+      - resources
+      type: object
+    WorkerHostCapacityReading:
+      properties:
+        resources:
+          $ref: '#/components/schemas/WorkerHostResources'
+        workerRss:
+          additionalProperties:
+            minimum: 0
+            type: integer
+          type: object
+      required:
+      - resources
+      type: object
     WorkerHostProjectReset:
       properties:
         endedWorkers:
@@ -42591,6 +42776,26 @@ components:
       - unregistered
       - removedFolder
       type: object
+    WorkerHostResources:
+      properties:
+        availableBytes:
+          minimum: 0
+          type: integer
+        cpuCount:
+          type: integer
+        load5:
+          description: Five-minute load average, or -1 when unavailable.
+          format: double
+          type: number
+        totalBytes:
+          minimum: 0
+          type: integer
+      required:
+      - totalBytes
+      - availableBytes
+      - load5
+      - cpuCount
+      type: object
     WorkerHostResponse:
       properties:
         host:
@@ -42612,6 +42817,8 @@ components:
         addedAt:
           format: date-time
           type: string
+        autoLimit:
+          $ref: '#/components/schemas/WorkerHostAutoLimit'
         autoUpdate:
           description: 'The host''s own choice to be kept on this computer''s release:
             default follows GET /api/v1/worker-host-settings autoUpdate.'
@@ -42625,6 +42832,8 @@ components:
           description: Where keeping the host on this computer's release stands, since
             this daemon started; absent while it is not kept updated or nothing was
             checked yet.
+        capacity:
+          $ref: '#/components/schemas/WorkerHostCapacity'
         checkedAt:
           description: When the state was last checked.
           format: date-time
@@ -42647,6 +42856,11 @@ components:
           - string
         lastUpdatedTo:
           description: The release that update installed.
+          type: string
+        limitMode:
+          enum:
+          - fixed
+          - auto
           type: string
         liveWorkers:
           description: 'Live worker sessions on the host, whoever started them, counted
@@ -42692,6 +42906,8 @@ components:
         stateReason:
           description: Why the host is not connected, in words for the user.
           type: string
+        supportsAutoLimit:
+          type: boolean
         update:
           $ref: '#/components/schemas/ControllersWorkerHostUpdateView'
           description: The last update this computer started on the host since this

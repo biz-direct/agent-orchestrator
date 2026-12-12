@@ -84,7 +84,9 @@ const (
 // checkHealthCause is checkHealth that also says why a host is unreachable.
 func (s *Service) checkHealthCause(ctx context.Context, host domain.WorkerHost) (domain.WorkerHostHealth, unreachableCause) {
 	health, cause := s.probeHealth(ctx, host)
-	if health.State != domain.WorkerHostStateUnreachable {
+	if health.State == domain.WorkerHostStateUnreachable {
+		s.counts.of(host.Name).setCapacity(false, nil, s.now())
+	} else {
 		cause = reachable
 	}
 	return health, cause
@@ -132,10 +134,13 @@ func (s *Service) probeHealth(ctx context.Context, host domain.WorkerHost) (doma
 	// that comes before any missing sign-in, which it cannot act on anyway.
 	health.ProtocolVersion = identity.WorkerHostProtocol
 	if !ProtocolSupported(identity.WorkerHostProtocol) {
+		s.counts.of(host.Name).setCapacity(false, nil, s.now())
 		health.State = domain.WorkerHostStateNeedsUpdate
 		health.Reason = needsUpdateReason(identity.WorkerHostProtocol)
 		return health, noAnswer
 	}
+
+	s.checkCapacity(ctx, c, host, identity.WorkerHostCapacity == CapacityCapability)
 
 	github := s.githubSignIn(ctx, c)
 	agent, agents := s.agentSignIn(ctx, c)

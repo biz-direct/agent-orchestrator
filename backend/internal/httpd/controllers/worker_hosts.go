@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
@@ -58,28 +59,32 @@ type RemoveWorkerHostQuery struct {
 // WorkerHostView is a paired worker host with its settings and last known
 // state. Its credential is never returned.
 type WorkerHostView struct {
-	Name              string                `json:"name"`
-	URL               string                `json:"url" description:"LAN address the host's authenticated listener answers on."`
-	HostID            string                `json:"hostId" description:"Identity the host proved at pairing; every call is pinned to it."`
-	AddedAt           time.Time             `json:"addedAt"`
-	State             string                `json:"state" enum:"unknown,connected,unreachable,needs_sign_in,needs_update" description:"Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host; signIns says which. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated."`
-	StateReason       string                `json:"stateReason,omitempty" description:"Why the host is not connected, in words for the user."`
-	LiveWorkers       int                   `json:"liveWorkers" description:"Live worker sessions on the host, whoever started them, counted as the worker limit counts them: from the newest listing, refreshed after each spawn, restore and stop from this computer and at each health check."`
-	CheckedAt         *time.Time            `json:"checkedAt,omitempty" description:"When the state was last checked."`
-	WorkerLimit       int                   `json:"workerLimit" description:"Most live workers the host may run. This computer's setting for the host, its only source: changed only by pairing with a limit or a settings change; the host keeps none."`
-	RetentionDays     int                   `json:"retentionDays" description:"Days a destroyed worker's conversation and branch are kept on the host."`
-	IdleNoticeMinutes int                   `json:"idleNoticeMinutes" description:"Minutes a worker with no PR may stay idle before the orchestrator is told."`
-	ProtocolVersion   int                   `json:"protocolVersion" description:"Worker-host protocol the host last announced; 0 for a release from before protocol versions."`
-	UpdateCommand     string                `json:"updateCommand,omitempty" description:"Only when state is needs_update and the host is on an older protocol than this computer: the command to run on the host to install this computer's release. A host on a newer protocol gets none; update this computer instead."`
-	Version           string                `json:"version,omitempty" description:"The release the host last reported; absent until it is checked, or for an unversioned build."`
-	UpdateAvailable   bool                  `json:"updateAvailable" description:"This computer can update the host to its own release (POST /api/v1/worker-hosts/{name}/update): the host runs an older release or an older worker-host protocol."`
-	Update            *WorkerHostUpdateView `json:"update,omitempty" description:"The last update this computer started on the host since this daemon started."`
-	AutoUpdate        string                `json:"autoUpdate" enum:"default,on,off" description:"The host's own choice to be kept on this computer's release: default follows GET /api/v1/worker-host-settings autoUpdate."`
-	AutoUpdateStatus  *WorkerHostAutoUpdate `json:"autoUpdateStatus,omitempty" description:"Where keeping the host on this computer's release stands, since this daemon started; absent while it is not kept updated or nothing was checked yet."`
-	LastUpdatedAt     *time.Time            `json:"lastUpdatedAt,omitempty" description:"When the host's last successful update from this computer finished."`
-	LastUpdatedTo     string                `json:"lastUpdatedTo,omitempty" description:"The release that update installed."`
-	SignIns           []WorkerHostSignIn    `json:"signIns,omitempty" description:"The sign-ins the last check observed on the host: GitHub, then each coding agent installed there. Absent until a check reached them since this daemon started, or when the host could not be checked."`
-	Projects          []string              `json:"projects,omitempty" description:"This computer's projects linked to a copy on the host; POST /api/v1/worker-hosts/{name}/projects/{projectId}/reset removes a copy, and the project's next spawn there clones it again."`
+	Name              string                      `json:"name"`
+	URL               string                      `json:"url" description:"LAN address the host's authenticated listener answers on."`
+	HostID            string                      `json:"hostId" description:"Identity the host proved at pairing; every call is pinned to it."`
+	AddedAt           time.Time                   `json:"addedAt"`
+	State             string                      `json:"state" enum:"unknown,connected,unreachable,needs_sign_in,needs_update" description:"Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host; signIns says which. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated."`
+	StateReason       string                      `json:"stateReason,omitempty" description:"Why the host is not connected, in words for the user."`
+	LiveWorkers       int                         `json:"liveWorkers" description:"Live worker sessions on the host, whoever started them, counted as the worker limit counts them: from the newest listing, refreshed after each spawn, restore and stop from this computer and at each health check."`
+	CheckedAt         *time.Time                  `json:"checkedAt,omitempty" description:"When the state was last checked."`
+	WorkerLimit       int                         `json:"workerLimit" description:"Most live workers the host may run. This computer's setting for the host, its only source: changed only by pairing with a limit or a settings change; the host keeps none."`
+	LimitMode         string                      `json:"limitMode,omitempty" enum:"fixed,auto"`
+	AutoLimit         *domain.WorkerHostAutoLimit `json:"autoLimit,omitempty"`
+	SupportsAutoLimit bool                        `json:"supportsAutoLimit,omitempty"`
+	Capacity          *workerhost.CapacityView    `json:"capacity,omitempty"`
+	RetentionDays     int                         `json:"retentionDays" description:"Days a destroyed worker's conversation and branch are kept on the host."`
+	IdleNoticeMinutes int                         `json:"idleNoticeMinutes" description:"Minutes a worker with no PR may stay idle before the orchestrator is told."`
+	ProtocolVersion   int                         `json:"protocolVersion" description:"Worker-host protocol the host last announced; 0 for a release from before protocol versions."`
+	UpdateCommand     string                      `json:"updateCommand,omitempty" description:"Only when state is needs_update and the host is on an older protocol than this computer: the command to run on the host to install this computer's release. A host on a newer protocol gets none; update this computer instead."`
+	Version           string                      `json:"version,omitempty" description:"The release the host last reported; absent until it is checked, or for an unversioned build."`
+	UpdateAvailable   bool                        `json:"updateAvailable" description:"This computer can update the host to its own release (POST /api/v1/worker-hosts/{name}/update): the host runs an older release or an older worker-host protocol."`
+	Update            *WorkerHostUpdateView       `json:"update,omitempty" description:"The last update this computer started on the host since this daemon started."`
+	AutoUpdate        string                      `json:"autoUpdate" enum:"default,on,off" description:"The host's own choice to be kept on this computer's release: default follows GET /api/v1/worker-host-settings autoUpdate."`
+	AutoUpdateStatus  *WorkerHostAutoUpdate       `json:"autoUpdateStatus,omitempty" description:"Where keeping the host on this computer's release stands, since this daemon started; absent while it is not kept updated or nothing was checked yet."`
+	LastUpdatedAt     *time.Time                  `json:"lastUpdatedAt,omitempty" description:"When the host's last successful update from this computer finished."`
+	LastUpdatedTo     string                      `json:"lastUpdatedTo,omitempty" description:"The release that update installed."`
+	SignIns           []WorkerHostSignIn          `json:"signIns,omitempty" description:"The sign-ins the last check observed on the host: GitHub, then each coding agent installed there. Absent until a check reached them since this daemon started, or when the host could not be checked."`
+	Projects          []string                    `json:"projects,omitempty" description:"This computer's projects linked to a copy on the host; POST /api/v1/worker-hosts/{name}/projects/{projectId}/reset removes a copy, and the project's next spawn there clones it again."`
 }
 
 // WorkerHostAutoUpdate is where keeping a worker host on this computer's
@@ -134,10 +139,12 @@ type UpdateWorkerHostReleaseRequest struct {
 // UpdateWorkerHostRequest changes some of a worker host's settings. An
 // omitted field keeps its value.
 type UpdateWorkerHostRequest struct {
-	WorkerLimit       *int    `json:"workerLimit,omitempty" minimum:"1" maximum:"64"`
-	RetentionDays     *int    `json:"retentionDays,omitempty" minimum:"1" maximum:"3650"`
-	IdleNoticeMinutes *int    `json:"idleNoticeMinutes,omitempty" minimum:"1" maximum:"10080"`
-	AutoUpdate        *string `json:"autoUpdate,omitempty" enum:"default,on,off" description:"Keep this server on this computer's release: on, off, or default to follow the global setting."`
+	LimitMode         string                      `json:"limitMode,omitempty" enum:"fixed,auto"`
+	AutoLimit         *workerhost.AutoLimitChange `json:"autoLimit,omitempty"`
+	WorkerLimit       *int                        `json:"workerLimit,omitempty" minimum:"1" maximum:"64"`
+	RetentionDays     *int                        `json:"retentionDays,omitempty" minimum:"1" maximum:"3650"`
+	IdleNoticeMinutes *int                        `json:"idleNoticeMinutes,omitempty" minimum:"1" maximum:"10080"`
+	AutoUpdate        *string                     `json:"autoUpdate,omitempty" enum:"default,on,off" description:"Keep this server on this computer's release: on, off, or default to follow the global setting."`
 }
 
 // ListWorkerHostsResponse lists the paired worker hosts.
@@ -234,7 +241,7 @@ func workerHostView(h workerhost.HostView) WorkerHostView {
 	return WorkerHostView{
 		Name: h.Name, URL: h.URL, HostID: h.HostID, AddedAt: h.AddedAt,
 		State: string(h.State), StateReason: h.StateReason, LiveWorkers: h.LiveWorkers, CheckedAt: h.CheckedAt,
-		WorkerLimit: h.WorkerLimit, RetentionDays: h.RetentionDays, IdleNoticeMinutes: h.IdleNoticeMinutes,
+		WorkerLimit: h.WorkerLimit, LimitMode: h.LimitMode, AutoLimit: h.AutoLimit, SupportsAutoLimit: h.SupportsAutoLimit, Capacity: h.Capacity, RetentionDays: h.RetentionDays, IdleNoticeMinutes: h.IdleNoticeMinutes,
 		ProtocolVersion: h.ProtocolVersion, UpdateCommand: h.UpdateCommand,
 		Version: h.Version, UpdateAvailable: h.UpdateAvailable, Update: workerHostUpdateView(h.Update),
 		AutoUpdate: h.AutoUpdate, AutoUpdateStatus: workerHostAutoUpdate(h.AutoUpdateStatus),
@@ -324,7 +331,7 @@ func (c *WorkerHostsController) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	host, err := c.Svc.UpdateSettings(r.Context(), chi.URLParam(r, "name"), workerhost.SettingsChange{
-		WorkerLimit: req.WorkerLimit, RetentionDays: req.RetentionDays, IdleNoticeMinutes: req.IdleNoticeMinutes, AutoUpdate: req.AutoUpdate,
+		WorkerLimit: req.WorkerLimit, LimitMode: req.LimitMode, AutoLimit: req.AutoLimit, RetentionDays: req.RetentionDays, IdleNoticeMinutes: req.IdleNoticeMinutes, AutoUpdate: req.AutoUpdate,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)

@@ -41,10 +41,22 @@ export function workerHostStateWord(workerHost: SessionWorkerHost, t: TFunction)
 	}
 }
 
+export function workerHostCapacityText(capacity: NonNullable<SessionWorkerHost["capacity"]>, t: TFunction, locale?: string): string {
+	const resources = capacity.resources;
+	const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+	const memory = t("settings.servers.capacity.memory", {
+		free: number.format(resources.availableBytes / 1e9),
+		total: number.format(resources.totalBytes / 1e9),
+	});
+	if (resources.load5 < 0 || resources.cpuCount <= 0) return memory;
+	return `${memory} · ${t("settings.servers.capacity.load", { load: number.format(resources.load5 / resources.cpuCount) })}`;
+}
+
 /** A skipped pool server with why, in a word: "vm (full)". */
 function poolSkipLabel(skip: WorkerPoolChoice["skipped"][number], t: TFunction): string {
 	switch (skip.code) {
 		case "WORKER_HOST_FULL":
+		case "WORKER_HOST_AT_CAPACITY":
 			return t("workerHost.poolChoice.skip.full", { host: skip.host });
 		case "WORKER_HOST_UNREACHABLE":
 			return t("workerHost.poolChoice.skip.unreachable", { host: skip.host });
@@ -61,9 +73,15 @@ function poolSkipLabel(skip: WorkerPoolChoice["skipped"][number], t: TFunction):
  * Why a worker placed from a pool runs on its server: the rule that picked
  * it, the free slots it had, and the servers skipped with why.
  */
-export function workerHostPoolChoiceText(choice: WorkerPoolChoice, t: TFunction): string {
+export function workerHostPoolChoiceText(choice: WorkerPoolChoice, t: TFunction, locale?: string): string {
 	const params = { pool: choice.pool.join(", "), free: choice.freeSlots, limit: choice.workerLimit };
-	const picked = choice.rule === "round_robin" ? t("workerHost.poolChoice.roundRobin", params) : t("workerHost.poolChoice.leastLoaded", params);
+	const tied = choice.rule === "round_robin";
+	const picked = choice.headroomGB == null
+		? t(tied ? "workerHost.poolChoice.roundRobin" : "workerHost.poolChoice.leastLoaded", params)
+		: t(tied ? "workerHost.poolChoice.roundRobinMemory" : "workerHost.poolChoice.leastLoadedMemory", {
+			pool: params.pool,
+			headroom: new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(choice.headroomGB),
+		});
 	if (choice.skipped.length === 0) return picked;
 	return `${picked}. ${t("workerHost.poolChoice.skipped", { servers: choice.skipped.map((skip) => poolSkipLabel(skip, t)).join(", ") })}`;
 }
@@ -91,16 +109,20 @@ export function WorkerHostMark({
 	variant?: "icon" | "label";
 	className?: string;
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const description = workerHostDescription(workerHost, t);
-	const poolChoice = workerHost.poolChoice ? workerHostPoolChoiceText(workerHost.poolChoice, t) : undefined;
+	const poolChoice = workerHost.poolChoice ? workerHostPoolChoiceText(workerHost.poolChoice, t, i18n.resolvedLanguage) : undefined;
 	const stateWord = workerHostStateWord(workerHost, t);
-	const tone = workerHostNeedsUser(workerHost) ? "text-status-in-review" : "text-muted-foreground";
+	const capacity = workerHost.capacity;
+	const resources = capacity ? workerHostCapacityText(capacity, t, i18n.resolvedLanguage) : undefined;
+	const pressure = capacity?.pressureReason ? t("settings.servers.capacity.pressure") : undefined;
+	const label = [description, pressure, resources, poolChoice].filter(Boolean).join(". ");
+	const tone = workerHostNeedsUser(workerHost) || pressure ? "text-status-in-review" : "text-muted-foreground";
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<span
-					aria-label={poolChoice ? `${description}. ${poolChoice}` : description}
+					aria-label={label}
 					className={cn(
 						"inline-flex min-w-0 shrink-0 items-center gap-1",
 						variant === "label" && "max-w-1/2 shrink",
@@ -120,10 +142,12 @@ export function WorkerHostMark({
 				</span>
 			</TooltipTrigger>
 			<TooltipContent side="top">
-				{poolChoice ? (
+				{resources || poolChoice ? (
 					<span className="flex max-w-72 flex-col gap-0.5">
 						<span>{description}</span>
-						<span>{poolChoice}</span>
+						{pressure ? <span>{pressure}</span> : null}
+						{resources ? <span>{resources}</span> : null}
+						{poolChoice ? <span>{poolChoice}</span> : null}
 					</span>
 				) : description}
 			</TooltipContent>

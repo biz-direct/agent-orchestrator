@@ -49,7 +49,7 @@ type memoryStatusEx struct {
 // sentinel is safe; the one place that renders it hides that line when it
 // sees a negative number.
 func ReadSystem() (System, error) {
-	sys := System{CPUCount: runtime.NumCPU(), Load1: -1}
+	sys := System{CPUCount: runtime.NumCPU(), Load1: -1, Load5: -1}
 
 	var mem memoryStatusEx
 	mem.length = uint32(unsafe.Sizeof(mem))

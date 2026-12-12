@@ -134,7 +134,7 @@ function toWorkerHostField(
 	workerHost: components["schemas"]["ControllersSessionView"]["workerHost"],
 ): Pick<WorkspaceSession, "workerHost"> {
 	if (!workerHost) return {};
-	return { workerHost: { name: workerHost.name, state: workerHost.state, ...(workerHost.poolChoice ? { poolChoice: workerHost.poolChoice } : {}) } };
+	return { workerHost };
 }
 
 /**

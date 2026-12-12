@@ -144,7 +144,7 @@ func TestPoolSkipsServersThatCannotTakeTheWorker(t *testing.T) {
 	svc, hosts := newPool(t, map[string]int{"full": 1, "gone": 3, "old": 3, "ok": 1})
 	hosts["full"].addWorkers(1)
 	hosts["gone"].server.Close()
-	hosts["old"].fake.set(func(h *fakeHost) { h.protocol, h.legacy = intPtr(ProtocolVersion+1), false })
+	hosts["old"].fake.set(func(h *fakeHost) { h.protocol, h.legacy = intPtr(4), false })
 
 	rs := spawnInPool(t, svc, "full", "gone", "old", "ok")
 	if rs.Host != "ok" {
@@ -433,5 +433,26 @@ func TestPoolDoesNotMoveARequestTheServerAlreadyHas(t *testing.T) {
 	}
 	if asked != 1 {
 		t.Fatalf("the request went to %d servers", asked)
+	}
+}
+
+func TestAutoLimitPoolRanksHeadroomAndSkipsCapacityRefusal(t *testing.T) {
+	svc, hosts := newPool(t, map[string]int{"a": 3, "b": 3, "fixed": 4})
+	hosts["a"].fake.set(func(h *fakeHost) { h.capacity = capacityFixture(8, 2) })
+	hosts["b"].fake.set(func(h *fakeHost) { h.capacity = capacityFixture(12, 3) })
+	setAutoLimit(t, svc, "a", nil)
+	setAutoLimit(t, svc, "b", nil)
+	rs := spawnInPool(t, svc, "a", "b")
+	if rs.Host != "b" || rs.PoolChoice.HeadroomGB == nil || *rs.PoolChoice.HeadroomGB != 8 {
+		t.Fatalf("server b has most headroom: %+v", rs.PoolChoice)
+	}
+	hosts["fixed"].addWorkers(1)
+	if mixed := spawnInPool(t, svc, "a", "b", "fixed"); mixed.Host != "fixed" {
+		t.Fatalf("fixed server has 3/4 free, versus 8/16 or 4/16 of memory budgets: %+v", mixed.PoolChoice)
+	}
+	hosts["b"].fake.set(func(h *fakeHost) { h.capacity = capacityFixture(4, 3) })
+	rs = spawnInPool(t, svc, "a", "b")
+	if rs.Host != "a" || len(rs.PoolChoice.Skipped) != 1 || rs.PoolChoice.Skipped[0].Code != "WORKER_HOST_AT_CAPACITY" {
+		t.Fatalf("capacity refusal should fall through to a: %+v", rs.PoolChoice)
 	}
 }

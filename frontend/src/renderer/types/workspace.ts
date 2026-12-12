@@ -1,3 +1,4 @@
+import type { components } from "../../api/schema";
 import { deliverableArtifacts, type Deliverable } from "../../../../packages/shared/artifacts/deliverables";
 import { attentionZone as presentationAttentionZone, type AttentionZone } from "../lib/session-presentation";
 import {
@@ -172,11 +173,12 @@ export type WorkerPoolChoice = {
 	rule: "least_loaded" | "round_robin";
 	freeSlots: number;
 	workerLimit: number;
+	headroomGB?: number | null;
 	skipped: { host: string; code: string; reason: string }[];
 };
 
 /** The server a remote worker runs on: a worker host this Mac started it on. */
-export type SessionWorkerHost = { name: string; state: WorkerHostState; poolChoice?: WorkerPoolChoice };
+export type SessionWorkerHost = { name: string; state: WorkerHostState; poolChoice?: WorkerPoolChoice; capacity?: components["schemas"]["WorkerHostCapacity"] };
 
 export type WorkspaceSession = {
 	workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";

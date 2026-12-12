@@ -27,6 +27,7 @@ import { Switch } from "../ui/switch";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { workerHostCapacityText } from "../WorkerHostMark";
 import { GlobalWorkerPlacementSection, workerPlacementQueryKey } from "../WorkerPlacement";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 
@@ -495,7 +496,7 @@ function ServerRow({
 	onUpdate: () => void;
 	onResetProject: () => void;
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const signIns = missingSignIns(host);
 	// The sign-in list says what the reason would, command by command.
 	const detail = signIns.length > 0 ? null : serverStateDetail(host, t);
@@ -521,7 +522,9 @@ function ServerRow({
 					<span data-testid="server-state">{serverStateLabel(host.state, t)}</span>
 					{" · "}
 					<span className="tabular-nums" data-testid="server-slots">
-						{t("settings.servers.slots", { used: host.liveWorkers, limit: host.workerLimit })}
+						{host.limitMode === "auto"
+							? t("settings.servers.capacity.workers", { count: host.liveWorkers })
+							: t("settings.servers.slots", { used: host.liveWorkers, limit: host.workerLimit })}
 					</span>
 					{host.version ? (
 						<>
@@ -530,6 +533,12 @@ function ServerRow({
 								{t("settings.servers.release", { version: host.version })}
 							</span>
 						</>
+					) : null}
+					{host.capacity ? (
+						<span className="mt-1 block">
+							{host.capacity.pressureReason ? <>{t("settings.servers.capacity.pressure")}{" · "}</> : null}
+							{workerHostCapacityText(host.capacity, t, i18n.resolvedLanguage)}
+						</span>
 					) : null}
 					{detail ? <span className="mt-1 block" data-testid="server-detail">{detail}</span> : null}
 					{signIns.length > 0 ? <ServerSignIns host={host} signIns={signIns} /> : null}
@@ -590,7 +599,7 @@ function ServerRow({
 	);
 }
 
-type FieldErrors = Partial<Record<"name" | "url" | "password" | LimitField | "form", string>>;
+type FieldErrors = Partial<Record<"name" | "url" | "password" | LimitField | AutoField | "form", string>>;
 
 /**
  * Puts a refused pairing next to the field it is about, in words that say what
@@ -625,7 +634,7 @@ export function pairErrorFor(error: Error, t: TFunction): FieldErrors {
 
 function limitErrorFor(error: Error): FieldErrors {
 	const field = apiErrorDetails(error.cause)?.field;
-	return typeof field === "string" && field in LIMITS ? { [field]: error.message } : { form: error.message };
+	return typeof field === "string" && (field in LIMITS || field in AUTO_FIELDS) ? { [field]: error.message } : { form: error.message };
 }
 
 /** A whole number inside the field's bounds, or null. */
@@ -716,6 +725,18 @@ function AddServerDialog({ hosts, onClose }: { hosts: WorkerHost[]; onClose: () 
 	);
 }
 
+type AutoLimit = components["schemas"]["WorkerHostAutoLimitChange"];
+type LimitMode = "fixed" | "auto";
+
+const AUTO_FIELDS = {
+	memoryTarget: { label: "settings.servers.capacity.memoryTarget", min: 1, max: 100, step: "any" },
+	minFreeGB: { label: "settings.servers.capacity.minFree", min: 0, max: undefined, step: "any" },
+	loadPerCore: { label: "settings.servers.capacity.loadLimit", min: Number.MIN_VALUE, max: undefined, step: "any" },
+	maxWorkers: { label: "settings.servers.capacity.maxWorkers", min: 0, max: 64, step: 1 },
+	footprintGB: { label: "settings.servers.capacity.footprint", min: 0, max: undefined, step: "any" },
+} as const;
+type AutoField = keyof typeof AUTO_FIELDS;
+
 function EditServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => void }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -725,12 +746,26 @@ function EditServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => 
 		retentionDays: String(host.retentionDays),
 		idleNoticeMinutes: String(host.idleNoticeMinutes),
 	});
+	const [limitMode, setLimitMode] = useState<LimitMode>(host.limitMode ?? "fixed");
+	const [loadEnabled, setLoadEnabled] = useState((host.autoLimit?.loadPerCore ?? 0) > 0);
+	const [autoValues, setAutoValues] = useState<Record<AutoField, string>>({
+		memoryTarget: String(host.autoLimit?.memoryTarget ?? 80),
+		minFreeGB: String(host.autoLimit?.minFreeGB ?? 4),
+		loadPerCore: String(host.autoLimit?.loadPerCore || 1.5),
+		maxWorkers: String(host.autoLimit?.maxWorkers || ""),
+		footprintGB: String(host.autoLimit?.footprintGB || ""),
+	});
+	const supportsAuto = host.supportsAutoLimit || limitMode === "auto";
+	const limitOptions: SettingsOption<LimitMode>[] = [
+		{ value: "fixed", label: t("settings.servers.capacity.fixed") },
+		{ value: "auto", label: t("settings.servers.capacity.auto"), disabled: !supportsAuto },
+	];
 	const [autoUpdate, setAutoUpdate] = useState<AutoUpdateChoice>(host.autoUpdate);
 	const autoDefault = useServerAutoUpdateDefault();
 	const autoLabelId = useId();
 	const [errors, setErrors] = useState<FieldErrors>({});
 	const save = useMutation({
-		mutationFn: async (body: Record<LimitField, number> & { autoUpdate?: AutoUpdateChoice }) => {
+		mutationFn: async (body: components["schemas"]["UpdateWorkerHostRequest"]) => {
 			const { data, error } = await apiClient.PATCH("/api/v1/worker-hosts/{name}", {
 				params: { path: { name: host.name } },
 				body,
@@ -742,19 +777,38 @@ function EditServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => 
 			await queryClient.invalidateQueries({ queryKey: serversQueryKey });
 			onClose();
 		},
-		onError: (error) => setErrors(limitErrorFor(error)),
+		onError: (error) => setErrors(apiErrorCode(error.cause) === "WORKER_HOST_AUTO_LIMIT_UNSUPPORTED"
+			? { form: t("settings.servers.capacity.updateRequired") }
+			: limitErrorFor(error)),
 	});
 	const busy = save.isPending;
 	const submit = (event: FormEvent) => {
 		event.preventDefault();
 		if (busy) return;
-		const fields = Object.keys(LIMITS) as LimitField[];
+		const fields: LimitField[] = limitMode === "auto" ? ["retentionDays", "idleNoticeMinutes"] : ["workerLimit", "retentionDays", "idleNoticeMinutes"];
 		const invalid: FieldErrors = {};
-		const body = {} as Record<LimitField, number>;
+		const body: components["schemas"]["UpdateWorkerHostRequest"] = {};
 		for (const field of fields) {
 			const value = parseLimit(values[field], field);
 			if (value === null) invalid[field] = t("settings.servers.errors.range", { ...LIMITS[field] });
 			else body[field] = value;
+		}
+		if (limitMode === "auto") {
+			const policy: AutoLimit = {};
+			for (const key of Object.keys(AUTO_FIELDS) as AutoField[]) {
+				const { min, max, step } = AUTO_FIELDS[key];
+				const raw = autoValues[key].trim();
+				const optional = key === "maxWorkers" || key === "footprintGB";
+				const value = key === "loadPerCore" && !loadEnabled ? 0 : Number(raw);
+				if (key === "loadPerCore" && !loadEnabled) policy[key] = 0;
+				else if ((!raw && !optional) || !Number.isFinite(value) || value < min || (max !== undefined && value > max) || (step === 1 && !Number.isInteger(value))) {
+					invalid[key] = t("settings.servers.capacity.invalidNumber");
+				} else {
+					policy[key] = value;
+				}
+			}
+			body.limitMode = "auto";
+			body.autoLimit = policy;
 		}
 		setErrors(invalid);
 		if (Object.keys(invalid).length === 0) save.mutate(autoUpdate === host.autoUpdate ? body : { ...body, autoUpdate });
@@ -786,6 +840,29 @@ function EditServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => 
 		</Field>
 	);
 
+	const autoField = (key: AutoField) => {
+		const { label, min, max, step } = AUTO_FIELDS[key];
+		return (
+			<Field label={t(label)} error={errors[key]}>
+				{(props) => (
+					<Input
+						{...props}
+						type="number"
+						min={min}
+						max={max}
+						step={step}
+						value={autoValues[key]}
+						onChange={(event) => {
+							const value = event.target.value;
+							setAutoValues((current) => ({ ...current, [key]: value }));
+							setErrors((current) => ({ ...current, [key]: undefined, form: undefined }));
+						}}
+					/>
+				)}
+			</Field>
+		);
+	};
+
 	return (
 		<Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
 			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
@@ -793,7 +870,23 @@ function EditServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => 
 					<DialogTitle className="settings-dialog-title">{t("settings.servers.editTitle", { name: host.name })}</DialogTitle>
 				</div>
 				<form className={settingsDialogBodyClass} id={formId} noValidate onSubmit={submit}>
-					{field("workerLimit", t("settings.servers.workerLimit"), t("settings.servers.workerLimitHint"), "w-24")}
+					<Field label={t("settings.servers.capacity.mode")} hint={supportsAuto ? undefined : t("settings.servers.capacity.updateRequired")}>
+						{(props) => <SettingsOptionMenu<LimitMode> {...props} aria-label={t("settings.servers.capacity.mode")} options={limitOptions} value={limitMode} onChange={setLimitMode} disabled={busy} />}
+					</Field>
+					{limitMode === "auto" ? (
+						<>
+							<div className="grid grid-cols-2 gap-3">
+								{autoField("memoryTarget")}
+								{autoField("minFreeGB")}
+								{autoField("maxWorkers")}
+								{autoField("footprintGB")}
+							</div>
+							<Field label={t("settings.servers.capacity.enableLoad")}>
+								{(props) => <Switch {...props} checked={loadEnabled} onCheckedChange={setLoadEnabled} disabled={busy} />}
+							</Field>
+							{loadEnabled ? autoField("loadPerCore") : null}
+						</>
+					) : field("workerLimit", t("settings.servers.workerLimit"), t("settings.servers.workerLimitHint"), "w-24")}
 					{field("retentionDays", t("settings.servers.retentionDays"), t("settings.servers.retentionHint"), "w-24")}
 					{field("idleNoticeMinutes", t("settings.servers.idleNoticeMinutes"), t("settings.servers.idleNoticeHint"), "w-24")}
 					<div className="grid gap-1.5">

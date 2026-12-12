@@ -37,9 +37,10 @@ type RemoteSessionRouter interface {
 // SessionWorkerHost names the worker host a remote worker runs on and what
 // this computer last knew about that host.
 type SessionWorkerHost struct {
-	Name       string                 `json:"name" description:"Name this computer saved the worker host under."`
-	State      domain.WorkerHostState `json:"state" enum:"unknown,connected,unreachable,needs_sign_in,needs_update" description:"The host's last known state. While it is unreachable the session's status is its last known one."`
-	PoolChoice *WorkerPoolChoiceView  `json:"poolChoice,omitempty" description:"How this server was picked, for a worker placed from a pool of servers."`
+	Capacity   *workerhost.CapacityView `json:"capacity,omitempty"`
+	Name       string                   `json:"name" description:"Name this computer saved the worker host under."`
+	State      domain.WorkerHostState   `json:"state" enum:"unknown,connected,unreachable,needs_sign_in,needs_update" description:"The host's last known state. While it is unreachable the session's status is its last known one."`
+	PoolChoice *WorkerPoolChoiceView    `json:"poolChoice,omitempty" description:"How this server was picked, for a worker placed from a pool of servers."`
 }
 
 // remoteSessionID reports whether the request's session belongs to a worker
@@ -72,7 +73,7 @@ func (c *SessionsController) remoteSessionView(rs workerhost.RemoteSession) Sess
 	if view.PRs == nil {
 		view.PRs = []SessionPRFacts{}
 	}
-	view.WorkerHost = &SessionWorkerHost{Name: rs.Host, State: rs.HostState, PoolChoice: poolChoiceView(rs.PoolChoice)}
+	view.WorkerHost = &SessionWorkerHost{Name: rs.Host, State: rs.HostState, Capacity: rs.Capacity, PoolChoice: poolChoiceView(rs.PoolChoice)}
 	return view
 }
 

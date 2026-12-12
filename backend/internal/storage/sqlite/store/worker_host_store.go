@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -10,7 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
-func workerHostFromRow(row gen.WorkerHost) domain.WorkerHost {
+func workerHostFromRow(row gen.WorkerHost) (domain.WorkerHost, error) {
 	host := domain.WorkerHost{
 		Name: row.Name, URL: row.URL, HostID: row.HostID, AddedAt: row.AddedAt,
 		Settings: domain.WorkerHostSettings{
@@ -34,7 +35,10 @@ func workerHostFromRow(row gen.WorkerHost) domain.WorkerHost {
 		host.LastUpdatedAt = &updated
 	}
 	host.LastUpdatedTo = row.LastUpdatedTo
-	return host
+	if err := json.Unmarshal([]byte(row.AutoLimit), &host.Settings.AutoLimit); err != nil {
+		return domain.WorkerHost{}, errors.Errorf("read worker host %s auto limit: %w", row.Name, err)
+	}
+	return host, nil
 }
 
 // SetWorkerHostAutoUpdate saves a host's own choice to be kept updated; nil
@@ -97,7 +101,11 @@ func (s *Store) ListWorkerHosts(ctx context.Context) ([]domain.WorkerHost, error
 	}
 	out := make([]domain.WorkerHost, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, workerHostFromRow(row))
+		host, err := workerHostFromRow(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, host)
 	}
 	return out, nil
 }
@@ -111,15 +119,20 @@ func (s *Store) GetWorkerHost(ctx context.Context, name string) (domain.WorkerHo
 	if err != nil {
 		return domain.WorkerHost{}, false, errors.Errorf("get worker host %s: %w", name, err)
 	}
-	return workerHostFromRow(row), true, nil
+	host, err := workerHostFromRow(row)
+	return host, err == nil, err
 }
 
 // InsertWorkerHost saves a newly paired worker host.
 func (s *Store) InsertWorkerHost(ctx context.Context, host domain.WorkerHost) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	err := s.qw.InsertWorkerHost(ctx, gen.InsertWorkerHostParams{
-		Name: host.Name, URL: host.URL, HostID: host.HostID, AddedAt: host.AddedAt,
+	autoLimit, err := json.Marshal(host.Settings.AutoLimit)
+	if err != nil {
+		return err
+	}
+	err = s.qw.InsertWorkerHost(ctx, gen.InsertWorkerHostParams{
+		Name: host.Name, URL: host.URL, HostID: host.HostID, AddedAt: host.AddedAt, AutoLimit: string(autoLimit),
 		WorkerLimit:       int64(host.Settings.WorkerLimit),
 		RetentionDays:     int64(host.Settings.RetentionDays),
 		IdleNoticeMinutes: int64(host.Settings.IdleNoticeMinutes),
@@ -144,11 +157,16 @@ func (s *Store) UpdateWorkerHostAddress(ctx context.Context, name, url string) e
 func (s *Store) UpdateWorkerHostSettings(ctx context.Context, name string, settings domain.WorkerHostSettings) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	err := s.qw.UpdateWorkerHostSettings(ctx, gen.UpdateWorkerHostSettingsParams{
+	autoLimit, err := json.Marshal(settings.AutoLimit)
+	if err != nil {
+		return err
+	}
+	err = s.qw.UpdateWorkerHostSettings(ctx, gen.UpdateWorkerHostSettingsParams{
 		Name:              name,
 		WorkerLimit:       int64(settings.WorkerLimit),
 		RetentionDays:     int64(settings.RetentionDays),
 		IdleNoticeMinutes: int64(settings.IdleNoticeMinutes),
+		AutoLimit:         string(autoLimit),
 	})
 	if err != nil {
 		return errors.Errorf("update worker host %s settings: %w", name, err)

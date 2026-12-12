@@ -33,6 +33,7 @@ type SlotHolder struct {
 	AgeSeconds  int64 `json:"ageSeconds"`
 	IdleSeconds int64 `json:"idleSeconds"`
 	HasPR       bool  `json:"hasPr"`
+	Parked      bool  `json:"-"`
 }
 
 // hostSlots serializes the slot claims on one host and remembers the claims
@@ -52,8 +53,9 @@ type hostSlots struct {
 // up front; a spawn learns it only when the host answers, so it keeps the ids
 // the host listed when it was admitted instead.
 type slotClaim struct {
-	id   string
-	seen map[string]bool
+	id          string
+	seen        map[string]bool
+	footprintGB float64
 }
 
 // inFlight counts the pending claims the host does not list yet. A restore is
@@ -135,16 +137,15 @@ func (s *Service) claimSlot(ctx context.Context, c *client, host domain.WorkerHo
 		return nil, apierr.Unavailable("WORKER_HOST_UNREACHABLE", "Could not count the workers on server "+host.Name+": "+err.Error())
 	}
 	for _, holder := range holders {
-		if self != "" && holder.ID == self {
+		if self != "" && holder.ID == self && (!c.autoLimit || current.Settings.AutoLimit.MemoryTarget == 0 || !holder.Parked) {
 			return func(string) {}, nil
 		}
 	}
-	limit := workerLimitOf(current)
-	starting := claims.inFlight(holders)
-	if len(holders)+starting >= limit {
-		return nil, hostFullError(host.Name, limit, holders, starting)
+	capacity, err := s.availableSlots(ctx, c, current, holders, claims, self)
+	if err != nil {
+		return nil, err
 	}
-	return claims.admit(self, holders), nil
+	return claims.admit(self, holders, capacity.footprintGB), nil
 }
 
 // workerLimitOf is the most live workers the host may run. Its one source of
@@ -161,8 +162,8 @@ func workerLimitOf(host domain.WorkerHost) int {
 
 // admit records a claim against holders, the host's listed workers. The
 // caller holds h.mu and has checked the host has a free slot.
-func (claims *hostSlots) admit(self string, holders []SlotHolder) func(started string) {
-	claim := &slotClaim{id: self, seen: make(map[string]bool, len(holders))}
+func (claims *hostSlots) admit(self string, holders []SlotHolder, footprintGB float64) func(started string) {
+	claim := &slotClaim{id: self, footprintGB: footprintGB, seen: make(map[string]bool, len(holders))}
 	for _, holder := range holders {
 		claim.seen[holder.ID] = true
 	}
@@ -199,10 +200,13 @@ type liveCounts struct {
 }
 
 type liveCount struct {
-	mu        sync.Mutex
-	ids       map[string]struct{}
-	requested uint64
-	applied   uint64
+	mu               sync.Mutex
+	ids              map[string]struct{}
+	requested        uint64
+	applied          uint64
+	supportsCapacity bool
+	resources        domain.WorkerHostResources
+	footprints       []footprintSample
 }
 
 func (l *liveCounts) of(host string) *liveCount {
@@ -312,7 +316,8 @@ func (s *Service) readLiveWorkers(ctx context.Context, c *client, timeout time.D
 				State          domain.ActivityState `json:"state"`
 				LastActivityAt time.Time            `json:"lastActivityAt"`
 			} `json:"activity"`
-			PRs []json.RawMessage `json:"prs"`
+			PRs    []json.RawMessage      `json:"prs"`
+			Parked *domain.SessionParking `json:"parked"`
 		} `json:"sessions"`
 	}
 	if err := count.do(ctx, http.MethodGet, "/api/v1/sessions?kind=worker&active=true", nil, nil, &listed); err != nil {
@@ -324,7 +329,7 @@ func (s *Service) readLiveWorkers(ctx context.Context, c *client, timeout time.D
 		if session.IsTerminated || (session.Kind != "" && session.Kind != domain.KindWorker) {
 			continue
 		}
-		holder := SlotHolder{ID: session.ID, Name: session.DisplayName, HasPR: len(session.PRs) > 0}
+		holder := SlotHolder{ID: session.ID, Name: session.DisplayName, HasPR: len(session.PRs) > 0, Parked: session.Parked != nil}
 		holder.AgeSeconds = secondsSince(now, session.CreatedAt)
 		if session.Activity.State != domain.ActivityActive {
 			since := session.Activity.LastActivityAt

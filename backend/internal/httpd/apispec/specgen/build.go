@@ -884,6 +884,12 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSessionWorkerHost":               "SessionWorkerHost",
 	"ControllersWorkerHostNameParam":             "WorkerHostNameParam",
 	"ControllersWorkerHostView":                  "WorkerHostView",
+	"DomainWorkerHostAutoLimit":                  "WorkerHostAutoLimit",
+	"DomainWorkerHostResources":                  "WorkerHostResources",
+	"WorkerhostCapacityReading":                  "WorkerHostCapacityReading",
+	"WorkerhostCapacityView":                     "WorkerHostCapacity",
+	"WorkerhostAutoLimitChange":                  "WorkerHostAutoLimitChange",
+	"ControllersHostCapacityParkResponse":        "HostCapacityParkResponse",
 	"ControllersWorkerHostAutoUpdate":            "WorkerHostAutoUpdate",
 	"ControllersWorkerHostSettingsView":          "WorkerHostSettingsView",
 	"ControllersUpdateWorkerHostSettingsRequest": "UpdateWorkerHostSettingsRequest",
@@ -1337,6 +1343,27 @@ func endpointsOperations() []operation {
 
 func hostUpdateOperations() []operation {
 	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/remote-host/capacity", id: "getRemoteHostCapacity", tag: "identity",
+			summary:    "Measure host memory and five-minute load for worker admission",
+			pathParams: []any{controllers.HostCapacityQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, workerhost.CapacityReading{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/remote-host/capacity/park", id: "parkRemoteHostForCapacity", tag: "identity",
+			summary: "Recheck server pressure and park at most one eligible delegated worker, oldest-idle first",
+			reqBody: domain.WorkerHostAutoLimit{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.HostCapacityParkResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
 		{
 			method: http.MethodGet, path: "/api/v1/remote-host/update", id: "getRemoteHostUpdate", tag: "identity",
 			summary: "Report this host's version and the state of its last self-hosted update",

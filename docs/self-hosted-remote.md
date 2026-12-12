@@ -411,6 +411,44 @@ server that has copies of this computer's projects (`projects` in
   marked "needs update" and the reset is refused with
   `WORKER_HOST_NEEDS_UPDATE`; update it first (`ao worker-host update`).
 
+### Automatic worker limits
+
+On the controller, edit a server in **Settings > Servers** and set **Worker limit
+mode** to **Auto**, or run:
+
+```sh
+ao worker-host set vm --worker-limit auto --memory-target 80 --min-free-gb 4
+ao worker-host set vm --load-per-core 1.5 --max-workers 8
+```
+
+The controller reads the server's memory and five-minute load before each spawn
+or restore. The default policy leaves 20% of RAM available, with at least 4 GB
+available. Linux uses `MemAvailable` and macOS uses `vm_stat`, so reclaimable cache
+contributes to available RAM. A start reserves 1.5 GB until it returns. After
+three sampled workers, the controller uses the median RSS of up to 31 recently
+observed worker process trees from the last 24 hours. Set
+`--worker-footprint-gb N` to override the estimate, or set it to 0 to use learning
+again. GB is decimal.
+
+The optional CPU gate uses five-minute load per logical core and starts off.
+The suggested threshold is 1.5. The optional hard cap counts live sessions, including parked workers, and pending starts. Set either `--load-per-core` or `--max-workers` to 0 to disable
+that gate. `WORKER_HOST_AT_CAPACITY` includes the gate that refused the start and
+the measurements used. `ao worker-host show` and `ao session top` report the latest
+server measurements. Older compatible servers use their fixed limits. Update
+them to enable Auto. A numeric `--worker-limit N` selects Fixed.
+
+During a health check, a server over its memory or enabled CPU target can park
+one delegated worker, oldest idle first. The server remeasures before parking
+and stops as soon as the readings recover. Working, waiting, pinned or visible
+workers and workers whose controller or project turned off automatic parking are ineligible.
+
+For pool placement, fixed servers rank by the share of their slots that are
+free. Auto servers rank by available GB above the larger of the two memory
+floors, after pending reservations. When eligible servers use both modes, Auto
+uses the share of its allocatable memory budget available on the same basis
+(headroom divided by total memory minus the larger floor). A server that
+cannot admit the worker is skipped before ranking.
+
 ### Pair and use a server
 
 The host serves its authenticated listener on the local network. A new install
@@ -443,7 +481,7 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
 - Compatible servers park and wake workers started from this computer.
   The server applies this computer's global auto-park setting and project
   override when a worker is placed or restored, and this computer shows the
-  parked state. A parked worker still counts toward the server's worker limit.
+  parked state. A parked worker still holds a fixed-limit slot.
 - Each host has a state, checked about every 30 seconds: **connected**,
   **unreachable** (no answer, a different machine at that address, or the host
   no longer accepts this computer's credential), **needs update** (see below),
@@ -458,9 +496,9 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   --device-auth` for Codex (one signed-in coding agent is enough). Refreshes
   running at once share one check, and one within 5 seconds of the last shows
   the state that check recorded. `ao worker-host check` is the older name.
-- Each host keeps a worker limit (default 3), a retention period (default 30
+- Each host keeps a worker limit (fixed at 3 by default), a retention period (default 30
   days) and an idle-notice period (default 2 hours). The worker limit is
-  enforced: every live worker session on the host counts, whoever started it.
+  enforced in fixed mode: every live worker session on the host counts, whoever started it.
   When the host is full, a new worker or a restore there is refused with
   `WORKER_HOST_FULL`, naming each worker holding a slot with its age, idle time
   and whether it has a PR; it is never started on this computer instead. Two
@@ -470,8 +508,8 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
 - Placement can name a pool of servers instead of one, globally or per project
   (`ao worker-host placement set pool vm big [--project <id>]`, or Settings >
   Servers and project settings). Each new worker goes to the pool server with
-  the largest share of free slots; equally loaded servers take turns. Servers
-  that are unreachable, need sign-in or an update, or are full are skipped, and
+  the most headroom according to the ranking below. Equally loaded servers take turns. Servers
+  that are unreachable, need sign-in or an update, or are at capacity are skipped, and
   the spawn result and the session say which server was chosen and why. When
   no pool server can take the worker the spawn is refused with
   `WORKER_HOST_POOL_UNAVAILABLE`, giving every server's reason. A server

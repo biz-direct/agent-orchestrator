@@ -281,3 +281,33 @@ func TestPressureParkWithoutAReaderDoesNothing(t *testing.T) {
 		t.Fatalf("parkings = %v", st.parkings)
 	}
 }
+
+func TestServerPressureParkingRechecksTargetAndParksOnlyIdleDelegatedWorkers(t *testing.T) {
+	m, st, now, _ := newPressureParkManager(t)
+	st.delegated = map[domain.SessionID]time.Duration{"mer-1": time.Hour, "mer-2": time.Hour, "mer-3": time.Hour}
+	for id, state := range map[domain.SessionID]domain.ActivityState{
+		"active": domain.ActivityActive, "waiting": domain.ActivityWaitingInput, "pinned": domain.ActivityIdle, "local": domain.ActivityIdle,
+	} {
+		rec := st.sessions["mer-2"]
+		rec.ID, rec.Activity.State = id, state
+		rec.Activity.LastActivityAt = now.Add(-time.Hour)
+		rec.IsPinned = id == "pinned"
+		st.sessions[id] = rec
+		if id != "local" {
+			st.delegated[id] = time.Hour
+		}
+	}
+	pressure := func(context.Context) (bool, error) { return len(st.parkings) < 2, nil }
+	for _, want := range []domain.SessionID{"mer-2", "", "mer-3", ""} {
+		got, err := m.ParkDelegatedForPressure(t.Context(), pressure)
+		if err != nil || got != want {
+			t.Fatalf("parked %q, %v; want %q", got, err, want)
+		}
+		if want == "" || want == "mer-3" {
+			*now = now.Add(PressureParkSettle)
+		}
+	}
+	if len(st.parkings) != 2 {
+		t.Fatalf("unexpected parked workers: %+v", st.parkings)
+	}
+}

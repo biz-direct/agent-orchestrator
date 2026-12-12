@@ -3831,6 +3831,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/remote-host/capacity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Measure host memory and five-minute load for worker admission */
+        get: operations["getRemoteHostCapacity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/remote-host/capacity/park": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recheck server pressure and park at most one eligible delegated worker, oldest-idle first */
+        post: operations["parkRemoteHostForCapacity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/remote-host/devices": {
         parameters: {
             query?: never;
@@ -10668,6 +10702,8 @@ export interface components {
         ControllersWorkerPoolChoiceView: {
             /** @description The chosen server's free slots before this worker. */
             freeSlots: number;
+            /** @description Available memory within the auto limit, after reservations and before this worker. */
+            headroomGB?: null | number;
             /** @description The pool's servers. */
             pool: string[];
             /**
@@ -11560,9 +11596,14 @@ export interface components {
         HarnessDefault: {
             disabledModels?: string[];
         };
+        HostCapacityParkResponse: {
+            parkedSessionId?: string;
+        };
         IdentityResponse: {
             apiVersion: number;
             hostId: string;
+            /** @description 1 when this host supports worker auto limits; absent on older hosts. */
+            workerHostCapacity?: number;
             workerHostProtocol: number;
             /** @description 1 when POST /api/v1/remote-host/update installs a named, checksum-verified release of this fork; absent on older hosts. */
             workerHostUpdate?: number;
@@ -13785,6 +13826,7 @@ export interface components {
             sessionId: string;
         };
         SessionWorkerHost: {
+            capacity?: components["schemas"]["WorkerHostCapacity"];
             /** @description Name this computer saved the worker host under. */
             name: string;
             /** @description How this server was picked, for a worker placed from a pool of servers. */
@@ -14728,12 +14770,15 @@ export interface components {
             enabled: null | boolean;
         };
         UpdateWorkerHostRequest: {
+            autoLimit?: components["schemas"]["WorkerHostAutoLimitChange"];
             /**
              * @description Keep this server on this computer's release: on, off, or default to follow the global setting.
              * @enum {null|string}
              */
             autoUpdate?: "default" | "on" | "off" | null;
             idleNoticeMinutes?: null | number;
+            /** @enum {string} */
+            limitMode?: "fixed" | "auto";
             retentionDays?: null | number;
             workerLimit?: null | number;
         };
@@ -14942,6 +14987,27 @@ export interface components {
             /** @description The token name. */
             name?: string;
         };
+        WorkerHostAutoLimit: {
+            /** Format: double */
+            footprintGB: number;
+            /** Format: double */
+            loadPerCore: number;
+            maxWorkers: number;
+            /** Format: double */
+            memoryTarget: number;
+            /** Format: double */
+            minFreeGB: number;
+        };
+        WorkerHostAutoLimitChange: {
+            /** @description Zero uses the learned estimate or its default. */
+            footprintGB?: null | number;
+            /** @description Zero disables the CPU gate. */
+            loadPerCore?: null | number;
+            /** @description Zero disables the hard cap. */
+            maxWorkers?: null | number;
+            memoryTarget?: null | number;
+            minFreeGB?: null | number;
+        };
         WorkerHostAutoUpdate: {
             /** @description Updates to this release that failed in a row. */
             failures?: number;
@@ -14955,6 +15021,19 @@ export interface components {
              */
             state: "current" | "waiting" | "retrying" | "newer" | "blocked";
         };
+        WorkerHostCapacity: {
+            /** Format: double */
+            footprintGB?: number;
+            /** @enum {string} */
+            pressureReason?: "memory" | "floor" | "load";
+            resources: components["schemas"]["WorkerHostResources"];
+        };
+        WorkerHostCapacityReading: {
+            resources: components["schemas"]["WorkerHostResources"];
+            workerRss?: {
+                [key: string]: number;
+            };
+        };
         WorkerHostProjectReset: {
             /** @description This computer's ended workers of the project there, now gone: they can no longer be restored. */
             endedWorkers?: string[];
@@ -14967,6 +15046,16 @@ export interface components {
             /** @description The server had the project registered and removed it. */
             unregistered: boolean;
         };
+        WorkerHostResources: {
+            availableBytes: number;
+            cpuCount: number;
+            /**
+             * Format: double
+             * @description Five-minute load average, or -1 when unavailable.
+             */
+            load5: number;
+            totalBytes: number;
+        };
         WorkerHostResponse: {
             host: components["schemas"]["WorkerHostView"];
         };
@@ -14977,6 +15066,7 @@ export interface components {
         WorkerHostView: {
             /** Format: date-time */
             addedAt: string;
+            autoLimit?: components["schemas"]["WorkerHostAutoLimit"];
             /**
              * @description The host's own choice to be kept on this computer's release: default follows GET /api/v1/worker-host-settings autoUpdate.
              * @enum {string}
@@ -14984,6 +15074,7 @@ export interface components {
             autoUpdate: "default" | "on" | "off";
             /** @description Where keeping the host on this computer's release stands, since this daemon started; absent while it is not kept updated or nothing was checked yet. */
             autoUpdateStatus?: components["schemas"]["WorkerHostAutoUpdate"];
+            capacity?: components["schemas"]["WorkerHostCapacity"];
             /**
              * Format: date-time
              * @description When the state was last checked.
@@ -15000,6 +15091,8 @@ export interface components {
             lastUpdatedAt?: null | string;
             /** @description The release that update installed. */
             lastUpdatedTo?: string;
+            /** @enum {string} */
+            limitMode?: "fixed" | "auto";
             /** @description Live worker sessions on the host, whoever started them, counted as the worker limit counts them: from the newest listing, refreshed after each spawn, restore and stop from this computer and at each health check. */
             liveWorkers: number;
             name: string;
@@ -15018,6 +15111,7 @@ export interface components {
             state: "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
             /** @description Why the host is not connected, in words for the user. */
             stateReason?: string;
+            supportsAutoLimit?: boolean;
             /** @description The last update this computer started on the host since this daemon started. */
             update?: components["schemas"]["ControllersWorkerHostUpdateView"];
             /** @description This computer can update the host to its own release (POST /api/v1/worker-hosts/{name}/update): the host runs an older release or an older worker-host protocol. */
@@ -29106,6 +29200,98 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getRemoteHostCapacity: {
+        parameters: {
+            query?: {
+                /** @description Include measured RSS for live worker process trees. */
+                workerRss?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostCapacityReading"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    parkRemoteHostForCapacity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerHostAutoLimit"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostCapacityParkResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

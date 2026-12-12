@@ -54,16 +54,18 @@ type sessionTopHost struct {
 // sessionTopWorkerHost is one paired server's slot usage as of its last
 // check: LiveWorkers of WorkerLimit slots are taken.
 type sessionTopWorkerHost struct {
-	Name        string `json:"name"`
-	State       string `json:"state"`
-	LiveWorkers int    `json:"liveWorkers"`
-	WorkerLimit int    `json:"workerLimit"`
+	Name        string              `json:"name"`
+	State       string              `json:"state"`
+	LiveWorkers int                 `json:"liveWorkers"`
+	WorkerLimit int                 `json:"workerLimit"`
+	LimitMode   string              `json:"limitMode,omitempty"`
+	Capacity    *workerHostCapacity `json:"capacity,omitempty"`
 }
 
 func newSessionTopWorkerHosts(hosts []workerHostView) []sessionTopWorkerHost {
 	out := make([]sessionTopWorkerHost, 0, len(hosts))
 	for _, h := range hosts {
-		out = append(out, sessionTopWorkerHost{Name: h.Name, State: h.State, LiveWorkers: h.LiveWorkers, WorkerLimit: h.WorkerLimit})
+		out = append(out, sessionTopWorkerHost{Name: h.Name, State: h.State, LiveWorkers: h.LiveWorkers, WorkerLimit: h.WorkerLimit, LimitMode: h.LimitMode, Capacity: h.Capacity})
 	}
 	return out
 }
@@ -160,7 +162,15 @@ func writeSessionTopHost(out io.Writer, host sessionTopHost, servers []sessionTo
 	if len(servers) > 0 {
 		slots := make([]string, 0, len(servers))
 		for _, s := range servers {
-			slots = append(slots, fmt.Sprintf("%s %d of %d slots (%s)", s.Name, s.LiveWorkers, s.WorkerLimit, workerHostStateLabel(s.State)))
+			workers := fmt.Sprintf("%d of %d slots", s.LiveWorkers, s.WorkerLimit)
+			if s.LimitMode == "auto" {
+				workers = fmt.Sprintf("%d workers (auto)", s.LiveWorkers)
+			}
+			detail := fmt.Sprintf("%s %s (%s)", s.Name, workers, workerHostStateLabel(s.State))
+			if s.Capacity != nil {
+				detail += ", " + s.Capacity.describe()
+			}
+			slots = append(slots, detail)
 		}
 		rows = append(rows, [2]string{"SERVERS", strings.Join(slots, ", ")})
 	}

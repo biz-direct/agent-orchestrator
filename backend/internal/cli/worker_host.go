@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -19,26 +21,59 @@ const workerHostPasswordEnv = "AO_WORKER_HOST_PASSWORD" //nolint:gosec // the na
 
 // workerHostView mirrors a paired worker host from the daemon API.
 type workerHostView struct {
-	Name              string             `json:"name"`
-	URL               string             `json:"url"`
-	HostID            string             `json:"hostId"`
-	AddedAt           time.Time          `json:"addedAt"`
-	State             string             `json:"state"`
-	StateReason       string             `json:"stateReason,omitempty"`
-	LiveWorkers       int                `json:"liveWorkers"`
-	CheckedAt         *time.Time         `json:"checkedAt,omitempty"`
-	WorkerLimit       int                `json:"workerLimit"`
-	RetentionDays     int                `json:"retentionDays"`
-	IdleNoticeMinutes int                `json:"idleNoticeMinutes"`
-	UpdateCommand     string             `json:"updateCommand,omitempty"`
-	Version           string             `json:"version,omitempty"`
-	UpdateAvailable   bool               `json:"updateAvailable"`
-	Update            *workerHostUpdate  `json:"update,omitempty"`
-	SignIns           []workerHostSignIn `json:"signIns,omitempty"`
-	AutoUpdate        string             `json:"autoUpdate"`
-	AutoUpdateStatus  *workerHostAuto    `json:"autoUpdateStatus,omitempty"`
-	LastUpdatedAt     *time.Time         `json:"lastUpdatedAt,omitempty"`
-	LastUpdatedTo     string             `json:"lastUpdatedTo,omitempty"`
+	Name              string               `json:"name"`
+	URL               string               `json:"url"`
+	HostID            string               `json:"hostId"`
+	AddedAt           time.Time            `json:"addedAt"`
+	State             string               `json:"state"`
+	StateReason       string               `json:"stateReason,omitempty"`
+	LiveWorkers       int                  `json:"liveWorkers"`
+	CheckedAt         *time.Time           `json:"checkedAt,omitempty"`
+	WorkerLimit       int                  `json:"workerLimit"`
+	LimitMode         string               `json:"limitMode"`
+	AutoLimit         *workerHostAutoLimit `json:"autoLimit"`
+	Capacity          *workerHostCapacity  `json:"capacity"`
+	RetentionDays     int                  `json:"retentionDays"`
+	IdleNoticeMinutes int                  `json:"idleNoticeMinutes"`
+	UpdateCommand     string               `json:"updateCommand,omitempty"`
+	Version           string               `json:"version,omitempty"`
+	UpdateAvailable   bool                 `json:"updateAvailable"`
+	Update            *workerHostUpdate    `json:"update,omitempty"`
+	SignIns           []workerHostSignIn   `json:"signIns,omitempty"`
+	AutoUpdate        string               `json:"autoUpdate"`
+	AutoUpdateStatus  *workerHostAuto      `json:"autoUpdateStatus,omitempty"`
+	LastUpdatedAt     *time.Time           `json:"lastUpdatedAt,omitempty"`
+	LastUpdatedTo     string               `json:"lastUpdatedTo,omitempty"`
+}
+
+type workerHostAutoLimit struct {
+	MemoryTarget float64 `json:"memoryTarget"`
+	MinFreeGB    float64 `json:"minFreeGB"`
+	LoadPerCore  float64 `json:"loadPerCore"`
+	MaxWorkers   int     `json:"maxWorkers"`
+}
+
+type workerHostCapacity struct {
+	Resources struct {
+		TotalBytes     uint64  `json:"totalBytes"`
+		AvailableBytes uint64  `json:"availableBytes"`
+		Load5          float64 `json:"load5"`
+		CPUCount       int     `json:"cpuCount"`
+	} `json:"resources"`
+	FootprintGB    float64 `json:"footprintGB,omitempty"`
+	PressureReason string  `json:"pressureReason,omitempty"`
+}
+
+func (c *workerHostCapacity) describe() string {
+	r := c.Resources
+	line := fmt.Sprintf("%.2f GB available of %.2f GB", float64(r.AvailableBytes)/1e9, float64(r.TotalBytes)/1e9)
+	if r.Load5 >= 0 && r.CPUCount > 0 {
+		line += fmt.Sprintf(", %.2f five-minute load/core", r.Load5/float64(r.CPUCount))
+	}
+	if c.PressureReason != "" {
+		line += " (under pressure: " + c.PressureReason + ")"
+	}
+	return line
 }
 
 // workerHostAuto mirrors where keeping a host on this computer's release stands.
@@ -135,9 +170,25 @@ func printWorkerHost(out io.Writer, host workerHostView) error {
 	if host.CheckedAt != nil {
 		_, _ = fmt.Fprintf(tw, "Checked:\t%s\n", host.CheckedAt.Local().Format(time.RFC3339))
 	}
-	_, _ = fmt.Fprintf(tw, "Live workers:\t%d of %d\n", host.LiveWorkers, host.WorkerLimit)
-	// The limit is this computer's setting for the host; the host keeps none.
-	_, _ = fmt.Fprintf(tw, "Worker limit:\t%d (this computer's setting; change it with ao worker-host set %s --worker-limit N)\n", host.WorkerLimit, host.Name)
+	if limit := host.AutoLimit; limit != nil && host.LimitMode == "auto" {
+		_, _ = fmt.Fprintf(tw, "Live workers:\t%d\n", host.LiveWorkers)
+		_, _ = fmt.Fprintf(tw, "Worker limit:\tauto (%g%% memory target, %.2f GB minimum free)\n", limit.MemoryTarget, limit.MinFreeGB)
+		if limit.LoadPerCore > 0 {
+			_, _ = fmt.Fprintf(tw, "CPU limit:\t%.2f five-minute load/core\n", limit.LoadPerCore)
+		}
+		if limit.MaxWorkers > 0 {
+			_, _ = fmt.Fprintf(tw, "Hard cap:\t%d workers\n", limit.MaxWorkers)
+		}
+		if host.Capacity != nil && host.Capacity.FootprintGB > 0 {
+			_, _ = fmt.Fprintf(tw, "Worker footprint:\t%.2f GB reserved per start\n", host.Capacity.FootprintGB)
+		}
+	} else {
+		_, _ = fmt.Fprintf(tw, "Live workers:\t%d of %d\n", host.LiveWorkers, host.WorkerLimit)
+		_, _ = fmt.Fprintf(tw, "Worker limit:\t%d (this computer's setting; change it with ao worker-host set %s --worker-limit N)\n", host.WorkerLimit, host.Name)
+	}
+	if host.Capacity != nil {
+		_, _ = fmt.Fprintf(tw, "Resources:\t%s\n", host.Capacity.describe())
+	}
 	_, _ = fmt.Fprintf(tw, "Retention:\t%d days\n", host.RetentionDays)
 	_, _ = fmt.Fprintf(tw, "Idle notice:\t%s\n", (time.Duration(host.IdleNoticeMinutes) * time.Minute).String())
 	return tw.Flush()
@@ -203,7 +254,18 @@ func printWorkerHosts(out io.Writer, hosts []workerHostView) error {
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "NAME\tADDRESS\tSTATE\tWORKERS\tREASON")
 	for _, host := range hosts {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d/%d\t%s\n", host.Name, host.URL, workerHostStateLabel(host.State), host.LiveWorkers, host.WorkerLimit, host.StateReason)
+		slots := fmt.Sprintf("%d/%d", host.LiveWorkers, host.WorkerLimit)
+		if host.LimitMode == "auto" {
+			slots = fmt.Sprintf("%d (auto)", host.LiveWorkers)
+		}
+		detail := host.StateReason
+		if host.Capacity != nil {
+			if detail != "" {
+				detail += ". "
+			}
+			detail += host.Capacity.describe()
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", host.Name, host.URL, workerHostStateLabel(host.State), slots, detail)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -501,7 +563,9 @@ func newWorkerHostAutoUpdateCommand(ctx *commandContext) *cobra.Command {
 }
 
 func newWorkerHostSetCommand(ctx *commandContext) *cobra.Command {
-	var workerLimit, retentionDays int
+	var workerLimit string
+	var retentionDays, maxWorkers int
+	var memoryTarget, minFreeGB, loadPerCore, footprintGB float64
 	var idleNotice time.Duration
 	var autoUpdate string
 	cmd := &cobra.Command{
@@ -511,7 +575,40 @@ func newWorkerHostSetCommand(ctx *commandContext) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			body := map[string]any{}
 			if cmd.Flags().Changed("worker-limit") {
-				body["workerLimit"] = workerLimit
+				if workerLimit == "auto" {
+					body["limitMode"] = "auto"
+				} else {
+					limit, err := strconv.Atoi(workerLimit)
+					if err != nil || limit < 1 || limit > 64 {
+						return usageError{errors.New("usage: --worker-limit must be auto or a whole number from 1 to 64")}
+					}
+					body["workerLimit"] = limit
+				}
+			}
+			auto := map[string]any{}
+			for _, option := range []struct {
+				flag, field     string
+				value, min, max float64
+			}{
+				{"memory-target", "memoryTarget", memoryTarget, 1, 100},
+				{"min-free-gb", "minFreeGB", minFreeGB, 0, math.MaxFloat64},
+				{"load-per-core", "loadPerCore", loadPerCore, 0, math.MaxFloat64},
+				{"worker-footprint-gb", "footprintGB", footprintGB, 0, math.MaxFloat64},
+				{"max-workers", "maxWorkers", float64(maxWorkers), 0, 64},
+			} {
+				if !cmd.Flags().Changed(option.flag) {
+					continue
+				}
+				if !(option.value >= option.min && option.value <= option.max) {
+					return usageError{fmt.Errorf("usage: --%s is outside the supported range", option.flag)}
+				}
+				auto[option.field] = option.value
+			}
+			if len(auto) > 0 {
+				if _, fixed := body["workerLimit"]; fixed {
+					return usageError{errors.New("usage: auto options require auto worker limits")}
+				}
+				body["autoLimit"] = auto
 			}
 			if cmd.Flags().Changed("retention-days") {
 				body["retentionDays"] = retentionDays
@@ -529,7 +626,7 @@ func newWorkerHostSetCommand(ctx *commandContext) *cobra.Command {
 				body["autoUpdate"] = autoUpdate
 			}
 			if len(body) == 0 {
-				return usageError{errors.New("usage: pass --worker-limit, --retention-days, --idle-notice or --auto-update")}
+				return usageError{errors.New("usage: pass --worker-limit, --retention-days, --idle-notice, --auto-update or an auto limit option")}
 			}
 			var res struct {
 				Host workerHostView `json:"host"`
@@ -540,7 +637,12 @@ func newWorkerHostSetCommand(ctx *commandContext) *cobra.Command {
 			return printWorkerHost(cmd.OutOrStdout(), res.Host)
 		},
 	}
-	cmd.Flags().IntVar(&workerLimit, "worker-limit", 0, "Most live workers the host may run (1-64)")
+	cmd.Flags().StringVar(&workerLimit, "worker-limit", "", "Fixed worker limit (1-64) or auto")
+	cmd.Flags().Float64Var(&memoryTarget, "memory-target", 80, "Auto limit: maximum used memory percentage")
+	cmd.Flags().Float64Var(&minFreeGB, "min-free-gb", 4, "Auto limit: minimum available memory in GB")
+	cmd.Flags().Float64Var(&loadPerCore, "load-per-core", 0, "Auto limit: maximum five-minute load per core (0 disables)")
+	cmd.Flags().IntVar(&maxWorkers, "max-workers", 0, "Auto limit: hard cap on live workers (0 disables)")
+	cmd.Flags().Float64Var(&footprintGB, "worker-footprint-gb", 0, "Auto limit: memory reserved per start in GB (0 learns from recent workers)")
 	cmd.Flags().IntVar(&retentionDays, "retention-days", 0, "Days a destroyed worker's conversation and branch are kept on the host (1-3650)")
 	cmd.Flags().DurationVar(&idleNotice, "idle-notice", 0, "How long a worker with no PR may stay idle before the orchestrator is told, e.g. 2h")
 	cmd.Flags().StringVar(&autoUpdate, "auto-update", "", "Keep this server on this computer's release: on, off, or default to follow ao worker-host auto-update")

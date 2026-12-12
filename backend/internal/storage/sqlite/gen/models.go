@@ -1417,6 +1417,7 @@ type WorkerHost struct {
 	AutoUpdate        sql.NullInt64
 	LastUpdatedAt     sql.NullTime
 	LastUpdatedTo     string
+	AutoLimit         string
 }
 
 type WorkerHostDefault struct {
