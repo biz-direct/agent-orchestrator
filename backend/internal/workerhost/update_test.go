@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -550,6 +551,19 @@ func TestBootstrapCommandRuns(t *testing.T) {
 		}
 	}
 	line := strings.TrimSuffix(strings.TrimPrefix(bootstrapCommand("0.3.3", false), " "), "\r")
+	if runtime.GOOS != "linux" {
+		// The command reads the real uname: anywhere but Linux it refuses.
+		cmd := exec.Command("sh", "-c", line)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
+		out, _ := cmd.CombinedOutput()
+		if !strings.Contains(string(out), "AO_UPDATE_RESULT:95") {
+			t.Fatalf("on %s the command must refuse as not Linux; output = %s", runtime.GOOS, out)
+		}
+		if _, err := os.Stat(filepath.Join(home, ".ao", "host", "update-bootstrap.sh")); !os.IsNotExist(err) {
+			t.Errorf("the script was written on a refused host: %v", err)
+		}
+		return
+	}
 	cmd := exec.Command("sh", "-c", line)
 	// A host set up with a custom data directory and port: the unit gets
 	// them, a path with spaces kept whole.
