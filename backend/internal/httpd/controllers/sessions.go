@@ -29,8 +29,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -247,7 +249,8 @@ type SessionsController struct {
 	Placement WorkerPlacementService
 	HostID    string
 	// Remote serves sessions placed on worker hosts; nil keeps every session local.
-	Remote RemoteSessionRouter
+	Remote       RemoteSessionRouter
+	MessageRelay *workerhost.MessageRelay
 }
 
 // Register mounts the session routes on the supplied router.
@@ -501,8 +504,9 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	// Parking stops an agent and then records it as parked: a client that
 	// hangs up must not cancel it between the two.
 	pressure := c.relieveSpawnPressure(context.WithoutCancel(r.Context()))
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, ControllerPlaced: controllerPlaced(r), TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(workerPlacementContext(r), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, ControllerPlaced: controllerPlaced(r), TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
 		DelegatedAutoParkIdleMinutes: delegatedAutoParkIdleMinutes(r),
+		DelegatedControllerAccount:   c.delegatedControllerAccount(r),
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -2559,7 +2563,8 @@ func (c *SessionsController) restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	picks.DelegatedAutoParkIdleMinutes = delegatedAutoParkIdleMinutes(r)
-	out, err := c.Svc.RestoreWithSettings(r.Context(), sessionID(r), picks)
+	picks.DelegatedControllerAccount = c.delegatedControllerAccount(r)
+	out, err := c.Svc.RestoreWithSettings(workerPlacementContext(r), sessionID(r), picks)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -2858,6 +2863,10 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	} else {
 		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
 	}
+	var apiErr *apierr.Error
+	if errors.As(err, &apiErr) && apiErr.Code == "SESSION_NOT_FOUND" && c.relayWorkerSend(w, r, in, message) {
+		return
+	}
 	if errors.Is(err, chatsvc.ErrControllerHandoff) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_INTERFACE_TRANSITION",
 			"the session is switching agents or interfaces; send again after the handoff completes", nil)
@@ -2882,6 +2891,27 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		response.URL = sessionLinkURL(c.HostID, rec.ProjectID, rec.ID)
 	}
 	envelope.WriteJSON(w, http.StatusOK, response)
+}
+
+func (c *SessionsController) relayWorkerSend(w http.ResponseWriter, r *http.Request, in SendSessionMessageRequest, message string) bool {
+	ctx := r.Context()
+	sender := caller.From(ctx)
+	if c.MessageRelay == nil || sender == "" || sender != in.SenderSessionID || in.UserAuthored || in.Attachment != nil ||
+		requestscope.IsLAN(ctx) || access.CallerFrom(ctx).Kind == access.CallerToken {
+		return false
+	}
+	result, handled, err := c.MessageRelay.Send(ctx, workerhost.RelayMessage{
+		WorkerID: domain.SessionID(sender), TargetID: sessionID(r), Text: message,
+	})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return true
+	}
+	if handled {
+		link := sessionLinkURL(result.HostID, result.ProjectID, sessionID(r))
+		envelope.WriteJSON(w, http.StatusOK, SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message, URL: link})
+	}
+	return handled
 }
 
 func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request) {
@@ -4199,4 +4229,29 @@ func delegatedAutoParkIdleMinutes(r *http.Request) *int {
 		minutes = 0
 	}
 	return &minutes
+}
+
+func workerPlacementContext(r *http.Request) context.Context {
+	if !controllerPlaced(r) {
+		return r.Context()
+	}
+	orchestrator := strings.TrimSpace(r.Header.Get(domain.WorkerOrchestratorHeader))
+	if len(orchestrator) > 128 || strings.ContainsAny(orchestrator, " `\t\r\n") {
+		orchestrator = ""
+	}
+	return sessionmanager.WithRemoteWorkerPrompt(r.Context(), orchestrator)
+}
+
+func (c *SessionsController) delegatedControllerAccount(r *http.Request) string {
+	if !controllerPlaced(r) || c.MessageRelay == nil {
+		return ""
+	}
+	owner, err := controllerAccount(r, c.MessageRelay)
+	if err != nil {
+		slog.Default().Warn("worker placement: could not read the controller account", "err", err)
+	}
+	if owner == "" {
+		return "unpaired"
+	}
+	return owner
 }

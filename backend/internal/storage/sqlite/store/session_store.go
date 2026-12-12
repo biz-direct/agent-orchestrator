@@ -49,6 +49,7 @@ func (s *Store) createSpawnSessionLocked(ctx context.Context, rec domain.Session
 		return q.MarkSessionDelegated(ctx, gen.MarkSessionDelegatedParams{
 			SessionID:           string(created.ID),
 			AutoParkIdleMinutes: int64(*rec.DelegatedAutoParkIdleMinutes),
+			ControllerAccount:   rec.DelegatedControllerAccount,
 		})
 	})
 	return created, fresh, err

@@ -13,6 +13,17 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const delegatingController = `-- name: DelegatingController :one
+SELECT controller_account FROM delegated_sessions WHERE session_id = ?1
+`
+
+func (q *Queries) DelegatingController(ctx context.Context, sessionID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, delegatingController, sessionID)
+	var controller_account string
+	err := row.Scan(&controller_account)
+	return controller_account, err
+}
+
 const isSessionDelegated = `-- name: IsSessionDelegated :one
 SELECT EXISTS (SELECT 1 FROM delegated_sessions WHERE session_id = ?1)
 `
@@ -28,15 +39,20 @@ const listDelegatedSessions = `-- name: ListDelegatedSessions :many
 SELECT session_id, auto_park_idle_minutes FROM delegated_sessions ORDER BY session_id
 `
 
-func (q *Queries) ListDelegatedSessions(ctx context.Context) ([]DelegatedSession, error) {
+type ListDelegatedSessionsRow struct {
+	SessionID           string
+	AutoParkIdleMinutes int64
+}
+
+func (q *Queries) ListDelegatedSessions(ctx context.Context) ([]ListDelegatedSessionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listDelegatedSessions)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []DelegatedSession{}
+	items := []ListDelegatedSessionsRow{}
 	for rows.Next() {
-		var i DelegatedSession
+		var i ListDelegatedSessionsRow
 		if err := rows.Scan(&i.SessionID, &i.AutoParkIdleMinutes); err != nil {
 			return nil, err
 		}
@@ -88,17 +104,20 @@ func (q *Queries) ListTerminatedDelegatedSessions(ctx context.Context) ([]ListTe
 }
 
 const markSessionDelegated = `-- name: MarkSessionDelegated :exec
-INSERT INTO delegated_sessions (session_id, auto_park_idle_minutes)
-VALUES (?1, ?2)
-ON CONFLICT (session_id) DO UPDATE SET auto_park_idle_minutes = excluded.auto_park_idle_minutes
+INSERT INTO delegated_sessions (session_id, auto_park_idle_minutes, controller_account)
+VALUES (?1, ?2, ?3)
+ON CONFLICT (session_id) DO UPDATE SET
+    auto_park_idle_minutes = excluded.auto_park_idle_minutes,
+    controller_account = COALESCE(NULLIF(delegated_sessions.controller_account, ''), excluded.controller_account)
 `
 
 type MarkSessionDelegatedParams struct {
 	SessionID           string
 	AutoParkIdleMinutes int64
+	ControllerAccount   string
 }
 
 func (q *Queries) MarkSessionDelegated(ctx context.Context, arg MarkSessionDelegatedParams) error {
-	_, err := q.db.ExecContext(ctx, markSessionDelegated, arg.SessionID, arg.AutoParkIdleMinutes)
+	_, err := q.db.ExecContext(ctx, markSessionDelegated, arg.SessionID, arg.AutoParkIdleMinutes, arg.ControllerAccount)
 	return err
 }

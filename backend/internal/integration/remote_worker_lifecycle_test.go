@@ -29,7 +29,7 @@ func spawnWorker(t *testing.T, st *stack, branch string, remote bool) domain.Ses
 		t.Fatal(err)
 	}
 	if remote {
-		if err := st.store.MarkSessionDelegated(ctx, sess.ID, 0); err != nil {
+		if err := st.store.MarkSessionDelegated(ctx, sess.ID, 0, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -32,6 +32,7 @@ import (
 	pipelinessvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pipelines"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
 // Build reflects the Go contract types and the operation registry below into
@@ -776,6 +777,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersReportOutputResponse":             "ReportOutputResponse",
 	"ControllersReportResponse":                   "ReportResponse",
 	"ControllersListReportsResponse":              "ListReportsResponse",
+	"WorkerhostRelayMessage":                      "RelayMessage",
+	"WorkerhostRelayMessageResult":                "RelayMessageResult",
+	"WorkerhostRelayMessagesRequest":              "RelayMessagesRequest",
+	"WorkerhostRelayMessagesResponse":             "RelayMessagesResponse",
 	"ControllersClearNotificationsResponse":       "ClearNotificationsResponse",
 	"ControllersUsageHookMetadata":                "UsageHookMetadata",
 	"ControllersListUsageSessionsQuery":           "ListUsageSessionsQuery",
@@ -1429,6 +1434,17 @@ func reportOperations() []operation {
 			{http.StatusNotFound, envelope.APIError{}},
 			{http.StatusInternalServerError, envelope.APIError{}},
 			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}, {
+		method: http.MethodPost, path: "/api/v1/reports/relay-messages", id: "relayWorkerMessages", tag: "reports",
+		summary: "Claim messages from owned workers or acknowledge a delivery using the paired controller credential",
+		reqBody: workerhost.RelayMessagesRequest{},
+		resps: []respUnit{
+			{http.StatusOK, workerhost.RelayMessagesResponse{}},
+			{http.StatusNoContent, nil},
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusForbidden, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
 		},
 	}}
 }

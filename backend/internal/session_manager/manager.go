@@ -1434,6 +1434,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	} else {
 		seed := m.seedRecord(cfg, project.Config, m.clock())
 		seed.DelegatedAutoParkIdleMinutes = cfg.DelegatedAutoParkIdleMinutes
+		seed.DelegatedControllerAccount = cfg.DelegatedControllerAccount
 		seed.Metadata.Model = resolvedSelection.Model
 		seed.Metadata.Effort = resolvedSelection.Effort
 		if cfg.ParentSessionID != "" {
@@ -3975,6 +3976,7 @@ type RestoreSettings struct {
 	Model                        string
 	Effort                       string
 	DelegatedAutoParkIdleMinutes *int
+	DelegatedControllerAccount   string
 }
 
 // RestoreWithSettings restores as RestoreWithMode does, on picks validated as
@@ -4070,10 +4072,10 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
 	}
 	marker, canMark := m.store.(interface {
-		MarkSessionDelegated(context.Context, domain.SessionID, int) error
+		MarkSessionDelegated(context.Context, domain.SessionID, int, string) error
 	})
 	if idle := picks.DelegatedAutoParkIdleMinutes; idle != nil && canMark {
-		if err := marker.MarkSessionDelegated(ctx, id, *idle); err != nil {
+		if err := marker.MarkSessionDelegated(ctx, id, *idle, picks.DelegatedControllerAccount); err != nil {
 			return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
 		}
 	}
@@ -7786,7 +7788,8 @@ func (m *Manager) buildSystemPromptSections(ctx context.Context, kind domain.Ses
 			cfg.GlobalOrchestratorRules = global
 		}
 	case domain.KindWorker:
-		if projectID != "" {
+		cfg.OrchestratorSessionID, cfg.RemoteWorker = ctx.Value(remoteWorkerPromptKey{}).(string)
+		if projectID != "" && !cfg.RemoteWorker {
 			orchestratorID, ok, err := m.activeOrchestratorSessionID(ctx, projectID)
 			if err != nil {
 				return nil, err

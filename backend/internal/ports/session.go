@@ -20,6 +20,7 @@ var ErrActivityProjectionContention = errors.New("activity projection contention
 // agent harness, and the branch/prompt the agent launches with.
 type SpawnConfig struct {
 	DelegatedAutoParkIdleMinutes *int
+	DelegatedControllerAccount   string
 	ProjectID                    domain.ProjectID
 	IssueID                      domain.IssueID
 	// AutomationRunID makes one scheduled occurrence idempotent across daemon

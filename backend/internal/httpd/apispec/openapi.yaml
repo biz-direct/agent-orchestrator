@@ -10836,6 +10836,46 @@ paths:
       summary: Persist a worker report for later orchestrator delivery
       tags:
       - reports
+  /api/v1/reports/relay-messages:
+    post:
+      operationId: relayWorkerMessages
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RelayMessagesRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RelayMessagesResponse'
+          description: OK
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Claim messages from owned workers or acknowledge a delivery using the
+        paired controller credential
+      tags:
+      - reports
   /api/v1/reviews/{reviewId}/conversation:
     get:
       operationId: getReviewerConversation
@@ -37319,6 +37359,57 @@ components:
           description: 'Expo push token, e.g. ExponentPushToken[...]. Optional: omitted
             when the phone has no push token yet.'
           type: string
+      type: object
+    RelayMessage:
+      properties:
+        id:
+          type: string
+        targetId:
+          type: string
+        text:
+          type: string
+        workerId:
+          type: string
+      required:
+      - id
+      - workerId
+      - targetId
+      - text
+      type: object
+    RelayMessageResult:
+      properties:
+        code:
+          type: string
+        hostId:
+          type: string
+        id:
+          type: string
+        kind:
+          type: integer
+        message:
+          type: string
+        projectId:
+          type: string
+      required:
+      - id
+      type: object
+    RelayMessagesRequest:
+      properties:
+        result:
+          $ref: '#/components/schemas/RelayMessageResult'
+        workerIds:
+          items:
+            type: string
+          type: array
+      type: object
+    RelayMessagesResponse:
+      properties:
+        messages:
+          items:
+            $ref: '#/components/schemas/RelayMessage'
+          type: array
+      required:
+      - messages
       type: object
     ReloadConversationMCPServersResponse:
       properties:

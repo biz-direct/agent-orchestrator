@@ -489,8 +489,16 @@ func forwardFailure(err error) error {
 
 // placementHeaders mark a call that starts a worker on the host and carry the
 // user's time zone, which the host records for its agent prompts.
-func (s *Service) placementHeaders(ctx context.Context) map[string]string {
+func (s *Service) placementHeaders(ctx context.Context, projectID string) map[string]string {
 	headers := map[string]string{domain.WorkerPlacementHeader: "1"}
+	if finder, ok := s.orchestrators.(interface {
+		ActiveOrchestrator(context.Context, string) (domain.SessionID, error)
+	}); ok {
+		orchestrator, err := finder.ActiveOrchestrator(ctx, projectID)
+		if err == nil && orchestrator != "" {
+			headers[domain.WorkerOrchestratorHeader] = string(orchestrator)
+		}
+	}
 	if s.userTimeZone != nil {
 		if zone := s.userTimeZone(ctx); zone != "" {
 			headers[clienttz.Header] = zone

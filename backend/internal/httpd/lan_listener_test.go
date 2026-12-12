@@ -12,17 +12,104 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
+
+type workerRelaySessions struct{ controllers.SessionService }
+
+func (workerRelaySessions) SendWithOptions(context.Context, domain.SessionID, string, *ports.SpawnAttachment, ports.MessageDeliveryOptions) error {
+	return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+}
+
+type workerRelayDelegations map[domain.SessionID]string
+
+func (d workerRelayDelegations) DelegatingController(_ context.Context, workerID domain.SessionID) (string, bool, error) {
+	owner, ok := d[workerID]
+	return owner, ok, nil
+}
+
+func TestWorkerHostSendWaitsForAuthenticatedRelayResult(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const owner, token, password = "controller:h_controller", "fixture-account-token", "fixture-password"
+		pairingPath := mobilebridge.Path(t.TempDir())
+		if err := mobilebridge.Save(pairingPath, mobilebridge.State{
+			Enabled: true, AccountTokenOwner: owner, AccountTokenHash: mobilebridge.HashPassword(token),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		host := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
+			Sessions: workerRelaySessions{}, WorkerMessageRelay: workerhost.NewMessageRelay(workerRelayDelegations{"vm-app-1": owner}, pairingPath),
+		}, ControlDeps{})
+		lan := NewMobileLAN(host, "h_host", 0, nil, nil)
+		lan.SetAccountTokenHash(mobilebridge.HashPassword(token))
+		lan.SetPasswordHash(mobilebridge.HashPassword(password))
+		postRelay := func(handler http.Handler, bearer string, body string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/reports/relay-messages", strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+bearer)
+			req.Header.Set("X-AO-Expected-Host-ID", "h_host")
+			reply := httptest.NewRecorder()
+			handler.ServeHTTP(reply, req)
+			return reply
+		}
+		const poll = `{"workerIds":["vm-app-1"]}`
+		for _, target := range []string{"app-1", "unknown"} {
+			reply := httptest.NewRecorder()
+			send := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+target+"/send",
+				strings.NewReader(`{"senderSessionId":"vm-app-1","message":"[from vm-app-1] hello"}`))
+			send.Header.Set(caller.Header, "vm-app-1")
+			go host.ServeHTTP(reply, send)
+			synctest.Wait()
+
+			for _, denied := range []*httptest.ResponseRecorder{postRelay(host, token, poll), postRelay(lan.handler, password, poll)} {
+				if denied.Code != http.StatusForbidden {
+					t.Fatalf("unscoped poll: status=%d body=%s", denied.Code, denied.Body.String())
+				}
+			}
+			claimed := postRelay(lan.handler, token, poll)
+			var messages workerhost.RelayMessagesResponse
+			if err := json.Unmarshal(claimed.Body.Bytes(), &messages); err != nil || claimed.Code != http.StatusOK || len(messages.Messages) != 1 {
+				t.Fatalf("claim: status=%d body=%s err=%v", claimed.Code, claimed.Body.String(), err)
+			}
+			message := messages.Messages[0]
+			if string(message.TargetID) != target || message.WorkerID != "vm-app-1" || message.Text != "[from vm-app-1] hello" || message.ID == "" {
+				t.Fatalf("relayed message: %+v", message)
+			}
+			if again := postRelay(lan.handler, token, poll); again.Code != http.StatusOK || strings.TrimSpace(again.Body.String()) != `{"messages":[]}` {
+				t.Fatalf("second claim: status=%d body=%s", again.Code, again.Body.String())
+			}
+
+			result := fmt.Sprintf(`{"result":{"id":%q,"projectId":"app","hostId":"h_controller"}}`, message.ID)
+			if target == "unknown" {
+				result = fmt.Sprintf(`{"result":{"id":%q,"kind":%d,"code":"SESSION_NOT_FOUND","message":"Unknown session on the worker's controller"}}`, message.ID, apierr.KindNotFound)
+			}
+			if ack := postRelay(lan.handler, token, result); ack.Code != http.StatusNoContent {
+				t.Fatalf("acknowledgement: status=%d body=%s", ack.Code, ack.Body.String())
+			}
+			synctest.Wait()
+			if target == "unknown" {
+				if reply.Code != http.StatusNotFound || !strings.Contains(reply.Body.String(), "Unknown session on the worker's controller") {
+					t.Fatalf("unknown session result: status=%d body=%s", reply.Code, reply.Body.String())
+				}
+			} else if reply.Code != http.StatusOK || !strings.Contains(reply.Body.String(), "/open/session/app/app-1?host=h_controller") {
+				t.Fatalf("delivered result: status=%d body=%s", reply.Code, reply.Body.String())
+			}
+		}
+	})
+}
 
 func TestLANControlBlockMarksRequestContext(t *testing.T) {
 	seenLAN := false

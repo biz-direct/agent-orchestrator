@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -42,6 +43,7 @@ type systemPromptConfig struct {
 	Onboarding            bool
 	Project               promptProject
 	OrchestratorSessionID string
+	RemoteWorker          bool
 	// ProjectRules and OrchestratorRules are the project's inline rules; the
 	// matching *File fields hold the rules file's contents.
 	ParentSessionID       string
@@ -58,6 +60,13 @@ type systemPromptConfig struct {
 	// TimeZone is the user's IANA zone name; empty omits the section.
 	TimeZone           string
 	AdditionalSections []string
+}
+
+type remoteWorkerPromptKey struct{}
+
+// WithRemoteWorkerPrompt supplies controller coordination instructions for a delegated worker.
+func WithRemoteWorkerPrompt(ctx context.Context, orchestrator string) context.Context {
+	return context.WithValue(ctx, remoteWorkerPromptKey{}, orchestrator)
 }
 
 // projectRulesConfig loads standing rules text plus an optional repo-relative
@@ -206,7 +215,12 @@ func buildSystemPromptSections(cfg systemPromptConfig) []PromptSection {
 		}
 		orchestratorID := strings.TrimSpace(cfg.OrchestratorSessionID)
 		builtin(workerSystemPrompt(cfg.Project, orchestratorID != "", strings.TrimSpace(cfg.ParentSessionID)))
-		if orchestratorID != "" {
+		switch {
+		case cfg.RemoteWorker && orchestratorID == "":
+			builtin("## Orchestrator Agent Coordination\n\nNo orchestrator was active on the controller when this worker started. Use `ao report` for progress, blockers, and completion.")
+		case cfg.RemoteWorker:
+			builtin(fmt.Sprintf("## Orchestrator Agent Coordination\n\nThis worker runs on a worker host. To message the orchestrator on the controller, use `ao send --session %s --message \"<message>\"`. Use `ao report` for durable progress, blockers, and completion.", orchestratorID))
+		case orchestratorID != "":
 			builtin(workerOrchestratorPrompt(orchestratorID))
 		}
 		if strings.TrimSpace(cfg.Project.Repo) != "" {
@@ -647,7 +661,7 @@ func workerPromptText(s workerScope) string {
 - Do not invent issue, PR, or MR requirements when no remote or SCM provider is available.
 - Clearly report what changed, what was verified, and any remaining risks.`
 	}
-	reports, links, context := "", "", ""
+	reports, links, projectContext := "", "", ""
 	if s.reports {
 		reports = `## Worker Reports
 
@@ -673,7 +687,7 @@ Use ` + "`ao report`" + ` to persist meaningful progress for ` + s.reportsTo + `
 `
 	}
 	if s.context != "" {
-		context = "\n\n" + s.context
+		projectContext = "\n\n" + s.context
 	}
 	projectInstructionsSection := ""
 	if strings.TrimSpace(s.projectID) != "" {
@@ -713,7 +727,7 @@ Your job is to complete the assigned task in this workspace. For implementation,
 
 %s
 
-%s%s%s`, reports, links, taskSourceRules, s.parallelHelp, workerBackgroundWorkRules(s.finalReport, s.stopWhen), repoRules, projectInstructionsSection, context)
+%s%s%s`, reports, links, taskSourceRules, s.parallelHelp, workerBackgroundWorkRules(s.finalReport, s.stopWhen), repoRules, projectInstructionsSection, projectContext)
 }
 
 // workerBackgroundWorkRules keep Monitor and background tasks available to a

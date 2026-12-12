@@ -85,6 +85,20 @@ func TestBuildSystemPrompt_WorkerIncludesRulesAndOrchestrator(t *testing.T) {
 	}
 }
 
+func TestRemoteWorkerPromptUsesKnownOrchestratorOrReports(t *testing.T) {
+	config := systemPromptConfig{Role: sessionPromptRoleWorker, RemoteWorker: true}
+	withoutOrchestrator := buildSystemPromptText(config)
+	if strings.Contains(withoutOrchestrator, "ao send --session") ||
+		!strings.Contains(withoutOrchestrator, "No orchestrator was active on the controller") ||
+		!strings.Contains(withoutOrchestrator, "Use `ao report` for progress, blockers, and completion.") {
+		t.Fatalf("unexpected prompt for a remote worker with no orchestrator:\n%s", withoutOrchestrator)
+	}
+	config.OrchestratorSessionID = "app-1"
+	if got := buildSystemPromptText(config); !strings.Contains(got, `ao send --session app-1 --message "<message>"`) {
+		t.Fatalf("remote worker prompt did not name the orchestrator:\n%s", got)
+	}
+}
+
 func TestSystemPromptGuardAllowsHighLevelRoleAndBehaviorSummary(t *testing.T) {
 	got := systemPromptGuard()
 	for _, want := range []string{

@@ -64,7 +64,7 @@ func (s *Service) syncWorkerRules(ctx context.Context, c *client, hostName, loca
 		}
 		return nil, rulesSyncFailure(hostName, "the project's settings", err)
 	}
-	headers := s.placementHeaders(ctx)
+	headers := s.placementHeaders(ctx, localProjectID)
 	idle := time.Duration(0)
 	if settings.AutoPark {
 		idle = local.Config.AutoPark.IdlePeriod(time.Duration(settings.AutoParkIdleMinutes) * time.Minute)

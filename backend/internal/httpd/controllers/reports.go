@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
 // ReportService is the controller-facing report creation contract.
@@ -23,12 +26,52 @@ type reportProjectReader interface {
 }
 
 // ReportsController owns the /reports routes.
-type ReportsController struct{ Svc ReportService }
+type ReportsController struct {
+	Svc          ReportService
+	MessageRelay *workerhost.MessageRelay
+}
 
 // Register mounts report routes on r.
 func (c *ReportsController) Register(r chi.Router) {
 	r.Post("/reports", c.create)
 	r.Get("/reports", c.list)
+	r.Post("/reports/relay-messages", c.relayMessages)
+}
+
+func controllerAccount(r *http.Request, relay *workerhost.MessageRelay) (string, error) {
+	if relay == nil || !requestscope.IsLAN(r.Context()) ||
+		requestscope.CredentialFrom(r.Context()).Kind != requestscope.CredentialAccount {
+		return "", nil
+	}
+	scheme, bearer, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "Bearer") || strings.TrimSpace(bearer) == "" {
+		return "", nil
+	}
+	return relay.ControllerAccount(strings.TrimSpace(bearer))
+}
+
+func (c *ReportsController) relayMessages(w http.ResponseWriter, r *http.Request) {
+	owner, err := controllerAccount(r, c.MessageRelay)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if owner == "" {
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "WORKER_CONTROLLER_REQUIRED", "The paired controller credential is required", nil)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var request workerhost.RelayMessagesRequest
+	if err := decodeJSON(r, &request); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if request.Result != nil {
+		c.MessageRelay.Complete(owner, *request.Result)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.MessageRelay.Poll(owner, request.WorkerIDs))
 }
 
 func (c *ReportsController) list(w http.ResponseWriter, r *http.Request) {

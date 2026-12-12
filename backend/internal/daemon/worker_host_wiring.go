@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -58,10 +60,21 @@ func (p workerHostProjects) GitHubRepoID(ctx context.Context, origin string) int
 type workerHostOrchestrators struct{ sessions *sessionsvc.Service }
 
 func (o workerHostOrchestrators) DeliverToOrchestrator(ctx context.Context, projectID, message string) (bool, error) {
+	target, err := o.ActiveOrchestrator(ctx, projectID)
+	if err != nil || target == "" {
+		return false, err
+	}
+	if err := o.sessions.Send(ctx, target, message, nil); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (o workerHostOrchestrators) ActiveOrchestrator(ctx context.Context, projectID string) (domain.SessionID, error) {
 	active := true
 	orchestrators, err := o.sessions.List(ctx, sessionsvc.ListFilter{ProjectID: domain.ProjectID(projectID), Active: &active, OrchestratorOnly: true})
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	var target domain.Session
 	for _, candidate := range orchestrators {
@@ -72,13 +85,20 @@ func (o workerHostOrchestrators) DeliverToOrchestrator(ctx context.Context, proj
 			target = candidate
 		}
 	}
-	if target.ID == "" {
-		return false, nil
+	return target.ID, nil
+}
+
+func (o workerHostOrchestrators) DeliverWorkerMessage(ctx context.Context, projectID domain.ProjectID, message workerhost.RelayMessage) error {
+	target, err := o.sessions.GetRecord(ctx, message.TargetID)
+	if err != nil || projectID == "" || target.ProjectID != projectID {
+		var apiErr *apierr.Error
+		if err == nil || errors.As(err, &apiErr) && apiErr.Code == "SESSION_NOT_FOUND" {
+			return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session on the worker's controller")
+		}
+		return err
 	}
-	if err := o.sessions.Send(ctx, target.ID, message, nil); err != nil {
-		return false, err
-	}
-	return true, nil
+	return o.sessions.SendWithOptions(ctx, target.ID, domain.SanitizeControlChars(message.Text), nil,
+		ports.MessageDeliveryOptions{SenderSessionID: string(message.WorkerID)})
 }
 
 // startWorkerHosts builds the worker-host service, carries over hosts paired

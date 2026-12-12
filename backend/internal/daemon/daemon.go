@@ -117,6 +117,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
 	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
 // usageReconcileTick is the safety-net interval for the usage pipeline
@@ -1590,6 +1591,7 @@ func Run(buildVersion string) (retErr error) {
 		Notifications:      notifier,
 		Reports:            reportSvc,
 		WorkerHosts:        workerHosts,
+		WorkerMessageRelay: workerhost.NewMessageRelay(store, bs.ConfigPath),
 		RemoteSessions:     workerHosts,
 		WorkerPlacement:    newWorkerPlacement(store),
 		NotificationStream: notificationHub,

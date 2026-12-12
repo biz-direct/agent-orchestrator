@@ -437,6 +437,7 @@ type SessionMove struct {
 // metadata. The user-facing Status is derived from these facts plus PR facts.
 type SessionRecord struct {
 	DelegatedAutoParkIdleMinutes *int      `json:"-"`
+	DelegatedControllerAccount   string    `json:"-"`
 	ID                           SessionID `json:"id"`
 	ProjectID                    ProjectID `json:"projectId,omitempty"`
 	// AutomationRunID is the optional durable origin for an unattended spawn.

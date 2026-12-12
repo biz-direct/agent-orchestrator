@@ -530,6 +530,7 @@ type CrewBatonEvent struct {
 type DelegatedSession struct {
 	SessionID           string
 	AutoParkIdleMinutes int64
+	ControllerAccount   string
 }
 
 type DeletedSessionAccountUsage struct {
