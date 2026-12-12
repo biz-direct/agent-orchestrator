@@ -31,7 +31,7 @@ type sessionReportLister interface {
 }
 
 type delegatedSessionLister interface {
-	ListDelegatedSessions(context.Context) ([]domain.SessionID, error)
+	ListDelegatedSessions(context.Context) (map[domain.SessionID]time.Duration, error)
 }
 
 type chatViews interface {
@@ -66,13 +66,10 @@ func (b *autoParkBackoff) note(id domain.SessionID, now time.Time) {
 
 // AutoParkWorkers parks every worker that has been idle for the policy's idle
 // period, or for AutoParkDoneGrace since it reported done. It leaves alone
-// orchestrators, bots, workers another AO daemon placed here, pinned workers,
+// orchestrators, bots, pinned workers,
 // workers whose project turns automatic parking off, workers someone has on
 // screen, and any worker the shared stop-and-resume rule says is busy.
 func (m *Manager) AutoParkWorkers(ctx context.Context, policy AutoParkPolicy) error {
-	if !policy.Enabled || policy.Idle <= 0 {
-		return nil
-	}
 	if _, ok := m.parkingStore(); !ok {
 		return nil
 	}
@@ -84,16 +81,24 @@ func (m *Manager) AutoParkWorkers(ctx context.Context, policy AutoParkPolicy) er
 	if err != nil {
 		return errors.Errorf("list delegated sessions: %w", err)
 	}
+	localEnabled := policy.Enabled && policy.Idle > 0
 	idleByProject := make(map[domain.ProjectID]time.Duration)
 	var errs []error
 	for _, rec := range recs {
-		if delegated[rec.ID] || !m.autoParkCandidate(rec) || m.autoParks.waiting(rec.ID, m.clock()) {
+		idle, placed := delegated[rec.ID]
+		if (placed && idle <= 0) || (!placed && !localEnabled) {
 			continue
 		}
-		idle, known := idleByProject[rec.ProjectID]
-		if !known {
-			idle = m.projectAutoParkIdle(ctx, rec.ProjectID, policy.Idle)
-			idleByProject[rec.ProjectID] = idle
+		if !m.autoParkCandidate(rec) || m.autoParks.waiting(rec.ID, m.clock()) {
+			continue
+		}
+		if !placed {
+			var known bool
+			idle, known = idleByProject[rec.ProjectID]
+			if !known {
+				idle = m.projectAutoParkIdle(ctx, rec.ProjectID, policy.Idle)
+				idleByProject[rec.ProjectID] = idle
+			}
 		}
 		if idle <= 0 {
 			continue
@@ -120,23 +125,12 @@ func (m *Manager) AutoParkWorkers(ctx context.Context, policy AutoParkPolicy) er
 	return errors.Join(errs...)
 }
 
-// delegatedSessions are the sessions another AO daemon placed on this one as
-// a worker host. Their controller decides when they stop, so they are not
-// parked automatically.
-func (m *Manager) delegatedSessions(ctx context.Context) (map[domain.SessionID]bool, error) {
+func (m *Manager) delegatedSessions(ctx context.Context) (map[domain.SessionID]time.Duration, error) {
 	lister, ok := m.store.(delegatedSessionLister)
 	if !ok {
 		return nil, nil
 	}
-	ids, err := lister.ListDelegatedSessions(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[domain.SessionID]bool, len(ids))
-	for _, id := range ids {
-		out[id] = true
-	}
-	return out, nil
+	return lister.ListDelegatedSessions(ctx)
 }
 
 func autoParkRefusal(err error) bool {
@@ -153,14 +147,7 @@ func (m *Manager) projectAutoParkIdle(ctx context.Context, id domain.ProjectID, 
 	if err != nil {
 		return 0
 	}
-	cfg := project.Config.AutoPark
-	switch {
-	case cfg.Disabled:
-		return 0
-	case cfg.IdleMinutes > 0:
-		return time.Duration(cfg.IdleMinutes) * time.Minute
-	}
-	return idle
+	return project.Config.AutoPark.IdlePeriod(idle)
 }
 
 // autoParkCandidate reads the session's own facts: a live, unpinned worker

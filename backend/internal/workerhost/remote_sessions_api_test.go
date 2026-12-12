@@ -104,17 +104,18 @@ func (l *localSessions) Send(_ context.Context, id domain.SessionID, message str
 }
 
 type sessionJSON struct {
-	ID                 string `json:"id"`
-	ProjectID          string `json:"projectId"`
-	Status             string `json:"status"`
-	Branch             string `json:"branch"`
-	IsTerminated       bool   `json:"isTerminated"`
-	URL                string `json:"url"`
-	DisplayName        string `json:"displayName"`
-	AutoInjectCI       bool   `json:"autoInjectCI"`
-	AutoInjectReview   bool   `json:"autoInjectReview"`
-	AutoReviewEnabled  bool   `json:"autoReviewEnabled"`
-	TerminateOnPRMerge bool   `json:"terminateOnPrMerge"`
+	ID                 string                 `json:"id"`
+	ProjectID          string                 `json:"projectId"`
+	Status             string                 `json:"status"`
+	Branch             string                 `json:"branch"`
+	Parked             *domain.SessionParking `json:"parked"`
+	IsTerminated       bool                   `json:"isTerminated"`
+	URL                string                 `json:"url"`
+	DisplayName        string                 `json:"displayName"`
+	AutoInjectCI       bool                   `json:"autoInjectCI"`
+	AutoInjectReview   bool                   `json:"autoInjectReview"`
+	AutoReviewEnabled  bool                   `json:"autoReviewEnabled"`
+	TerminateOnPRMerge bool                   `json:"terminateOnPrMerge"`
 	WorkerHost         *struct {
 		Name  string `json:"name"`
 		State string `json:"state"`
@@ -133,6 +134,43 @@ type sessionsReply struct {
 	Host          struct {
 		State string `json:"state"`
 	} `json:"host"`
+}
+
+func TestRemoteParkingUsesTheHostAndUpdatesTheMirror(t *testing.T) {
+	fake := workerhost.StartFakeHost(t)
+	api := newSessionsAPI(t, fake)
+	api.pair(fake)
+	spawn := api.call(http.MethodPost, "/sessions", map[string]any{"projectId": "app", "kind": "worker", "workerHost": "vm"})
+	if spawn.Status != http.StatusCreated {
+		t.Fatalf("spawn: %+v", spawn)
+	}
+	id := spawn.Session.ID
+	path := "/sessions/" + id
+	note, wakeAt := "check CI", "2099-01-02T03:04:05Z"
+	got := api.call(http.MethodPost, path+"/park", map[string]any{"note": note, "wakeAt": wakeAt})
+	if fact := got.Session.Parked; got.Status != http.StatusOK || got.Session.ProjectID != "app" ||
+		got.Session.WorkerHost == nil || fact == nil || fact.Note != note || fact.WakeAt == nil || fact.WakeAt.Format(time.RFC3339) != wakeAt {
+		t.Fatalf("park: %+v", got)
+	}
+	if mirror := byID(api.call(http.MethodGet, "/sessions", nil).Sessions)[id]; mirror.Status != "parked" || mirror.Parked == nil {
+		t.Fatalf("mirror after park: %+v", mirror)
+	}
+	if got := api.call(http.MethodPost, path+"/wake", nil); got.Status != http.StatusOK || got.Session.Parked != nil || got.Session.Status != "idle" {
+		t.Fatalf("wake: %+v", got)
+	}
+	if mirror := byID(api.call(http.MethodGet, "/sessions", nil).Sessions)[id]; mirror.Status != "idle" || mirror.Parked != nil {
+		t.Fatalf("mirror after wake: %+v", mirror)
+	}
+	fake.SetProtocol(1)
+	for _, action := range []string{"park", "wake"} {
+		got := api.call(http.MethodPost, path+"/"+action, nil)
+		if got.Status != http.StatusConflict || got.Code != "SESSION_ON_WORKER_HOST" || got.Details["action"] != action {
+			t.Fatalf("%s on a protocol 1 host: %+v", action, got)
+		}
+	}
+	if got := strings.Join(fake.Actions(), ","); got != id+":park,"+id+":wake" {
+		t.Fatalf("host actions: %s", got)
+	}
 }
 
 type sessionsAPI struct {

@@ -21,7 +21,7 @@ import (
 func (s *Store) CreateSession(ctx context.Context, rec domain.SessionRecord) (domain.SessionRecord, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	created, _, err := s.createSessionLocked(ctx, s.qw, rec)
+	created, _, err := s.createSpawnSessionLocked(ctx, rec)
 	return created, err
 }
 
@@ -33,7 +33,25 @@ func (s *Store) CreateClientRequestSession(ctx context.Context, rec domain.Sessi
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.createSessionLocked(ctx, s.qw, rec)
+	return s.createSpawnSessionLocked(ctx, rec)
+}
+
+func (s *Store) createSpawnSessionLocked(ctx context.Context, rec domain.SessionRecord) (created domain.SessionRecord, fresh bool, err error) {
+	if rec.DelegatedAutoParkIdleMinutes == nil {
+		return s.createSessionLocked(ctx, s.qw, rec)
+	}
+	err = s.inTx(ctx, "create delegated session", func(q *gen.Queries) error {
+		var createErr error
+		created, fresh, createErr = s.createSessionLocked(ctx, q, rec)
+		if createErr != nil || !fresh {
+			return createErr
+		}
+		return q.MarkSessionDelegated(ctx, gen.MarkSessionDelegatedParams{
+			SessionID:           string(created.ID),
+			AutoParkIdleMinutes: int64(*rec.DelegatedAutoParkIdleMinutes),
+		})
+	})
+	return created, fresh, err
 }
 
 // GetSessionByClientRequestID finds the session created for a retryable request.

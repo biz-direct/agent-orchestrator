@@ -350,9 +350,6 @@ type AutoParkStore interface {
 // ErrAutoParkUnsupported reports a store that cannot save automatic parking.
 var ErrAutoParkUnsupported = errors.New("automatic parking setting is not supported by this store")
 
-// maxAutoParkIdleMinutes bounds the idle period to one day.
-const maxAutoParkIdleMinutes = 24 * 60
-
 // SetAutoPark switches automatic parking and sets how long a worker stays
 // idle before it is parked.
 func (s *Service) SetAutoPark(ctx context.Context, enabled bool, idleMinutes int) (Snapshot, error) {
@@ -360,8 +357,8 @@ func (s *Service) SetAutoPark(ctx context.Context, enabled bool, idleMinutes int
 	if !ok {
 		return Snapshot{}, ErrAutoParkUnsupported
 	}
-	if idleMinutes < 1 || idleMinutes > maxAutoParkIdleMinutes {
-		return Snapshot{}, apierr.Invalid("AUTO_PARK_INVALID", fmt.Sprintf("idleMinutes must be between 1 and %d", maxAutoParkIdleMinutes), nil)
+	if idleMinutes < 1 || idleMinutes > domain.MaxAutoParkIdleMinutes {
+		return Snapshot{}, apierr.Invalid("AUTO_PARK_INVALID", fmt.Sprintf("idleMinutes must be between 1 and %d", domain.MaxAutoParkIdleMinutes), nil)
 	}
 	if err := store.SetAutoPark(ctx, enabled, idleMinutes, s.now()); err != nil {
 		return Snapshot{}, err

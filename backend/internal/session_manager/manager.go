@@ -1433,6 +1433,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		rec = prep.record
 	} else {
 		seed := m.seedRecord(cfg, project.Config, m.clock())
+		seed.DelegatedAutoParkIdleMinutes = cfg.DelegatedAutoParkIdleMinutes
 		seed.Metadata.Model = resolvedSelection.Model
 		seed.Metadata.Effort = resolvedSelection.Effort
 		if cfg.ParentSessionID != "" {
@@ -3937,8 +3938,9 @@ type chatModelSaver interface {
 // RestoreSettings are the model and effort a restore relaunches on in place
 // of the saved ones. Empty fields keep the saved choice.
 type RestoreSettings struct {
-	Model  string
-	Effort string
+	Model                        string
+	Effort                       string
+	DelegatedAutoParkIdleMinutes *int
 }
 
 // RestoreWithSettings restores as RestoreWithMode does, on picks validated as
@@ -3973,7 +3975,7 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 	}
 	picks.Model, picks.Effort = strings.TrimSpace(picks.Model), strings.TrimSpace(picks.Effort)
 	savePicks := func() error { return nil }
-	if picks != (RestoreSettings{}) {
+	if picks.Model != "" || picks.Effort != "" {
 		// Checked before anything is written, so a refused pick changes nothing.
 		if !rec.IsTerminated {
 			return RestoreResult{}, errors.Errorf("restore %s: %w", id, ErrNotRestorable)
@@ -4032,6 +4034,14 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
+	}
+	marker, canMark := m.store.(interface {
+		MarkSessionDelegated(context.Context, domain.SessionID, int) error
+	})
+	if idle := picks.DelegatedAutoParkIdleMinutes; idle != nil && canMark {
+		if err := marker.MarkSessionDelegated(ctx, id, *idle); err != nil {
+			return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
+		}
 	}
 	if rec.NeedsImportResume() {
 		// Restore pending imports to idle; opening the chat performs native adoption.

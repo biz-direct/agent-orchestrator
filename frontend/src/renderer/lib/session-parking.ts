@@ -81,7 +81,6 @@ export function canParkSession(session: WorkspaceSession | undefined): boolean {
 		session &&
 			!session.hostId &&
 			!session.cloud &&
-			!session.workerHost &&
 			!isOrchestratorSession(session) &&
 			!isBotSession(session) &&
 			sessionIsActive(session) &&
@@ -95,7 +94,7 @@ export function canParkSession(session: WorkspaceSession | undefined): boolean {
 
 /** Whether the desktop offers Wake: a parked worker it can reach. */
 export function canWakeSession(session: WorkspaceSession | undefined): boolean {
-	return Boolean(session && sessionParked(session) && !session.cloud && !session.workerHost);
+	return Boolean(session && sessionParked(session) && !session.cloud);
 }
 
 /** A park or wake the daemon refused, in the app's words. */

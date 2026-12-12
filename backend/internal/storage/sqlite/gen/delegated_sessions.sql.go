@@ -25,22 +25,22 @@ func (q *Queries) IsSessionDelegated(ctx context.Context, sessionID string) (boo
 }
 
 const listDelegatedSessions = `-- name: ListDelegatedSessions :many
-SELECT session_id FROM delegated_sessions ORDER BY session_id
+SELECT session_id, auto_park_idle_minutes FROM delegated_sessions ORDER BY session_id
 `
 
-func (q *Queries) ListDelegatedSessions(ctx context.Context) ([]string, error) {
+func (q *Queries) ListDelegatedSessions(ctx context.Context) ([]DelegatedSession, error) {
 	rows, err := q.db.QueryContext(ctx, listDelegatedSessions)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []DelegatedSession{}
 	for rows.Next() {
-		var session_id string
-		if err := rows.Scan(&session_id); err != nil {
+		var i DelegatedSession
+		if err := rows.Scan(&i.SessionID, &i.AutoParkIdleMinutes); err != nil {
 			return nil, err
 		}
-		items = append(items, session_id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -88,10 +88,17 @@ func (q *Queries) ListTerminatedDelegatedSessions(ctx context.Context) ([]ListTe
 }
 
 const markSessionDelegated = `-- name: MarkSessionDelegated :exec
-INSERT INTO delegated_sessions (session_id) VALUES (?1) ON CONFLICT (session_id) DO NOTHING
+INSERT INTO delegated_sessions (session_id, auto_park_idle_minutes)
+VALUES (?1, ?2)
+ON CONFLICT (session_id) DO UPDATE SET auto_park_idle_minutes = excluded.auto_park_idle_minutes
 `
 
-func (q *Queries) MarkSessionDelegated(ctx context.Context, sessionID string) error {
-	_, err := q.db.ExecContext(ctx, markSessionDelegated, sessionID)
+type MarkSessionDelegatedParams struct {
+	SessionID           string
+	AutoParkIdleMinutes int64
+}
+
+func (q *Queries) MarkSessionDelegated(ctx context.Context, arg MarkSessionDelegatedParams) error {
+	_, err := q.db.ExecContext(ctx, markSessionDelegated, arg.SessionID, arg.AutoParkIdleMinutes)
 	return err
 }

@@ -186,7 +186,7 @@ func (m *Manager) parkOneForPressure(ctx context.Context) (domain.SessionID, err
 	allowed := make(map[domain.ProjectID]bool)
 	var candidates []domain.SessionRecord
 	for _, rec := range recs {
-		if delegated[rec.ID] || !m.autoParkCandidate(rec) || m.autoParks.waiting(rec.ID, now) || quietSince(rec).IsZero() {
+		if _, placed := delegated[rec.ID]; placed || !m.autoParkCandidate(rec) || m.autoParks.waiting(rec.ID, now) || quietSince(rec).IsZero() {
 			continue
 		}
 		ok, known := allowed[rec.ProjectID]

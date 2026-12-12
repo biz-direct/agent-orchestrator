@@ -210,17 +210,7 @@ func TestDecodeSpawnAttachmentsTrimsWhitespace(t *testing.T) {
 	}
 }
 
-type delegationRecorder struct {
-	SessionService
-	marked []domain.SessionID
-}
-
-func (d *delegationRecorder) MarkDelegated(_ context.Context, id domain.SessionID) error {
-	d.marked = append(d.marked, id)
-	return nil
-}
-
-func TestSpawnMarksOnlySessionsAControllerPlacedHere(t *testing.T) {
+func TestDelegatedParkingPolicyRequiresAccountPlacement(t *testing.T) {
 	controller := func(ctx context.Context) context.Context {
 		return requestscope.WithCredential(requestscope.WithLAN(ctx), requestscope.Credential{Kind: requestscope.CredentialAccount})
 	}
@@ -228,26 +218,28 @@ func TestSpawnMarksOnlySessionsAControllerPlacedHere(t *testing.T) {
 		name   string
 		ctx    func(context.Context) context.Context
 		placed bool
-		want   bool
+		header string
+		want   *int
 	}{
 		{name: "loopback", ctx: func(ctx context.Context) context.Context { return ctx }},
 		{name: "phone on the LAN", ctx: func(ctx context.Context) context.Context {
 			return requestscope.WithCredential(requestscope.WithLAN(ctx), requestscope.Credential{Kind: requestscope.CredentialDevice, DeviceID: "phone"})
 		}},
 		{name: "own spawn with the account token (--host, desktop remote)", ctx: controller},
-		{name: "controller placing a worker", ctx: controller, placed: true, want: true},
+		{name: "controller placing a worker", ctx: controller, placed: true, header: "25", want: new(25)},
+		{name: "legacy controller", ctx: controller, placed: true, want: new(0)},
+		{name: "invalid idle period", ctx: controller, placed: true, header: "1441", want: new(0)},
 		{name: "placement header on loopback", placed: true, ctx: func(ctx context.Context) context.Context { return ctx }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := &delegationRecorder{}
-			c := &SessionsController{Svc: svc}
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions", nil)
 			if tc.placed {
 				req.Header.Set(domain.WorkerPlacementHeader, "1")
 			}
-			c.markDelegated(req.WithContext(tc.ctx(req.Context())), "ao-2")
-			if got := len(svc.marked) == 1; got != tc.want {
-				t.Fatalf("marked %v, want delegated=%t", svc.marked, tc.want)
+			req.Header.Set(domain.WorkerAutoParkIdleHeader, tc.header)
+			got := delegatedAutoParkIdleMinutes(req.WithContext(tc.ctx(req.Context())))
+			if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+				t.Fatal("unexpected delegated parking policy")
 			}
 		})
 	}

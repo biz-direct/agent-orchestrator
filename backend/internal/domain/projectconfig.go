@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
@@ -250,6 +251,18 @@ type AutoParkConfig struct {
 	IdleMinutes int `json:"idleMinutes,omitempty"`
 }
 
+// IdlePeriod applies the project override to the enabled global idle period.
+func (c AutoParkConfig) IdlePeriod(global time.Duration) time.Duration {
+	switch {
+	case global <= 0 || c.Disabled:
+		return 0
+	case c.IdleMinutes > 0:
+		return time.Duration(c.IdleMinutes) * time.Minute
+	default:
+		return global
+	}
+}
+
 // ReviewerConfig names one reviewer agent by harness. The harness is drawn from
 // the reviewer vocabulary (ReviewerHarness), which is distinct from the worker
 // AgentHarness set.
@@ -379,7 +392,7 @@ func (c ProjectConfig) Validate() error {
 	if err := validateNameComponent("sessionPrefix", c.SessionPrefix); err != nil {
 		return err
 	}
-	if c.AutoPark.IdleMinutes < 0 || c.AutoPark.IdleMinutes > 24*60 {
+	if c.AutoPark.IdleMinutes < 0 || c.AutoPark.IdleMinutes > MaxAutoParkIdleMinutes {
 		return errors.Errorf("autoPark.idleMinutes: must be between 0 and %d", 24*60)
 	}
 	seenEnv := make(map[string]bool, len(c.Env))
