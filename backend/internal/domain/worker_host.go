@@ -63,6 +63,12 @@ type WorkerHost struct {
 	Settings WorkerHostSettings
 	Health   WorkerHostHealth
 	AddedAt  time.Time
+	// AutoUpdate is the host's own choice to be kept on this computer's
+	// release; nil follows the global default.
+	AutoUpdate *bool
+	// LastUpdatedAt and LastUpdatedTo are the last update that succeeded.
+	LastUpdatedAt *time.Time
+	LastUpdatedTo string
 }
 
 // WorkerHostProject links a local project to its clone on a worker host.

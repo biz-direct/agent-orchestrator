@@ -2659,6 +2659,9 @@ func (c *SessionsController) park(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if c.refuseRemote(w, r, "park") {
+		return
+	}
 	var in ParkSessionRequest
 	if err := decodeJSON(r, &in); err != nil && !errors.Is(err, io.EOF) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
@@ -2679,6 +2682,9 @@ func (c *SessionsController) park(w http.ResponseWriter, r *http.Request) {
 func (c *SessionsController) wake(w http.ResponseWriter, r *http.Request) {
 	parker, ok := c.parker(w, r, "/api/v1/sessions/{sessionId}/wake")
 	if !ok {
+		return
+	}
+	if c.refuseRemote(w, r, "wake") {
 		return
 	}
 	session, err := parker.Wake(r.Context(), sessionID(r))

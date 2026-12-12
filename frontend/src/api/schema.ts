@@ -7712,6 +7712,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/worker-host-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the settings every worker host shares: whether servers are kept on this computer's release by default */
+        get: operations["getWorkerHostSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change the settings every worker host shares. autoUpdate keeps each server whose own choice is default on this computer's release: updated after this computer updates or the daemon starts, never mid-turn, never downgraded, retried with growing delays */
+        patch: operations["updateWorkerHostSettings"];
+        trace?: never;
+    };
     "/api/v1/worker-hosts": {
         parameters: {
             query?: never;
@@ -7745,7 +7763,7 @@ export interface paths {
         delete: operations["removeWorkerHost"];
         options?: never;
         head?: never;
-        /** Change a worker host's worker limit, retention period or idle-notice period */
+        /** Change a worker host's worker limit, retention period, idle-notice period or automatic updates */
         patch: operations["updateWorkerHost"];
         trace?: never;
     };
@@ -10574,6 +10592,8 @@ export interface components {
             state: "signed_in" | "signed_out" | "unknown";
         };
         ControllersWorkerHostUpdateView: {
+            /** @description This computer started the update on its own to keep the host on its release. */
+            automatic?: boolean;
             /** Format: date-time */
             finishedAt?: null | string;
             /** @description The release the host ran when the update started. */
@@ -14627,9 +14647,17 @@ export interface components {
             enabled: null | boolean;
         };
         UpdateWorkerHostRequest: {
+            /**
+             * @description Keep this server on this computer's release: on, off, or default to follow the global setting.
+             * @enum {null|string}
+             */
+            autoUpdate?: "default" | "on" | "off" | null;
             idleNoticeMinutes?: null | number;
             retentionDays?: null | number;
             workerLimit?: null | number;
+        };
+        UpdateWorkerHostSettingsRequest: {
+            autoUpdate?: null | boolean;
         };
         UpdateWorkspaceFileRequest: {
             content: string;
@@ -14833,12 +14861,36 @@ export interface components {
             /** @description The token name. */
             name?: string;
         };
+        WorkerHostAutoUpdate: {
+            /** @description Updates to this release that failed in a row. */
+            failures?: number;
+            /** @description Why, in words for the user. */
+            message?: string;
+            /** Format: date-time */
+            nextAttemptAt?: null | string;
+            /**
+             * @description current: the host runs this computer's release. waiting: an update is due but would interrupt a session mid-turn, would stop sessions on restart, or the host is not answering. retrying: the last update failed and is tried again at nextAttemptAt. newer: the host runs a newer release and is never downgraded; update this computer. blocked: nothing is tried until this computer's release changes: it is a development build, its release is not published with a server package, or the host cannot be updated to it from here.
+             * @enum {string}
+             */
+            state: "current" | "waiting" | "retrying" | "newer" | "blocked";
+        };
         WorkerHostResponse: {
             host: components["schemas"]["WorkerHostView"];
+        };
+        WorkerHostSettingsView: {
+            /** @description Keep every server whose own choice is default on this computer's release. Off until switched on. */
+            autoUpdate: boolean;
         };
         WorkerHostView: {
             /** Format: date-time */
             addedAt: string;
+            /**
+             * @description The host's own choice to be kept on this computer's release: default follows GET /api/v1/worker-host-settings autoUpdate.
+             * @enum {string}
+             */
+            autoUpdate: "default" | "on" | "off";
+            /** @description Where keeping the host on this computer's release stands, since this daemon started; absent while it is not kept updated or nothing was checked yet. */
+            autoUpdateStatus?: components["schemas"]["WorkerHostAutoUpdate"];
             /**
              * Format: date-time
              * @description When the state was last checked.
@@ -14848,6 +14900,13 @@ export interface components {
             hostId: string;
             /** @description Minutes a worker with no PR may stay idle before the orchestrator is told. */
             idleNoticeMinutes: number;
+            /**
+             * Format: date-time
+             * @description When the host's last successful update from this computer finished.
+             */
+            lastUpdatedAt?: null | string;
+            /** @description The release that update installed. */
+            lastUpdatedTo?: string;
             /** @description Live worker sessions on the host, whoever started them. */
             liveWorkers: number;
             name: string;
@@ -38186,6 +38245,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Internal Server Error */
             500: {
                 headers: {
@@ -38229,6 +38297,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -44436,6 +44513,95 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getWorkerHostSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostSettingsView"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateWorkerHostSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWorkerHostSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostSettingsView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

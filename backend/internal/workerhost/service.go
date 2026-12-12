@@ -13,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/hostupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -75,9 +76,12 @@ type Deps struct {
 	LocalHostID string
 	// Version is this daemon's release, named in the command that updates a
 	// host that needs an update. Empty for a development build.
-	Version       string
-	Projects      Projects
-	Orchestrators Orchestrators
+	Version string
+	// UnpackagedBuild is a desktop run from a checkout: its version is not a
+	// release of this fork, so it never updates servers on its own.
+	UnpackagedBuild bool
+	Projects        Projects
+	Orchestrators   Orchestrators
 	// WorkerRules are this computer's global worker rules, copied to a host
 	// before each remote worker starts; nil copies none.
 	WorkerRules WorkerRules
@@ -131,6 +135,12 @@ type Service struct {
 	updates    map[string]*UpdateView
 	reserved   map[string]bool
 	releases   map[string]string
+	// published caches whether each release servers would be updated to is
+	// published; releasePublished asks.
+	published        map[string]releaseAnswer
+	releasePublished func(context.Context, string) (bool, error)
+	unpackagedBuild  bool
+	autos            map[string]*autoState
 	// signIns are the sign-ins each server's last health check observed;
 	// also guarded by updateMu.
 	signIns map[string][]SignIn
@@ -161,7 +171,7 @@ func New(d Deps) *Service {
 	return &Service{
 		registry: d.Registry, credentials: &credentials{path: d.CredentialsPath}, localHostID: d.LocalHostID,
 		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, userTimeZone: d.UserTimeZone, terminateDefault: d.TerminateOnPRMergeDefault, http: d.HTTP, now: d.Now, log: d.Log,
-		updatePoll: updatePoll, liveTransport: newLiveTransport(d.HTTP.Transport, d.Live),
+		updatePoll: updatePoll, releasePublished: hostupdate.ReleasePublished, unpackagedBuild: d.UnpackagedBuild, liveTransport: newLiveTransport(d.HTTP.Transport, d.Live),
 	}
 }
 
@@ -196,6 +206,15 @@ type HostView struct {
 	// Update is the last update this computer started on the host since it
 	// started, or nil.
 	Update *UpdateView `json:"update,omitempty"`
+	// AutoUpdate is the host's own choice to be kept on this computer's
+	// release: default (follow the global setting), on or off.
+	AutoUpdate string `json:"autoUpdate"`
+	// AutoUpdateStatus is where keeping the host updated stands, or nil.
+	AutoUpdateStatus *AutoUpdateView `json:"autoUpdateStatus,omitempty"`
+	// LastUpdatedAt and LastUpdatedTo are the host's last successful update
+	// from this computer.
+	LastUpdatedAt *time.Time `json:"lastUpdatedAt,omitempty"`
+	LastUpdatedTo string     `json:"lastUpdatedTo,omitempty"`
 	// SignIns are the sign-ins the last health check observed on the host:
 	// GitHub, then each coding agent installed there. Empty until a check
 	// reached them since this daemon started, or when it could not.
@@ -212,6 +231,7 @@ func (s *Service) view(h domain.WorkerHost) HostView {
 	v.Version = s.releaseOf(h.Name)
 	v.UpdateAvailable = s.updateAvailable(v.State, v.ProtocolVersion, v.Version)
 	v.Update = s.updateOf(h.Name)
+	v.AutoUpdateStatus = s.autoViewOf(h.Name)
 	v.SignIns = s.signInsOf(h.Name)
 	return v
 }
@@ -226,6 +246,7 @@ func viewOf(h domain.WorkerHost) HostView {
 		State: state, StateReason: h.Health.Reason, LiveWorkers: h.Health.LiveWorkers, CheckedAt: h.Health.CheckedAt,
 		WorkerLimit: h.Settings.WorkerLimit, RetentionDays: h.Settings.RetentionDays, IdleNoticeMinutes: h.Settings.IdleNoticeMinutes,
 		ProtocolVersion: h.Health.ProtocolVersion,
+		AutoUpdate:      AutoUpdateChoice(h.AutoUpdate), LastUpdatedAt: h.LastUpdatedAt, LastUpdatedTo: h.LastUpdatedTo,
 	}
 }
 
@@ -448,6 +469,8 @@ type SettingsChange struct {
 	WorkerLimit       *int
 	RetentionDays     *int
 	IdleNoticeMinutes *int
+	// AutoUpdate is "default", "on" or "off".
+	AutoUpdate *string
 }
 
 // UpdateSettings changes a host's worker limit, retention period or
@@ -479,11 +502,23 @@ func (s *Service) UpdateSettings(ctx context.Context, name string, change Settin
 	if err := apply(change.IdleNoticeMinutes, "idleNoticeMinutes", domain.MaxWorkerHostIdleNoticeMinutes, &settings.IdleNoticeMinutes); err != nil {
 		return HostView{}, err
 	}
+	var autoUpdate *bool
+	if change.AutoUpdate != nil {
+		if autoUpdate, err = parseAutoUpdateChoice(*change.AutoUpdate); err != nil {
+			return HostView{}, err
+		}
+	}
 	if settings != host.Settings {
 		if err := s.registry.UpdateWorkerHostSettings(ctx, name, settings); err != nil {
 			return HostView{}, err
 		}
 		host.Settings = settings
+	}
+	if change.AutoUpdate != nil && AutoUpdateChoice(autoUpdate) != AutoUpdateChoice(host.AutoUpdate) {
+		if err := s.registry.SetWorkerHostAutoUpdate(ctx, name, autoUpdate); err != nil {
+			return HostView{}, err
+		}
+		host.AutoUpdate = autoUpdate
 	}
 	return s.view(host), nil
 }

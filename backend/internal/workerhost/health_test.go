@@ -161,3 +161,61 @@ func TestHealthUpdatesWhileReportRelayStalls(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// A release check that never answers must not hold the health checks back.
+func TestHealthUpdatesWhileAutoUpdateStalls(t *testing.T) {
+	oldRelay, oldHealth := relayInterval, healthInterval
+	relayInterval, healthInterval = 20*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { relayInterval, healthInterval = oldRelay, oldHealth })
+
+	ctx := context.Background()
+	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app")
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	choice := AutoUpdateOn
+	if _, err := svc.UpdateSettings(ctx, "vm", SettingsChange{AutoUpdate: &choice}); err != nil {
+		t.Fatal(err)
+	}
+	svc.version = "0.3.4"
+	svc.setRelease("vm", "0.3.3")
+	asked := make(chan struct{}, 1)
+	svc.releasePublished = func(ctx context.Context, _ string) (bool, error) {
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { svc.Run(runCtx); close(done) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	select {
+	case <-asked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("automatic updates never checked the release")
+	}
+	// The release check is now stuck; health must still move.
+	host.set(func(h *fakeHost) { h.agentSignedOut = true })
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got, _, err := svc.registry.GetWorkerHost(ctx, "vm")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Health.State == domain.WorkerHostStateNeedsSignIn {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("health stayed %q while the release check was stalled", got.Health.State)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

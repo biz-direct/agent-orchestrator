@@ -49,6 +49,9 @@ type sessionTopOutput struct {
 	Meta struct {
 		TotalRSSBytes uint64         `json:"totalRssBytes"`
 		Host          sessionTopHost `json:"host"`
+		// WorkerHosts is each paired server's slot usage; empty when none
+		// is paired or the daemon could not list them.
+		WorkerHosts []sessionTopWorkerHost `json:"workerHosts"`
 	} `json:"meta"`
 }
 
@@ -57,7 +60,7 @@ func newSessionTopCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "top",
 		Short: "Show the machine's load and memory used by each live session, largest first",
-		Long:  "Show the machine's memory pressure, available memory, load per core, swap activity and live session count, then the resident memory of each live session's process tree, largest first. Free memory with `ao session kill <id>` or `ao session cleanup`.",
+		Long:  "Show the machine's memory pressure, available memory, load per core, swap activity, live and parked session counts and each paired server's worker slots, then the resident memory of each live session's process tree, largest first. Free memory with `ao session park <id>`, `ao session kill <id>` or `ao session cleanup`.",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return ctx.topSessions(cmd.Context(), cmd, opts)
@@ -114,13 +117,23 @@ func (c *commandContext) topSessions(ctx context.Context, cmd *cobra.Command, op
 		return a > b
 	})
 	host := newSessionTopHost(mem.System, entries)
+	// Slot usage is a side reading: a daemon that cannot list its servers
+	// still shows this machine's load.
+	var hosts struct {
+		Hosts []workerHostView `json:"hosts"`
+	}
+	if err := c.getJSON(ctx, "worker-hosts", &hosts); err != nil {
+		hosts.Hosts = nil
+	}
+	servers := newSessionTopWorkerHosts(hosts.Hosts)
 	if opts.json {
 		out := sessionTopOutput{Data: entries}
 		out.Meta.TotalRSSBytes = total
 		out.Meta.Host = host
+		out.Meta.WorkerHosts = servers
 		return writeJSON(cmd.OutOrStdout(), out)
 	}
-	if err := writeSessionTopHost(cmd.OutOrStdout(), host); err != nil {
+	if err := writeSessionTopHost(cmd.OutOrStdout(), host, servers); err != nil {
 		return err
 	}
 	return writeSessionTop(cmd, entries, total, c.deps.Now())

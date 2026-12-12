@@ -18391,6 +18391,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "500":
           content:
             application/json:
@@ -18429,6 +18435,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "500":
           content:
             application/json:
@@ -23645,6 +23657,71 @@ paths:
       summary: Send one test event to the webhook and report its answer
       tags:
       - webhook
+  /api/v1/worker-host-settings:
+    get:
+      operationId: getWorkerHostSettings
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostSettingsView'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Read the settings every worker host shares: whether servers are kept
+        on this computer''s release by default'
+      tags:
+      - worker-hosts
+    patch:
+      operationId: updateWorkerHostSettings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateWorkerHostSettingsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostSettingsView'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Change the settings every worker host shares. autoUpdate keeps each
+        server whose own choice is default on this computer''s release: updated after
+        this computer updates or the daemon starts, never mid-turn, never downgraded,
+        retried with growing delays'
+      tags:
+      - worker-hosts
   /api/v1/worker-hosts:
     get:
       operationId: listWorkerHosts
@@ -23881,8 +23958,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Change a worker host's worker limit, retention period or idle-notice
-        period
+      summary: Change a worker host's worker limit, retention period, idle-notice
+        period or automatic updates
       tags:
       - worker-hosts
   /api/v1/worker-hosts/{name}/check:
@@ -31151,6 +31228,10 @@ components:
       type: object
     ControllersWorkerHostUpdateView:
       properties:
+        automatic:
+          description: This computer started the update on its own to keep the host
+            on its release.
+          type: boolean
         finishedAt:
           format: date-time
           type:
@@ -41721,6 +41802,16 @@ components:
       type: object
     UpdateWorkerHostRequest:
       properties:
+        autoUpdate:
+          description: 'Keep this server on this computer''s release: on, off, or
+            default to follow the global setting.'
+          enum:
+          - default
+          - "on"
+          - "off"
+          type:
+          - "null"
+          - string
         idleNoticeMinutes:
           maximum: 10080
           minimum: 1
@@ -41739,6 +41830,13 @@ components:
           type:
           - "null"
           - integer
+      type: object
+    UpdateWorkerHostSettingsRequest:
+      properties:
+        autoUpdate:
+          type:
+          - "null"
+          - boolean
       type: object
     UpdateWorkspaceFileRequest:
       properties:
@@ -42199,6 +42297,38 @@ components:
       required:
       - kind
       type: object
+    WorkerHostAutoUpdate:
+      properties:
+        failures:
+          description: Updates to this release that failed in a row.
+          type: integer
+        message:
+          description: Why, in words for the user.
+          type: string
+        nextAttemptAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        state:
+          description: 'current: the host runs this computer''s release. waiting:
+            an update is due but would interrupt a session mid-turn, would stop sessions
+            on restart, or the host is not answering. retrying: the last update failed
+            and is tried again at nextAttemptAt. newer: the host runs a newer release
+            and is never downgraded; update this computer. blocked: nothing is tried
+            until this computer''s release changes: it is a development build, its
+            release is not published with a server package, or the host cannot be
+            updated to it from here.'
+          enum:
+          - current
+          - waiting
+          - retrying
+          - newer
+          - blocked
+          type: string
+      required:
+      - state
+      type: object
     WorkerHostResponse:
       properties:
         host:
@@ -42206,11 +42336,33 @@ components:
       required:
       - host
       type: object
+    WorkerHostSettingsView:
+      properties:
+        autoUpdate:
+          description: Keep every server whose own choice is default on this computer's
+            release. Off until switched on.
+          type: boolean
+      required:
+      - autoUpdate
+      type: object
     WorkerHostView:
       properties:
         addedAt:
           format: date-time
           type: string
+        autoUpdate:
+          description: 'The host''s own choice to be kept on this computer''s release:
+            default follows GET /api/v1/worker-host-settings autoUpdate.'
+          enum:
+          - default
+          - "on"
+          - "off"
+          type: string
+        autoUpdateStatus:
+          $ref: '#/components/schemas/WorkerHostAutoUpdate'
+          description: Where keeping the host on this computer's release stands, since
+            this daemon started; absent while it is not kept updated or nothing was
+            checked yet.
         checkedAt:
           description: When the state was last checked.
           format: date-time
@@ -42225,6 +42377,15 @@ components:
           description: Minutes a worker with no PR may stay idle before the orchestrator
             is told.
           type: integer
+        lastUpdatedAt:
+          description: When the host's last successful update from this computer finished.
+          format: date-time
+          type:
+          - "null"
+          - string
+        lastUpdatedTo:
+          description: The release that update installed.
+          type: string
         liveWorkers:
           description: Live worker sessions on the host, whoever started them.
           type: integer
@@ -42297,6 +42458,7 @@ components:
       - idleNoticeMinutes
       - protocolVersion
       - updateAvailable
+      - autoUpdate
       type: object
     WorkerPlacementView:
       properties:

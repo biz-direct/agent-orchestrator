@@ -61,6 +61,24 @@ func (c *SessionsController) remoteSessionID(w http.ResponseWriter, r *http.Requ
 	return owned, false
 }
 
+// refuseRemote answers SESSION_ON_WORKER_HOST when the request's session runs
+// on a worker host and the action is not forwarded there (park, wake).
+// Without it the local lookup answers SESSION_NOT_FOUND, which reads as if the
+// worker had ended. It reports whether the request was answered.
+func (c *SessionsController) refuseRemote(w http.ResponseWriter, r *http.Request, action string) bool {
+	remote, handled := c.remoteSessionID(w, r)
+	if handled {
+		return true
+	}
+	if !remote {
+		return false
+	}
+	envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "SESSION_ON_WORKER_HOST",
+		action+" is not supported for server workers: this session runs on a worker host and is still running there. Use ao send to reach it.",
+		map[string]any{"action": action})
+	return true
+}
+
 func (c *SessionsController) remoteSessionView(rs workerhost.RemoteSession) SessionView {
 	var view SessionView
 	_ = json.Unmarshal(rs.Session, &view)

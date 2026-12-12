@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -23,6 +24,10 @@ type Registry interface {
 	UpdateWorkerHostAddress(ctx context.Context, name, url string) error
 	UpdateWorkerHostSettings(ctx context.Context, name string, settings domain.WorkerHostSettings) error
 	RecordWorkerHostHealth(ctx context.Context, name string, health domain.WorkerHostHealth) error
+	SetWorkerHostAutoUpdate(ctx context.Context, name string, on *bool) error
+	RecordWorkerHostUpdated(ctx context.Context, name, version string, at time.Time) error
+	WorkerHostAutoUpdateDefault(ctx context.Context) (bool, error)
+	SetWorkerHostAutoUpdateDefault(ctx context.Context, on bool) error
 	DeleteWorkerHost(ctx context.Context, name string) (bool, error)
 	ListWorkerHostProjects(ctx context.Context) ([]domain.WorkerHostProject, error)
 	AddWorkerHostProject(ctx context.Context, link domain.WorkerHostProject) error
