@@ -338,6 +338,7 @@ func (s *Service) KillRemoteSession(ctx context.Context, sessionID string) error
 	if _, err := s.syncWorker(ctx, c, worker); err != nil {
 		s.log.Debug("worker hosts: read killed worker", "session", sessionID, "error", err)
 	}
+	s.recount(ctx, c, host.Name)
 	return nil
 }
 
@@ -430,6 +431,7 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		return RemoteSession{}, "", forwardFailure(err)
 	}
 	worker = s.recordSnapshot(ctx, worker, restored.Session)
+	s.recount(ctx, c, host.Name)
 	return s.remoteSessionOf(worker, hostState(host)), restored.RestoreMode, nil
 }
 
@@ -598,6 +600,7 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 	}
 	worker = s.recordSnapshot(ctx, worker, spawned.Session)
 	s.watchSession(host.Name, facts.ID)
+	s.recount(ctx, c, host.Name)
 	return s.remoteSessionOf(worker, hostState(host)), false, nil
 }
 

@@ -154,6 +154,7 @@ func (s *Service) deleteHost(ctx context.Context, name string) error {
 		return apierr.NotFound("WORKER_HOST_NOT_FOUND", "Unknown worker host")
 	}
 	s.cutLive(name)
+	s.counts.forget(name)
 	m := s.mirrorState()
 	m.mu.Lock()
 	delete(m.owned, name)
