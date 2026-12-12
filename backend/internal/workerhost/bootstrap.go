@@ -15,6 +15,7 @@ package workerhost
 // causes (and the shell). It uses the unit name the new release's update route
 // reports on, so once the server is back on the new release its progress and
 // log are read from there. No SSH is involved.
+// A macOS (launchd) or non-systemd server is refused before anything is written.
 
 import (
 	"context"
@@ -36,9 +37,10 @@ import (
 const (
 	// bootstrapUnit is the update unit hostupdate reports on.
 	bootstrapUnit = "ao-self-hosted-update.service"
-	// bootstrapScript runs in that unit with the release as $1: the fork's
-	// installer, read from main like UpdateCommand, which verifies the
-	// release's checksum before installing anything.
+	// bootstrapScript runs in that unit with the release as $1, and --force
+	// as $2 for a forced update: the fork's installer, read from main like
+	// UpdateCommand, which verifies the release's checksum before installing
+	// anything.
 	bootstrapScript = `#!/usr/bin/env bash
 # Written by an Orchestrator controller to update this worker host once, from a
 # release that has no update route of its own.
@@ -46,13 +48,22 @@ set -euo pipefail
 installer="$(mktemp)"
 trap 'rm -f -- "$installer"' EXIT
 curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 20 --max-time 120 -o "$installer" ` + workerHostInstallScript + `
-bash "$installer" --version "$1"
+bash "$installer" --version "$1" "${@:2}"
 `
 	bootstrapCols = 250
 	bootstrapRows = 50
 	// maxBootstrapOutput bounds the terminal output kept while waiting.
 	maxBootstrapOutput = 64 << 10
+	// Results of the typed command's own checks.
+	bootstrapNotLinux   = 95
+	bootstrapNoSystemd  = 96
+	bootstrapWriteError = 97
 )
+
+// unsupportedServerError: the bootstrap cannot run on this server at all.
+type unsupportedServerError struct{ reason string }
+
+func (e *unsupportedServerError) Error() string { return e.reason }
 
 // bootstrapTimeout bounds opening the terminal and starting the unit; the
 // update itself runs on afterwards. A variable so tests can shorten it.
@@ -71,15 +82,26 @@ var (
 // starts with a space so shells that honor ignorespace keep it out of
 // history. version is a checked release version: digits, letters, dots and
 // hyphens only.
-func bootstrapCommand(version string) string {
+func bootstrapCommand(version string, force bool) string {
 	encoded := base64.StdEncoding.EncodeToString([]byte(bootstrapScript))
+	args := version
+	if force {
+		args += " --force"
+	}
 	script := strings.Join([]string{
 		`export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"`,
 		`f="$HOME/.ao/host/update-bootstrap.sh"`,
-		`if mkdir -p "$HOME/.ao/host" && printf %s ` + encoded + ` | base64 -d > "$f"; then ` +
+		// The unit starts with systemd's environment, not this shell's.
+		`set --`,
+		`[ -z "${AO_DATA_DIR:-}" ] || set -- "$@" "--setenv=AO_DATA_DIR=$AO_DATA_DIR"`,
+		`[ -z "${AO_RUN_FILE:-}" ] || set -- "$@" "--setenv=AO_RUN_FILE=$AO_RUN_FILE"`,
+		`[ -z "${AO_PORT:-}" ] || set -- "$@" "--setenv=AO_PORT=$AO_PORT"`,
+		`if [ "$(uname -s)" != Linux ]; then r=` + strconv.Itoa(bootstrapNotLinux) + `; ` +
+			`elif ! command -v systemd-run >/dev/null 2>&1 || [ ! -f "$HOME/.config/systemd/user/ao-self-hosted.service" ]; then r=` + strconv.Itoa(bootstrapNoSystemd) + `; ` +
+			`elif mkdir -p "$HOME/.ao/host" && printf %s ` + encoded + ` | base64 -d > "$f"; then ` +
 			`systemctl --user reset-failed ` + bootstrapUnit + ` 2>/dev/null; ` +
-			`systemd-run --user --quiet --unit=` + bootstrapUnit + ` "--description=Orchestrator worker host update" --property=RuntimeMaxSec=30min /bin/bash "$f" ` + version + `; ` +
-			`r=$?; else r=97; fi`,
+			`systemd-run --user --quiet --unit=` + bootstrapUnit + ` "--description=Orchestrator worker host update" --property=RuntimeMaxSec=30min "$@" /bin/bash "$f" ` + args + `; ` +
+			`r=$?; else r=` + strconv.Itoa(bootstrapWriteError) + `; fi`,
 		`printf "AO_UPDATE_%s:%s\n" RESULT "$r"`,
 	}, "; ")
 	return " sh -c '" + script + "'\r"
@@ -98,7 +120,7 @@ type muxFrame struct {
 
 // bootstrapUpdate starts the update of an older server through a shell
 // terminal and returns once the server's systemd has started it.
-func (c *client) bootstrapUpdate(ctx context.Context, version string) error {
+func (c *client) bootstrapUpdate(ctx context.Context, version string, force bool) error {
 	if _, err := hostupdate.NormalizeVersion(version); err != nil || version == "" {
 		return errors.New("refusing to type an unchecked version into the server's shell")
 	}
@@ -123,14 +145,20 @@ func (c *client) bootstrapUpdate(ctx context.Context, version string) error {
 		// The shell holds nothing once the unit runs, so a failed close is harmless.
 		_ = c.do(closing, http.MethodDelete, "/api/v1/shell-terminals/"+url.PathEscape(handle), nil, nil, nil)
 	}()
-	status, output, err := c.typeCommand(ctx, handle, bootstrapCommand(version))
+	status, output, err := c.typeCommand(ctx, handle, bootstrapCommand(version, force))
 	if err != nil {
 		return err
 	}
-	if status != 0 {
+	switch status {
+	case 0:
+		return nil
+	case bootstrapNotLinux:
+		return &unsupportedServerError{"it is not a Linux host (a macOS server runs its service under launchd)"}
+	case bootstrapNoSystemd:
+		return &unsupportedServerError{"it has no systemd user service ao-self-hosted.service"}
+	default:
 		return errors.Errorf("systemd-run exited %d on the server: %s", status, lastLines(output, 5))
 	}
-	return nil
 }
 
 // typeCommand attaches to the shell terminal, types line and waits for the

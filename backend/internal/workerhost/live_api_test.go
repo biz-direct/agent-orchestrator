@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,6 +29,11 @@ const rendererOrigin = "app://renderer"
 // origin allowed), paired with a fake worker host named vm.
 func liveAPI(t *testing.T) (*controllerAPI, *workerhost.FakeHost) {
 	t.Helper()
+	return liveAPIWith(t, workerhost.LiveTimeouts{})
+}
+
+func liveAPIWith(t *testing.T, timeouts workerhost.LiveTimeouts) (*controllerAPI, *workerhost.FakeHost) {
+	t.Helper()
 	fake := workerhost.StartFakeHost(t)
 	dataDir := t.TempDir()
 	registry, err := sqlite.Open(dataDir)
@@ -39,6 +46,7 @@ func liveAPI(t *testing.T) (*controllerAPI, *workerhost.FakeHost) {
 	svc := workerhost.New(workerhost.Deps{
 		Registry: registry, CredentialsPath: filepath.Join(dataDir, "worker-host-credentials.json"),
 		LocalHostID: "h_local", Projects: noProjects{}, Orchestrators: noOrchestrators{}, HTTP: fake.Client, Log: log,
+		Live: timeouts,
 	})
 	router := httpd.NewRouterWithControl(config.Config{AllowedOrigins: []string{rendererOrigin}}, log, nil,
 		httpd.APIDeps{WorkerHosts: svc, RemoteSessions: svc, Sessions: &localSessions{}}, httpd.ControlDeps{})
@@ -128,6 +136,18 @@ func TestLiveRefusesWhatItMustNotForward(t *testing.T) {
 	}{
 		{"a path outside /mux and /api/v1", "vm/live/hooks/abc", nil, http.StatusNotFound, "WORKER_HOST_LIVE_PATH_REFUSED"},
 		{"a path that is not canonical", "vm/live/api/v1/sessions//x", nil, http.StatusNotFound, "WORKER_HOST_LIVE_PATH_REFUSED"},
+		{"an encoded slash", "vm/live/api%2Fv1%2Fsessions", nil, http.StatusNotFound, "WORKER_HOST_LIVE_PATH_REFUSED"},
+		{"an encoded slash climbing out of /api/v1", "vm/live/api/v1/sessions%2F..%2F..%2Fhooks%2Fabc", nil, http.StatusNotFound, "WORKER_HOST_LIVE_PATH_REFUSED"},
+		{"an encoded slash in the server name", "vm%2F..%2Fnope/live/api/v1/sessions", nil, http.StatusNotFound, "WORKER_HOST_NOT_FOUND"},
+		{"../ out of /api/v1", "vm/live/api/v1/../../hooks/abc", nil, http.StatusNotFound, "WORKER_HOST_LIVE_PATH_REFUSED"},
+		{"../ that stays under /api/v1", "vm/live/api/v1/sessions/../events", nil, http.StatusNotFound, "WORKER_HOST_LIVE_PATH_REFUSED"},
+		{"../ from /mux", "vm/live/mux/../api/v1/sessions", nil, http.StatusNotFound, "WORKER_HOST_LIVE_PATH_REFUSED"},
+		{"an encoded ../", "vm/live/api/v1/%2e%2e/%2e%2e/hooks/abc", nil, http.StatusNotFound, "WORKER_HOST_LIVE_PATH_REFUSED"},
+		{"a ./ segment", "vm/live/api/v1/./sessions", nil, http.StatusNotFound, "WORKER_HOST_LIVE_PATH_REFUSED"},
+		{"../ out of the live route into another server", "vm/live/../../nope/live/api/v1/sessions", nil, http.StatusNotFound, ""},
+		{"an absolute URL", "vm/live/http://evil.example/api/v1/sessions", nil, http.StatusNotFound, "WORKER_HOST_LIVE_PATH_REFUSED"},
+		{"an encoded absolute URL", "vm/live/http:%2F%2Fevil.example%2Fapi%2Fv1%2Fsessions", nil, http.StatusNotFound, "WORKER_HOST_LIVE_PATH_REFUSED"},
+		{"a scheme-relative URL", "vm/live//evil.example/api/v1/sessions", nil, http.StatusNotFound, "WORKER_HOST_LIVE_PATH_REFUSED"},
 		{"an unknown host", "nope/live/api/v1/sessions", nil, http.StatusNotFound, "WORKER_HOST_NOT_FOUND"},
 		{"a page of another origin", "vm/live/api/v1/sessions", map[string]string{"Origin": "https://example.com"}, http.StatusForbidden, "ORIGIN_FORBIDDEN"},
 		{"a browser request without an origin", "vm/live/mux", map[string]string{"Sec-Fetch-Site": "same-origin"}, http.StatusForbidden, "ORIGIN_FORBIDDEN"},
@@ -139,7 +159,7 @@ func TestLiveRefusesWhatItMustNotForward(t *testing.T) {
 				Code string `json:"code"`
 			}
 			_ = json.Unmarshal([]byte(reply.body), &body)
-			if reply.status != tc.status || body.Code != tc.code {
+			if reply.status != tc.status || (tc.code != "" && body.Code != tc.code) {
 				t.Fatalf("got %d %s (%s), want %d %s", reply.status, body.Code, reply.body, tc.status, tc.code)
 			}
 		})
@@ -211,5 +231,174 @@ func TestLiveAttachesTheHostsTerminal(t *testing.T) {
 	_, _, err = websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"https://example.com"}}})
 	if err == nil {
 		t.Fatal("a page of another origin must not attach a terminal on the host")
+	}
+}
+
+func TestLiveIgnoresTheMachineAnAbsoluteRequestTargetNames(t *testing.T) {
+	api, _ := liveAPI(t)
+	daemon, err := url.Parse(api.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.Dial("tcp", daemon.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	request := "GET http://evil.example/api/v1/worker-hosts/vm/live/api/v1/sessions/vm-app-1/live-echo HTTP/1.1\r\n" +
+		"Host: evil.example\r\nOrigin: " + rendererOrigin + "\r\nConnection: close\r\n\r\n"
+	if _, err := io.WriteString(conn, request); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("absolute-form live read = %d %s", resp.StatusCode, raw)
+	}
+	seen := decodeLive(t, liveReply{body: string(raw)})
+	if seen["path"] != "/api/v1/sessions/vm-app-1/live-echo" || seen["expectedHostId"] != workerhost.TestHostID {
+		t.Fatalf("the paired host must get the request, pinned and with the path only: %+v", seen)
+	}
+}
+
+func TestLiveFailsFastWhenTheHostNeverAnswers(t *testing.T) {
+	api, fake := liveAPIWith(t, workerhost.LiveTimeouts{ResponseHeader: 300 * time.Millisecond})
+
+	hang, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	req, _ := http.NewRequestWithContext(hang, http.MethodGet, api.url+"/api/v1/worker-hosts/vm/live/api/v1/live-hang", nil)
+	req.Header.Set("Origin", rendererOrigin)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("a host that never answers must fail within the response timeout, not hang: %v", err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	var body struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(raw, &body)
+	if resp.StatusCode != http.StatusServiceUnavailable || body.Code != "UPSTREAM_UNAVAILABLE" {
+		t.Fatalf("a host that never answers = %d %s, want 503 UPSTREAM_UNAVAILABLE", resp.StatusCode, raw)
+	}
+
+	slow := api.live(http.MethodPost, "vm/live/api/v1/live-slow", map[string]string{"Origin": rendererOrigin})
+	if slow.status != http.StatusOK || decodeLive(t, slow)["method"] != http.MethodPost {
+		t.Fatalf("a write slower than the response timeout must still succeed: %d %s", slow.status, slow.body)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	stream := openLiveEvents(ctx, t, api)
+	time.Sleep(600 * time.Millisecond)
+	fake.PushEvent("vm-app-1")
+	if !stream.await("event: session_updated") {
+		t.Fatalf("an open event stream must outlive the response timeout: %v", stream.err())
+	}
+}
+
+func TestLiveClosesOpenViewsWhenTheServerIsRemoved(t *testing.T) {
+	api, _ := liveAPI(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	stream := openLiveEvents(ctx, t, api)
+	terminal := attachLiveTerminal(ctx, t, api)
+
+	if got := api.call(http.MethodDelete, "/worker-hosts/vm", nil); got.Status != http.StatusNoContent {
+		t.Fatalf("remove = %d %s %q", got.Status, got.Code, got.Message)
+	}
+	if stream.await("event: session_updated") {
+		t.Fatal("no event can arrive after removal")
+	}
+	if ctx.Err() != nil {
+		t.Fatal("the event stream stayed open after the server was removed")
+	}
+	if _, _, err := terminal.Read(ctx); err == nil || ctx.Err() != nil {
+		t.Fatalf("the terminal must close when the server is removed, not stay open: %v", err)
+	}
+	reply := api.live(http.MethodGet, "vm/live/api/v1/sessions/vm-app-1/live-echo", map[string]string{"Origin": rendererOrigin})
+	if reply.status != http.StatusNotFound || !strings.Contains(reply.body, "WORKER_HOST_NOT_FOUND") {
+		t.Fatalf("a live view of a removed server = %d %s", reply.status, reply.body)
+	}
+}
+
+func TestLiveClosesOpenTerminalWhenTheServerIsForgotten(t *testing.T) {
+	workerhost.ShortenMirrorTimings(t)
+	api, fake := liveAPI(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	terminal := attachLiveTerminal(ctx, t, api)
+
+	// The hijacked terminal connection survives Stop, like one to a host that dropped off the network.
+	fake.Stop()
+	echoTerminal(ctx, t, terminal, "still-open")
+
+	if got := api.call(http.MethodDelete, "/worker-hosts/vm?forget=true", nil); got.Status != http.StatusNoContent {
+		t.Fatalf("forget = %d %s %q", got.Status, got.Code, got.Message)
+	}
+	if _, _, err := terminal.Read(ctx); err == nil || ctx.Err() != nil {
+		t.Fatalf("the terminal must close when the server is forgotten, not stay open: %v", err)
+	}
+}
+
+type liveEvents struct {
+	lines *bufio.Scanner
+}
+
+func openLiveEvents(ctx context.Context, t *testing.T, api *controllerAPI) *liveEvents {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, api.url+"/api/v1/worker-hosts/vm/live/api/v1/events?after=latest", nil)
+	req.Header.Set("Origin", rendererOrigin)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("events = %d", resp.StatusCode)
+	}
+	stream := &liveEvents{lines: bufio.NewScanner(resp.Body)}
+	if !stream.await("event: cursor") {
+		t.Fatalf("no first event: %v", stream.err())
+	}
+	return stream
+}
+
+func (e *liveEvents) await(line string) bool {
+	for e.lines.Scan() {
+		if e.lines.Text() == line {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *liveEvents) err() error { return e.lines.Err() }
+
+func attachLiveTerminal(ctx context.Context, t *testing.T, api *controllerAPI) *websocket.Conn {
+	t.Helper()
+	wsURL := "ws" + strings.TrimPrefix(api.url, "http") + "/api/v1/worker-hosts/vm/live/mux"
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {rendererOrigin}}})
+	if err != nil {
+		t.Fatalf("attach the host's terminal: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	echoTerminal(ctx, t, conn, "hello")
+	return conn
+}
+
+func echoTerminal(ctx context.Context, t *testing.T, conn *websocket.Conn, text string) {
+	t.Helper()
+	if err := conn.Write(ctx, websocket.MessageText, []byte(text)); err != nil {
+		t.Fatal(err)
+	}
+	_, got, err := conn.Read(ctx)
+	if err != nil || string(got) != "echo:"+text {
+		t.Fatalf("terminal echo = %q, %v", got, err)
 	}
 }

@@ -141,7 +141,11 @@ func parkedLabel(parked *sessionParkedDTO) string {
 	if parked.WakeAt != nil {
 		return "parked until " + shortLocalTime(*parked.WakeAt, time.Now())
 	}
-	return "parked"
+	switch parked.Reason {
+	case "", "manual":
+		return "parked"
+	}
+	return "parked (" + parked.Reason + ")"
 }
 
 // shortLocalTime shows t in local time, with its date unless it is today.

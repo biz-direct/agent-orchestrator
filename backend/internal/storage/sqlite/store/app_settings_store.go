@@ -56,7 +56,10 @@ type AppSettings struct {
 	// long a worker stays idle before it is parked.
 	AutoPark            bool
 	AutoParkIdleMinutes int
-	UpdatedAt           time.Time
+	// AutoParkPressure parks idle workers, longest-idle first, while memory
+	// pressure is critical.
+	AutoParkPressure bool
+	UpdatedAt        time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -87,6 +90,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		AccountHandoff:          row.AccountHandoff,
 		AutoPark:                row.AutoPark,
 		AutoParkIdleMinutes:     int(row.AutoParkIdleMinutes),
+		AutoParkPressure:        row.AutoParkPressure,
 		UpdatedAt:               row.UpdatedAt,
 	}, nil
 }
@@ -257,6 +261,19 @@ func (s *Store) SetAutoPark(ctx context.Context, enabled bool, idleMinutes int, 
 		UpdatedAt:           now,
 	}); err != nil {
 		return errors.Errorf("set auto park: %w", err)
+	}
+	return nil
+}
+
+// SetAutoParkPressure persists parking for memory pressure.
+func (s *Store) SetAutoParkPressure(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetAutoParkPressure(ctx, gen.SetAutoParkPressureParams{
+		AutoParkPressure: enabled,
+		UpdatedAt:        now,
+	}); err != nil {
+		return errors.Errorf("set auto park pressure: %w", err)
 	}
 	return nil
 }
