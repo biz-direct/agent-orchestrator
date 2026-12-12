@@ -847,6 +847,12 @@ type Project struct {
 	Kind          string
 }
 
+type RemovedWorkerHostSession struct {
+	SessionID string
+	HostName  string
+	RemovedAt time.Time
+}
+
 type Report struct {
 	ID                     string
 	SessionID              string

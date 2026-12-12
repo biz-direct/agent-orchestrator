@@ -38,6 +38,7 @@ type mirror struct {
 	pending map[string]map[string]bool
 	kick    chan struct{}
 	owned   map[string]map[string]bool
+	swept   map[string]time.Time
 }
 
 func (s *Service) mirrorState() *mirror {
@@ -47,6 +48,7 @@ func (s *Service) mirrorState() *mirror {
 			pending: map[string]map[string]bool{},
 			kick:    make(chan struct{}, 1),
 			owned:   map[string]map[string]bool{},
+			swept:   map[string]time.Time{},
 		}
 	})
 	return s.mirror
@@ -207,16 +209,20 @@ func (s *Service) pollHosts(ctx context.Context, lastState map[string]domain.Wor
 		full := !seen || previous != domain.WorkerHostStateConnected
 		if err := s.SyncHost(ctx, host.Name, full); err != nil {
 			s.log.Debug("worker hosts: mirror host", "host", host.Name, "error", err)
+			continue
 		}
+		s.sweepRetention(ctx, host.Name)
 	}
 	m.mu.Lock()
 	for name, cancel := range m.streams {
-		if !present[name] {
-			cancel()
-			delete(m.streams, name)
-			delete(m.owned, name)
-			delete(lastState, name)
+		if present[name] {
+			continue
 		}
+		cancel()
+		delete(m.streams, name)
+		delete(m.owned, name)
+		delete(m.swept, name)
+		delete(lastState, name)
 	}
 	m.mu.Unlock()
 }

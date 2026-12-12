@@ -2,6 +2,8 @@ package integration
 
 import (
 	"context"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,5 +166,76 @@ func TestLocalWorkerNotTerminatedWhenPRClosedWithoutMerge(t *testing.T) {
 	observePR(t, st, id, ports.PRObservation{URL: "pr2", Number: 2, Merged: true})
 	if !terminated(t, st, id) {
 		t.Fatal("local worker with one PR merged and none open was not terminated")
+	}
+}
+
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// A destroyed remote worker is deleted with its local branch once the
+// retention period a controller asks for has passed since its destruction,
+// whether its PR ended it or it was killed by hand. Local workers and workers
+// within retention are kept.
+func TestExpireDelegatedDeletesRemoteWorkersPastRetentionWithTheirBranch(t *testing.T) {
+	st := newStack(t)
+	ctx := context.Background()
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	gitIn(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
+	project, _, err := st.store.GetProject(ctx, "mer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Path = repo
+	if err := st.store.UpsertProject(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	merged := spawnWorker(t, st, "merged", true)
+	killed := spawnWorker(t, st, "killed", true)
+	local := spawnWorker(t, st, "local", false)
+	for _, branch := range []string{"merged", "killed", "local"} {
+		gitIn(t, repo, "branch", branch)
+	}
+	observePR(t, st, merged, ports.PRObservation{URL: "pr1", Number: 1, Merged: true})
+	for _, id := range []domain.SessionID{killed, local} {
+		if _, err := st.sm.Kill(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !terminated(t, st, merged) {
+		t.Fatal("the merged worker was not destroyed")
+	}
+
+	if expired, err := st.sm.ExpireDelegated(ctx, time.Hour); err != nil || len(expired) != 0 {
+		t.Fatalf("within retention nothing expires: %+v, %v", expired, err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	expired, err := st.sm.ExpireDelegated(ctx, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted := map[domain.SessionID]bool{}
+	for _, e := range expired {
+		deleted[e.ID] = e.Deleted
+	}
+	if len(expired) != 2 || !deleted[merged] || !deleted[killed] {
+		t.Fatalf("both destroyed remote workers expire: %+v", expired)
+	}
+	for _, id := range []domain.SessionID{merged, killed} {
+		if _, ok, _ := st.store.GetSession(ctx, id); ok {
+			t.Fatalf("%s is still on the host", id)
+		}
+	}
+	if _, ok, _ := st.store.GetSession(ctx, local); !ok {
+		t.Fatal("a local worker is never expired")
+	}
+	if got := gitIn(t, repo, "branch", "--format=%(refname:short)"); got != "local\nmain" {
+		t.Fatalf("branches left = %q, want local and main", got)
 	}
 }

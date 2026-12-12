@@ -98,7 +98,11 @@ func (s *Service) OwnsSession(ctx context.Context, sessionID string) (bool, erro
 		return false, nil //nolint:nilerr // without an index no session is remote
 	}
 	_, ok, err := lookupRemoteWorker(ctx, store, sessionID)
-	return ok, err
+	if err != nil || ok {
+		return ok, err
+	}
+	removed, err := s.removedHostError(ctx, sessionID)
+	return removed != nil, err
 }
 
 // owned returns the remote worker with a session id and a client for its host.
@@ -112,6 +116,13 @@ func (s *Service) owned(ctx context.Context, sessionID string) (domain.MirroredR
 		return domain.MirroredRemoteWorker{}, nil, domain.WorkerHost{}, err
 	}
 	if !ok {
+		refusal, err := s.removedHostError(ctx, sessionID)
+		if err != nil {
+			return domain.MirroredRemoteWorker{}, nil, domain.WorkerHost{}, err
+		}
+		if refusal != nil {
+			return domain.MirroredRemoteWorker{}, nil, domain.WorkerHost{}, refusal
+		}
 		return domain.MirroredRemoteWorker{}, nil, domain.WorkerHost{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
 	c, host, err := s.clientFor(ctx, worker.Host)
@@ -144,7 +155,7 @@ func (s *Service) GetRemoteSession(ctx context.Context, sessionID string) (Remot
 		return RemoteSession{}, forwardFailure(err)
 	}
 	if synced.Mirror.Gone {
-		return RemoteSession{}, apierr.NotFound("SESSION_NOT_FOUND", "The server no longer has this session")
+		return RemoteSession{}, apierr.NotFound("SESSION_NOT_FOUND", goneMessage(host, sessionID))
 	}
 	return s.remoteSessionOf(synced, state), nil
 }
@@ -277,16 +288,21 @@ type RestoreInput struct {
 	Effort string
 }
 
-// RestoreRemoteSession brings a terminated remote worker back on its host.
+// RestoreRemoteSession brings a terminated remote worker back on the host it
+// ran on, never another, while that host still keeps it. It is refused like a
+// spawn when the host cannot take a worker, and counts against its limit.
 func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in RestoreInput) (RemoteSession, string, error) {
 	worker, c, host, err := s.owned(ctx, sessionID)
 	if err != nil {
 		return RemoteSession{}, "", err
 	}
-	if err := refuseUnreachable(host); err != nil {
+	if err := s.refuseHostState(ctx, host); err != nil {
 		return RemoteSession{}, "", err
 	}
 	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
+		return RemoteSession{}, "", err
+	}
+	if err := s.refuseRevival(ctx, c, host, worker); err != nil {
 		return RemoteSession{}, "", err
 	}
 	release, err := s.claimSlot(ctx, c, host, sessionID)
