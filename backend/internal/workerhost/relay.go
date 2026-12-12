@@ -24,22 +24,32 @@ type remoteReport struct {
 	} `json:"outputs"`
 }
 
-// Run checks every paired host's health and relays worker reports until ctx
-// ends.
+// Run checks every paired host's health, keeps opted-in hosts updated, and
+// relays worker reports until ctx ends.
 func (s *Service) Run(ctx context.Context) {
-	// Health and relay run apart, so a stalled report listing cannot hold the
-	// health checks back, nor a slow sign-in check the reports. Each loop runs
-	// its passes one at a time.
+	// Health, automatic updates and relay run apart, so a stalled report
+	// listing or release check cannot hold the health checks back, nor a slow
+	// sign-in check the reports. Each loop runs its passes one at a time.
+	// Automatic updates start after the first health pass, which learns each
+	// host's release.
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
+	checked := make(chan struct{})
 	go func() {
 		defer wg.Done()
-		pass := func(ctx context.Context) {
-			s.CheckAll(ctx)
-			s.AutoUpdateAll(ctx)
+		s.CheckAll(ctx)
+		close(checked)
+		every(ctx, healthInterval, s.CheckAll)
+	}()
+	go func() {
+		defer wg.Done()
+		select {
+		case <-ctx.Done():
+			return
+		case <-checked:
 		}
-		pass(ctx)
-		every(ctx, healthInterval, pass)
+		s.AutoUpdateAll(ctx)
+		every(ctx, healthInterval, s.AutoUpdateAll)
 	}()
 	go func() {
 		defer wg.Done()

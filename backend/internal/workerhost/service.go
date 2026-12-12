@@ -137,7 +137,7 @@ type Service struct {
 	releases   map[string]string
 	// published caches whether each release servers would be updated to is
 	// published; releasePublished asks.
-	published        map[string]bool
+	published        map[string]releaseAnswer
 	releasePublished func(context.Context, string) (bool, error)
 	unpackagedBuild  bool
 	autos            map[string]*autoState

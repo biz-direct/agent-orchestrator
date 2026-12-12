@@ -957,6 +957,51 @@ func TestAutoUpdateBlocksAReleaseThatIsNotPublished(t *testing.T) {
 	}
 }
 
+func TestAutoUpdateRechecksAnUnpublishedReleaseHourly(t *testing.T) {
+	host := &updateHost{capability: 1, version: "0.3.3", supported: true}
+	svc, _, orchestrators := autoService(t, "0.3.4", host)
+	var clock sync.Mutex
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time {
+		clock.Lock()
+		defer clock.Unlock()
+		return now
+	}
+	var published atomic.Bool
+	calls := releaseChecks(svc, func(string) (bool, error) { return published.Load(), nil })
+	svc.AutoUpdateAll(context.Background())
+	// The release is published soon after, but the answer is trusted for a while.
+	published.Store(true)
+	clock.Lock()
+	now = now.Add(unpublishedRecheck - time.Minute)
+	clock.Unlock()
+	svc.AutoUpdateAll(context.Background())
+	if got, _ := svc.Get(context.Background(), "vm"); got.AutoUpdateStatus == nil || got.AutoUpdateStatus.State != AutoUpdateBlocked {
+		t.Fatalf("status before the recheck = %+v", got.AutoUpdateStatus)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("release checked %d times within the hour, want once", n)
+	}
+	clock.Lock()
+	now = now.Add(time.Minute)
+	clock.Unlock()
+	svc.AutoUpdateAll(context.Background())
+	if job := awaitUpdate(t, svc); job.State != UpdateSucceeded || job.To != "0.3.4" {
+		t.Fatalf("update once the release is published = %+v", job)
+	}
+	if n := calls.Load(); n != 2 {
+		t.Fatalf("release checked %d times, want twice", n)
+	}
+	// A published answer is kept: later passes do not ask again.
+	svc.AutoUpdateAll(context.Background())
+	if n := calls.Load(); n != 2 {
+		t.Fatalf("release checked %d times after it was published, want twice", n)
+	}
+	if got := orchestrators.notices(t, 0); len(got) != 0 {
+		t.Fatalf("notices = %+v, want none", got)
+	}
+}
+
 func TestAutoUpdateWaitsWhenTheReleaseCannotBeChecked(t *testing.T) {
 	host := &updateHost{capability: 1, version: "0.3.3", supported: true}
 	svc, _, orchestrators := autoService(t, "0.3.4", host)

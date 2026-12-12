@@ -56,6 +56,8 @@ var (
 	// failure triples it, up to autoRetryMax.
 	autoRetryFirst = 5 * time.Minute
 	autoRetryMax   = 6 * time.Hour
+	// unpublishedRecheck is how long a "not published" answer is trusted.
+	unpublishedRecheck = time.Hour
 )
 
 // AutoUpdateView is where keeping a server on this computer's release stands.
@@ -75,6 +77,15 @@ type autoState struct {
 	next   time.Time
 	// noticed is the last notice sent, so each is sent once.
 	noticed string
+	// unpublished marks a block that lasts only until the release is
+	// published, so it is checked again once its answer goes stale.
+	unpublished bool
+}
+
+// releaseAnswer is a cached answer to whether a release is published.
+type releaseAnswer struct {
+	published bool
+	at        time.Time
 }
 
 // AutoUpdateChoice is the wire form of a server's own choice.
@@ -177,7 +188,7 @@ func (s *Service) autoUpdate(ctx context.Context, host domain.WorkerHost, mine s
 		return
 	}
 	a := s.autoOf(name, mine)
-	if a.view.State == AutoUpdateBlocked || s.now().Before(a.next) {
+	if (a.view.State == AutoUpdateBlocked && !a.unpublished) || s.now().Before(a.next) {
 		return
 	}
 	if !s.releaseReady(ctx, name, mine) {
@@ -220,32 +231,40 @@ func (s *Service) autoUpdate(ctx context.Context, host domain.WorkerHost, mine s
 }
 
 // releaseReady reports whether this computer's release is published, so a
-// server can install it. The answer is asked once per release; an
-// unpublished one blocks the server without a notice, and a failed check
-// waits for the next pass.
+// server can install it. A published release is asked about once; an
+// unpublished one blocks the server without a notice and is asked about
+// again after unpublishedRecheck, in case it was published since. A failed
+// check waits for the next pass.
 func (s *Service) releaseReady(ctx context.Context, name, mine string) bool {
 	s.updateMu.Lock()
-	published, known := s.published[mine]
+	answer, known := s.published[mine]
 	s.updateMu.Unlock()
-	if !known {
-		var err error
-		if published, err = s.releasePublished(ctx, mine); err != nil {
+	if !known || (!answer.published && !s.now().Before(answer.at.Add(unpublishedRecheck))) {
+		published, err := s.releasePublished(ctx, mine)
+		if err != nil {
 			s.autoWait(name, mine, "Waiting to confirm that release "+mine+" is published: "+err.Error())
 			return false
 		}
+		answer = releaseAnswer{published: published, at: s.now()}
 		s.updateMu.Lock()
 		if s.published == nil {
-			s.published = map[string]bool{}
+			s.published = map[string]releaseAnswer{}
 		}
-		s.published[mine] = published
+		s.published[mine] = answer
 		s.updateMu.Unlock()
 	}
-	if !published {
+	if !answer.published {
 		s.setAuto(name, mine, func(a *autoState) {
+			a.unpublished = true
 			a.view = AutoUpdateView{State: AutoUpdateBlocked, Message: fmt.Sprintf("No matching release: this computer runs %s, which is not a published release of this fork with a server package, so servers are not updated to it", mine)}
 		})
 		return false
 	}
+	s.setAuto(name, mine, func(a *autoState) {
+		if a.unpublished {
+			*a = autoState{target: mine, noticed: a.noticed}
+		}
+	})
 	return true
 }
 

@@ -363,7 +363,9 @@ are `GET`/`PATCH /api/v1/worker-host-settings` and `autoUpdate` on
   nothing (it reports upstream's version, not a fork release), and before the
   first update to a release this computer confirms that release is published
   with its `ao-host-linux-x64.tar.gz.sha256`. A release that is not is shown as
-  "No matching release" once, with no retries and no notice.
+  "No matching release", with no retries and no notice; this computer asks
+  again after an hour, so a release published later is picked up. A check
+  that gets no answer within 15 seconds waits for the next pass.
 
 ### Pair and use a server
 

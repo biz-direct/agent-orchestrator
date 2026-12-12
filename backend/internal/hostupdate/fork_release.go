@@ -241,10 +241,17 @@ func checkScheme(target *url.URL) error {
 	return errors.Errorf("refusing a non-https download from %s", target.Redacted())
 }
 
+// releaseCheckTimeout bounds ReleasePublished, so a stalled connection
+// cannot hold up its caller.
+var releaseCheckTimeout = 15 * time.Second
+
 // ReleasePublished reports whether the fork release version is published
 // with its worker host package's checksum, the asset a server's update
-// fetches first. An error means it could not tell.
+// fetches first. An error, including a check that outlasts
+// releaseCheckTimeout, means it could not tell.
 func ReleasePublished(ctx context.Context, version string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, releaseCheckTimeout)
+	defer cancel()
 	if !versionPattern.MatchString(strings.TrimPrefix(version, "v")) {
 		return false, nil
 	}

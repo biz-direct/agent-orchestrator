@@ -435,3 +435,26 @@ func TestReleasePublished(t *testing.T) {
 		t.Fatalf("invalid version: %v, %v", ok, err)
 	}
 }
+
+func TestReleasePublishedGivesUpOnAStalledServer(t *testing.T) {
+	stop := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-stop }))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(stop) })
+	oldReleases, oldHTTP, oldTimeout := forkReleasesURL, allowPlainHTTP, releaseCheckTimeout
+	forkReleasesURL, allowPlainHTTP, releaseCheckTimeout = srv.URL+"/releases", true, 50*time.Millisecond
+	t.Cleanup(func() { forkReleasesURL, allowPlainHTTP, releaseCheckTimeout = oldReleases, oldHTTP, oldTimeout })
+	done := make(chan error, 1)
+	go func() {
+		_, err := ReleasePublished(context.Background(), "0.3.4")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a server that never answers counted as an answer")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the release check never gave up on a stalled server")
+	}
+}
