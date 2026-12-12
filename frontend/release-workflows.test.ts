@@ -305,6 +305,16 @@ run: |
     expect(release).toContain(`github.ref_type == 'tag' || ${linuxCondition}`);
   });
 
+  it("does not pipe into head under pipefail (SIGPIPE, exit 141)", async () => {
+    const builder = await readFile(artifactBuilder, "utf8");
+    const release = await readFile(path.join(workflowsDirectory, forkReleaseWorkflow), "utf8");
+
+    for (const contents of [builder, release]) {
+      expect(contents).not.toMatch(/ldd --version \| head/);
+      expect(contents).toContain("ldd --version | sed -n 1p");
+    }
+  });
+
   it("limits the fork release publisher to unsigned v* tag builds", async () => {
     const contents = await readFile(
       path.join(workflowsDirectory, forkReleaseWorkflow),
