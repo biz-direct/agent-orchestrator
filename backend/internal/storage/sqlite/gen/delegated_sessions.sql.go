@@ -9,6 +9,17 @@ import (
 	"context"
 )
 
+const isSessionDelegated = `-- name: IsSessionDelegated :one
+SELECT EXISTS (SELECT 1 FROM delegated_sessions WHERE session_id = ?1)
+`
+
+func (q *Queries) IsSessionDelegated(ctx context.Context, sessionID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, isSessionDelegated, sessionID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listDelegatedSessions = `-- name: ListDelegatedSessions :many
 SELECT session_id FROM delegated_sessions ORDER BY session_id
 `

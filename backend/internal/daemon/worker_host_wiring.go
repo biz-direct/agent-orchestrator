@@ -80,7 +80,7 @@ func (o workerHostOrchestrators) DeliverToOrchestrator(ctx context.Context, proj
 
 // startWorkerHosts builds the worker-host service, carries over hosts paired
 // with the spike, and starts the health checks and report relay.
-func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.Registry, localHostID, version string, projects *projectsvc.Service, sessions *sessionsvc.Service, rules workerhost.WorkerRules, log *slog.Logger) *workerhost.Service {
+func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.Registry, localHostID, version string, projects *projectsvc.Service, sessions *sessionsvc.Service, rules workerhost.WorkerRules, terminateOnPRMerge *bool, log *slog.Logger) *workerhost.Service {
 	svc := workerhost.New(workerhost.Deps{
 		Registry:        registry,
 		CredentialsPath: filepath.Join(dataDir, workerHostCredentialsFile),
@@ -89,7 +89,9 @@ func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.R
 		Projects:        workerHostProjects{projects: projects},
 		Orchestrators:   workerHostOrchestrators{sessions: sessions},
 		WorkerRules:     rules,
-		Log:             log,
+		// A remote worker follows this computer's merge policy default.
+		TerminateOnPRMergeDefault: terminateOnPRMerge,
+		Log:                       log,
 	})
 	if err := svc.ImportSpikeState(ctx, filepath.Join(dataDir, spikeWorkerHostsFile)); err != nil {
 		log.Warn("worker hosts: import spike state", "error", err)
