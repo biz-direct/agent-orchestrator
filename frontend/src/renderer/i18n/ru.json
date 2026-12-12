@@ -7864,6 +7864,8 @@
 	"settings.prompts": "Промпты",
 	"settings.prompts.save": "Сохранить",
 	"settings.prompts.discard": "Отменить изменения",
+	"settings.prompts.discardSettingsTitle": "Отменить несохранённые изменения?",
+	"settings.prompts.discardSettingsBody": "Если закрыть настройки, несохранённые изменения настроек проекта будут потеряны.",
 	"settings.prompts.saved": "Сохранено",
 	"settings.prompts.unsaved": "Несохранённые изменения",
 	"settings.prompts.saving": "Сохранение…",

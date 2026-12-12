@@ -437,6 +437,9 @@ func (c ProjectConfig) Validate() error {
 	if err := ValidateOrchestratorRulesSize(c.OrchestratorRules); err != nil {
 		return err
 	}
+	if err := ValidateWorkerRulesSize(c.AgentRules); err != nil {
+		return err
+	}
 	for i, rv := range c.Reviewers {
 		if !rv.Harness.IsKnown() {
 			return errors.Errorf("reviewers[%d].harness: unknown harness %q", i, rv.Harness)
@@ -536,11 +539,11 @@ func ValidateOrchestratorRulesSize(rules string) error {
 	return nil
 }
 
-// MaxWorkerRulesBytes caps the global worker rules value; same limit as
+// MaxWorkerRulesBytes caps inline worker rules; same limit as
 // MaxOrchestratorRulesBytes.
 const MaxWorkerRulesBytes = MaxOrchestratorRulesBytes
 
-// ErrWorkerRulesTooLarge is returned when a new global worker rules value
+// ErrWorkerRulesTooLarge is returned when a new inline worker rules value
 // exceeds MaxWorkerRulesBytes.
 var ErrWorkerRulesTooLarge = errors.Errorf("worker rules exceed %d bytes", MaxWorkerRulesBytes)
 

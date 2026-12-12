@@ -3297,7 +3297,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Atomically update a project's standing worker and/or orchestrator instructions */
+        /** Atomically update the supplied worker and orchestrator prompt fields */
         patch: operations["setProjectInstructions"];
         trace?: never;
     };
@@ -13927,7 +13927,11 @@ export interface components {
         };
         SetProjectInstructionsInput: {
             agentRules?: null | string;
+            agentRulesFile?: null | string;
             orchestratorRules?: null | string;
+            orchestratorRulesFile?: null | string;
+            skipGlobalOrchestratorRules?: null | boolean;
+            skipGlobalWorkerRules?: null | boolean;
         };
         SetProjectPermissionsInput: {
             /** @enum {string} */

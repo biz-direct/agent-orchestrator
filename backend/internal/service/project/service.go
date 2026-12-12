@@ -1423,12 +1423,13 @@ func (m *Service) storePermissions(ctx context.Context, id domain.ProjectID, per
 	return m.projectFromRow(ctx, row), nil
 }
 
-// invalidConfigError maps a ProjectConfig.Validate failure to its API error. An
-// oversized orchestrator rules value gets its own stable code so clients can
-// say what to trim.
+// invalidConfigError maps a ProjectConfig.Validate failure to its API error.
 func invalidConfigError(err error) error {
 	if errors.Is(err, domain.ErrOrchestratorRulesTooLarge) {
 		return apierr.Invalid("ORCHESTRATOR_RULES_TOO_LARGE", err.Error(), nil)
+	}
+	if errors.Is(err, domain.ErrWorkerRulesTooLarge) {
+		return apierr.Invalid("WORKER_RULES_TOO_LARGE", err.Error(), nil)
 	}
 	return apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 }
@@ -1483,26 +1484,41 @@ func (m *Service) SetInstructions(ctx context.Context, id domain.ProjectID, in S
 	if err := validateProjectID(id); err != nil {
 		return Project{}, err
 	}
-	if in.AgentRules == nil && in.OrchestratorRules == nil {
-		return Project{}, apierr.Invalid("INVALID_PROJECT_INSTRUCTIONS", "Provide agentRules and/or orchestratorRules", nil)
+	if (in == SetInstructionsInput{}) {
+		return Project{}, apierr.Invalid("INVALID_PROJECT_INSTRUCTIONS", "Provide at least one project prompt field", nil)
 	}
-	if in.OrchestratorRules != nil {
-		if err := domain.ValidateOrchestratorRulesSize(*in.OrchestratorRules); err != nil {
-			return Project{}, invalidConfigError(err)
+	apply := func(cfg *domain.ProjectConfig) {
+		if in.AgentRules != nil {
+			cfg.AgentRules = *in.AgentRules
+			if strings.TrimSpace(cfg.AgentRules) == "" {
+				cfg.AgentRules = ""
+			}
+		}
+		if in.OrchestratorRules != nil {
+			cfg.OrchestratorRules = *in.OrchestratorRules
+			if strings.TrimSpace(cfg.OrchestratorRules) == "" {
+				cfg.OrchestratorRules = ""
+			}
+		}
+		if in.AgentRulesFile != nil {
+			cfg.AgentRulesFile = strings.TrimSpace(*in.AgentRulesFile)
+		}
+		if in.OrchestratorRulesFile != nil {
+			cfg.OrchestratorRulesFile = strings.TrimSpace(*in.OrchestratorRulesFile)
+		}
+		if in.SkipGlobalWorkerRules != nil {
+			cfg.SkipGlobalWorkerRules = *in.SkipGlobalWorkerRules
+		}
+		if in.SkipGlobalOrchestratorRules != nil {
+			cfg.SkipGlobalOrchestratorRules = *in.SkipGlobalOrchestratorRules
 		}
 	}
-	normalize := func(v *string) *string {
-		if v == nil {
-			return nil
-		}
-		if strings.TrimSpace(*v) == "" {
-			empty := ""
-			return &empty
-		}
-		s := *v
-		return &s
+	var changed domain.ProjectConfig
+	apply(&changed)
+	if err := changed.Validate(); err != nil {
+		return Project{}, invalidConfigError(err)
 	}
-	row, ok, err := m.store.SetProjectInstructions(ctx, string(id), normalize(in.AgentRules), normalize(in.OrchestratorRules))
+	row, ok, err := m.store.SetProjectInstructions(ctx, string(id), apply)
 	if err != nil {
 		return Project{}, apierr.Internal("PROJECT_INSTRUCTIONS_UPDATE_FAILED", "Failed to update project instructions")
 	}

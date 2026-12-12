@@ -414,7 +414,7 @@ func (s *Store) SetProjectPermissions(ctx context.Context, id string, permission
 
 // SetProjectInstructions serializes a focused read-modify-write of worker
 // and/or orchestrator instructions so concurrent config updates are preserved.
-func (s *Store) SetProjectInstructions(ctx context.Context, id string, agentRules, orchestratorRules *string) (domain.ProjectRecord, bool, error) {
+func (s *Store) SetProjectInstructions(ctx context.Context, id string, update func(*domain.ProjectConfig)) (domain.ProjectRecord, bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var row domain.ProjectRecord
@@ -436,12 +436,7 @@ func (s *Store) SetProjectInstructions(ctx context.Context, id string, agentRule
 			return err
 		}
 		row.Config = cfg
-		if agentRules != nil {
-			row.Config.AgentRules = *agentRules
-		}
-		if orchestratorRules != nil {
-			row.Config.OrchestratorRules = *orchestratorRules
-		}
+		update(&row.Config)
 		config, err := marshalProjectConfig(row.Config)
 		if err != nil {
 			return err

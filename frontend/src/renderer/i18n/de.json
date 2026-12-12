@@ -7398,6 +7398,8 @@
 	"settings.prompts": "Prompts",
 	"settings.prompts.save": "Speichern",
 	"settings.prompts.discard": "Verwerfen",
+	"settings.prompts.discardSettingsTitle": "Ungespeicherte Einstellungen verwerfen?",
+	"settings.prompts.discardSettingsBody": "Wenn du die Einstellungen schließt, gehen deine ungespeicherten Projekteinstellungen verloren.",
 	"settings.prompts.saved": "Gespeichert",
 	"settings.prompts.unsaved": "Ungespeicherte Änderungen",
 	"settings.prompts.saving": "Wird gespeichert…",

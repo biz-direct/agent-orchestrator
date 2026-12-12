@@ -7398,6 +7398,8 @@
 	"settings.prompts": "プロンプト",
 	"settings.prompts.save": "保存",
 	"settings.prompts.discard": "破棄",
+	"settings.prompts.discardSettingsTitle": "未保存の設定を破棄しますか？",
+	"settings.prompts.discardSettingsBody": "設定を閉じると、保存していないプロジェクト設定が失われます。",
 	"settings.prompts.saved": "保存しました",
 	"settings.prompts.unsaved": "未保存の変更",
 	"settings.prompts.saving": "保存中…",

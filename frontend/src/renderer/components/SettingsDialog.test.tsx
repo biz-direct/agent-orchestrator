@@ -66,6 +66,9 @@ vi.mock("./ProjectSettingsForm", () => ({
 			<button type="button" onClick={() => onSaveState?.({ phase: "saved" })}>
 				Complete save
 			</button>
+			<button type="button" onClick={() => onSaveState?.({ phase: "idle", unsavedSettingsOnPrompts: true })}>
+				Keep a failed draft on Prompts
+			</button>
 			<button type="button" onClick={() => onSaveState?.({ phase: "pending", dirty: true, unsaveable: true, requestPending: true })}>
 				Start request with invalid draft
 			</button>
@@ -355,6 +358,25 @@ describe("SettingsDialog", () => {
 
 		await userEvent.click(await screen.findByRole("button", { name: "Trigger failed save" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Display name must be 100 characters or fewer");
+	});
+
+	it("asks before discarding a failed agent draft when closing from Prompts", async () => {
+		useUiStore.getState().openProjectSettings("proj-1", { section: "agents" });
+		renderSettingsDialog();
+		await userEvent.click(await screen.findByRole("button", { name: "Trigger failed save" }));
+		await userEvent.click(screen.getByRole("button", { name: "Prompts" }));
+		await userEvent.click(screen.getByRole("button", { name: "Keep a failed draft on Prompts" }));
+		await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
+		const confirmation = await screen.findByRole("dialog", { name: "Discard unsaved settings?" });
+		const cancel = within(confirmation).getByRole("button", { name: "Cancel" });
+		expect(cancel).toHaveFocus();
+		await userEvent.click(cancel);
+		expect(screen.queryByRole("dialog", { name: "Discard unsaved settings?" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Prompts" })).toHaveAttribute("aria-current", "page");
+
+		await userEvent.keyboard("{Escape}");
+		await userEvent.click(within(await screen.findByRole("dialog", { name: "Discard unsaved settings?" })).getByRole("button", { name: "Discard" }));
+		expect(useUiStore.getState().settingsModal).toBeNull();
 	});
 
 	it("loads a cloud project's settings from the control plane, not the local daemon", async () => {

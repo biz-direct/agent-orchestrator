@@ -34,7 +34,7 @@ function RolePromptFields({
 	onEdit,
 	rulesFileError,
 	refreshKey,
-	limitBytes,
+	tooLarge,
 }: {
 	role: PromptRole;
 	projectId: string;
@@ -47,8 +47,7 @@ function RolePromptFields({
 	onEdit: (patch: { rules?: string; rulesFile?: string; skipGlobal?: boolean }) => void;
 	rulesFileError?: string | null;
 	refreshKey: number;
-	/** The daemon's size cap for this value; undefined when it enforces none (project worker rules). */
-	limitBytes?: number;
+	tooLarge: boolean;
 }) {
 	const { t } = useTranslation();
 	const worker = role === "worker";
@@ -67,7 +66,6 @@ function RolePromptFields({
 		retry: false,
 	});
 	const fileMessage = rulesFileError ?? (previewPath === trimmedFile && filePreview.error instanceof Error ? filePreview.error.message : null);
-	const tooLarge = limitBytes !== undefined && orchestratorRulesBytes(rules) > limitBytes;
 	const trimmedGlobal = globalRules.trim();
 	return (
 		<div className="flex flex-col gap-4" role="group" aria-label={t(worker ? "settings.prompts.project.workerHeading" : "settings.prompts.project.orchestratorHeading")}>
@@ -191,7 +189,7 @@ export function ProjectPromptsSettings({
 	const [justSaved, setJustSaved] = useState(false);
 	const [saveError, setSaveError] = useState<string | null>(null);
 	const [savedCount, setSavedCount] = useState(0);
-	const current = edits ?? saved;
+	const current = { ...saved, ...edits };
 	const latestEditsRef = useRef(edits);
 	latestEditsRef.current = edits;
 	const orchestratorRules = current.orchestratorRules ?? "";
@@ -201,29 +199,31 @@ export function ProjectPromptsSettings({
 	const agentRulesFile = current.agentRulesFile ?? "";
 	const skipGlobalWorker = current.skipGlobalWorkerRules ?? false;
 	const differs = (a: string | undefined, b: string | undefined) => (a ?? "").trim() !== (b ?? "").trim();
-	const dirty =
-		edits !== null &&
-		(differs(orchestratorRules, saved.orchestratorRules) ||
-			differs(orchestratorRulesFile, saved.orchestratorRulesFile) ||
-			skipGlobalOrchestrator !== (saved.skipGlobalOrchestratorRules ?? false) ||
-			differs(agentRules, saved.agentRules) ||
-			differs(agentRulesFile, saved.agentRulesFile) ||
-			skipGlobalWorker !== (saved.skipGlobalWorkerRules ?? false));
+	const changes = {
+		...(differs(orchestratorRules, saved.orchestratorRules) && { orchestratorRules: orchestratorRules.trim() }),
+		...(differs(orchestratorRulesFile, saved.orchestratorRulesFile) && { orchestratorRulesFile: orchestratorRulesFile.trim() }),
+		...(skipGlobalOrchestrator !== (saved.skipGlobalOrchestratorRules ?? false) && { skipGlobalOrchestratorRules: skipGlobalOrchestrator }),
+		...(differs(agentRules, saved.agentRules) && { agentRules: agentRules.trim() }),
+		...(differs(agentRulesFile, saved.agentRulesFile) && { agentRulesFile: agentRulesFile.trim() }),
+		...(skipGlobalWorker !== (saved.skipGlobalWorkerRules ?? false) && { skipGlobalWorkerRules: skipGlobalWorker }),
+	};
+	const dirty = Object.keys(changes).length > 0;
 	const edit = (patch: Partial<ProjectPromptValues>) => {
 		setJustSaved(false);
 		setSaveError(null);
-		onEditsChange({ ...current, ...patch });
+		onEditsChange({ ...edits, ...patch });
 	};
 	const { settings, isLoading, error } = useSettings(hostId);
 	const globalState = isLoading ? "loading" : error || !settings ? "failed" : "ready";
-	// Only orchestrator rules are capped per project; project worker rules have no daemon limit.
-	const tooLarge = orchestratorRulesBytes(orchestratorRules) > MAX_ORCHESTRATOR_RULES_BYTES;
+	const orchestratorTooLarge = orchestratorRulesBytes(changes.orchestratorRules ?? "") > MAX_ORCHESTRATOR_RULES_BYTES;
+	const workerTooLarge = orchestratorRulesBytes(changes.agentRules ?? "") > MAX_ORCHESTRATOR_RULES_BYTES;
+	const tooLarge = orchestratorTooLarge || workerTooLarge;
 	const save = () => {
 		if (!dirty || saving || tooLarge || edits === null) return;
 		setSaving(true);
 		setSaveError(null);
 		const submitted = edits;
-		onSave(submitted).then(
+		onSave(changes).then(
 			() => {
 				void invalidatePromptViews(queryClient);
 				setSavedCount((count) => count + 1);
@@ -269,7 +269,7 @@ export function ProjectPromptsSettings({
 				})}
 				rulesFileError={orchestratorFileError}
 				refreshKey={savedCount}
-				limitBytes={MAX_ORCHESTRATOR_RULES_BYTES}
+				tooLarge={orchestratorTooLarge}
 			/>
 			<RolePromptFields
 				role="worker"
@@ -287,6 +287,7 @@ export function ProjectPromptsSettings({
 				})}
 				rulesFileError={workerFileError}
 				refreshKey={savedCount}
+				tooLarge={workerTooLarge}
 			/>
 
 			<PromptsSaveBar

@@ -9165,7 +9165,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
-      summary: Atomically update a project's standing worker and/or orchestrator instructions
+      summary: Atomically update the supplied worker and orchestrator prompt fields
       tags:
       - projects
   /api/v1/projects/{id}/orchestrator-rules-file:
@@ -39909,10 +39909,26 @@ components:
           type:
           - "null"
           - string
+        agentRulesFile:
+          type:
+          - "null"
+          - string
         orchestratorRules:
           type:
           - "null"
           - string
+        orchestratorRulesFile:
+          type:
+          - "null"
+          - string
+        skipGlobalOrchestratorRules:
+          type:
+          - "null"
+          - boolean
+        skipGlobalWorkerRules:
+          type:
+          - "null"
+          - boolean
       type: object
     SetProjectPermissionsInput:
       properties:
