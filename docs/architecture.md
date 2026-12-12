@@ -1427,7 +1427,7 @@ architectural assumptions:
 1. **Never store display status:** Status is derived from durable facts at read time.
 2. **Never treat failed probes as death:** A failed probe is a fact, not a termination signal.
 3. **Never force-delete dirty worktrees:** User data safety comes before cleanup convenience.
-4. **Keep all app state under `~/.ao`:** Do not use OS-default app-data locations.
+4. **Use the app's state directory:** Installed builds default to `~/.ao` and unpackaged desktop builds default to `~/.ao-dev`. Do not use OS-default app-data locations.
 5. **Keep the primary daemon on loopback:** Only the opt-in authenticated mobile path provides off-device access. Control routes remain loopback-gated.
 6. **Keep the CLI thin:** All logic lives in the daemon. The CLI is an HTTP client.
 7. **Use CDC as the source of truth for events:** DB triggers write to `change_log`, and the poller fans out changes.

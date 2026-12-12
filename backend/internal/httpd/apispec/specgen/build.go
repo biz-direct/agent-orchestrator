@@ -885,6 +885,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListWorkerHostsResponse":         "ListWorkerHostsResponse",
 	"ControllersPairWorkerHostRequest":           "PairWorkerHostRequest",
 	"ControllersUpdateWorkerHostRequest":         "UpdateWorkerHostRequest",
+	"ControllersWorkerHostProjectReset":          "WorkerHostProjectReset",
+	"ControllersWorkerHostProjectParam":          "WorkerHostProjectParam",
+	"ControllersHostProjectParam":                "HostProjectParam",
 	"ControllersWorkerHostResponse":              "WorkerHostResponse",
 	"ControllersWorkerPlacementView":             "WorkerPlacementView",
 	"ControllersProjectWorkerPlacement":          "ProjectWorkerPlacement",
@@ -998,6 +1001,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ProjectInitializeRepositoryInput":  "InitializeRepositoryInput",
 	"ProjectInitializeRepositoryResult": "InitializeRepositoryResult",
 	"ProjectRemoveResult":               "RemoveProjectResult",
+	"ProjectRemoveCloneResult":          "RemoveHostProjectCloneResult",
 	"ProjectSetPermissionsInput":        "SetProjectPermissionsInput",
 	"ProjectSetInstructionsInput":       "SetProjectInstructionsInput",
 	"ProjectSetConfigInput":             "SetProjectConfigInput",
@@ -1349,6 +1353,18 @@ func hostUpdateOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodDelete, path: "/api/v1/remote-host/projects/{id}", id: "removeRemoteHostProject", tag: "identity",
+			summary:    "Remove a project a controller cloned on this worker host, with its folder under ~/ao-projects, so the controller's next spawn clones its current origin. Refused with HOST_PROJECT_HAS_LIVE_SESSIONS while the project has live sessions, and HOST_PROJECT_NOT_MANAGED for a project outside ~/ao-projects/{id}",
+			pathParams: []any{controllers.HostProjectParam{}},
+			resps: []respUnit{
+				{http.StatusOK, projectsvc.RemoveCloneResult{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/remote-host/update/check", id: "checkRemoteHostUpdate", tag: "identity",
 			summary: "Ask a host that runs the desktop app which version it installs next",
 			resps: []respUnit{
@@ -1511,6 +1527,12 @@ func workerHostOperations() []operation {
 			pathParams: []any{controllers.WorkerHostNameParam{}},
 			reqBody:    controllers.UpdateWorkerHostReleaseRequest{}, optionalReqBody: true,
 			resps: with(respUnit{http.StatusAccepted, controllers.WorkerHostResponse{}}),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/projects/{projectId}/reset", id: "resetWorkerHostProject", tag: "worker-hosts",
+			summary:    "Remove a server's copy of a project (its registration and clone), so the next spawn there clones the project's current origin. Refused with WORKER_HOST_PROJECT_HAS_LIVE_WORKERS (listing them) while workers of the project run there, and with WORKER_HOST_NEEDS_UPDATE on a server from before worker-host protocol 2",
+			pathParams: []any{controllers.WorkerHostNameParam{}, controllers.WorkerHostProjectParam{}},
+			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostProjectReset{}}),
 		},
 		{
 			method: http.MethodDelete, path: "/api/v1/worker-hosts/{name}", id: "removeWorkerHost", tag: "worker-hosts",

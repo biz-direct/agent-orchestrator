@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { constants, readFileSync, lstatSync } from "node:fs";
 import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
+import { resolveDesktopStateDir } from "./desktop-paths";
 import {
 	TELEMETRY_DEFAULT_ENABLED,
 	parseTelemetryPolicyDiskRecord,
@@ -46,7 +47,7 @@ export function resolveDesktopDataDir(
 ): string {
 	const configured = env.AO_DATA_DIR?.trim();
 	if (configured) return path.resolve(launchWorkingDirectory, configured);
-	return path.resolve(homeDir, ".ao", isPackaged ? "data" : path.join("dev", "data"));
+	return path.join(resolveDesktopStateDir(homeDir, isPackaged), "data");
 }
 
 export class TelemetryPolicyAuthority {

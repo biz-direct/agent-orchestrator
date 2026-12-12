@@ -1379,9 +1379,9 @@ describe("resolveCloudAuthDir", () => {
     expect(resolveCloudAuthDir({ AO_DATA_DIR: " relative/data " }, home, "/work", true)).toBe("/work/relative/data");
   });
 
-  it("uses ~/.ao for a packaged build and ~/.ao/dev for a development build", () => {
+  it("uses ~/.ao for a packaged build and ~/.ao-dev for a development build", () => {
     expect(resolveCloudAuthDir({}, "/Users/someone", "/work", true)).toBe("/Users/someone/.ao");
-    expect(resolveCloudAuthDir({ AO_DATA_DIR: "  " }, "/Users/someone", "/work", false)).toBe("/Users/someone/.ao/dev");
+    expect(resolveCloudAuthDir({ AO_DATA_DIR: "  " }, "/Users/someone", "/work", false)).toBe("/Users/someone/.ao-dev");
   });
 });
 

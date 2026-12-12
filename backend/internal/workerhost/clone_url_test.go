@@ -5,6 +5,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestCloneURLsPreferHTTPSForAnSSHOriginOnAKnownForge(t *testing.T) {
@@ -225,7 +228,7 @@ func TestSpawnRefusesAnOriginMovedToAnotherRepositoryNamingBothAndHowToRecover(t
 		msg := apiMessage(err)
 		for _, want := range []string{
 			"cloned from https://github.com/acme/app.git", "origin is now https://github.com/fork/app.git",
-			"git remote set-url origin https://github.com/acme/app.git", "ao project rm vm-app -y", "rm -rf ~/ao-projects/vm-app",
+			"git remote set-url origin https://github.com/acme/app.git", "ao worker-host project reset vm --project app",
 		} {
 			if !strings.Contains(msg, want) {
 				t.Fatalf("message %q lacks %q", msg, want)
@@ -235,13 +238,94 @@ func TestSpawnRefusesAnOriginMovedToAnotherRepositoryNamingBothAndHowToRecover(t
 			t.Fatalf("a refused spawn starts nothing: %d", len(host.spawned))
 		}
 
-		// The recovery: the server's copy removed, the next spawn clones the new origin.
-		host.set(func(f *fakeHost) { f.projects = nil })
+		if view, err := svc.Get(ctx, "vm"); err != nil || !reflect.DeepEqual(view.Projects, []string{"app"}) {
+			t.Fatalf("the host lists the project it has a copy of: %+v, %v", view.Projects, err)
+		}
+		// The recovery from this computer: refused while the first worker
+		// runs, then the server's copy goes and the next spawn clones the new origin.
+		if _, err := svc.ResetProject(ctx, "vm", "app"); apiCode(err) != "WORKER_HOST_PROJECT_HAS_LIVE_WORKERS" || !strings.Contains(apiMessage(err), "vm-app-1") {
+			t.Fatalf("a reset under a live worker must be refused naming it: %v", err)
+		}
+		if len(host.resets) != 0 {
+			t.Fatalf("a refused reset must not reach the server: %q", host.resets)
+		}
+		host.set(func(f *fakeHost) {
+			for _, session := range f.sessions {
+				if session["projectId"] == "vm-app" {
+					session["isTerminated"], session["status"] = true, "terminated"
+				}
+			}
+		})
+		// The ended worker's branch is on no remote: the server refuses and nothing changes.
+		host.set(func(f *fakeHost) {
+			f.unpushed = []map[string]any{{"branch": "feat/x", "reason": "1 commits on no remote", "sessions": []string{"vm-app-1"}}}
+		})
+		if _, err := svc.ResetProject(ctx, "vm", "app"); apiCode(err) != "WORKER_HOST_PROJECT_HAS_UNPUSHED_BRANCHES" || !strings.Contains(apiMessage(err), "feat/x (vm-app-1)") {
+			t.Fatalf("an unpushed branch must refuse the reset naming it: %v", err)
+		}
+		if len(host.projects) != 1 {
+			t.Fatalf("a refused reset keeps the server's copy: %v", host.projects)
+		}
+		host.set(func(f *fakeHost) { f.unpushed = nil })
+		// A worker in the old un-prefixed host project of a legacy link is not in the reset copy.
+		legacy := domain.RemoteWorker{Host: "vm", SessionID: "app-7", RemoteProjectID: "app", LocalProjectID: "app", CreatedAt: time.Now()}
+		if err := svc.registry.AddRemoteWorker(ctx, legacy); err != nil {
+			t.Fatal(err)
+		}
+		host.set(func(f *fakeHost) {
+			f.sessions = append(f.sessions, map[string]any{"id": "app-7", "projectId": "app", "kind": "worker", "status": "terminated", "isTerminated": true})
+		})
+		reset, err := svc.ResetProject(ctx, "vm", "app")
+		if err != nil || !reset.Unregistered || reset.HostProjectID != "vm-app" || len(host.projects) != 0 || !reflect.DeepEqual(reset.EndedWorkers, []string{"vm-app-1"}) {
+			t.Fatalf("reset = %+v, %v; host projects %v", reset, err, host.projects)
+		}
+		// Its ended worker went with the clone: gone, saying why, even though the server still lists it.
+		if _, _, err := svc.RestoreRemoteSession(ctx, "vm-app-1", RestoreInput{}); apiCode(err) != "WORKER_HOST_SESSION_GONE" || !strings.Contains(apiMessage(err), "copy of project vm-app, with its branches, was reset") {
+			t.Fatalf("a worker of the reset copy must not restore: %v", err)
+		}
+		if _, err := svc.GetRemoteSession(ctx, "vm-app-1"); !strings.Contains(apiMessage(err), "was reset") {
+			t.Fatalf("reading it says why it is gone: %v", err)
+		}
+		if _, _, err := svc.RestoreRemoteSession(ctx, "vm-app-1", RestoreInput{}); apiCode(err) != "WORKER_HOST_SESSION_GONE" {
+			t.Fatalf("a read must not bring it back: %v", err)
+		}
+		if kept, found, err := svc.registry.(MirrorStore).GetMirroredRemoteWorker(ctx, "app-7"); err != nil || !found || kept.Mirror.Gone || kept.Mirror.GoneReason != "" {
+			t.Fatalf("the legacy worker must stay restorable: %+v, %v, %v", kept.Mirror, found, err)
+		}
 		if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
 			t.Fatalf("after removing the server's copy the spawn must clone: %v", err)
 		}
 		if got := host.cloneAttempts[len(host.cloneAttempts)-1]; got != "https://github.com/fork/app.git" {
 			t.Fatalf("re-cloned %q", got)
 		}
+	}
+}
+
+func TestResetProjectNeedsAnUpdatedServerAndReportsItsRefusal(t *testing.T) {
+	ctx := context.Background()
+	svc, host := linkedThenMoved(t, "https://github.com/fork/app.git", nil)
+
+	host.set(func(f *fakeHost) { f.protocol = intPtr(ProtocolVersion - 1) })
+	_, err := svc.ResetProject(ctx, "vm", "app")
+	if apiCode(err) != "WORKER_HOST_NEEDS_UPDATE" || !strings.Contains(apiMessage(err), "ao worker-host update vm") || len(host.resets) != 0 {
+		t.Fatalf("an older server must be told to update, untouched: %v, %q", err, host.resets)
+	}
+
+	// A session of the project this computer does not track, still live on the server.
+	host.set(func(f *fakeHost) {
+		f.protocol = nil
+		for _, session := range f.sessions {
+			if session["projectId"] == "vm-app" {
+				session["isTerminated"], session["status"] = true, "terminated"
+			}
+		}
+		f.sessions = append(f.sessions, map[string]any{"id": "vm-app-9", "projectId": "vm-app", "kind": "worker", "status": "working", "isTerminated": false})
+	})
+	_, err = svc.ResetProject(ctx, "vm", "app")
+	if apiCode(err) != "WORKER_HOST_PROJECT_HAS_LIVE_WORKERS" || !strings.Contains(apiMessage(err), "vm-app-9") || len(host.projects) != 1 {
+		t.Fatalf("the server's own refusal must name its session and keep the project: %v", err)
+	}
+	if _, err := svc.ResetProject(ctx, "vm", " "); apiCode(err) != "WORKER_HOST_PROJECT_REQUIRED" {
+		t.Fatalf("a reset names its project: %v", err)
 	}
 }

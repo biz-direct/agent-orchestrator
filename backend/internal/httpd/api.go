@@ -143,6 +143,10 @@ type APIDeps struct {
 	Endpoints  controllers.EndpointSource
 	HostUpdate controllers.HostUpdater
 	Installer  controllers.Installer
+	// HostClones and HostCloneLive serve a controller's reset of its copy of
+	// a project on this worker host.
+	HostClones    controllers.HostCloneRemover
+	HostCloneLive controllers.HostProjectSessions
 	// ComputerUse is the Cua Driver integration behind Settings and the computer-use tools.
 	ComputerUse controllers.ComputerUse
 	AgentAuth   controllers.AgentAuthService
@@ -254,6 +258,7 @@ type API struct {
 	identity      *controllers.IdentityController
 	endpoints     *controllers.EndpointsController
 	hostUpdate    *controllers.HostUpdateController
+	hostProjects  *controllers.HostProjectsController
 	telemetryID   *controllers.TelemetryIdentityController
 	systemInstall *controllers.SystemInstallController
 	computerUse   *controllers.ComputerUseController
@@ -358,6 +363,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
 		hostUpdate:    &controllers.HostUpdateController{Updater: deps.HostUpdate},
+		hostProjects:  &controllers.HostProjectsController{Projects: deps.HostClones, Sessions: deps.HostCloneLive},
 		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions, LifetimeWork: deps.LifetimeWork, DaemonVersion: deps.DaemonVersion},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
 		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse, DeviceName: accessDeviceName(deps.AccessDevices)},
@@ -583,6 +589,7 @@ func (a *API) Register(root chi.Router) {
 			a.identity.Register(r)
 			a.endpoints.Register(r)
 			a.hostUpdate.Register(r)
+			a.hostProjects.Register(r)
 			a.telemetryID.Register(r)
 			a.systemInstall.Register(r)
 			a.computerUse.Register(r)
