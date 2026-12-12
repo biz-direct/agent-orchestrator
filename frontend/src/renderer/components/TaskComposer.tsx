@@ -1354,6 +1354,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// a preference, and remembering it would freeze it over the project's and
 	// the orchestrator's from then on. A local project saves what it always did.
 	const rememberedPreference = (on: "launch" | "agent-switch"): TaskComposerAgentPreference => {
+		const preference = preferenceToRemember(on);
+		// Fork: a task on a server sends no model unless one was picked (#178).
+		// That says nothing about this computer's choice, so an untouched
+		// server launch or agent switch keeps the remembered model and mode.
+		return runsOnServer && !modelTouched ? { ...preference, model: rememberedModel, mode: rememberedMode } : preference;
+	};
+	const preferenceToRemember = (on: "launch" | "agent-switch"): TaskComposerAgentPreference => {
 		const modelChosen = modelTouched || rememberedModelIsValid || rememberedModeIsValid;
 		if (!isCloudProject) {
 			const keepModel = on === "agent-switch" || modelChosen;

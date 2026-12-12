@@ -5035,6 +5035,51 @@ describe("useTaskLaunch on the new chat page", () => {
 		expect(bodies().at(-1)).toMatchObject({ workerHost: "build-box", model: "gpt-default" });
 	});
 
+	it("keeps the model remembered for the project when a task on a server leaves the model to the server (#178)", async () => {
+		const storedCodex = () => JSON.parse(window.localStorage.getItem("ao.taskComposer.preferences.v1") ?? "{}")["proj-1"]?.agents?.codex;
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			"proj-1": { lastAgent: "codex", agents: { codex: { model: "gpt-other", mode: "" } } },
+		}));
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [] } };
+			if (path.includes("/models")) {
+				return { data: { agent: "codex", selectionMode: "catalog", models: [{ id: "gpt-default", label: "GPT Default", isDefault: true }, { id: "gpt-other", label: "GPT Other" }], allowCustom: false, refreshRecommended: false } };
+			}
+			return { data: { status: "ok", project: { config: { worker: { agent: "codex" } } } } };
+		});
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
+			? { data: { workerId: "build-box-proj-1-1" } }
+			: { data: {} });
+		let launch!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			launch = useTaskLaunch({ projectId: "proj-1" });
+			return null;
+		}
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(launch.canSubmit).toBe(true));
+		await waitFor(() => expect(launch.model.value).toBe("gpt-other"));
+		const bodies = () => h.post.mock.calls.filter(([path]) => path === "/api/v1/orchestrators/delegate").map(([, init]) => init.body);
+
+		// An untouched launch on a server sends no model and keeps the remembered one.
+		act(() => launch.runsOn?.choose("build-box"));
+		await act(async () => { await launch.launch("Fix the build", { clientRequestId: "req-1" }); });
+		expect(bodies().at(-1)).not.toHaveProperty("model");
+		expect(storedCodex()).toMatchObject({ model: "gpt-other" });
+		expect(launch.model.value).toBe("gpt-other");
+
+		// Switching agents with a server picked keeps it too.
+		act(() => launch.agent.onChange("claude-code"));
+		await waitFor(() => expect(launch.agent.value).toBe("claude-code"));
+		act(() => launch.agent.onChange("codex"));
+		await waitFor(() => expect(launch.agent.value).toBe("codex"));
+		await waitFor(() => expect(launch.model.value).toBe("gpt-other"));
+
+		// Back on this computer, the remembered model is sent as before.
+		act(() => launch.runsOn?.choose("local"));
+		await act(async () => { await launch.launch("Fix the build", { clientRequestId: "req-2" }); });
+		expect(bodies().at(-1)).toMatchObject({ model: "gpt-other" });
+	});
+
 	it("sends the Runs on pick for this task only, repeats it on a retry, and drops it with the project", async () => {
 		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
 			? { data: { workerId: "build-box-proj-1-1" } }
