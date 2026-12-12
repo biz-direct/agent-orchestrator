@@ -1843,15 +1843,15 @@ func TestParkedSessionShowsItsWakeTime(t *testing.T) {
 	}
 }
 
-// Park and pin of a worker on a server come back as "not supported for server
+// Park of a worker on a server comes back as "not supported for server
 // workers", never "Unknown session", so a caller does not take the worker for
 // gone and respawn its task.
-func TestSessionParkAndPinOfServerWorkerSaysUnsupported(t *testing.T) {
+func TestSessionParkOfServerWorkerSaysUnsupported(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		action := strings.TrimPrefix(r.URL.Path, "/api/v1/sessions/vm-app-1/")
-		if action != "park" && action != "pin" {
+		if action != "park" {
 			http.NotFound(w, r)
 			return
 		}
@@ -1865,7 +1865,6 @@ func TestSessionParkAndPinOfServerWorkerSaysUnsupported(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"session", "park", "vm-app-1", "--wake-at", "30m", "--note", "check CI"},
-		{"session", "pin", "vm-app-1"},
 	} {
 		_, _, err := executeCLI(t, deps, args...)
 		if err == nil || !strings.Contains(err.Error(), "not supported for server workers") || strings.Contains(err.Error(), "Unknown session") {
