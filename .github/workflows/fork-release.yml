@@ -206,6 +206,11 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
+      # The container runs as root but the checkout belongs to the runner's uid
+      # ("dubious ownership"): trust the workspace so Go's VCS stamping and the
+      # commit stamp keep working (VCS stamping stays on).
+      - name: Trust the workspace for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       # The same script a local build runs: it fetches its pinned Go and Node,
       # stamps the version into `ao version` and checks the package reports it.
       - name: Build worker host package

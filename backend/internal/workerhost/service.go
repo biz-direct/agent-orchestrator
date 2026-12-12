@@ -84,9 +84,13 @@ type Deps struct {
 	// UserTimeZone is the user's IANA zone, sent with each remote spawn and
 	// restore so the host's agent prompts name it rather than the host's own.
 	UserTimeZone func(context.Context) string
-	HTTP         *http.Client
-	Now          func() time.Time
-	Log          *slog.Logger
+	// TerminateOnPRMergeDefault is this computer's daemon-wide default for
+	// ending a worker once its PR work is over (AO_TERMINATE_ON_PR_MERGE);
+	// nil when unset. A remote worker follows it ahead of the server's own.
+	TerminateOnPRMergeDefault *bool
+	HTTP                      *http.Client
+	Now                       func() time.Time
+	Log                       *slog.Logger
 }
 
 // Service pairs worker hosts, tracks their health and runs worker sessions on
@@ -100,9 +104,11 @@ type Service struct {
 	orchestrators Orchestrators
 	workerRules   WorkerRules
 	userTimeZone  func(context.Context) string
-	http          *http.Client
-	now           func() time.Time
-	log           *slog.Logger
+	// terminateDefault is Deps.TerminateOnPRMergeDefault.
+	terminateDefault *bool
+	http             *http.Client
+	now              func() time.Time
+	log              *slog.Logger
 	// pairMu serializes pairing, settings changes and removal, which read a
 	// host and then write it.
 	pairMu sync.Mutex
@@ -137,7 +143,7 @@ func New(d Deps) *Service {
 	}
 	return &Service{
 		registry: d.Registry, credentials: &credentials{path: d.CredentialsPath}, localHostID: d.LocalHostID,
-		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, userTimeZone: d.UserTimeZone, http: d.HTTP, now: d.Now, log: d.Log,
+		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, userTimeZone: d.UserTimeZone, terminateDefault: d.TerminateOnPRMergeDefault, http: d.HTTP, now: d.Now, log: d.Log,
 		updatePoll: updatePoll,
 	}
 }
