@@ -3507,6 +3507,30 @@ func TestSpawnStillRejectsFreshUnauthorizedCodexAccount(t *testing.T) {
 	}
 }
 
+// A Codex worker a controller placed on this daemon as its worker host does not
+// face the desktop account check (issue #178): the controller already checked
+// this host's own Codex sign-in from its health, and the check's refusal sends
+// a person to Settings on a headless server.
+func TestControllerPlacedCodexSpawnSkipsTheAccountCheck(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	fc := &fakeCommander{}
+	readiness := &fakeAgentReadiness{snapshot: domain.AgentReadinessSnapshot{
+		ID: "codex", Installation: domain.AgentInstallationObservation{State: domain.AgentInstallationInstalled},
+		Authentication: domain.AgentAuthenticationObservation{
+			State: domain.AgentAuthenticationUnauthorized, Freshness: domain.AgentReadinessFresh,
+		},
+	}}
+	svc := NewWithDeps(Deps{Manager: fc, Store: st, AgentReadiness: readiness})
+
+	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, ControllerPlaced: true}); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	if fc.spawnCalls != 1 {
+		t.Fatalf("manager.Spawn calls = %d, want the controller-placed worker launched", fc.spawnCalls)
+	}
+}
+
 // The readiness gate reads the computer's own Codex login. A task that will run
 // on a saved account does not use that login, so its state is not a reason to
 // refuse; the launch checks the account it runs on.

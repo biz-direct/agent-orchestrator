@@ -501,7 +501,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	// Parking stops an agent and then records it as parked: a client that
 	// hangs up must not cancel it between the two.
 	pressure := c.relieveSpawnPressure(context.WithoutCancel(r.Context()))
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, ControllerPlaced: controllerPlaced(r), TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -4186,12 +4186,18 @@ func (c *SessionsController) relieveSpawnPressure(ctx context.Context) *SpawnPre
 	return out
 }
 
+// controllerPlaced reports a spawn or restore a controller placed on this
+// host: WorkerPlacementHeader, over the LAN listener with an account token.
+func controllerPlaced(r *http.Request) bool {
+	return r.Header.Get(domain.WorkerPlacementHeader) == "1" && requestscope.IsLAN(r.Context()) &&
+		requestscope.CredentialFrom(r.Context()).Kind == requestscope.CredentialAccount
+}
+
 func (c *SessionsController) markDelegated(r *http.Request, id domain.SessionID) {
 	marker, ok := c.Svc.(interface {
 		MarkDelegated(context.Context, domain.SessionID) error
 	})
-	if !ok || r.Header.Get(domain.WorkerPlacementHeader) != "1" || !requestscope.IsLAN(r.Context()) ||
-		requestscope.CredentialFrom(r.Context()).Kind != requestscope.CredentialAccount {
+	if !ok || !controllerPlaced(r) {
 		return
 	}
 	if err := marker.MarkDelegated(context.WithoutCancel(r.Context()), id); err != nil {
