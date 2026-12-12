@@ -28,6 +28,10 @@ func liveRoutes(mux *http.ServeMux, authed func(http.HandlerFunc) http.HandlerFu
 	})
 	mux.HandleFunc("GET /api/v1/sessions/{id}/live-echo", echo)
 	mux.HandleFunc("POST /api/v1/live-echo", echo)
+	// Stands in for a stale keep-alive to a host that went away.
+	mux.HandleFunc("GET /api/v1/live-hang", authed(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
 	mux.HandleFunc("GET /mux", authed(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 		if err != nil {
