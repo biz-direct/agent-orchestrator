@@ -277,6 +277,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	// Fork commands.
 	"ao worker-host":                {},
 	"ao worker-host add":            {},
+	"ao worker-host auto-update":    {},
 	"ao worker-host check":          {},
 	"ao worker-host ls":             {},
 	"ao worker-host placement":      {},

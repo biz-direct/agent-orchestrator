@@ -2235,6 +2235,8 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 		// Dev keeps a line for every request; packaged daemons log routine reads at trace.
 		// A level set in the app or login-shell environment wins.
 		if (!process.env.AO_LOG_LEVEL && !cachedShellEnv?.AO_LOG_LEVEL) devExtras.AO_LOG_LEVEL = "trace";
+		// Its version is not a fork release: it must never update servers on its own.
+		devExtras.AO_UNPACKAGED_BUILD = "1";
 	}
 	// Windows keeps its native environment semantics while overlaying values
 	// exported by the selected login-shell probe.

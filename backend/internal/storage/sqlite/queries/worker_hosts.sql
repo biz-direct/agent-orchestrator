@@ -67,3 +67,18 @@ SELECT session_id, host_name, removed_at FROM removed_worker_host_sessions WHERE
 
 -- name: ForgetRemovedWorkerHostSession :exec
 DELETE FROM removed_worker_host_sessions WHERE session_id = sqlc.arg(session_id);
+
+-- name: UpdateWorkerHostAutoUpdate :exec
+UPDATE worker_hosts SET auto_update = sqlc.narg(auto_update) WHERE name = sqlc.arg(name);
+
+-- name: RecordWorkerHostUpdated :exec
+UPDATE worker_hosts
+SET last_updated_at = sqlc.arg(last_updated_at),
+    last_updated_to = sqlc.arg(last_updated_to)
+WHERE name = sqlc.arg(name);
+
+-- name: GetWorkerHostDefaults :one
+SELECT * FROM worker_host_defaults WHERE id = 1;
+
+-- name: UpdateWorkerHostDefaults :exec
+UPDATE worker_host_defaults SET auto_update = sqlc.arg(auto_update) WHERE id = 1;

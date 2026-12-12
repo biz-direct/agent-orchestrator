@@ -25,7 +25,68 @@ func workerHostFromRow(row gen.WorkerHost) domain.WorkerHost {
 		checked := row.CheckedAt.Time
 		host.Health.CheckedAt = &checked
 	}
+	if row.AutoUpdate.Valid {
+		on := row.AutoUpdate.Int64 == 1
+		host.AutoUpdate = &on
+	}
+	if row.LastUpdatedAt.Valid {
+		updated := row.LastUpdatedAt.Time
+		host.LastUpdatedAt = &updated
+	}
+	host.LastUpdatedTo = row.LastUpdatedTo
 	return host
+}
+
+// SetWorkerHostAutoUpdate saves a host's own choice to be kept updated; nil
+// makes it follow the global default.
+func (s *Store) SetWorkerHostAutoUpdate(ctx context.Context, name string, on *bool) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var value sql.NullInt64
+	if on != nil {
+		value = sql.NullInt64{Int64: boolInt(*on), Valid: true}
+	}
+	if err := s.qw.UpdateWorkerHostAutoUpdate(ctx, gen.UpdateWorkerHostAutoUpdateParams{Name: name, AutoUpdate: value}); err != nil {
+		return errors.Errorf("update worker host %s auto update: %w", name, err)
+	}
+	return nil
+}
+
+// RecordWorkerHostUpdated stores a host's last successful update.
+func (s *Store) RecordWorkerHostUpdated(ctx context.Context, name, version string, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	err := s.qw.RecordWorkerHostUpdated(ctx, gen.RecordWorkerHostUpdatedParams{
+		Name: name, LastUpdatedTo: version, LastUpdatedAt: sql.NullTime{Time: at.UTC(), Valid: true},
+	})
+	if err != nil {
+		return errors.Errorf("record worker host %s update: %w", name, err)
+	}
+	return nil
+}
+
+// WorkerHostAutoUpdateDefault reports whether servers are kept updated by
+// default.
+func (s *Store) WorkerHostAutoUpdateDefault(ctx context.Context) (bool, error) {
+	row, err := s.qr.GetWorkerHostDefaults(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("get worker host defaults: %w", err)
+	}
+	return row.AutoUpdate == 1, nil
+}
+
+// SetWorkerHostAutoUpdateDefault saves whether servers are kept updated by
+// default.
+func (s *Store) SetWorkerHostAutoUpdateDefault(ctx context.Context, on bool) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.UpdateWorkerHostDefaults(ctx, boolInt(on)); err != nil {
+		return errors.Errorf("update worker host defaults: %w", err)
+	}
+	return nil
 }
 
 // ListWorkerHosts returns every paired worker host by name.

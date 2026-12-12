@@ -48,3 +48,42 @@ func TestRemoteWorkerSharedAcrossHostsIsAmbiguous(t *testing.T) {
 		t.Fatalf("the link must point at the renamed project: %+v %v", links, err)
 	}
 }
+
+func TestWorkerHostAutoUpdateIsOffByDefaultAndRoundTrips(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	if err := s.InsertWorkerHost(ctx, domain.WorkerHost{Name: "vm", URL: "http://vm", HostID: "h_vm", Settings: domain.DefaultWorkerHostSettings(), AddedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := s.WorkerHostAutoUpdateDefault(ctx); err != nil || on {
+		t.Fatalf("global default = %v, %v; want off", on, err)
+	}
+	host, _, _ := s.GetWorkerHost(ctx, "vm")
+	if host.AutoUpdate != nil || host.LastUpdatedAt != nil {
+		t.Fatalf("a new host has a choice or an update: %+v", host)
+	}
+	on := true
+	at := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	if err := s.SetWorkerHostAutoUpdateDefault(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetWorkerHostAutoUpdate(ctx, "vm", &on); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordWorkerHostUpdated(ctx, "vm", "0.3.4", at); err != nil {
+		t.Fatal(err)
+	}
+	host, _, _ = s.GetWorkerHost(ctx, "vm")
+	if host.AutoUpdate == nil || !*host.AutoUpdate || host.LastUpdatedTo != "0.3.4" || host.LastUpdatedAt == nil || !host.LastUpdatedAt.Equal(at) {
+		t.Fatalf("host = %+v", host)
+	}
+	if on, err := s.WorkerHostAutoUpdateDefault(ctx); err != nil || !on {
+		t.Fatalf("global default = %v, %v; want on", on, err)
+	}
+	if err := s.SetWorkerHostAutoUpdate(ctx, "vm", nil); err != nil {
+		t.Fatal(err)
+	}
+	if host, _, _ = s.GetWorkerHost(ctx, "vm"); host.AutoUpdate != nil {
+		t.Fatalf("clearing the choice left %v", *host.AutoUpdate)
+	}
+}

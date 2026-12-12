@@ -907,3 +907,13 @@ func TestLoadTerminateOnPRMerge(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadUnpackagedBuild(t *testing.T) {
+	for env, want := range map[string]bool{"": false, "1": true, "0": false} {
+		t.Setenv(EnvUnpackagedBuild, env)
+		cfg, err := Load()
+		if err != nil || cfg.UnpackagedBuild != want {
+			t.Fatalf("Load with %s=%q: UnpackagedBuild = %v, %v; want %v", EnvUnpackagedBuild, env, cfg.UnpackagedBuild, err, want)
+		}
+	}
+}
