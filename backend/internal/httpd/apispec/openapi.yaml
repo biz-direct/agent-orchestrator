@@ -21900,6 +21900,43 @@ paths:
       summary: Clean up terminated session workspaces
       tags:
       - sessions
+  /api/v1/sessions/expire-delegated:
+    post:
+      operationId: expireDelegatedSessions
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersExpireDelegatedSessionsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersExpireDelegatedSessionsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Delete remote workers past their retention period
+      tags:
+      - sessions
   /api/v1/sessions/move/import:
     post:
       operationId: importSessionMove
@@ -29925,6 +29962,45 @@ components:
       - mode
       - sections
       - text
+      type: object
+    ControllersExpireDelegatedSessionsRequest:
+      properties:
+        retentionDays:
+          description: Days a destroyed remote worker is kept before it is deleted.
+          maximum: 3650
+          minimum: 1
+          type: integer
+      required:
+      - retentionDays
+      type: object
+    ControllersExpireDelegatedSessionsResponse:
+      properties:
+        expired:
+          items:
+            $ref: '#/components/schemas/ControllersExpiredDelegatedSession'
+          type: array
+      required:
+      - expired
+      type: object
+    ControllersExpiredDelegatedSession:
+      properties:
+        deleted:
+          description: True when the session and its local branch were deleted.
+          type: boolean
+        reason:
+          description: Why the session was kept for now, tried again on the next pass;
+            or, for a deleted session, why its local branch was kept (commits on no
+            remote).
+          type: string
+        sessionId:
+          type: string
+        terminatedAt:
+          format: date-time
+          type: string
+      required:
+      - sessionId
+      - terminatedAt
+      - deleted
       type: object
     ControllersForkSessionRequest:
       properties:

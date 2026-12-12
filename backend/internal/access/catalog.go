@@ -98,6 +98,7 @@ var catalog = []Action{
 
 	onSession("session.delete", LevelManage, http.MethodDelete, ""),
 	{ID: "session.cleanup", Level: LevelManage, Method: http.MethodPost, Path: "/api/v1/sessions/cleanup", Project: ProjectQuery, Key: "project"},
+	machine("session.expire-delegated", LevelManage, http.MethodPost, "/api/v1/sessions/expire-delegated"),
 
 	onSession("chat.approval.resolve", LevelOperate, http.MethodPost, "/conversation/approvals/{requestId}/resolve"),
 	onSession("chat.input.resolve", LevelOperate, http.MethodPost, "/conversation/inputs/{requestId}/resolve"),

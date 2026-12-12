@@ -6978,6 +6978,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/expire-delegated": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete remote workers past their retention period */
+        post: operations["expireDelegatedSessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/move/import": {
         parameters: {
             query?: never;
@@ -10052,6 +10069,22 @@ export interface components {
             role: "orchestrator" | "worker";
             sections: components["schemas"]["SessionManagerPromptSection"][];
             text: string;
+        };
+        ControllersExpireDelegatedSessionsRequest: {
+            /** @description Days a destroyed remote worker is kept before it is deleted. */
+            retentionDays: number;
+        };
+        ControllersExpireDelegatedSessionsResponse: {
+            expired: components["schemas"]["ControllersExpiredDelegatedSession"][];
+        };
+        ControllersExpiredDelegatedSession: {
+            /** @description True when the session and its local branch were deleted. */
+            deleted: boolean;
+            /** @description Why the session was kept for now, tried again on the next pass; or, for a deleted session, why its local branch was kept (commits on no remote). */
+            reason?: string;
+            sessionId: string;
+            /** Format: date-time */
+            terminatedAt: string;
         };
         ControllersForkSessionRequest: {
             clientRequestId: string;
@@ -42068,6 +42101,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CleanupSessionsResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    expireDelegatedSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersExpireDelegatedSessionsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersExpireDelegatedSessionsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Internal Server Error */

@@ -7,6 +7,10 @@ package gen
 
 import (
 	"context"
+	"database/sql"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const isSessionDelegated = `-- name: IsSessionDelegated :one
@@ -37,6 +41,42 @@ func (q *Queries) ListDelegatedSessions(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		items = append(items, session_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTerminatedDelegatedSessions = `-- name: ListTerminatedDelegatedSessions :many
+SELECT s.id, s.terminated_at, s.updated_at FROM delegated_sessions d
+JOIN sessions s ON s.id = d.session_id
+WHERE s.is_terminated = 1
+ORDER BY s.id
+`
+
+type ListTerminatedDelegatedSessionsRow struct {
+	ID           domain.SessionID
+	TerminatedAt sql.NullTime
+	UpdatedAt    time.Time
+}
+
+func (q *Queries) ListTerminatedDelegatedSessions(ctx context.Context) ([]ListTerminatedDelegatedSessionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listTerminatedDelegatedSessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTerminatedDelegatedSessionsRow{}
+	for rows.Next() {
+		var i ListTerminatedDelegatedSessionsRow
+		if err := rows.Scan(&i.ID, &i.TerminatedAt, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

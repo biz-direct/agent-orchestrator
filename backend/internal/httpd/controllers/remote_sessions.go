@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
@@ -220,6 +222,33 @@ func (c *SessionsController) restoreRemote(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, RestoreSessionResponse{OK: true, SessionID: sessionID(r), RestoreMode: sessionsvc.RestoreModeView(mode), Session: c.remoteSessionView(rs)})
+}
+
+// expireDelegated deletes, with their local branch, the remote workers a
+// controller placed on this host that were destroyed retentionDays ago.
+func (c *SessionsController) expireDelegated(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		ExpireDelegated(ctx context.Context, retention time.Duration) ([]sessionsvc.ExpiredDelegatedSession, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/sessions/expire-delegated")
+		return
+	}
+	var in ExpireDelegatedSessionsRequest
+	if err := decodeJSON(r, &in); err != nil || in.RetentionDays < 1 || in.RetentionDays > domain.MaxWorkerHostRetentionDays {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "SESSION_EXPIRY_INVALID", "retentionDays must be between 1 and 3650", nil)
+		return
+	}
+	expired, err := svc.ExpireDelegated(r.Context(), time.Duration(in.RetentionDays)*24*time.Hour)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	out := ExpireDelegatedSessionsResponse{Expired: make([]ExpiredDelegatedSession, 0, len(expired))}
+	for _, e := range expired {
+		out.Expired = append(out.Expired, ExpiredDelegatedSession{SessionID: e.ID, TerminatedAt: e.TerminatedAt, Deleted: e.Deleted, Reason: e.Reason})
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
 }
 
 // remoteSpawnHost returns the worker host a spawn request names, or "" when
