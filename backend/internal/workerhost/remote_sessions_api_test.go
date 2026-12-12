@@ -161,11 +161,13 @@ func TestRemoteParkingUsesTheHostAndUpdatesTheMirror(t *testing.T) {
 	if mirror := byID(api.call(http.MethodGet, "/sessions", nil).Sessions)[id]; mirror.Status != "idle" || mirror.Parked != nil {
 		t.Fatalf("mirror after wake: %+v", mirror)
 	}
-	fake.SetProtocol(1)
-	for _, action := range []string{"park", "wake"} {
-		got := api.call(http.MethodPost, path+"/"+action, nil)
-		if got.Status != http.StatusConflict || got.Code != "SESSION_ON_WORKER_HOST" || got.Details["action"] != action {
-			t.Fatalf("%s on a protocol 1 host: %+v", action, got)
+	for _, version := range []int{1, 2} {
+		fake.SetProtocol(version)
+		for _, action := range []string{"park", "wake"} {
+			got := api.call(http.MethodPost, path+"/"+action, nil)
+			if got.Status != http.StatusConflict || got.Code != "SESSION_ON_WORKER_HOST" || got.Details["action"] != action {
+				t.Fatalf("%s on a protocol %d host: %+v", action, version, got)
+			}
 		}
 	}
 	if got := strings.Join(fake.Actions(), ","); got != id+":park,"+id+":wake" {

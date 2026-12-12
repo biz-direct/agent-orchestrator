@@ -257,6 +257,58 @@ describe("ServersSection", () => {
 		expect(screen.getByTestId("server-row")).toBeInTheDocument();
 	});
 
+	it("resets a project's copy on a server, listing the workers that block it first", async () => {
+		listing([host({ projects: ["app", "web"] })]);
+		const post = vi
+			.spyOn(apiClient, "POST")
+			.mockResolvedValueOnce(apiError("WORKER_HOST_PROJECT_HAS_LIVE_WORKERS", "Server build-box still runs a worker of this project", {
+				host: "build-box",
+				hostProjectId: "build-box-app",
+				starting: 0,
+				unreachable: false,
+				workers: [{ id: "build-box-app-1", name: "Fix login", projectId: "app" }],
+			}))
+			.mockResolvedValueOnce({ data: { host: "build-box", projectId: "app", hostProjectId: "build-box-app", unregistered: true, removedFolder: true } } as never);
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Reset a project copy on build-box" }));
+		const dialog = within(await screen.findByRole("dialog"));
+		expect(dialog.getByText("Reset a project copy on build-box?")).toBeInTheDocument();
+		expect(dialog.getByTestId("reset-project-select")).toHaveTextContent("app");
+		fireEvent.click(dialog.getByRole("button", { name: "Reset copy" }));
+		const route = "/api/v1/worker-hosts/{name}/projects/{projectId}/reset";
+		await waitFor(() => expect(post).toHaveBeenCalledWith(route, { params: { path: { name: "build-box", projectId: "app" } } }));
+		const live = await dialog.findByTestId("reset-project-live-workers");
+		expect(live).toHaveTextContent("build-box still runs workers of this project.");
+		expect(within(live).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["build-box-app-1 · Fix login"]);
+		fireEvent.click(dialog.getByRole("button", { name: "Reset copy" }));
+		await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+	});
+
+	it("lists the unpushed branches that block a project reset", async () => {
+		listing([host({ projects: ["app"] })]);
+		vi.spyOn(apiClient, "POST").mockResolvedValue(apiError("WORKER_HOST_PROJECT_HAS_UNPUSHED_BRANCHES", "Server build-box refused to reset project build-box-app", {
+			host: "build-box",
+			hostProjectId: "build-box-app",
+			branches: [{ branch: "ao/build-box-app-1", reason: "2 commits on no remote", sessions: ["build-box-app-1"] }, { branch: "main", reason: "1 commits on no remote" }],
+		}));
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Reset a project copy on build-box" }));
+		const dialog = within(await screen.findByRole("dialog"));
+		fireEvent.click(dialog.getByRole("button", { name: "Reset copy" }));
+		const unpushed = await dialog.findByTestId("reset-project-unpushed");
+		expect(unpushed).toHaveTextContent("These branches in build-box's copy have commits that are on no remote");
+		expect(within(unpushed).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["ao/build-box-app-1 · build-box-app-1", "main"]);
+		expect(dialog.getByRole("button", { name: "Reset copy" })).toBeEnabled();
+	});
+
+	it("offers no project reset on a server with no project copies", async () => {
+		listing([host()]);
+		renderSection();
+		await screen.findByTestId("server-row");
+		expect(screen.queryByRole("button", { name: "Reset a project copy on build-box" })).not.toBeInTheDocument();
+	});
+
 	it("removes a server with no live workers", async () => {
 		const get = listing([host({ liveWorkers: 0 })]);
 		const del = vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: undefined, response: new Response(null, { status: 204 }) } as never);

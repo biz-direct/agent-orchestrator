@@ -15,7 +15,7 @@ var unsafePipeChars = regexp.MustCompile(`[^a-zA-Z0-9\-]`)
 // pipeNameFromRunFile derives a per-instance named-pipe path from the
 // run-file's parent directory, mirroring the Unix supervise.sock placement.
 // ~/.ao/running.json  → \\.\pipe\ao-supervise          (default, backward-compatible)
-// ~/.ao/dev/running.json → \\.\pipe\ao-supervise-dev   (dev isolation)
+// ~/.ao-dev/running.json → \\.\pipe\ao-supervise--ao-dev (dev isolation)
 func pipeNameFromRunFile(runFilePath string) string {
 	if runFilePath == "" {
 		return `\\.\pipe\ao-supervise`

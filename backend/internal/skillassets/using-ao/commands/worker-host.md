@@ -20,6 +20,7 @@ ao worker-host update <name> [--version X.Y.Z] [--no-wait] [--force]
 ao worker-host auto-update [on|off]
 ao worker-host add <name> --url <ip:port> [--worker-limit N] [--password-stdin]
 ao worker-host rm <name> [--forget]
+ao worker-host project reset <server> --project <id>
 ```
 
 ## Placement
@@ -58,6 +59,7 @@ error says why:
 | `WORKER_HOST_NEEDS_UPDATE` | The server's release is too old | Ask the user whether to run `ao worker-host update <name>` |
 | `WORKER_HOST_BRANCH_NOT_PUSHED` | The start branch has commits origin does not | Have the branch's owner push it, then retry |
 | `WORKER_HOST_PROJECT_HAS_NO_REMOTE` | The project has no origin a server can clone | Raise it with the user |
+| `WORKER_HOST_PROJECT_MISMATCH` | The server's copy of the project was cloned from another repository than the current origin | Ask the user whether to set origin back or to reset the server's copy (`ao worker-host project reset <server> --project <id>`); the reset is refused while workers of the project run there or its branches hold commits on no remote, and ended workers of the project there can no longer be restored afterwards |
 
 Retry or raise a refusal; never work around it. Do not respawn the task with
 `--local` or on another server, and do not kill another worker to free a slot,

@@ -63,6 +63,7 @@ import { listFeatureBuilds, getActiveFeatureBuild } from "./main/feature-builds"
 import { clearMainSentryCache, initMainSentry, sanitizeRendererCapture, setMainSentryPlan } from "./main/sentry-main";
 import { cloudPlan } from "./shared/cloud-plan";
 import { TelemetryPolicyAuthority, readTelemetryOptInSync, resolveDesktopDataDir } from "./main/telemetry-policy-file";
+import { isolateDesktopWorkerEnvironment, resolveDesktopStateDir } from "./main/desktop-paths";
 import { DesktopTelemetryController } from "./main/desktop-telemetry-controller";
 import { TelemetryIdentityController } from "./main/telemetry-identity";
 import { readUpdateSettings, type UpdateSettings, type UpdateStatus } from "./main/update-settings";
@@ -388,27 +389,19 @@ if (disableGpu === "1" || disableGpu === "true" || disableGpu === "yes" || disab
 	app.disableHardwareAcceleration();
 }
 
-// Pin ALL Electron-owned state (Chromium cache, cookies, local/session storage,
-// crash dumps) under the canonical AO home at ~/.ao instead of Electron's macOS
-// default ~/Library/Application Support/<name>. Keeps the app's entire footprint
-// inside ~/.ao alongside the daemon's data dir and running.json. sessionData and
-// crashDumps derive from userData, so this one override reparents them all.
+isolateDesktopWorkerEnvironment(process.env, app.isPackaged);
+
+// Pin all Electron-owned state under the build's state directory. sessionData
+// and crashDumps derive from userData, so this override reparents them all.
 // Must run before app ready.
-// Dev runs get their own profile under the same ~/.ao root: the packaged app
-// keeps this directory open, and two Chromium instances sharing one profile
-// corrupt its LevelDB stores. Mirrors how dev already isolates running.json and
-// the daemon data dir into ~/.ao/dev.
 // AO_DEV_ELECTRON_DIR overrides the dev profile location. The default dev path
 // is shared by every checkout, and Chromium puts a singleton lock in a profile,
 // so a second worktree's `npm run dev` loses requestSingleInstanceLock() and
-// exits immediately. That is a real constraint for a tool built around parallel
-// worktree sessions: two sessions could not both run the app. Packaged builds
-// are deliberately NOT overridable — their profile is part of the install.
+// exits immediately.
+const desktopStateDir = resolveDesktopStateDir(os.homedir(), app.isPackaged);
 app.setPath(
 	"userData",
-	app.isPackaged
-		? path.join(os.homedir(), ".ao", "electron")
-		: (process.env.AO_DEV_ELECTRON_DIR ?? path.join(os.homedir(), ".ao", "dev", "electron")),
+	(!app.isPackaged ? process.env.AO_DEV_ELECTRON_DIR : undefined) ?? path.join(desktopStateDir, "electron"),
 );
 
 // Resolve once against the launch cwd, before the daemon can chdir. The exact
@@ -748,7 +741,6 @@ const isDev = !app.isPackaged;
 // on Unix (backend derives it as dir(RunFilePath)/supervise.sock) and the named pipe
 // on Windows (supervisorPipeFromRunFile derives it from the same dir basename).
 const DEV_DAEMON_PORT = 3002;
-const DEV_STATE_SUBDIR = "dev"; // ~/.ao/dev/
 
 const RENDERER_SCHEME = "app";
 const RENDERER_HOST = "renderer";
@@ -819,18 +811,11 @@ function syncNativeWindowBackground(force = false): void {
 	appliedNativeBackground.set(mainWindow, { vibrancy, color, caption });
 }
 
-function resolvedDaemonDataDir(): string {
-	const override = process.env.AO_DATA_DIR?.trim();
-	if (override) return override;
-	if (isDev) return path.join(os.homedir(), ".ao", DEV_STATE_SUBDIR, "data");
-	return path.join(os.homedir(), ".ao", "data");
-}
-
 // Cursor Agent reads TERM_THEME at process start. The daemon applies it from
 // this file when spawning a PTY. The renderer writes the resolved light/dark
 // scheme here so it matches the xterm palette (not Electron nativeTheme alone).
 function persistTerminalThemeHint(scheme: "light" | "dark"): void {
-	const dir = resolvedDaemonDataDir();
+	const dir = desktopDataDir;
 	try {
 		mkdirSync(dir, { recursive: true, mode: 0o750 });
 		const target = path.join(dir, "terminal-theme");
@@ -1250,7 +1235,7 @@ async function disposeBrowserViewHost(): Promise<void> {
 
 function browserProfileStateDir(): string {
 	const runFile = runFilePath();
-	return path.dirname(runFile ?? path.join(os.homedir(), ".ao", "running.json"));
+	return runFile ? path.dirname(runFile) : desktopStateDir;
 }
 
 // The person's own browser, for pages that refuse AO's Browser panel.
@@ -1293,8 +1278,8 @@ async function createWindowInternal(): Promise<void> {
 		binaryPath: resolveAgentBrowserBinaryPath(),
 		// Agent Browser creates Unix sockets below each run root. Keep this base
 		// deliberately short so the namespace/session suffix stays below macOS's
-		// 103-byte sockaddr_un limit; all AO state remains under ~/.ao.
-		dataDir: path.join(os.homedir(), ".ao", ...(app.isPackaged ? ["br"] : ["dev", "br"])),
+		// 103-byte sockaddr_un limit.
+		dataDir: path.join(desktopStateDir, "br"),
 		log: (message) => console.log(`AO: ${message}`),
 	});
 	// Stale socket/dir scavenging runs in the background; run() awaits it if still in flight.
@@ -1865,7 +1850,7 @@ const DAEMON_PROBE_TIMEOUT_MS = 2_000;
 
 function runFilePath(): string | null {
 	if (process.env.AO_RUN_FILE) return process.env.AO_RUN_FILE;
-	if (isDev) return path.join(os.homedir(), ".ao", DEV_STATE_SUBDIR, "running.json");
+	if (isDev) return path.join(desktopStateDir, "running.json");
 	return defaultRunFilePath(process.platform, process.env, os.homedir());
 }
 
@@ -2225,9 +2210,8 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 	// the installed app. User-set env vars take priority (checked first).
 	const devExtras: Record<string, string> = {};
 	if (isDev) {
-		if (!process.env.AO_PORT) devExtras.AO_PORT = String(DEV_DAEMON_PORT);
-		if (!process.env.AO_RUN_FILE) devExtras.AO_RUN_FILE = runFilePath() ?? "";
-		if (!process.env.AO_DATA_DIR) devExtras.AO_DATA_DIR = path.join(os.homedir(), ".ao", DEV_STATE_SUBDIR, "data");
+		devExtras.AO_PORT = process.env.AO_PORT || String(DEV_DAEMON_PORT);
+		devExtras.AO_RUN_FILE = runFilePath() ?? "";
 		devExtras.AO_ALLOWED_ORIGINS = devDaemonAllowedOrigins(
 			process.env.AO_ALLOWED_ORIGINS,
 			rendererUrl(),
@@ -3035,7 +3019,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	// AO_KEEP_DAEMON: the daemon must survive this app, so it cannot inherit
 	// Electron-owned stdout/stderr pipes — when Electron exits, the pipe read
 	// ends close and the daemon's next stderr log write (SIGPIPE/EPIPE) kills it,
-	// defeating the keep-alive. Redirect stdio to ~/.ao/daemon.log and unref the
+	// defeating the keep-alive. Redirect stdio to a separate log and unref the
 	// child so the parent does not wait on it. Port discovery then relies on the
 	// running.json handshake (the log pipe scan is skipped).
 	const keep = autoRestartIntent?.keepAlive ?? keepAliveOverride ?? replacementKeepAlive ?? keepDaemonAlive(process.env);
@@ -3046,7 +3030,9 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	let keepDaemonLogFd: number | undefined;
 	let stdio: "pipe" | "ignore" | ["pipe", number | "ignore", number | "ignore"] = "pipe";
 	if (keep) {
-		const logPath = path.join(os.homedir(), ".ao", "daemon.log");
+		const logPath = app.isPackaged
+			? path.join(desktopStateDir, "daemon.log")
+			: path.join(desktopDataDir, "daemon-stdio.log");
 		try {
 			keepDaemonLogFd = openSync(logPath, "a");
 			stdio = ["pipe", keepDaemonLogFd, keepDaemonLogFd];
@@ -4386,11 +4372,12 @@ setPasswordCipher(() => protectedStorageAvailable() ? {
 	encrypt: (text) => safeStorage.encryptString(text).toString("base64"),
 	decrypt: (sealed) => safeStorage.decryptString(Buffer.from(sealed, "base64")),
 } : null);
-void app.whenReady().then(() => sealSavedPasswords(remotesFilePath())).catch((error: unknown) => {
+const savedRemotesFile = remotesFilePath(app.isPackaged);
+void app.whenReady().then(() => sealSavedPasswords(savedRemotesFile)).catch((error: unknown) => {
 	console.warn("[remotes] could not encrypt saved host passwords", error);
 });
 const remotesIpc = registerRemotesIpc(ipcMain, {
-	file: remotesFilePath(),
+	file: savedRemotesFile,
 	registry: remoteRegistry,
 	requireAccount: async () => {
 		if (!await getCloudSession(cloudDataDir())) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
@@ -4609,8 +4596,10 @@ const artifactSnapshotStore = createArtifactSnapshotStore({
 	render: artifactSnapshotRenderer.render,
 });
 registerArtifactSnapshotIpc({ ipcMain, store: artifactSnapshotStore });
+const cloudArtifactEnv = { AO_DATA_DIR: cloudDataDir() };
 registerCloudArtifactIpc({
 	ipcMain,
+	env: cloudArtifactEnv,
 	viewSharedArtifact: async (linkId) => {
 		const baseUrl = await cloudControlPlaneUrl();
 		if (!baseUrl) throw new ExpectedIpcError("No Orchestrator Cloud control plane is configured.");
@@ -4631,8 +4620,7 @@ registerCloudArtifactIpc({
 		}
 	},
 });
-// Copies made for "Show in" pile up under ~/.ao/cloud-artifacts; drop stale ones.
-void pruneCloudArtifactFolders().catch((error) => console.warn("AO: unable to prune old cloud artifact copies", error));
+void pruneCloudArtifactFolders(cloudArtifactEnv).catch((error) => console.warn("AO: unable to prune old cloud artifact copies", error));
 
 // Share links: publishing reads the file and holds the token here, in the main
 // process; the renderer asks for it when the person presses Publish.
@@ -4640,7 +4628,7 @@ const shareSnapshotDir = path.join(desktopDataDir, "tmp", "share-uploads");
 void clearShareSnapshots(shareSnapshotDir).catch(() => undefined);
 registerCloudShareIpc({
 	ipcMain,
-	daemonDataDir: resolvedDaemonDataDir,
+	daemonDataDir: () => desktopDataDir,
 	snapshotDir: () => shareSnapshotDir,
 	getToken: () => getCloudAccessToken(cloudDataDir()),
 	fetch: (url, init) => net.fetch(url, init),
@@ -5020,7 +5008,7 @@ ipcMain.on(TRAY_RENDERER_READY_CHANNEL, (event) => {
 });
 
 // Cloud auth IPC — cloud:getSession, cloud:signIn, cloud:signOut.
-// Data dir resolves to AO_DATA_DIR when set, else ~/.ao (prod) or ~/.ao/dev
+// Data dir resolves to AO_DATA_DIR when set, else ~/.ao (prod) or ~/.ao-dev
 // (dev), so instances with their own data dir keep their own sign-in.
 function cloudDataDir(): string {
 	return resolveCloudAuthDir(process.env, os.homedir(), desktopLaunchWorkingDirectory, !isDev);

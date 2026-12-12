@@ -18,6 +18,9 @@ type RemoteWorkerMirror struct {
 	SyncedAt *time.Time
 	// Gone is set once the host no longer has the session at all.
 	Gone bool
+	// GoneReason says why, when this computer knows better than the host's
+	// retention: for instance a reset of the host's copy of the project.
+	GoneReason string
 }
 
 // MirroredRemoteWorker is a remote worker with its mirror.

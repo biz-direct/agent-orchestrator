@@ -137,7 +137,8 @@ func TestUpdateCommandNamesTheControllerRelease(t *testing.T) {
 // the settings as an invalid body.
 var syncedSettingsShapes = map[int]string{
 	1: "c92325fde6cdbb1a",
-	2: "1f93517543507b06",
+	2: "c92325fde6cdbb1a",
+	3: "1f93517543507b06",
 }
 
 func TestSyncedSettingsShapeChangesBumpTheProtocol(t *testing.T) {

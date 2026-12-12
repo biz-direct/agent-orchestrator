@@ -18,8 +18,9 @@ import (
 // change to the shape of the synced project settings is such a change: hosts
 // decode them strictly (see syncedSettingsShapes in protocol_test.go).
 const (
-	parkingProtocolVersion = 2
-	ProtocolVersion        = parkingProtocolVersion
+	projectResetProtocolVersion = 2
+	parkingProtocolVersion      = 3
+	ProtocolVersion             = parkingProtocolVersion
 )
 
 // ProtocolSupported reports whether a controller built from this release can
