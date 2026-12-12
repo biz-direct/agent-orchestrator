@@ -430,3 +430,59 @@ func TestInstallManaged_RefreshesItsOwnCopyAndKeepsAForeignOne(t *testing.T) {
 		t.Fatal("install replaced a using-ao folder the user made after removing ours")
 	}
 }
+
+// The orchestrator guide teaches managing machine resources with parking in
+// a short section that points to the session guide for the commands, and the
+// session guide documents the load readings that section relies on.
+func TestEmbeddedOrchestratorGuidanceManagesMachineResources(t *testing.T) {
+	read := func(name string) string {
+		body, err := files.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return strings.Join(strings.Fields(string(body)), " ")
+	}
+	guide := read("using-ao/commands/orchestrator.md")
+	_, section, ok := strings.Cut(guide, "## Managing machine resources")
+	if !ok {
+		t.Fatalf("orchestrator guide has no machine resources section:\n%s", guide)
+	}
+	for _, required := range []string{
+		"[session.md](session.md)",
+		"Rely on automatic parking",
+		"Do not kill finished workers to free memory",
+		`ao session park <id> --wake-at 2h --note "<what to check>"`,
+		"Read `ao session top` before spawning a batch of workers",
+		"Spawn fewer under `warn` pressure",
+		"`critical`",
+		"`ao send` wakes it",
+		"`ao session pin <id>`",
+		"Park, wake and pin work only on workers on this computer",
+		"`SESSION_ON_WORKER_HOST`",
+		"do not respawn it: follow it up with `ao send`",
+	} {
+		if !strings.Contains(section, required) {
+			t.Errorf("machine resources section missing %q", required)
+		}
+	}
+	if words := len(strings.Fields(section)); words > 300 {
+		t.Errorf("machine resources section is %d words; keep it short and leave details to session.md", words)
+	}
+	if !strings.Contains(read("using-ao/SKILL.md"), `"Managing machine resources" in [commands/orchestrator.md](commands/orchestrator.md)`) {
+		t.Error("SKILL.md should point orchestrators at the machine resources section")
+	}
+	session := read("using-ao/commands/session.md")
+	for _, required := range []string{
+		"SESSIONS 2 live, 1 parked",
+		"SERVERS vm 2 of 3 slots (ready)",
+		"`parkedSessions`",
+		"`meta.workerHosts`",
+		"--wake-at",
+		"### ao session pin",
+		"they answer `SESSION_ON_WORKER_HOST` (\"not supported for server workers\")",
+	} {
+		if !strings.Contains(session, required) {
+			t.Errorf("session guide missing %q", required)
+		}
+	}
+}

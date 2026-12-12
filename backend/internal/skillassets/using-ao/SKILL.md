@@ -24,7 +24,7 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 | `connector` | Add an MCP server once for every agent session, sign in, test, import | The user asks to add, check or remove a connector, or a connector tool answers that it needs sign-in | [commands/connector.md](commands/connector.md) |
 | `whoami`, `actions`, `call` | Show who the daemon takes you to be and your grant, list the action catalog, and run one catalog action | Checking what you may do, or running an action that has no command of its own | [commands/access.md](commands/access.md) |
 | `token` | Make and revoke tokens that hold an agent outside the app to a grant | Only when the user asks for a token for another agent or bot | [commands/access.md](commands/access.md) |
-| `orchestrator` | List orchestrator sessions | Viewing which sessions are orchestrators | [commands/orchestrator.md](commands/orchestrator.md) |
+| `orchestrator` | List orchestrator sessions; how an orchestrator manages machine resources with parking | Viewing which sessions are orchestrators, or deciding when to park, wake or spawn fewer workers | [commands/orchestrator.md](commands/orchestrator.md) |
 | `review` | Start, list, cancel, or submit Orchestrator's native reviewer for a worker's PR (default: this session) | Reviewing implementation PRs owned by workers. For someone else's PR, use a worker that claims it with automatic fixing off | [commands/review.md](commands/review.md) |
 | `send` | Send a message to a running agent session | Messaging a live agent; use `--steer` to correct it mid-turn | [commands/send.md](commands/send.md) |
 | `report` | Persist a meaningful worker report | Checkpoints, blockers, decisions, outputs, and completion | [commands/report.md](commands/report.md) |
@@ -69,6 +69,7 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
   a project's board or settings, or one section of a page), link it, for example
   `ao://settings/mobile`. Read [commands/links.md](commands/links.md) for every link.
 - When the user asks to bring a repository's Conductor settings (scripts, environment variables, prompt) into Orchestrator, read [commands/conductor.md](commands/conductor.md) first.
+- Orchestrators: before spawning a batch of workers, or to follow a worker up later, read "Managing machine resources" in [commands/orchestrator.md](commands/orchestrator.md).
 - `--agent` is an alias for `--harness` on `ao spawn`.
 - Every command accepts `-h / --help` for the full flag list.
 - For frontend launch or preview selection, read
