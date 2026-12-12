@@ -76,7 +76,7 @@ find_node22() {
 # The frontend tsconfig maps @aoagents/product-ui to its source, whose imports
 # resolve from packages/product-ui/node_modules, so a fresh clone needs both.
 npm_deps_current() {
-  [ -d "$1/node_modules" ] && npm ls --prefix "$1" --all >/dev/null 2>&1
+  [ -d "$1/node_modules" ] && npm ls --prefix "$1" >/dev/null 2>&1
 }
 
 install_product_ui() {
