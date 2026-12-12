@@ -71,7 +71,6 @@ describe("park and wake availability", () => {
 		["an exited agent", { activity: { state: "exited" as const, lastActivityAt: "" } }],
 		["an archived session", { isTerminated: true }],
 		["a Cloud session", { cloud: { orgId: "org-1" } as WorkspaceSession["cloud"] }],
-		["a remote worker", { workerHost: { name: "vm", state: "connected" as const } }],
 	])("does not offer Park for %s", (_name, fields) => {
 		expect(canParkSession({ ...worker, ...fields })).toBe(false);
 	});
@@ -79,6 +78,12 @@ describe("park and wake availability", () => {
 	it("offers Wake only for a parked worker", () => {
 		expect(canWakeSession(parkedWorker)).toBe(true);
 		expect(canWakeSession(worker)).toBe(false);
+	});
+
+	it("offers Park and Wake for workers placed on a server", () => {
+		const workerHost = { name: "vm", state: "connected" as const };
+		expect(canParkSession({ ...worker, workerHost })).toBe(true);
+		expect(canWakeSession({ ...parkedWorker, workerHost })).toBe(true);
 	});
 
 	it("never treats a parked worker as an exited one to resume", () => {

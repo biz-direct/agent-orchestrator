@@ -31,8 +31,7 @@ type ProjectResetView struct {
 //
 // It is refused while a worker of the project this computer started runs
 // there, or a spawn there is starting, and the server itself refuses while
-// any session of that project is live. A server on an older protocol has no
-// route for it and is told to update.
+// any session of that project is live. Servers that predate project reset are told to update.
 func (s *Service) ResetProject(ctx context.Context, name, localProjectID string) (ProjectResetView, error) {
 	localProjectID = strings.TrimSpace(localProjectID)
 	if localProjectID == "" {
@@ -48,7 +47,7 @@ func (s *Service) ResetProject(ctx context.Context, name, localProjectID string)
 	if err != nil {
 		return view, apierr.Unavailable("WORKER_HOST_UNREACHABLE", "Could not reach server "+host.Name+": "+err.Error())
 	}
-	if !ProtocolSupported(version) {
+	if version != projectResetProtocolVersion && !ProtocolSupported(version) {
 		return view, s.resetNeedsUpdate(host.Name, version)
 	}
 

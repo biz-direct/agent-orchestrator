@@ -18,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
@@ -39,9 +40,10 @@ type fakeHost struct {
 	sent    []string
 	actions []string
 	// placed lists the calls that carried the worker-placement header.
-	placed  []string
-	zones   []string
-	reports []remoteReport
+	placed   []string
+	autoPark []string
+	zones    []string
+	reports  []remoteReport
 	// delay holds back the answers to the Setup calls (clone, spawn, restore, resume-agent)
 	// and to the session listing, to exercise the per-call timeouts.
 	delay time.Duration
@@ -358,6 +360,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		if r.Header.Get(domain.WorkerPlacementHeader) == "1" {
 			f.placed = append(f.placed, "spawn")
 			f.zones = append(f.zones, r.Header.Get(clienttz.Header))
+			f.autoPark = append(f.autoPark, r.Header.Get(domain.WorkerAutoParkIdleHeader))
 		}
 		if refusal := f.spawnRefusal; refusal != nil {
 			f.mu.Unlock()
@@ -444,6 +447,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		if r.Header.Get(domain.WorkerPlacementHeader) == "1" {
 			f.placed = append(f.placed, r.PathValue("action"))
 			f.zones = append(f.zones, r.Header.Get(clienttz.Header))
+			f.autoPark = append(f.autoPark, r.Header.Get(domain.WorkerAutoParkIdleHeader))
 		}
 		f.calls = append(f.calls, r.PathValue("action"))
 		switch r.PathValue("action") {
@@ -463,6 +467,16 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		case "restore":
 			session["isTerminated"], session["status"] = false, "working"
 			write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": session["id"], "restoreMode": "resumed", "session": session})
+		case "park":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			session["parked"] = map[string]any{"reason": "manual", "note": body["note"], "wakeAt": body["wakeAt"]}
+			session["status"] = "parked"
+			write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": session["id"], "session": session})
+		case "wake":
+			delete(session, "parked")
+			session["status"] = "idle"
+			write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": session["id"], "session": session})
 		default:
 			write(w, http.StatusOK, map[string]any{"ok": true})
 		}
@@ -611,9 +625,15 @@ func (p fakeProjects) WorkerHostProject(_ context.Context, id string) (LocalProj
 }
 
 // fakeRules are this computer's global worker rules.
-type fakeRules struct{ rules string }
+type fakeRules struct {
+	rules   string
+	enabled bool
+	idle    int
+}
 
-func (r *fakeRules) GlobalWorkerRules(context.Context) (string, error) { return r.rules, nil }
+func (r *fakeRules) Get(context.Context) (settingssvc.Snapshot, error) {
+	return settingssvc.Snapshot{GlobalWorkerRules: r.rules, AutoPark: r.enabled, AutoParkIdleMinutes: r.idle}, nil
+}
 
 type fakeOrchestrators struct {
 	mu        sync.Mutex
@@ -1357,11 +1377,14 @@ func TestForgetChecksAgainBeforeCallingAServerGone(t *testing.T) {
 func TestRemoteSpawnAndRestoreSayTheWorkerIsPlacedByAController(t *testing.T) {
 	svc, host, _, _ := pairedWithClone(t)
 	svc.userTimeZone = func(context.Context) string { return "America/Edmonton" }
+	rules := &fakeRules{enabled: true, idle: 15}
+	svc.workerRules = rules
 	ctx := context.Background()
 	spawned, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	rules.enabled = false
 	if _, _, err := svc.RestoreRemoteSession(ctx, spawned.ID, RestoreInput{}); err != nil {
 		t.Fatal(err)
 	}
@@ -1372,6 +1395,9 @@ func TestRemoteSpawnAndRestoreSayTheWorkerIsPlacedByAController(t *testing.T) {
 	}
 	if strings.Join(host.zones, ",") != "America/Edmonton,America/Edmonton" {
 		t.Fatalf("time zones sent = %q, want the user's zone on spawn and restore", host.zones)
+	}
+	if got := strings.Join(host.autoPark, ","); got != "15,0" {
+		t.Fatalf("auto-park idle minutes sent on spawn and restore = %q, want 15,0", got)
 	}
 }
 

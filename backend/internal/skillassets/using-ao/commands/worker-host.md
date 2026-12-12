@@ -67,11 +67,10 @@ unless the user asks.
 
 ## Remote workers that hold slots
 
-A remote worker is never parked: it holds one of its server's slots until it
-ends. It ends when its PR merges or closes, or when it is killed. A worker
-that is stuck, or idle with no PR, keeps its slot: raise it with the user, who
-decides whether to kill it. Before spawning several workers, `ao session top`
-(`SERVERS`) or `ao worker-host ls` shows the free slots.
+A remote worker holds its server's slot until the session ends, including
+while parked. If a worker is stuck or idle with no PR, raise it with the user,
+who decides whether to kill it. Before spawning several workers,
+`ao session top` (`SERVERS`) or `ao worker-host ls` shows the free slots.
 
 ## Reviving a destroyed remote worker
 

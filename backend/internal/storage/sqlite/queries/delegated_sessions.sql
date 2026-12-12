@@ -1,8 +1,10 @@
 -- name: MarkSessionDelegated :exec
-INSERT INTO delegated_sessions (session_id) VALUES (sqlc.arg(session_id)) ON CONFLICT (session_id) DO NOTHING;
+INSERT INTO delegated_sessions (session_id, auto_park_idle_minutes)
+VALUES (sqlc.arg(session_id), sqlc.arg(auto_park_idle_minutes))
+ON CONFLICT (session_id) DO UPDATE SET auto_park_idle_minutes = excluded.auto_park_idle_minutes;
 
 -- name: ListDelegatedSessions :many
-SELECT session_id FROM delegated_sessions ORDER BY session_id;
+SELECT session_id, auto_park_idle_minutes FROM delegated_sessions ORDER BY session_id;
 
 -- name: IsSessionDelegated :one
 SELECT EXISTS (SELECT 1 FROM delegated_sessions WHERE session_id = sqlc.arg(session_id));

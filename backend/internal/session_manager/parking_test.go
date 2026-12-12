@@ -403,10 +403,10 @@ func TestParkAndWakeAChatWorker(t *testing.T) {
 type reportingStore struct {
 	*fakeStore
 	reports   map[domain.SessionID][]domain.ReportRecord
-	delegated []domain.SessionID
+	delegated map[domain.SessionID]time.Duration
 }
 
-func (s *reportingStore) ListDelegatedSessions(context.Context) ([]domain.SessionID, error) {
+func (s *reportingStore) ListDelegatedSessions(context.Context) (map[domain.SessionID]time.Duration, error) {
 	return s.delegated, nil
 }
 
@@ -466,6 +466,30 @@ func TestAutoParkParksAWorkerIdleForTheIdlePeriod(t *testing.T) {
 	}
 	if fact, parked := st.parkings["mer-1"]; !parked || fact.Reason != domain.ParkReasonIdle {
 		t.Fatalf("parked fact = %+v (found %t), want reason idle", fact, parked)
+	}
+}
+
+func TestDelegatedAutoParkUsesTheControllerIdlePeriod(t *testing.T) {
+	m, st, now, _ := newAutoParkManager(t)
+	ctx := context.Background()
+	project := st.projects["mer"]
+	project.Config.AutoPark.Disabled = true
+	st.projects["mer"] = project
+	st.delegated = map[domain.SessionID]time.Duration{"mer-1": 20 * time.Minute}
+
+	*now = now.Add(19 * time.Minute)
+	if err := m.AutoParkWorkers(ctx, AutoParkPolicy{Enabled: true, Idle: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if _, parked := st.parkings["mer-1"]; parked {
+		t.Fatal("the host's shorter idle period parked the delegated worker")
+	}
+	*now = now.Add(time.Minute)
+	if err := m.AutoParkWorkers(ctx, AutoParkPolicy{}); err != nil {
+		t.Fatal(err)
+	}
+	if fact := st.parkings["mer-1"]; fact.Reason != domain.ParkReasonIdle {
+		t.Fatalf("delegated worker with host auto-park disabled: got %+v", fact)
 	}
 }
 
@@ -557,7 +581,7 @@ func workersParkingLeavesRunning() []autoParkSkipCase {
 			st.sessions["mer-1"] = rec
 		}},
 		{name: "placed here by another AO daemon", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
-			st.delegated = []domain.SessionID{"mer-1"}
+			st.delegated = map[domain.SessionID]time.Duration{"mer-1": 0}
 		}},
 		{name: "project turns it off", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
 			project := st.projects["mer"]

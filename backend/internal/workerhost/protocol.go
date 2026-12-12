@@ -17,9 +17,11 @@ import (
 // ProtocolSupported which older host versions a controller still accepts. A
 // change to the shape of the synced project settings is such a change: hosts
 // decode them strictly (see syncedSettingsShapes in protocol_test.go).
-// Version 2 adds DELETE /api/v1/remote-host/projects/{id}, which resets a
-// controller's copy of a project.
-const ProtocolVersion = 2
+const (
+	projectResetProtocolVersion = 2
+	parkingProtocolVersion      = 3
+	ProtocolVersion             = parkingProtocolVersion
+)
 
 // ProtocolSupported reports whether a controller built from this release can
 // start workers on a host that announces version. Zero means the host

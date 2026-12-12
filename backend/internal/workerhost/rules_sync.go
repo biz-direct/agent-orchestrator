@@ -7,15 +7,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 )
 
-// WorkerRules reads this computer's global worker rules.
+// WorkerRules reads this computer's global worker rules and parking settings.
 type WorkerRules interface {
-	GlobalWorkerRules(ctx context.Context) (string, error)
+	Get(ctx context.Context) (settingssvc.Snapshot, error)
 }
 
 // syncedProjectFields are the project config keys that decide how a worker
@@ -39,28 +42,35 @@ var syncedProjectFields = []string{
 // syncWorkerRules brings the host's global worker rules and the host
 // project's worker settings in line with this computer's, so the next worker
 // there follows this computer's rules. Values set on the host are
-// overwritten. Any failure refuses the start: no worker runs on stale rules.
-func (s *Service) syncWorkerRules(ctx context.Context, c *client, hostName, localProjectID, remoteProjectID string) error {
+// overwritten. It returns the placement headers, including the worker's
+// effective auto-park setting. Any failure refuses the start.
+func (s *Service) syncWorkerRules(ctx context.Context, c *client, hostName, localProjectID, remoteProjectID string) (map[string]string, error) {
 	local, err := s.projects.WorkerHostProject(ctx, localProjectID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	rules := ""
+	var settings settingssvc.Snapshot
 	if s.workerRules != nil {
-		if rules, err = s.workerRules.GlobalWorkerRules(ctx); err != nil {
-			return err
+		if settings, err = s.workerRules.Get(ctx); err != nil {
+			return nil, err
 		}
 	}
-	if err := c.do(ctx, http.MethodPatch, "/api/v1/settings/global-worker-rules", nil, map[string]string{"globalWorkerRules": rules}, nil); err != nil {
-		return rulesSyncFailure(hostName, "its global worker rules", err)
+	if err := c.do(ctx, http.MethodPatch, "/api/v1/settings/global-worker-rules", nil, map[string]string{"globalWorkerRules": settings.GlobalWorkerRules}, nil); err != nil {
+		return nil, rulesSyncFailure(hostName, "its global worker rules", err)
 	}
 	if err := s.syncProjectConfig(ctx, c, remoteProjectID, local.Config); err != nil {
 		if settingsTooNew(err) {
-			return settingsNeedUpdateError(hostName, s.version)
+			return nil, settingsNeedUpdateError(hostName, s.version)
 		}
-		return rulesSyncFailure(hostName, "the project's settings", err)
+		return nil, rulesSyncFailure(hostName, "the project's settings", err)
 	}
-	return nil
+	headers := s.placementHeaders(ctx)
+	idle := time.Duration(0)
+	if settings.AutoPark {
+		idle = local.Config.AutoPark.IdlePeriod(time.Duration(settings.AutoParkIdleMinutes) * time.Minute)
+	}
+	headers[domain.WorkerAutoParkIdleHeader] = strconv.Itoa(int(idle / time.Minute))
+	return headers, nil
 }
 
 // settingsTooNew reports a host that refused the synced settings as a body it

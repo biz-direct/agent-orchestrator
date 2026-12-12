@@ -430,6 +430,8 @@ ao worker-host set vm --worker-limit 2 --retention-days 30 --idle-notice 2h
 ao spawn --worker-host vm --project <project-id> --name "task" --prompt "..."
 ao session ls                         # remote workers show their server in HOST
 ao send --session <session> --message "..."
+ao session park <session>
+ao session wake <session>
 ao session kill <session>             # the branch is kept on the host
 ao session restore <session>
 ao worker-host rm vm                  # forgets the host; its sessions keep running
@@ -438,6 +440,10 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
 - AO connects straight to the host's LAN address; no tunnel is needed. Pairing
   pins the host's identity, every call checks it, and pairing this computer's
   own daemon is refused.
+- Compatible servers park and wake workers started from this computer.
+  The server applies this computer's global auto-park setting and project
+  override when a worker is placed or restored, and this computer shows the
+  parked state. A parked worker still counts toward the server's worker limit.
 - Each host has a state, checked about every 30 seconds: **connected**,
   **unreachable** (no answer, a different machine at that address, or the host
   no longer accepts this computer's credential), **needs update** (see below),
