@@ -5,6 +5,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestCloneURLsPreferHTTPSForAnSSHOriginOnAKnownForge(t *testing.T) {
@@ -264,6 +267,14 @@ func TestSpawnRefusesAnOriginMovedToAnotherRepositoryNamingBothAndHowToRecover(t
 			t.Fatalf("a refused reset keeps the server's copy: %v", host.projects)
 		}
 		host.set(func(f *fakeHost) { f.unpushed = nil })
+		// A worker in the old un-prefixed host project of a legacy link is not in the reset copy.
+		legacy := domain.RemoteWorker{Host: "vm", SessionID: "app-7", RemoteProjectID: "app", LocalProjectID: "app", CreatedAt: time.Now()}
+		if err := svc.registry.AddRemoteWorker(ctx, legacy); err != nil {
+			t.Fatal(err)
+		}
+		host.set(func(f *fakeHost) {
+			f.sessions = append(f.sessions, map[string]any{"id": "app-7", "projectId": "app", "kind": "worker", "status": "terminated", "isTerminated": true})
+		})
 		reset, err := svc.ResetProject(ctx, "vm", "app")
 		if err != nil || !reset.Unregistered || reset.HostProjectID != "vm-app" || len(host.projects) != 0 || !reflect.DeepEqual(reset.EndedWorkers, []string{"vm-app-1"}) {
 			t.Fatalf("reset = %+v, %v; host projects %v", reset, err, host.projects)
@@ -277,6 +288,9 @@ func TestSpawnRefusesAnOriginMovedToAnotherRepositoryNamingBothAndHowToRecover(t
 		}
 		if _, _, err := svc.RestoreRemoteSession(ctx, "vm-app-1", RestoreInput{}); apiCode(err) != "WORKER_HOST_SESSION_GONE" {
 			t.Fatalf("a read must not bring it back: %v", err)
+		}
+		if kept, found, err := svc.registry.(MirrorStore).GetMirroredRemoteWorker(ctx, "app-7"); err != nil || !found || kept.Mirror.Gone || kept.Mirror.GoneReason != "" {
+			t.Fatalf("the legacy worker must stay restorable: %+v, %v, %v", kept.Mirror, found, err)
 		}
 		if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
 			t.Fatalf("after removing the server's copy the spawn must clone: %v", err)

@@ -81,14 +81,16 @@ func (s *Service) ResetProject(ctx context.Context, name, localProjectID string)
 		return view, s.resetRefusal(host.Name, remoteID, version, err)
 	}
 	view.Unregistered, view.RemovedFolder = removed.Unregistered, removed.RemovedFolder
-	view.EndedWorkers = s.forgetProjectWorkers(ctx, host.Name, localProjectID, remoteID)
+	view.EndedWorkers = s.forgetProjectWorkers(ctx, host.Name, remoteID)
 	s.log.Info("worker hosts: reset the server's copy of a project", "host", host.Name, "project", remoteID, "unregistered", removed.Unregistered, "removedFolder", removed.RemovedFolder)
 	return view, nil
 }
 
-// forgetProjectWorkers marks this computer's workers of the project on the
-// host as gone, with the reset as the reason, so none is offered for restore.
-func (s *Service) forgetProjectWorkers(ctx context.Context, hostName, localProjectID, remoteID string) []string {
+// forgetProjectWorkers marks this computer's workers in the reset host project
+// as gone, with the reset as the reason, so none is offered for restore.
+// Workers in another host project of the same local project, such as one
+// from a link made before host projects carried the host's name, keep theirs.
+func (s *Service) forgetProjectWorkers(ctx context.Context, hostName, remoteID string) []string {
 	store, err := s.mirrorStore()
 	if err != nil {
 		return nil
@@ -101,7 +103,7 @@ func (s *Service) forgetProjectWorkers(ctx context.Context, hostName, localProje
 	reason := fmt.Sprintf("the server's copy of project %s, with its branches, was reset on %s", remoteID, s.now().UTC().Format("2006-01-02"))
 	var ended []string
 	for _, worker := range workers {
-		if worker.Host != hostName || worker.LocalProjectID != localProjectID || worker.Mirror.Gone {
+		if worker.Host != hostName || worker.RemoteProjectID != remoteID || worker.Mirror.Gone {
 			continue
 		}
 		worker.Mirror.GoneReason = reason
