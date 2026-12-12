@@ -22,6 +22,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { GlobalWorkerPlacementSection, workerPlacementQueryKey } from "../WorkerPlacement";
@@ -158,6 +159,7 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 	const [removing, setRemoving] = useState<WorkerHost | null>(null);
 	const [forgetting, setForgetting] = useState<WorkerHost | null>(null);
 	const [updating, setUpdating] = useState<WorkerHost | null>(null);
+	const [resetting, setResetting] = useState<WorkerHost | null>(null);
 	const hosts = servers.data ?? [];
 	const refresher = useServerRefresh();
 
@@ -216,6 +218,7 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 							onRemove={() => setRemoving(host)}
 							onForget={() => setForgetting(host)}
 							onUpdate={() => setUpdating(host)}
+							onResetProject={() => setResetting(host)}
 						/>
 					))
 				)}
@@ -226,6 +229,7 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 			{removing ? <RemoveServerDialog host={removing} onClose={() => setRemoving(null)} /> : null}
 			{forgetting ? <ForgetServerDialog host={forgetting} onClose={() => setForgetting(null)} /> : null}
 			{updating ? <UpdateServerDialog host={updating} onClose={() => setUpdating(null)} /> : null}
+			{resetting ? <ResetProjectDialog host={resetting} onClose={() => setResetting(null)} /> : null}
 		</>
 	);
 }
@@ -372,6 +376,7 @@ function ServerRow({
 	onRemove,
 	onForget,
 	onUpdate,
+	onResetProject,
 }: {
 	host: WorkerHost;
 	refreshing: boolean;
@@ -381,6 +386,7 @@ function ServerRow({
 	onRemove: () => void;
 	onForget: () => void;
 	onUpdate: () => void;
+	onResetProject: () => void;
 }) {
 	const { t } = useTranslation();
 	const signIns = missingSignIns(host);
@@ -459,6 +465,11 @@ function ServerRow({
 			<Button aria-label={t("settings.servers.editLabel", { name: host.name })} onClick={onEdit} size="sm" type="button" variant="quiet">
 				{t("settings.servers.edit")}
 			</Button>
+			{host.projects?.length ? (
+				<Button aria-label={t("settings.servers.resetProjectLabel", { name: host.name })} onClick={onResetProject} size="sm" type="button" variant="destructive-ghost">
+					{t("settings.servers.resetProject")}
+				</Button>
+			) : null}
 			<Button aria-label={t("settings.servers.removeLabel", { name: host.name })} onClick={onRemove} size="sm" type="button" variant="destructive-ghost">
 				{t("settings.servers.remove")}
 			</Button>
@@ -683,12 +694,14 @@ type LiveWorker = { id: string; name?: string; projectId?: string };
 /** Why the daemon refused the removal: the server still runs workers started from here. */
 type LiveWorkersRefusal = { workers: LiveWorker[]; starting: number; unreachable: boolean };
 
-export function liveWorkersRefusal(error: Error): LiveWorkersRefusal | null {
-	if (apiErrorCode(error.cause) !== "WORKER_HOST_HAS_LIVE_WORKERS") return null;
+export function liveWorkersRefusal(error: Error, code = "WORKER_HOST_HAS_LIVE_WORKERS"): LiveWorkersRefusal | null {
+	if (apiErrorCode(error.cause) !== code) return null;
 	const details = apiErrorDetails(error.cause) ?? {};
 	const workers = Array.isArray(details.workers)
 		? details.workers.filter((worker): worker is LiveWorker => typeof worker === "object" && worker !== null && typeof (worker as LiveWorker).id === "string")
-		: [];
+		: Array.isArray(details.sessions)
+			? details.sessions.filter((id): id is string => typeof id === "string").map((id) => ({ id }))
+			: [];
 	return {
 		workers,
 		starting: typeof details.starting === "number" ? details.starting : 0,
@@ -746,6 +759,97 @@ function RemoveServerDialog({ host, onClose }: { host: WorkerHost; onClose: () =
 			{refusal ? (
 				<div className="grid gap-1.5" data-testid="server-live-workers" role="alert">
 					<p className="text-xs text-error">{t("settings.servers.liveWorkers", { name: host.name })}</p>
+					{refusal.workers.length > 0 ? (
+						<ul className="grid gap-1 text-xs">
+							{refusal.workers.map((worker) => (
+								<li key={worker.id}>
+									<span className="font-mono">{worker.id}</span>
+									{worker.name ? <span className="text-settings-muted">{` · ${worker.name}`}</span> : null}
+								</li>
+							))}
+						</ul>
+					) : null}
+					{refusal.starting > 0 ? <p className="text-xs text-settings-muted">{t("settings.servers.liveWorkersStarting", { count: refusal.starting })}</p> : null}
+					{refusal.unreachable ? <p className="text-xs text-settings-muted">{t("settings.servers.liveWorkersUnreachable")}</p> : null}
+				</div>
+			) : null}
+		</ConfirmDialog>
+	);
+}
+
+/**
+ * Resetting a project's copy on a server has the server unregister that
+ * project and delete its clone, so the next spawn there clones the project's
+ * current origin. The daemon refuses while workers of the project run there;
+ * the dialog then lists them, as Remove does.
+ */
+function ResetProjectDialog({ host, onClose }: { host: WorkerHost; onClose: () => void }) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const projects = host.projects ?? [];
+	const [projectId, setProjectId] = useState(projects[0] ?? "");
+	const [refusal, setRefusal] = useState<LiveWorkersRefusal | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	const reset = useMutation({
+		mutationFn: async () => {
+			const { error } = await apiClient.POST("/api/v1/worker-hosts/{name}/projects/{projectId}/reset", {
+				params: { path: { name: host.name, projectId } },
+			});
+			if (error) throw apiErrorException(error);
+		},
+		onSuccess: async () => {
+			await queryClient.invalidateQueries({ queryKey: serversQueryKey });
+			onClose();
+		},
+		onError: (caught) => {
+			const live = liveWorkersRefusal(caught, "WORKER_HOST_PROJECT_HAS_LIVE_WORKERS");
+			setRefusal(live);
+			setError(live ? null : caught.message || t("settings.servers.resetProjectFailed"));
+		},
+	});
+	const busy = reset.isPending;
+	return (
+		<ConfirmDialog
+			open
+			onOpenChange={(open) => !open && !busy && onClose()}
+			title={t("settings.servers.resetProjectTitle", { name: host.name })}
+			description={t("settings.servers.resetProjectDescription")}
+			confirmLabel={t("settings.servers.resetProjectConfirm")}
+			destructive
+			busy={busy}
+			busyLabel={t("settings.servers.resettingProject")}
+			confirmDisabled={!projectId}
+			error={error}
+			onConfirm={() => {
+				setError(null);
+				reset.mutate();
+			}}
+		>
+			<div className="grid gap-1.5">
+				<Label>{t("settings.servers.resetProjectPick")}</Label>
+				<Select
+					value={projectId}
+					onValueChange={(next) => {
+						setProjectId(next);
+						setRefusal(null);
+						setError(null);
+					}}
+				>
+					<SelectTrigger size="sm" className="w-full text-control" aria-label={t("settings.servers.resetProjectPick")} data-testid="reset-project-select">
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent position="popper" side="bottom" align="start" sideOffset={4} className="max-h-64">
+						{projects.map((id) => (
+							<SelectItem key={id} value={id}>
+								{id}
+							</SelectItem>
+						))}
+					</SelectContent>
+				</Select>
+			</div>
+			{refusal ? (
+				<div className="grid gap-1.5" data-testid="reset-project-live-workers" role="alert">
+					<p className="text-xs text-error">{t("settings.servers.resetProjectLiveWorkers", { name: host.name })}</p>
 					{refusal.workers.length > 0 ? (
 						<ul className="grid gap-1 text-xs">
 							{refusal.workers.map((worker) => (

@@ -702,9 +702,9 @@ func (s *Service) checkHostProjectRepo(ctx context.Context, hostName, remoteID, 
 	return apierr.Conflict("WORKER_HOST_PROJECT_MISMATCH",
 		fmt.Sprintf("Server %s already has project %s cloned from %s, but this project's origin is now %s, and AO cannot tell they are the same repository. "+
 			"If the origin change was a mistake, set it back (git remote set-url origin %s). "+
-			"Otherwise, once no worker of this project runs on %s, remove the server's copy so the next spawn clones the new origin: on the server run ao project rm %s -y, then rm -rf %s/%s.",
-			hostName, remoteID, hostRepo, local.Repo, hostRepo, hostName, remoteID, RemoteProjectsDir, remoteID),
-		map[string]any{"host": hostName, "projectId": local.ID, "hostProjectId": remoteID, "hostRepo": hostRepo, "origin": local.Repo})
+			"Otherwise, once no worker of this project runs on %s, reset the server's copy from this computer so the next spawn clones the new origin: ao worker-host project reset %s --project %s (or Reset project copy in Settings > Servers).",
+			hostName, remoteID, hostRepo, local.Repo, hostRepo, hostName, hostName, local.ID),
+		map[string]any{"host": hostName, "projectId": local.ID, "hostProjectId": remoteID, "hostRepo": hostRepo, "origin": local.Repo, "resetCommand": "ao worker-host project reset " + hostName + " --project " + local.ID})
 }
 
 // cloneOnHost clones a local project's origin as the host's project remoteID,

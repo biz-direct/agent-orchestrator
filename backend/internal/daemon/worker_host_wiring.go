@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -110,15 +111,27 @@ func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.R
 // refuses to stop them.
 func liveSessionIDs(sessions *sessionsvc.Service) hostupdate.LiveSessions {
 	return func(ctx context.Context) ([]string, error) {
-		active := true
-		live, err := sessions.List(ctx, sessionsvc.ListFilter{Active: &active})
-		if err != nil {
-			return nil, err
-		}
-		ids := make([]string, len(live))
-		for i, session := range live {
-			ids[i] = string(session.ID)
-		}
-		return ids, nil
+		return listLiveSessionIDs(ctx, sessions, "")
 	}
+}
+
+// liveProjectSessionIDs lists a project's live sessions, for the reset of a
+// controller's copy of the project that refuses to stop them.
+func liveProjectSessionIDs(sessions *sessionsvc.Service) controllers.HostProjectLiveSessions {
+	return func(ctx context.Context, project domain.ProjectID) ([]string, error) {
+		return listLiveSessionIDs(ctx, sessions, project)
+	}
+}
+
+func listLiveSessionIDs(ctx context.Context, sessions *sessionsvc.Service, project domain.ProjectID) ([]string, error) {
+	active := true
+	live, err := sessions.List(ctx, sessionsvc.ListFilter{ProjectID: project, Active: &active})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(live))
+	for i, session := range live {
+		ids[i] = string(session.ID)
+	}
+	return ids, nil
 }

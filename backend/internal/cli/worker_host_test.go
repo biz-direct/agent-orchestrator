@@ -205,6 +205,44 @@ func TestWorkerHostCLIRmShowsLiveWorkersRefusal(t *testing.T) {
 	}
 }
 
+func TestWorkerHostCLIProjectReset(t *testing.T) {
+	cfg := setConfigEnv(t)
+	refuse := true
+	var routes []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method+" "+r.URL.Path != "POST /api/v1/worker-hosts/vm/projects/app/reset" {
+			http.NotFound(w, r)
+			return
+		}
+		routes = append(routes, r.URL.Path)
+		if refuse {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"conflict","code":"WORKER_HOST_PROJECT_HAS_LIVE_WORKERS","message":"Server vm still runs a worker of this project: vm-app-1. Stop each worker (ao session kill <id>) or wait for it to finish, then reset again."}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"host":"vm","projectId":"app","hostProjectId":"vm-app","unregistered":true,"removedFolder":true}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	if _, _, err := executeCLI(t, deps, "worker-host", "project", "reset", "vm"); ExitCode(err) != 2 {
+		t.Fatalf("reset without --project is a usage error: %v", err)
+	}
+	if _, _, err := executeCLI(t, deps, "worker-host", "project", "reset", "vm", "--project", "app"); ExitCode(err) != 1 || !strings.Contains(err.Error(), "vm-app-1") {
+		t.Fatalf("a refused reset: %v", err)
+	}
+	refuse = false
+	out, _, err := executeCLI(t, deps, "worker-host", "project", "reset", "vm", "--project", "app")
+	if err != nil || !strings.Contains(out, "Reset vm-app on vm (removed the project and its clone)") {
+		t.Fatalf("reset: %q, %v", out, err)
+	}
+	if len(routes) != 2 {
+		t.Fatalf("routes = %q", routes)
+	}
+}
+
 func TestWorkerHostCLIUpdate(t *testing.T) {
 	cfg := setConfigEnv(t)
 	old := workerHostUpdatePoll

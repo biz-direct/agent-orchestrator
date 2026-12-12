@@ -12,8 +12,10 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 )
 
 type fakeHostUpdater struct {
@@ -231,5 +233,53 @@ func TestRemoteHostUpdateForkRelease(t *testing.T) {
 		if want.code == "HOST_UPDATE_WOULD_STOP_SESSIONS" && len(refused.Details.Sessions) != 2 {
 			t.Errorf("sessions not listed: %+v", refused)
 		}
+	}
+}
+
+type fakeHostClones struct{ removed []string }
+
+func (f *fakeHostClones) RemoveClone(_ context.Context, id domain.ProjectID, folder string) (projectsvc.RemoveCloneResult, error) {
+	f.removed = append(f.removed, string(id)+" "+folder)
+	return projectsvc.RemoveCloneResult{ProjectID: id, Unregistered: true, RemovedFolder: true}, nil
+}
+
+func TestRemoteHostProjectRemovalRefusesLiveSessionsAndBrowsers(t *testing.T) {
+	clones := &fakeHostClones{}
+	live := map[domain.ProjectID][]string{"vm-app": {"vm-app-3"}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
+		HostClones:    clones,
+		HostCloneLive: func(_ context.Context, id domain.ProjectID) ([]string, error) { return live[id], nil },
+	}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	remove := func(id, origin string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodDelete, srv.URL+"/api/v1/remote-host/projects/"+id, nil)
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+
+	if status, body := remove("vm-app", ""); status != http.StatusConflict || !strings.Contains(body, "HOST_PROJECT_HAS_LIVE_SESSIONS") || !strings.Contains(body, "vm-app-3") {
+		t.Fatalf("live sessions must refuse: %d %s", status, body)
+	}
+	if status, _ := remove("vm-other", "https://attacker.example"); status != http.StatusForbidden {
+		t.Fatalf("a browser origin must be refused: %d", status)
+	}
+	if len(clones.removed) != 0 {
+		t.Fatalf("nothing removed yet: %q", clones.removed)
+	}
+	if status, body := remove("vm-other", ""); status != http.StatusOK || !strings.Contains(body, `"removedFolder":true`) {
+		t.Fatalf("removal = %d %s", status, body)
+	}
+	if want := []string{"vm-other ~/ao-projects/vm-other"}; strings.Join(clones.removed, ",") != want[0] {
+		t.Fatalf("removed %q, want %q", clones.removed, want)
 	}
 }

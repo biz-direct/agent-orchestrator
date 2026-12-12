@@ -108,6 +108,8 @@ type fakeHost struct {
 	expireKeep map[string]string
 	expireDays []int
 	noExpiry   bool
+	// resets records each project the controller asked the host to remove.
+	resets []string
 }
 
 // set changes the fake host's state under its lock.
@@ -462,6 +464,31 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		default:
 			write(w, http.StatusOK, map[string]any{"ok": true})
 		}
+	}))
+	mux.HandleFunc("DELETE /api/v1/remote-host/projects/{id}", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		id := r.PathValue("id")
+		f.resets = append(f.resets, id)
+		live := []string{}
+		for _, session := range f.sessions {
+			if session["projectId"] == id && session["isTerminated"] != true {
+				live = append(live, fmt.Sprint(session["id"]))
+			}
+		}
+		if len(live) > 0 {
+			write(w, http.StatusConflict, map[string]any{"code": "HOST_PROJECT_HAS_LIVE_SESSIONS", "message": "live", "details": map[string]any{"sessions": live}})
+			return
+		}
+		unregistered := false
+		for i, p := range f.projects {
+			if p["id"] == id {
+				f.projects = append(f.projects[:i], f.projects[i+1:]...)
+				unregistered = true
+				break
+			}
+		}
+		write(w, http.StatusOK, map[string]any{"projectId": id, "unregistered": unregistered, "removedFolder": unregistered})
 	}))
 	mux.HandleFunc("POST /api/v1/sessions/expire-delegated", authed(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()

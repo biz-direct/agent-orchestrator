@@ -23,11 +23,28 @@ type WorkerHostService interface {
 	RefreshAll(context.Context) ([]workerhost.HostView, error)
 	Remove(ctx context.Context, name string, forget bool) error
 	StartUpdate(context.Context, string, workerhost.UpdateInput) (workerhost.HostView, error)
+	ResetProject(ctx context.Context, name, projectID string) (workerhost.ProjectResetView, error)
 }
 
 // WorkerHostNameParam is the {name} path parameter of the worker-host routes.
 type WorkerHostNameParam struct {
 	Name string `path:"name" description:"Name this computer saved the worker host under."`
+}
+
+// WorkerHostProjectParam is the {projectId} path parameter of a worker host's
+// project routes.
+type WorkerHostProjectParam struct {
+	ProjectID string `path:"projectId" description:"This computer's project id; the server's copy is <name>-<projectId>."`
+}
+
+// WorkerHostProjectReset is what resetting a server's copy of a
+// project did.
+type WorkerHostProjectReset struct {
+	Host          string `json:"host"`
+	ProjectID     string `json:"projectId"`
+	HostProjectID string `json:"hostProjectId" description:"The server's project id, <host>-<projectId>."`
+	Unregistered  bool   `json:"unregistered" description:"The server had the project registered and removed it."`
+	RemovedFolder bool   `json:"removedFolder" description:"The server deleted its clone folder."`
 }
 
 // RemoveWorkerHostQuery is the query string of DELETE /api/v1/worker-hosts/{name}.
@@ -55,6 +72,7 @@ type WorkerHostView struct {
 	UpdateAvailable   bool                  `json:"updateAvailable" description:"This computer can update the host to its own release (POST /api/v1/worker-hosts/{name}/update): the host runs an older release or an older worker-host protocol."`
 	Update            *WorkerHostUpdateView `json:"update,omitempty" description:"The last update this computer started on the host since this daemon started."`
 	SignIns           []WorkerHostSignIn    `json:"signIns,omitempty" description:"The sign-ins the last check observed on the host: GitHub, then each coding agent installed there. Absent until a check reached them since this daemon started, or when the host could not be checked."`
+	Projects          []string              `json:"projects,omitempty" description:"This computer's projects linked to a copy on the host; POST /api/v1/worker-hosts/{name}/projects/{projectId}/reset removes a copy, and the project's next spawn there clones it again."`
 }
 
 // WorkerHostSignIn is one sign-in a worker needs on a worker host.
@@ -130,6 +148,7 @@ func (c *WorkerHostsController) Register(r chi.Router) {
 	// check is the older name of refresh.
 	r.Post("/worker-hosts/{name}/check", c.refresh)
 	r.Post("/worker-hosts/{name}/update", c.startUpdate)
+	r.Post("/worker-hosts/{name}/projects/{projectId}/reset", c.resetProject)
 	r.Delete("/worker-hosts/{name}", c.remove)
 }
 
@@ -158,7 +177,7 @@ func workerHostView(h workerhost.HostView) WorkerHostView {
 		WorkerLimit: h.WorkerLimit, RetentionDays: h.RetentionDays, IdleNoticeMinutes: h.IdleNoticeMinutes,
 		ProtocolVersion: h.ProtocolVersion, UpdateCommand: h.UpdateCommand,
 		Version: h.Version, UpdateAvailable: h.UpdateAvailable, Update: workerHostUpdateView(h.Update),
-		SignIns: workerHostSignIns(h.SignIns),
+		SignIns: workerHostSignIns(h.SignIns), Projects: h.Projects,
 	}
 }
 
@@ -291,6 +310,20 @@ func (c *WorkerHostsController) startUpdate(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	envelope.WriteJSON(w, http.StatusAccepted, WorkerHostResponse{Host: workerHostView(host)})
+}
+
+// resetProject removes the server's copy of a project, so the next spawn there
+// clones the project's current origin.
+func (c *WorkerHostsController) resetProject(w http.ResponseWriter, r *http.Request) {
+	if c.unavailable(w, r, "POST", "/api/v1/worker-hosts/{name}/projects/{projectId}/reset") {
+		return
+	}
+	reset, err := c.Svc.ResetProject(r.Context(), chi.URLParam(r, "name"), chi.URLParam(r, "projectId"))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, WorkerHostProjectReset(reset))
 }
 
 func (c *WorkerHostsController) remove(w http.ResponseWriter, r *http.Request) {

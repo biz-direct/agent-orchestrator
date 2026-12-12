@@ -4,6 +4,7 @@ package project_test
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 )
 
@@ -191,4 +193,60 @@ func TestFailedCloneKeepsADestinationFolderThatExisted(t *testing.T) {
 	if statErr != nil || len(entries) != 0 {
 		t.Fatalf("an existing destination must stay, empty: %v, %v", entries, statErr)
 	}
+}
+
+// A controller's reset removes only the clone it made on this host: the
+// project and its folder go, a project registered elsewhere is refused, and
+// the id clones again into the same folder.
+func TestRemoveCloneRemovesOnlyAHostClone(t *testing.T) {
+	ctx := t.Context()
+	m := newManager(t).(*projectsvc.Service)
+	source := gitRepo(t)
+	root := t.TempDir()
+	folder := filepath.Join(root, "vm-app")
+	id := "vm-app"
+	clone := func() {
+		t.Helper()
+		if _, err := m.Clone(ctx, projectsvc.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: source}).String(), DestinationParent: folder, ProjectID: &id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clone()
+
+	realID, real := "vm-real", gitRepo(t)
+	if _, err := m.Add(ctx, projectsvc.AddInput{Path: real, ProjectID: &realID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.RemoveClone(ctx, "vm-real", filepath.Join(root, "vm-real")); apiErrorCode(err) != "HOST_PROJECT_NOT_MANAGED" {
+		t.Fatalf("a project outside the folder must be refused: %v", err)
+	}
+	if _, err := os.Stat(real); err != nil {
+		t.Fatalf("the refused project's repository must stay: %v", err)
+	}
+	if _, err := m.RemoveClone(ctx, "vm-app", filepath.Dir(real)); apiErrorCode(err) != "HOST_PROJECT_FOLDER_IN_USE" {
+		t.Fatalf("a folder holding another project must be refused: %v", err)
+	}
+
+	result, err := m.RemoveClone(ctx, "vm-app", folder)
+	if err != nil || !result.Unregistered || !result.RemovedFolder {
+		t.Fatalf("RemoveClone = %+v, %v", result, err)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("the clone folder must be gone: %v", err)
+	}
+	if _, err := os.Stat(source); err != nil {
+		t.Fatalf("the origin must stay: %v", err)
+	}
+	if result, err := m.RemoveClone(ctx, "vm-app", folder); err != nil || result.Unregistered || result.RemovedFolder {
+		t.Fatalf("a second reset has nothing to do: %+v, %v", result, err)
+	}
+	clone()
+}
+
+func apiErrorCode(err error) string {
+	var api *apierr.Error
+	if errors.As(err, &api) {
+		return api.Code
+	}
+	return ""
 }

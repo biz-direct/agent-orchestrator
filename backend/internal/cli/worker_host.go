@@ -163,6 +163,7 @@ func newWorkerHostCommand(ctx *commandContext) *cobra.Command {
 	root.AddCommand(newWorkerHostUpdateCommand(ctx))
 	root.AddCommand(newWorkerHostPlacementCommand(ctx))
 	root.AddCommand(newWorkerHostRemoveCommand(ctx))
+	root.AddCommand(newWorkerHostProjectCommand(ctx))
 	root.AddCommand(newWorkerHostSpawnCommand(ctx))
 	return root
 }
@@ -270,6 +271,55 @@ func newWorkerHostRemoveCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&forget, "forget", false, "Forget a host that cannot be reached, with its workers (anything still running there is left as is)")
 	return cmd
+}
+
+// workerHostProjectReset mirrors the daemon's WorkerHostProjectReset.
+type workerHostProjectReset struct {
+	Host          string `json:"host"`
+	ProjectID     string `json:"projectId"`
+	HostProjectID string `json:"hostProjectId"`
+	Unregistered  bool   `json:"unregistered"`
+	RemovedFolder bool   `json:"removedFolder"`
+}
+
+func newWorkerHostProjectCommand(ctx *commandContext) *cobra.Command {
+	root := &cobra.Command{Use: "project", Short: "Manage a worker host's copies of this computer's projects"}
+	var projectID string
+	reset := &cobra.Command{
+		Use:   "reset <server> --project <id>",
+		Short: "Remove a server's copy of a project so the next spawn clones the current origin",
+		Long: "Remove a server's copy of a project: the server unregisters its project <server>-<id> and deletes its clone\n" +
+			"under ~/ao-projects, and the next spawn there clones the project's current origin. Use it when the project's\n" +
+			"origin moved to another repository (WORKER_HOST_PROJECT_MISMATCH). No shell on the server is needed.\n" +
+			"It is refused while a worker of the project runs on the server; the refusal lists them, so stop each one\n" +
+			"(ao session kill <id>) or let it finish first. Branches that exist only in the server's copy are lost, so push\n" +
+			"what you want to keep. A server from before worker-host protocol 2 must be updated first (ao worker-host update).",
+		Args: usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(projectID) == "" {
+				return usageError{errors.New("--project is required")}
+			}
+			var res workerHostProjectReset
+			path := "worker-hosts/" + url.PathEscape(args[0]) + "/projects/" + url.PathEscape(projectID) + "/reset"
+			if err := ctx.postJSON(cmd.Context(), path, struct{}{}, &res); err != nil {
+				return err
+			}
+			what := "nothing to remove"
+			switch {
+			case res.Unregistered && res.RemovedFolder:
+				what = "removed the project and its clone"
+			case res.Unregistered:
+				what = "removed the project"
+			case res.RemovedFolder:
+				what = "removed the clone"
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Reset %s on %s (%s); the next spawn there clones the project's current origin\n", res.HostProjectID, res.Host, what)
+			return err
+		},
+	}
+	reset.Flags().StringVar(&projectID, "project", "", "This computer's project id")
+	root.AddCommand(reset)
+	return root
 }
 
 // workerHostUpdatePoll is how often `ao worker-host update` reads progress.

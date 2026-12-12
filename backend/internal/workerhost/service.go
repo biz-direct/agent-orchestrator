@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -200,11 +201,14 @@ type HostView struct {
 	// GitHub, then each coding agent installed there. Empty until a check
 	// reached them since this daemon started, or when it could not.
 	SignIns []SignIn `json:"signIns,omitempty"`
+	// Projects are this computer's projects linked to a copy on the host.
+	// ResetProject removes a copy; the project's next spawn clones it again.
+	Projects []string `json:"projects,omitempty"`
 }
 
 // view is viewOf with the command that updates a host that is behind, its
 // release and its last update.
-func (s *Service) view(h domain.WorkerHost) HostView {
+func (s *Service) view(ctx context.Context, h domain.WorkerHost) HostView {
 	v := viewOf(h)
 	if v.State == domain.WorkerHostStateNeedsUpdate && hostIsBehind(v.ProtocolVersion) {
 		v.UpdateCommand = UpdateCommand(s.version)
@@ -213,7 +217,25 @@ func (s *Service) view(h domain.WorkerHost) HostView {
 	v.UpdateAvailable = s.updateAvailable(v.State, v.ProtocolVersion, v.Version)
 	v.Update = s.updateOf(h.Name)
 	v.SignIns = s.signInsOf(h.Name)
+	v.Projects = s.projectsOn(ctx, h.Name)
 	return v
+}
+
+// projectsOn lists the local projects linked to a copy on the host.
+func (s *Service) projectsOn(ctx context.Context, hostName string) []string {
+	links, err := s.registry.ListWorkerHostProjects(ctx)
+	if err != nil {
+		s.log.Debug("worker hosts: list project links", "host", hostName, "error", err)
+		return nil
+	}
+	var projects []string
+	for _, link := range links {
+		if link.Host == hostName && !slices.Contains(projects, link.LocalProjectID) {
+			projects = append(projects, link.LocalProjectID)
+		}
+	}
+	slices.Sort(projects)
+	return projects
 }
 
 func viewOf(h domain.WorkerHost) HostView {
@@ -358,7 +380,7 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 	if err := s.registry.RecordWorkerHostHealth(ctx, name, host.Health); err != nil {
 		return HostView{}, err
 	}
-	return s.view(host), nil
+	return s.view(ctx, host), nil
 }
 
 // pairingRefusal maps a failed account-token exchange to the error the user
@@ -418,7 +440,7 @@ func (s *Service) List(ctx context.Context) ([]HostView, error) {
 	}
 	views := make([]HostView, len(hosts))
 	for i, h := range hosts {
-		views[i] = s.view(h)
+		views[i] = s.view(ctx, h)
 	}
 	return views, nil
 }
@@ -429,7 +451,7 @@ func (s *Service) Get(ctx context.Context, name string) (HostView, error) {
 	if err != nil {
 		return HostView{}, err
 	}
-	return s.view(host), nil
+	return s.view(ctx, host), nil
 }
 
 func (s *Service) host(ctx context.Context, name string) (domain.WorkerHost, error) {
@@ -485,7 +507,7 @@ func (s *Service) UpdateSettings(ctx context.Context, name string, change Settin
 		}
 		host.Settings = settings
 	}
-	return s.view(host), nil
+	return s.view(ctx, host), nil
 }
 
 // clientFor returns an authenticated client for a host, pinned to its
