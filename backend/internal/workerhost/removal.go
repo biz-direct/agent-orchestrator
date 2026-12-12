@@ -160,6 +160,7 @@ func (s *Service) deleteHost(ctx context.Context, name string) error {
 	delete(m.pending, name)
 	m.mu.Unlock()
 	s.forgetUpdate(name)
+	s.forgetRefresh(name)
 	return s.credentials.remove(name)
 }
 

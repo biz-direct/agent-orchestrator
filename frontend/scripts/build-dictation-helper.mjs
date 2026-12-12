@@ -18,7 +18,7 @@ export function buildDictationHelper({ arch = process.arch } = {}) {
   const source = path.join(frontend, "native/dictation-helper");
   const output = path.join(frontend, "dictation-helper");
   const bundle = path.join(output, "Orchestrator.app");
-  const cache = path.join(homedir(), ".ao/build-cache/dictation-helper", arch);
+  const cache = path.join(homedir(), ".ao-dev/build-cache/dictation-helper", arch);
   rmSync(output, { recursive: true, force: true });
   mkdirSync(path.join(bundle, "Contents", "MacOS"), { recursive: true });
   mkdirSync(path.join(bundle, "Contents", "Resources"), { recursive: true });

@@ -165,8 +165,9 @@ npm ci                 # or: npm run dev:warm
 `npm run dev:warm` makes a fresh checkout launchable quickly. When another
 checkout already ran `npm ci` against the same `package-lock.json`, it clones
 that install (copy-on-write) instead of downloading again, then runs the
-`predev` build steps. Its caches live under `~/.ao/warm` and
-`~/.ao/build-cache`. See `AGENTS.md` for its flags.
+`predev` build steps. Its caches live under `~/.ao-dev/warm` and
+`~/.ao-dev/build-cache`, outside AO's own `~/.ao` state, so a worker running
+it on a worker host never writes into that host's AO data. See `AGENTS.md` for its flags.
 
 ### Run in development mode
 

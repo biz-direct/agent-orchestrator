@@ -27,11 +27,11 @@ export const CACHE_SCHEMA = 1;
 export const KEEP_ENTRIES = 3;
 
 export function buildCacheRoot(env = process.env) {
-	return overrideDir(env.AO_BUILD_CACHE_DIR) ?? path.join(homedir(), ".ao", "build-cache", "outputs");
+	return overrideDir(env.AO_BUILD_CACHE_DIR) ?? path.join(homedir(), ".ao-dev", "build-cache", "outputs");
 }
 
 export function warmStoreRoot(env = process.env) {
-	return overrideDir(env.AO_WARM_DIR) ?? path.join(homedir(), ".ao", "warm");
+	return overrideDir(env.AO_WARM_DIR) ?? path.join(homedir(), ".ao-dev", "warm");
 }
 
 // An unexpanded "~/..." (for example from `env VAR=~/x`) must not become a

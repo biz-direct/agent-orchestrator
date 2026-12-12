@@ -133,7 +133,8 @@ export function botHomeSessionIds(sessions: readonly Pick<components["schemas"][
 function toWorkerHostField(
 	workerHost: components["schemas"]["ControllersSessionView"]["workerHost"],
 ): Pick<WorkspaceSession, "workerHost"> {
-	return workerHost ? { workerHost: { name: workerHost.name, state: workerHost.state } } : {};
+	if (!workerHost) return {};
+	return { workerHost: { name: workerHost.name, state: workerHost.state, ...(workerHost.poolChoice ? { poolChoice: workerHost.poolChoice } : {}) } };
 }
 
 /**

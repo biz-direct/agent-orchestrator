@@ -33,10 +33,10 @@ func TestAPIRefusesToRemoveAServerWithLiveWorkers(t *testing.T) {
 	api := newSessionsAPI(t, fake)
 	api.pair(fake)
 	placer := workerhost.NewPlacer(api.registry, appPlacement{})
-	if err := placer.SetDefault(ctx, "vm"); err != nil {
+	if err := placer.SetDefault(ctx, "vm", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := placer.SetProject(ctx, "app", "vm"); err != nil {
+	if err := placer.SetProject(ctx, "app", "vm", nil); err != nil {
 		t.Fatal(err)
 	}
 	worker := api.spawn()
@@ -135,10 +135,10 @@ func TestAPIForgetsAnUnreachableServerWithItsWorkers(t *testing.T) {
 	api := newSessionsAPI(t, fake)
 	api.pair(fake)
 	placer := workerhost.NewPlacer(api.registry, appPlacement{})
-	if err := placer.SetDefault(ctx, "vm"); err != nil {
+	if err := placer.SetDefault(ctx, "vm", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := placer.SetProject(ctx, "app", "vm"); err != nil {
+	if err := placer.SetProject(ctx, "app", "vm", nil); err != nil {
 		t.Fatal(err)
 	}
 	worker := api.spawn()

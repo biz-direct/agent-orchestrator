@@ -7758,7 +7758,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Check a worker host's state now */
+        /** Older name of refreshWorkerHost */
         post: operations["checkWorkerHost"];
         delete?: never;
         options?: never;
@@ -7787,6 +7787,23 @@ export interface paths {
         patch: operations["patchWorkerHostLive"];
         trace?: never;
     };
+    "/api/v1/worker-hosts/{name}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Re-run a worker host's full check now (reachability, identity and protocol, release and update capability, slots, sign-ins) and record it. Concurrent refreshes share one check; one within a few seconds of the last returns the state it recorded */
+        post: operations["refreshWorkerHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/worker-hosts/{name}/update": {
         parameters: {
             query?: never;
@@ -7798,6 +7815,23 @@ export interface paths {
         put?: never;
         /** Tell a worker host to update itself to a checksum-verified release of this fork (this computer's own by default); the update runs on the host and the host's update field reports it. Refused with WORKER_HOST_UPDATE_WOULD_STOP_WORKERS (listing the sessions) when its restart would stop them, unless forced */
         post: operations["updateWorkerHostRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh every worker host now, as refreshWorkerHost does for each, and list them */
+        post: operations["refreshAllWorkerHosts"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10526,6 +10560,19 @@ export interface components {
             /** @description IANA time zone that days and hours are bucketed in. Defaults to UTC. */
             timeZone?: string;
         };
+        ControllersWorkerHostSignIn: {
+            /** @description The command to run on the host to sign in, when one is known. */
+            fix?: string;
+            /** @description github, or the coding agent's id such as claude-code. */
+            id: string;
+            /** @description The sign-in's name for the user, such as GitHub or Claude Code. */
+            label: string;
+            /**
+             * @description unknown: the check failed or the host could not tell.
+             * @enum {string}
+             */
+            state: "signed_in" | "signed_out" | "unknown";
+        };
         ControllersWorkerHostUpdateView: {
             /** Format: date-time */
             finishedAt?: null | string;
@@ -10546,6 +10593,27 @@ export interface components {
             state: "updating" | "succeeded" | "failed";
             /** @description The release being installed. */
             to: string;
+        };
+        ControllersWorkerPoolChoiceView: {
+            /** @description The chosen server's free slots before this worker. */
+            freeSlots: number;
+            /** @description The pool's servers. */
+            pool: string[];
+            /**
+             * @description least_loaded: the server with the largest share of free slots; round_robin: a tie between equally loaded servers, broken by rotating past the one picked last.
+             * @enum {string}
+             */
+            rule: "least_loaded" | "round_robin";
+            /** @description Pool servers that could not take the worker, with why. */
+            skipped: components["schemas"]["ControllersWorkerPoolSkipView"][];
+            /** @description The chosen server's worker limit. */
+            workerLimit: number;
+        };
+        ControllersWorkerPoolSkipView: {
+            /** @description The refusal's error code, such as WORKER_HOST_FULL or WORKER_HOST_UNREACHABLE. */
+            code: string;
+            host: string;
+            reason: string;
         };
         ConversationAccountPayload: {
             authFailureId?: string;
@@ -12597,8 +12665,10 @@ export interface components {
             sessionPrefix: string;
         };
         ProjectWorkerPlacement: {
+            /** @description The servers of the project's pool, when runsOn is "pool". */
+            pool?: string[];
             projectId: string;
-            /** @description "local" for this computer, or a server name. */
+            /** @description "local" for this computer, "pool" for the least-loaded server of pool, or a server name. */
             runsOn: string;
         };
         PromoteQueuedTurnResponse: {
@@ -13620,6 +13690,8 @@ export interface components {
         SessionWorkerHost: {
             /** @description Name this computer saved the worker host under. */
             name: string;
+            /** @description How this server was picked, for a worker placed from a pool of servers. */
+            poolChoice?: components["schemas"]["ControllersWorkerPoolChoiceView"];
             /**
              * @description The host's last known state. While it is unreachable the session's status is its last known one.
              * @enum {string}
@@ -13836,7 +13908,9 @@ export interface components {
             enabled: null | boolean;
         };
         SetWorkerPlacementRequest: {
-            /** @description "local" for this computer, a server name, or for a project "default" to follow the global choice. */
+            /** @description With runsOn "pool": the servers each new worker is placed on, the least-loaded first. */
+            pool?: string[];
+            /** @description "local" for this computer, a server name, "pool" with pool, or for a project "default" to follow the global choice. */
             runsOn: string;
         };
         SettingsResponse: {
@@ -14089,14 +14163,18 @@ export interface components {
             orchestrator: components["schemas"]["OrchestratorResponse"];
         };
         SpawnPlacement: {
+            /** @description The servers the session is placed among, least-loaded first. */
+            pool?: string[];
+            /** @description How the server was picked from the pool, once it was. */
+            poolChoice?: components["schemas"]["ControllersWorkerPoolChoiceView"];
             /**
              * @description The input that decided: an explicit override, no server registered, a session kind or requested output that stays on this computer, a pipeline, attachments, an agent account on this computer, a project with no git origin or a multi-repo workspace, the project's choice, or the global choice.
              * @enum {string}
              */
             reason: "override" | "no_hosts" | "session_kind" | "standalone" | "requested_output" | "pipeline" | "attachments" | "account" | "no_origin" | "workspace" | "project" | "global";
-            /** @description "local" for this computer, or the server's name. */
+            /** @description "local" for this computer, the server's name, or "pool" before a server of pool is picked. */
             runsOn: string;
-            /** @description The server the session runs on; absent on this computer. */
+            /** @description The server the session runs on; absent on this computer and before a pool server is picked. */
             workerHost?: string;
         };
         SpawnPressure: {
@@ -14777,8 +14855,10 @@ export interface components {
             protocolVersion: number;
             /** @description Days a destroyed worker's conversation and branch are kept on the host. */
             retentionDays: number;
+            /** @description The sign-ins the last check observed on the host: GitHub, then each coding agent installed there. Absent until a check reached them since this daemon started, or when the host could not be checked. */
+            signIns?: components["schemas"]["ControllersWorkerHostSignIn"][];
             /**
-             * @description Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated.
+             * @description Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host; signIns says which. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated.
              * @enum {string}
              */
             state: "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
@@ -14798,8 +14878,10 @@ export interface components {
             workerLimit: number;
         };
         WorkerPlacementView: {
-            /** @description "local" for this computer, or a server name. Projects without a choice of their own use it. */
+            /** @description "local" for this computer, "pool" for the least-loaded server of defaultPool, or a server name. Projects without a choice of their own use it. */
             default: string;
+            /** @description The servers of the global pool, when default is "pool". */
+            defaultPool?: string[];
             projects: components["schemas"]["ProjectWorkerPlacement"][];
         };
         WorkspaceBranchResponse: {
@@ -45105,6 +45187,83 @@ export interface operations {
             };
         };
     };
+    refreshWorkerHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     updateWorkerHostRelease: {
         parameters: {
             query?: never;
@@ -45177,6 +45336,44 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    refreshAllWorkerHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListWorkerHostsResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -45356,7 +45553,7 @@ export interface operations {
                 kind?: "worker" | "orchestrator";
                 /** @description Requested deliverable; omitted is code and a PR. */
                 requestedOutput?: "artifact" | "onboarding";
-                /** @description Override: "local" or a server name. */
+                /** @description Override: "local", "pool" or a server name. */
                 workerHost?: string;
                 /** @description The session starts with attached files. */
                 attachments?: boolean;

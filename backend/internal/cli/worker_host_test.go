@@ -38,7 +38,11 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 			_, _ = io.WriteString(w, `{"host":{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote","state":"needs_sign_in","stateReason":"Sign in to GitHub on the server","liveWorkers":2,"workerLimit":3,"retentionDays":30,"idleNoticeMinutes":120}}`)
 		case "GET /api/v1/worker-hosts":
 			_, _ = io.WriteString(w, `{"hosts":[{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote","state":"needs_sign_in","stateReason":"Sign in to GitHub on the server","liveWorkers":2,"workerLimit":3,"retentionDays":30,"idleNoticeMinutes":120}]}`)
-		case "GET /api/v1/worker-hosts/vm", "POST /api/v1/worker-hosts/vm/check", "PATCH /api/v1/worker-hosts/vm":
+		case "POST /api/v1/worker-hosts/refresh":
+			_, _ = io.WriteString(w, `{"hosts":[{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote","state":"needs_sign_in","stateReason":"Sign in to GitHub on the server: run `+"`gh auth login`"+` there","liveWorkers":2,"workerLimit":3,"retentionDays":30,"idleNoticeMinutes":120,"signIns":[{"id":"github","label":"GitHub","state":"signed_out","fix":"gh auth login"},{"id":"claude-code","label":"Claude Code","state":"signed_in","fix":"claude auth login"}]}]}`)
+		case "POST /api/v1/worker-hosts/vm/refresh":
+			_, _ = io.WriteString(w, `{"host":{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote","state":"needs_sign_in","stateReason":"Sign in to Codex on the server","liveWorkers":2,"workerLimit":3,"retentionDays":30,"idleNoticeMinutes":120,"signIns":[{"id":"github","label":"GitHub","state":"signed_in","fix":"gh auth login"},{"id":"codex","label":"Codex","state":"signed_out","fix":"codex login --device-auth"},{"id":"aider","label":"Aider","state":"unknown"}]}}`)
+		case "GET /api/v1/worker-hosts/vm", "PATCH /api/v1/worker-hosts/vm":
 			_, _ = io.WriteString(w, `{"host":{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote","state":"needs_sign_in","stateReason":"Sign in to GitHub on the server","liveWorkers":2,"workerLimit":3,"retentionDays":30,"idleNoticeMinutes":120}}`)
 		case "DELETE /api/v1/worker-hosts/vm":
 			w.WriteHeader(http.StatusNoContent)
@@ -66,7 +70,10 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 			"POST /api/v1/worker-hosts", map[string]any{"name": "vm", "url": "10.0.0.5:3011", "password": "pairpass", "workerLimit": float64(2)}, "needs sign-in"},
 		{"ls", nil, []string{"worker-host", "ls"}, "GET /api/v1/worker-hosts", nil, "needs sign-in  2/3"},
 		{"show", nil, []string{"worker-host", "show", "vm"}, "GET /api/v1/worker-hosts/vm", nil, "Sign in to GitHub on the server"},
-		{"check", nil, []string{"worker-host", "check", "vm"}, "POST /api/v1/worker-hosts/vm/check", nil, "Live workers:  2 of 3"},
+		{"refresh", nil, []string{"worker-host", "refresh", "vm"}, "POST /api/v1/worker-hosts/vm/refresh", nil, "Codex:         signed out; run on the server: codex login --device-auth"},
+		{"refresh lists unchecked sign-ins", nil, []string{"worker-host", "refresh", "vm"}, "POST /api/v1/worker-hosts/vm/refresh", nil, "Aider:         could not be checked"},
+		{"check is refresh", nil, []string{"worker-host", "check", "vm"}, "POST /api/v1/worker-hosts/vm/refresh", nil, "Live workers:  2 of 3"},
+		{"refresh all", nil, []string{"worker-host", "refresh"}, "POST /api/v1/worker-hosts/refresh", nil, "GitHub on vm: signed out; run on the server: gh auth login"},
 		{"set", nil, []string{"worker-host", "set", "vm", "--worker-limit", "5", "--idle-notice", "90m"},
 			"PATCH /api/v1/worker-hosts/vm", map[string]any{"workerLimit": float64(5), "idleNoticeMinutes": float64(90)}, "Idle notice:"},
 		{"rm", nil, []string{"worker-host", "rm", "vm"}, "DELETE /api/v1/worker-hosts/vm", nil, "Removed worker host vm"},
@@ -112,6 +119,7 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 		{"remote spawn of an orchestrator", []string{"spawn", "--worker-host", "vm", "--kind", "orchestrator", "--project", "app", "--name", "task"}},
 		{"removed send subcommand", []string{"worker-host", "send", "vm", "app-1", "--message", "hi"}},
 		{"set without a setting", []string{"worker-host", "set", "vm"}},
+		{"refresh with two names", []string{"worker-host", "refresh", "vm", "lab"}},
 		{"set with a partial minute", []string{"worker-host", "set", "vm", "--idle-notice", "90s"}},
 	} {
 		t.Run(tc.name+" is a usage error", func(t *testing.T) {

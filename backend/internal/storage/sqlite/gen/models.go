@@ -1419,6 +1419,11 @@ type WorkerHostPlacement struct {
 	HostName  sql.NullString
 }
 
+type WorkerHostPlacementPool struct {
+	ProjectID string
+	HostName  string
+}
+
 type WorkerHostProject struct {
 	HostName        string
 	LocalProjectID  string
@@ -1440,6 +1445,7 @@ type WorkerHostSession struct {
 	Snapshot        string
 	SyncedAt        sql.NullTime
 	Gone            int64
+	PoolChoice      string
 }
 
 type WorkspaceRepo struct {

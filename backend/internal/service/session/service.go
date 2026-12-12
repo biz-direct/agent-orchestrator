@@ -235,6 +235,7 @@ type Service struct {
 	preferredAgent func(context.Context) domain.AgentHarness
 	// prMoved tells a live session that another session took its PR.
 	prMoved             PRMovedNotifier
+	remotePROwner       RemotePROwner
 	usageLimits         UsageLimitAdvisor
 	manager             commander
 	terminalTitles      terminalTitleSource
@@ -495,6 +496,14 @@ func (s *Service) SetComputerLoginCheck(check func(ctx context.Context, harness 
 
 // PRMovedNotifier is told when session to takes PR pr from live session from.
 type PRMovedNotifier func(ctx context.Context, from, to domain.SessionID, pr domain.PullRequest)
+
+// RemotePROwner names the live worker on a server whose session owns an open
+// pull request, if any.
+type RemotePROwner func(ctx context.Context, prURL string) (domain.SessionID, bool)
+
+// SetRemotePROwner wires the lookup of PRs that workers on servers own, so
+// a claim here cannot leave a PR with two owners.
+func (s *Service) SetRemotePROwner(owner RemotePROwner) { s.remotePROwner = owner }
 
 // SetPRMovedNotifier wires the notice sent to a session whose PR was claimed
 // by another session.
