@@ -165,3 +165,13 @@ func (s *Store) ListDelegatedSessions(ctx context.Context) ([]domain.SessionID, 
 	}
 	return out, nil
 }
+
+// IsSessionDelegated reports whether another AO daemon started the session,
+// that is whether it is a remote worker on this worker host.
+func (s *Store) IsSessionDelegated(ctx context.Context, id domain.SessionID) (bool, error) {
+	delegated, err := s.qr.IsSessionDelegated(ctx, string(id))
+	if err != nil {
+		return false, errors.Errorf("read whether session %s is delegated: %w", id, err)
+	}
+	return delegated, nil
+}

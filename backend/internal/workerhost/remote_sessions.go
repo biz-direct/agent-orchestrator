@@ -378,7 +378,9 @@ type SpawnInput struct {
 	IssueID         string
 	ApprovalMode    string
 	TrackerProvider string
-	// TerminateOnPRMerge nil follows the project's setting, as on this computer.
+	// TerminateOnPRMerge nil follows this computer's project setting, then its
+	// daemon-wide default, then ends the worker once its PR work is over (see
+	// remoteTerminateOnPRMerge).
 	TerminateOnPRMerge *bool
 	FastMode           bool
 	AutoCompactWindow  string
@@ -426,9 +428,11 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	if in.DisplayName != "" {
 		request["displayNameExplicit"] = true
 	}
-	if in.TerminateOnPRMerge != nil {
-		request["terminateOnPrMerge"] = *in.TerminateOnPRMerge
+	terminate, err := s.remoteTerminateOnPRMerge(ctx, in)
+	if err != nil {
+		return RemoteSession{}, err
 	}
+	request["terminateOnPrMerge"] = terminate
 	if in.FastMode {
 		request["fastMode"] = true
 	}

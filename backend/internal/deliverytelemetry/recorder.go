@@ -41,6 +41,9 @@ const (
 	EndKilled EndReason = "killed"
 	// EndPRMerged is the teardown after the session's PRs merged.
 	EndPRMerged EndReason = "pr_merged"
+	// EndPRClosed is the teardown of a remote worker after all of its PRs
+	// were closed without merging.
+	EndPRClosed EndReason = "pr_closed"
 	// EndIssueClosed is the teardown after the tracker issue was closed.
 	EndIssueClosed EndReason = "issue_closed"
 	// EndRuntimeDied is the reaper finding the runtime conclusively dead.
@@ -163,7 +166,7 @@ func sessionOutcome(reason EndReason, activity domain.ActivityState, hadPR, done
 	switch {
 	case reason == EndRuntimeDied:
 		return OutcomeFailed
-	case reason == EndPRMerged || hadPR:
+	case reason == EndPRMerged || reason == EndPRClosed || hadPR:
 		return OutcomePROpened
 	case reason == EndIssueClosed || doneReported:
 		return OutcomeCompleted
