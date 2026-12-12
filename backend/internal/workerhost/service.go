@@ -30,9 +30,9 @@ var (
 var (
 	hostNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	tokenPattern    = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	// reservedHostNames are placement keywords: "local" is this computer and
-	// "default" follows the global setting.
-	reservedHostNames = map[string]bool{"local": true, "default": true}
+	// reservedHostNames are placement keywords: "local" is this computer,
+	// "default" follows the global setting and "pool" picks from a pool.
+	reservedHostNames = map[string]bool{"local": true, "default": true, "pool": true}
 )
 
 // LocalProject is what a worker host needs to know about a local project.
@@ -111,6 +111,10 @@ type Service struct {
 	pairMu sync.Mutex
 	// slots enforces each host's worker limit across concurrent spawns.
 	slots slots
+	// rotation breaks ties between equally loaded pool servers.
+	rotation poolRotation
+	// requests keeps the server a pool spawn's request id went to.
+	requests poolRequests
 
 	mirrorOnce sync.Once
 	mirror     *mirror

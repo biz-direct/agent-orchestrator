@@ -56,3 +56,6 @@ func (f *FakeHost) Spawned() []map[string]any {
 	defer f.host.mu.Unlock()
 	return append([]map[string]any(nil), f.host.spawned...)
 }
+
+// ClearSessions empties the host of workers.
+func (f *FakeHost) ClearSessions() { f.host.set(func(h *fakeHost) { h.sessions = nil }) }

@@ -166,8 +166,17 @@ export type SessionParking = {
 /** A paired server's health, as the daemon reports it for a remote worker's host. */
 export type WorkerHostState = "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
 
+/** How a remote worker's server was picked from a pool of servers. */
+export type WorkerPoolChoice = {
+	pool: string[];
+	rule: "least_loaded" | "round_robin";
+	freeSlots: number;
+	workerLimit: number;
+	skipped: { host: string; code: string; reason: string }[];
+};
+
 /** The server a remote worker runs on: a worker host this Mac started it on. */
-export type SessionWorkerHost = { name: string; state: WorkerHostState };
+export type SessionWorkerHost = { name: string; state: WorkerHostState; poolChoice?: WorkerPoolChoice };
 
 export type WorkspaceSession = {
 	workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";

@@ -95,6 +95,8 @@ type fakeHost struct {
 	// URL of every clone request.
 	cloneRefusals map[string]string
 	cloneAttempts []string
+	// spawnRefusal, when set, is how the host answers a session request.
+	spawnRefusal *RemoteError
 }
 
 // set changes the fake host's state under its lock.
@@ -225,13 +227,16 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			return
 		}
 		f.mu.Lock()
-		bad := f.badCredential
+		bad, id := f.badCredential, f.identity
 		f.mu.Unlock()
+		if id == "" {
+			id = testHostID
+		}
 		if bad {
-			write(w, http.StatusOK, map[string]any{"hostId": testHostID, "token": "short"})
+			write(w, http.StatusOK, map[string]any{"hostId": id, "token": "short"})
 			return
 		}
-		write(w, http.StatusOK, map[string]any{"hostId": testHostID, "token": testToken})
+		write(w, http.StatusOK, map[string]any{"hostId": id, "token": testToken})
 	})
 	// The real list returns project summaries, which carry no origin; only the
 	// project details do.
@@ -333,6 +338,11 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.calls = append(f.calls, "spawn")
 		if r.Header.Get(domain.WorkerPlacementHeader) == "1" {
 			f.placed = append(f.placed, "spawn")
+		}
+		if refusal := f.spawnRefusal; refusal != nil {
+			f.mu.Unlock()
+			write(w, refusal.Status, map[string]any{"code": refusal.Code, "message": refusal.Message})
+			return
 		}
 		early := f.listOnArrival
 		f.mu.Unlock()

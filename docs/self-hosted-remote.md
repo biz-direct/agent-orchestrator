@@ -385,6 +385,26 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   spawns racing for the last slot start one worker. Lowering the limit below
   the live count stops nothing; it only refuses new workers until enough end.
   The retention and idle-notice periods are enforced in later releases.
+- Placement can name a pool of servers instead of one, globally or per project
+  (`ao worker-host placement set pool vm big [--project <id>]`, or Settings >
+  Servers and project settings). Each new worker goes to the pool server with
+  the largest share of free slots; equally loaded servers take turns. Servers
+  that are unreachable, need sign-in or an update, or are full are skipped, and
+  the spawn result and the session say which server was chosen and why. When
+  no pool server can take the worker the spawn is refused with
+  `WORKER_HOST_POOL_UNAVAILABLE`, giving every server's reason. A server
+  that fails before any worker can exist there (it cannot clone the
+  project or take the rules, or refuses the session request with an answer
+  that proves nothing started, such as a rejected credential or a workspace
+  it rolled back) is skipped for the next one and is picked only as a last
+  resort for the next two minutes. Any other failure, including no answer,
+  a server error, or a request the server says is already starting, is
+  reported rather than retried elsewhere, so a worker is never doubled. A
+  retried request with the same client request id returns the worker the
+  first attempt started, or goes back to the same server. A restore
+  always goes back to the server that holds the worker.
+  `ao spawn --worker-host pool` uses the project's pool, else the global pool,
+  else every server.
 - Hosts live in the AO database. The password is exchanged for a scoped
   credential kept in `worker-host-credentials.json` in the AO data directory
   with owner-only access; it is never in the database, an API response or a log

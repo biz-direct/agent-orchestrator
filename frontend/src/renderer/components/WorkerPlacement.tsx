@@ -1,4 +1,4 @@
-import { Laptop, Server } from "@/components/app-icons";
+import { Laptop, Layers, Server } from "@/components/app-icons";
 import { ProjectSettingsSection } from "@aoagents/product-ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
@@ -13,6 +13,7 @@ import { serverStateDetail, serverStateLabel, useServersQuery, type WorkerHost }
 import { SettingsOptionMenu, type SettingsOption } from "./settings/SettingsOptionMenu";
 import { SettingsRow } from "./settings/SettingsRow";
 import { SettingsSection } from "./settings/SettingsSection";
+import { Switch } from "./ui/switch";
 
 /**
  * Fork: where development work runs, this computer or a server (spec #78,
@@ -28,6 +29,11 @@ type PlacementReason = SpawnPlacement["reason"];
 export const RUNS_ON_LOCAL = "local";
 /** A project's keyword for following the global choice. */
 export const RUNS_ON_DEFAULT = "default";
+/** The keyword for the least-loaded server of a pool. */
+export const RUNS_ON_POOL = "pool";
+
+/** A placement choice as the daemon saves it. */
+type PlacementChoice = { runsOn: string; pool?: string[] };
 
 export const workerPlacementQueryKey = ["worker-placement"] as const;
 const resolveQueryKey = ["worker-placement", "resolve"] as const;
@@ -117,18 +123,29 @@ function serverOptionLabel(host: WorkerHost, t: TFunction): string {
 }
 
 /**
- * This computer first, then each server. Servers are disabled when the
- * session cannot leave this computer (`localOnly`, which heads them) or, with
- * `disableUnavailable`, when the server takes no new work.
+ * This computer first, then, with `pool`, the pool of servers, then each
+ * server. Servers are disabled when the session cannot leave this computer
+ * (`localOnly`, which heads them) or, with `disableUnavailable`, when the
+ * server takes no new work (the pool when none of its servers does).
  */
-export function placementOptions(hosts: WorkerHost[], t: TFunction, { localOnly, disableUnavailable }: { localOnly?: string; disableUnavailable?: boolean } = {}): SettingsOption<string>[] {
+export function placementOptions(hosts: WorkerHost[], t: TFunction, { localOnly, disableUnavailable, pool }: { localOnly?: string; disableUnavailable?: boolean; pool?: boolean } = {}): SettingsOption<string>[] {
+	const group = localOnly ?? t("workerPlacement.servers");
 	return [
 		{ value: RUNS_ON_LOCAL, label: thisComputerLabel(t), icon: <Laptop aria-hidden="true" className="size-icon-sm shrink-0" /> },
+		...(pool
+			? [{
+				value: RUNS_ON_POOL,
+				label: t("workerPlacement.pool"),
+				icon: <Layers aria-hidden="true" className="size-icon-sm shrink-0" />,
+				group,
+				disabled: Boolean(localOnly) || (disableUnavailable && hosts.every(serverTakesNoWork)),
+			}]
+			: []),
 		...hosts.map((host) => ({
 			value: host.name,
 			label: serverOptionLabel(host, t),
 			icon: <Server aria-hidden="true" className="size-icon-sm shrink-0" />,
-			group: localOnly ?? t("workerPlacement.servers"),
+			group,
 			disabled: Boolean(localOnly) || (disableUnavailable && serverTakesNoWork(host)),
 		})),
 	];
@@ -141,14 +158,31 @@ function chosenServerNote(hosts: WorkerHost[], runsOn: string | undefined, t: TF
 	return t("workerPlacement.serverUnavailable", { name: host.name, state: serverStateLabel(host.state, t), detail: serverStateDetail(host, t) ?? "" }).trim();
 }
 
+/** What a pool whose servers all take no new work needs said, or how a pool picks. */
+function poolNote(hosts: WorkerHost[], pool: string[], t: TFunction): string {
+	const members = hosts.filter((host) => pool.includes(host.name));
+	return members.length > 0 && members.every(serverTakesNoWork) ? t("workerPlacement.poolUnavailable") : t("workerPlacement.poolNote");
+}
+
+/** "Pool: vm, big", for a choice that follows a pool. */
+function poolLabel(pool: string[] | undefined, t: TFunction): string {
+	return t("workerPlacement.poolOf", { servers: (pool ?? []).join(", ") });
+}
+
+/** The pool a choice of the pool starts with: the saved one, else every server. */
+function startingPool(saved: string[] | undefined, hosts: WorkerHost[]): string[] {
+	return saved && saved.length > 0 ? saved : hosts.map((host) => host.name).sort();
+}
+
 /** Saves a placement choice and refreshes everything decided from it. */
 function useSavePlacement(path: "default" | { projectId: string }) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async (runsOn: string) => {
+		mutationFn: async (choice: PlacementChoice) => {
+			const body = choice.runsOn === RUNS_ON_POOL ? { runsOn: choice.runsOn, pool: choice.pool } : { runsOn: choice.runsOn };
 			const { data, error } = path === "default"
-				? await apiClient.PUT("/api/v1/worker-placement/default", { body: { runsOn } })
-				: await apiClient.PUT("/api/v1/worker-placement/projects/{projectId}", { params: { path: { projectId: path.projectId } }, body: { runsOn } });
+				? await apiClient.PUT("/api/v1/worker-placement/default", { body })
+				: await apiClient.PUT("/api/v1/worker-placement/projects/{projectId}", { params: { path: { projectId: path.projectId } }, body });
 			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
@@ -169,6 +203,34 @@ function RowNotes({ note, error }: { note?: string; error?: Error | null }) {
 }
 
 /**
+ * One row per server with a switch that puts it in the pool or takes it out.
+ * The last server stays: a pool needs one.
+ */
+function PoolServerRows({ hosts, pool, disabled, onChange }: { hosts: WorkerHost[]; pool: string[]; disabled: boolean; onChange: (pool: string[]) => void }) {
+	const { t } = useTranslation();
+	return hosts.map((host) => {
+		const member = pool.includes(host.name);
+		return (
+			<SettingsRow
+				key={host.name}
+				className="rounded-none"
+				icon={Server}
+				label={host.name}
+				description={serverTakesNoWork(host) ? serverStateLabel(host.state, t) : undefined}
+				data-testid={`worker-placement-pool-${host.name}`}
+			>
+				<Switch
+					aria-label={t("workerPlacement.poolMember", { name: host.name })}
+					checked={member}
+					disabled={disabled || (member && pool.length === 1)}
+					onCheckedChange={(on) => onChange(on ? [...pool, host.name].sort() : pool.filter((name) => name !== host.name))}
+				/>
+			</SettingsRow>
+		);
+	});
+}
+
+/**
  * Settings › Servers: where projects without a choice of their own run
  * development work. Shown only with a server registered.
  */
@@ -177,8 +239,11 @@ export function GlobalWorkerPlacementSection({ hosts }: { hosts: WorkerHost[] })
 	const settings = useWorkerPlacementSettings(hosts.length > 0);
 	const save = useSavePlacement("default");
 	if (hosts.length === 0) return null;
-	const current = save.isPending ? save.variables : settings.data?.default;
-	const options = placementOptions(hosts, t);
+	const current = save.isPending ? save.variables.runsOn : settings.data?.default;
+	const pool = (save.isPending ? save.variables.pool : settings.data?.defaultPool) ?? [];
+	const inPool = current === RUNS_ON_POOL;
+	const options = placementOptions(hosts, t, { pool: hosts.length > 1 || inPool });
+	const busy = settings.isPending || save.isPending;
 	return (
 		<SettingsSection title={t("workerPlacement.title")} sectionId="worker-placement" grouped>
 			<div className="flex w-full flex-col" data-testid="global-worker-placement">
@@ -188,12 +253,13 @@ export function GlobalWorkerPlacementSection({ hosts }: { hosts: WorkerHost[] })
 						value={current ?? ""}
 						options={options}
 						placeholder={settings.isPending ? t("common.loading") : undefined}
-						disabled={settings.isPending || save.isPending}
-						onChange={(value) => save.mutate(value)}
+						disabled={busy}
+						onChange={(value) => save.mutate({ runsOn: value, pool: value === RUNS_ON_POOL ? startingPool(settings.data?.defaultPool, hosts) : undefined })}
 					/>
 				</SettingsRow>
-				<RowNotes note={chosenServerNote(hosts, current, t)} error={save.error ?? settings.error} />
+				<RowNotes note={inPool ? poolNote(hosts, pool, t) : chosenServerNote(hosts, current, t)} error={save.error ?? settings.error} />
 			</div>
+			{inPool ? <PoolServerRows hosts={hosts} pool={pool} disabled={busy} onChange={(next) => save.mutate({ runsOn: RUNS_ON_POOL, pool: next })} /> : null}
 		</SettingsSection>
 	);
 }
@@ -210,19 +276,24 @@ export function ProjectWorkerPlacementSettings({ projectId }: { projectId: strin
 	const resolved = useResolvedPlacement(hosts.length > 0 ? { projectId } : undefined);
 	const save = useSavePlacement({ projectId });
 	if (hosts.length === 0) return null;
-	const own = settings.data?.projects.find((project) => project.projectId === projectId)?.runsOn;
-	const current = save.isPending ? save.variables : settings.data ? own ?? RUNS_ON_DEFAULT : undefined;
+	const ownChoice = settings.data?.projects.find((project) => project.projectId === projectId);
+	const current = save.isPending ? save.variables.runsOn : settings.data ? ownChoice?.runsOn ?? RUNS_ON_DEFAULT : undefined;
+	const pool = (save.isPending ? save.variables.pool : ownChoice?.pool) ?? [];
+	const inPool = current === RUNS_ON_POOL;
 	const globalChoice = settings.data?.default ?? RUNS_ON_LOCAL;
-	const globalLabel = globalChoice === RUNS_ON_LOCAL ? thisComputerLabel(t) : globalChoice;
+	const globalLabel = globalChoice === RUNS_ON_LOCAL
+		? thisComputerLabel(t)
+		: globalChoice === RUNS_ON_POOL ? poolLabel(settings.data?.defaultPool, t) : globalChoice;
 	// A project a server can never run (no git origin, a multi-repo workspace)
 	// lists the servers, disabled under the reason.
 	const reason = resolved.data?.reason;
 	const neverOnServer = reason === "no_origin" || reason === "workspace" ? localOnlyReason(reason, t) : undefined;
 	const options: SettingsOption<string>[] = [
 		{ value: RUNS_ON_DEFAULT, label: t("workerPlacement.followGlobal", { choice: globalLabel }) },
-		...placementOptions(hosts, t, { localOnly: neverOnServer }),
+		...placementOptions(hosts, t, { localOnly: neverOnServer, pool: hosts.length > 1 || inPool }),
 	];
-	const note = chosenServerNote(hosts, current === RUNS_ON_DEFAULT ? globalChoice : current, t)
+	const busy = settings.isPending || save.isPending;
+	const note = (inPool ? poolNote(hosts, pool, t) : chosenServerNote(hosts, current === RUNS_ON_DEFAULT ? globalChoice : current, t))
 		?? (reason === "pipeline" ? t("workerPlacement.pipelineNote") : undefined);
 	return (
 		<ProjectSettingsSection title={t("workerPlacement.title")} grouped>
@@ -233,12 +304,13 @@ export function ProjectWorkerPlacementSettings({ projectId }: { projectId: strin
 						value={current ?? ""}
 						options={options}
 						placeholder={settings.isPending ? t("common.loading") : undefined}
-						disabled={settings.isPending || save.isPending}
-						onChange={(value) => save.mutate(value)}
+						disabled={busy}
+						onChange={(value) => save.mutate({ runsOn: value, pool: value === RUNS_ON_POOL ? startingPool(ownChoice?.pool, hosts) : undefined })}
 					/>
 				</SettingsRow>
 				<RowNotes note={neverOnServer ?? note} error={save.error ?? settings.error} />
 			</div>
+			{inPool && !neverOnServer ? <PoolServerRows hosts={hosts} pool={pool} disabled={busy} onChange={(next) => save.mutate({ runsOn: RUNS_ON_POOL, pool: next })} /> : null}
 		</ProjectSettingsSection>
 	);
 }
@@ -271,7 +343,7 @@ export function RunsOnPicker({ projectId, pick, onPick, attachments, account, pi
 	}, [localOnly, pickedServer, onPick]);
 	if (hosts.length === 0 || !resolved.data) return null;
 	const value = localOnly ? RUNS_ON_LOCAL : pick ?? resolved.data.runsOn;
-	const options = placementOptions(hosts, t, { localOnly, disableUnavailable: true });
+	const options = placementOptions(hosts, t, { localOnly, disableUnavailable: true, pool: hosts.length > 1 || value === RUNS_ON_POOL });
 	const selected = options.find((option) => option.value === value);
 	return (
 		<SettingsOptionMenu
@@ -291,7 +363,9 @@ export function RunsOnPicker({ projectId, pick, onPick, attachments, account, pi
 				<span className="inline-flex min-w-0 items-center gap-1.5" data-testid="runs-on-trigger">
 					{value === RUNS_ON_LOCAL
 						? <Laptop aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
-						: <Server aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
+						: value === RUNS_ON_POOL
+							? <Layers aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+							: <Server aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 					<span className="min-w-0 truncate">{option?.label ?? value}</span>
 				</span>
 			)}
