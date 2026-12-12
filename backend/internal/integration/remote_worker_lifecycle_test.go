@@ -182,9 +182,8 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 
 // A destroyed remote worker is deleted with its local branch once the
 // retention period a controller asks for has passed since its destruction,
-// whether its PR ended it or it was killed by hand. A branch with commits no
-// remote has is kept, so code that exists nowhere else is never lost. Local
-// workers and workers within retention are kept.
+// whether its PR ended it or it was killed by hand. A pruned branch can be
+// deleted at its merged PR head. Extra local commits keep the branch.
 func TestExpireDelegatedDeletesRemoteWorkersPastRetentionWithTheirBranch(t *testing.T) {
 	st := newStack(t)
 	ctx := context.Background()
@@ -204,23 +203,68 @@ func TestExpireDelegatedDeletesRemoteWorkersPastRetentionWithTheirBranch(t *test
 		t.Fatal(err)
 	}
 	merged := spawnWorker(t, st, "merged", true)
+	ahead := spawnWorker(t, st, "ahead", true)
+	stacked := spawnWorker(t, st, "stacked", true)
 	killed := spawnWorker(t, st, "killed", true)
 	unpushed := spawnWorker(t, st, "unpushed", true)
 	unchecked := spawnWorker(t, st, "unchecked", true)
 	local := spawnWorker(t, st, "local", false)
-	for _, branch := range []string{"merged", "killed", "unpushed", "local"} {
+	for _, branch := range []string{"killed", "unpushed", "local"} {
 		gitIn(t, repo, "branch", branch)
 	}
+	gitIn(t, repo, "switch", "-qc", "merged")
+	if err := os.WriteFile(filepath.Join(repo, "feature.txt"), []byte("feature\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "add", "feature.txt")
+	gitIn(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "feature")
+	mergedHead := gitIn(t, repo, "rev-parse", "HEAD")
+	gitIn(t, repo, "branch", "ahead")
+	gitIn(t, repo, "push", "-q", "origin", "merged", "ahead")
+	gitIn(t, repo, "switch", "-q", "main")
+	gitIn(t, repo, "merge", "--squash", "merged")
+	gitIn(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "squash merge")
+	mergeCommit := gitIn(t, repo, "rev-parse", "HEAD")
+	gitIn(t, repo, "push", "-q", "origin", "main")
+	gitIn(t, repo, "push", "-q", "origin", "--delete", "merged", "ahead")
+	if got := gitIn(t, repo, "rev-list", "--count", "refs/heads/merged", "--not", "--remotes"); got != "1" {
+		t.Fatalf("squash-merged commit must be absent from remote-tracking history, got %s", got)
+	}
+	gitIn(t, repo, "switch", "-qc", "stacked")
+	if err := os.WriteFile(filepath.Join(repo, "stacked.txt"), []byte("stacked change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "add", "stacked.txt")
+	gitIn(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "stacked change")
+	stackedHead := gitIn(t, repo, "rev-parse", "HEAD")
+	gitIn(t, repo, "switch", "-qc", "stack-base", "main")
+	gitIn(t, repo, "merge", "--squash", "stacked")
+	gitIn(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "squash into stack base")
+	stackedMerge := gitIn(t, repo, "rev-parse", "HEAD")
+	gitIn(t, repo, "push", "-q", "origin", "stacked", "stack-base")
+	gitIn(t, repo, "push", "-q", "origin", "--delete", "stacked")
+	gitIn(t, origin, "update-ref", "-d", "refs/heads/stack-base", stackedMerge)
+	if got := gitIn(t, repo, "rev-parse", "refs/remotes/origin/stack-base"); got != stackedMerge {
+		t.Fatalf("expected a stale remote-tracking ref to the stacked merge, got %s", got)
+	}
+	gitIn(t, repo, "switch", "-q", "ahead")
+	gitIn(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "work after merge")
 	gitIn(t, repo, "switch", "-q", "unpushed")
 	gitIn(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "work on no remote")
 	gitIn(t, repo, "switch", "-q", "main")
-	// A ref to a missing object: it resolves, but its commits cannot be listed.
-	brokenRef := filepath.Join(repo, ".git", "refs", "heads", "unchecked")
-	if err := os.WriteFile(brokenRef, []byte("0123456789abcdef0123456789abcdef01234567\n"), 0o644); err != nil {
-		t.Fatal(err)
+	for _, pr := range []domain.PullRequest{
+		{URL: "pr1", Number: 1, SessionID: merged, Merged: true, SourceBranch: "merged", HeadSHA: mergedHead, TargetBranch: "main", MergeCommitSHA: mergeCommit},
+		{URL: "pr2", Number: 2, SessionID: ahead, Merged: true, SourceBranch: "ahead", HeadSHA: mergedHead, TargetBranch: "main", MergeCommitSHA: mergeCommit},
+		{URL: "pr3", Number: 3, SessionID: stacked, Merged: true, SourceBranch: "stacked", HeadSHA: stackedHead, TargetBranch: "stack-base", MergeCommitSHA: stackedMerge},
+	} {
+		if err := st.store.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.lcm.ApplyPRObservation(ctx, pr.SessionID, ports.PRObservation{Fetched: true, URL: pr.URL, Number: pr.Number, Merged: true}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	observePR(t, st, merged, ports.PRObservation{URL: "pr1", Number: 1, Merged: true})
-	for _, id := range []domain.SessionID{killed, unpushed, unchecked, local} {
+	for _, id := range []domain.SessionID{killed, unpushed, local} {
 		if _, err := st.sm.Kill(ctx, id); err != nil {
 			t.Fatal(err)
 		}
@@ -241,17 +285,29 @@ func TestExpireDelegatedDeletesRemoteWorkersPastRetentionWithTheirBranch(t *test
 	for _, e := range expired {
 		deleted[e.ID], reasons[e.ID] = e.Deleted, e.Reason
 	}
-	if len(expired) != 4 || !deleted[merged] || !deleted[killed] || !deleted[unpushed] || !deleted[unchecked] {
+	if len(expired) != 5 || !deleted[merged] || !deleted[ahead] || !deleted[stacked] || !deleted[killed] || !deleted[unpushed] {
 		t.Fatalf("every destroyed remote worker expires: %+v", expired)
 	}
-	if reasons[merged] != "" || reasons[killed] != "" || !strings.Contains(reasons[unpushed], "commits that are on no remote") ||
-		!strings.Contains(reasons[unchecked], "could not check") {
-		t.Fatalf("only the unpushed and unchecked branches are kept, and say why: %+v", expired)
+	if reasons[merged] != "" || reasons[killed] != "" || !strings.Contains(reasons[ahead], "branch ahead kept") ||
+		!strings.Contains(reasons[stacked], "branch stacked kept") || !strings.Contains(reasons[unpushed], "commits that are on no remote") {
+		t.Fatalf("branches without verified remote copies are kept, and say why: %+v", expired)
+	}
+	// A ref to a missing object: it resolves, but its commits cannot be listed.
+	brokenRef := filepath.Join(repo, ".git", "refs", "heads", "unchecked")
+	if err := os.WriteFile(brokenRef, []byte("0123456789abcdef0123456789abcdef01234567\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.sm.Kill(ctx, unchecked); err != nil {
+		t.Fatal(err)
+	}
+	expired, err = st.sm.ExpireDelegated(ctx, time.Nanosecond)
+	if err != nil || len(expired) != 1 || expired[0].ID != unchecked || !expired[0].Deleted || !strings.Contains(expired[0].Reason, "could not check") {
+		t.Fatalf("the unchecked worker expires and reports why its branch was kept: %+v, %v", expired, err)
 	}
 	if _, err := os.Stat(brokenRef); err != nil {
 		t.Fatalf("a branch whose check fails is kept: %v", err)
 	}
-	for _, id := range []domain.SessionID{merged, killed, unpushed, unchecked} {
+	for _, id := range []domain.SessionID{merged, ahead, stacked, killed, unpushed, unchecked} {
 		if _, ok, _ := st.store.GetSession(ctx, id); ok {
 			t.Fatalf("%s is still on the host", id)
 		}
@@ -259,7 +315,7 @@ func TestExpireDelegatedDeletesRemoteWorkersPastRetentionWithTheirBranch(t *test
 	if _, ok, _ := st.store.GetSession(ctx, local); !ok {
 		t.Fatal("a local worker is never expired")
 	}
-	if got := gitIn(t, repo, "branch", "--format=%(refname:short)"); got != "local\nmain\nunchecked\nunpushed" {
-		t.Fatalf("branches left = %q, want local, main, unchecked and unpushed", got)
+	if got := gitIn(t, repo, "branch", "--format=%(refname:short)"); got != "ahead\nlocal\nmain\nstack-base\nstacked\nunchecked\nunpushed" {
+		t.Fatalf("branches left = %q, want ahead, local, main, stack-base, stacked, unchecked and unpushed", got)
 	}
 }

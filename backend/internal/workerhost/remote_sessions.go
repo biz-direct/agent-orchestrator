@@ -435,8 +435,7 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		Session     json.RawMessage `json:"session"`
 	}
 	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), headers, body, &restored); err != nil {
-		var remote *RemoteError
-		if errors.As(err, &remote) && remote.Status == http.StatusNotFound {
+		if remoteSessionNotFound(err) {
 			return RemoteSession{}, "", goneRefusal(host, s.recordGone(ctx, worker))
 		}
 		return RemoteSession{}, "", forwardFailure(err)
@@ -444,6 +443,11 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 	worker = s.recordSnapshot(ctx, worker, restored.Session)
 	s.recount(ctx, c, host.Name)
 	return s.remoteSessionOf(worker, hostState(host)), restored.RestoreMode, nil
+}
+
+func remoteSessionNotFound(err error) bool {
+	var remote *RemoteError
+	return errors.As(err, &remote) && remote.Status == http.StatusNotFound && remote.Code == "SESSION_NOT_FOUND"
 }
 
 func refuseUnreachable(host domain.WorkerHost) error {

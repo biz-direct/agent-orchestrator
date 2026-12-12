@@ -1655,8 +1655,8 @@ type ExpireDelegatedSessionsRequest struct {
 type ExpiredDelegatedSession struct {
 	SessionID    domain.SessionID `json:"sessionId"`
 	TerminatedAt time.Time        `json:"terminatedAt"`
-	Deleted      bool             `json:"deleted" description:"True when the session and its local branch were deleted."`
-	Reason       string           `json:"reason,omitempty" description:"Why the session was kept for now, tried again on the next pass; or, for a deleted session, why its local branch was kept (commits on no remote)."`
+	Deleted      bool             `json:"deleted" description:"True when the session was deleted. Its local branch may have been kept."`
+	Reason       string           `json:"reason,omitempty" description:"Why the session or its local branch was kept."`
 }
 
 // ExpireDelegatedSessionsResponse is the body of POST /api/v1/sessions/expire-delegated.

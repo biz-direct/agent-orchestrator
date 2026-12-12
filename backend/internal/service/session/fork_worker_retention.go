@@ -30,8 +30,8 @@ type ExpiredDelegatedSession struct {
 // ExpireDelegated permanently deletes, with their local branch, the sessions
 // a controller placed here that were terminated at least retention ago. A
 // delete refused now, such as for a worktree with uncommitted changes, is
-// reported and left for a later pass; a branch with commits on no remote is
-// kept and reported.
+// reported and left for a later pass. Branches are deleted when their commits
+// are on a remote or their tip matches a PR whose merge commit is on the remote.
 func (s *Service) ExpireDelegated(ctx context.Context, retention time.Duration) ([]ExpiredDelegatedSession, error) {
 	lister, ok := s.store.(terminatedDelegatedLister)
 	deleter, canDelete := s.manager.(sessionAndBranchDeleter)
