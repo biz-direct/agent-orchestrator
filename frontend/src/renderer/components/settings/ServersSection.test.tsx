@@ -142,6 +142,17 @@ describe("ServersSection", () => {
 		expect(await screen.findByTestId("server-slots")).toHaveTextContent("1 of 2 workers");
 	});
 
+	it("sends no worker limit when the field is left as it is, so pairing a server again keeps its limit", async () => {
+		listing([host({ workerLimit: 4 })]);
+		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: { host: host({ workerLimit: 4 }) } } as never);
+		renderSection();
+		const form = await openAddForm();
+		fireEvent.click(form.getByRole("button", { name: "Add server" }));
+		await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/worker-hosts", {
+			body: { name: "build-box", url: "192.168.68.90:3011", password: "secret" },
+		}));
+	});
+
 	it.each([
 		["WORKER_HOST_PASSWORD_REJECTED", "Connection password", "The server rejected this password. Copy the Password line that ao remote --show-password prints on the server; a pairing code does not work here."],
 		["WORKER_HOST_UNREACHABLE", "Address", "No AO server answered at this address. Check the address and that AO is running there."],
@@ -624,7 +635,9 @@ describe("ServersSection request path", () => {
 		// No credential header: the daemon's loopback API takes none, and the
 		// password travels only in the body, as the CLI sends it.
 		expect(post.headers.get("Authorization")).toBeNull();
-		expect(JSON.parse(await post.text())).toEqual({ name: "build-box", url: "192.168.68.90:3011", password: "secret", workerLimit: 3 });
+		// The limit was left as it is, so none is sent: the daemon gives a new
+		// server its default and a paired one keeps its own.
+		expect(JSON.parse(await post.text())).toEqual({ name: "build-box", url: "192.168.68.90:3011", password: "secret" });
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 	});
 

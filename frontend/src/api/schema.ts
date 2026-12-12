@@ -14958,7 +14958,7 @@ export interface components {
             lastUpdatedAt?: null | string;
             /** @description The release that update installed. */
             lastUpdatedTo?: string;
-            /** @description Live worker sessions on the host, whoever started them. */
+            /** @description Live worker sessions on the host, whoever started them, counted as the worker limit counts them: from the newest listing, refreshed after each spawn, restore and stop from this computer and at each health check. */
             liveWorkers: number;
             name: string;
             /** @description This computer's projects linked to a copy on the host; POST /api/v1/worker-hosts/{name}/projects/{projectId}/reset removes a copy, and the project's next spawn there clones it again. */
@@ -14986,7 +14986,7 @@ export interface components {
             url: string;
             /** @description The release the host last reported; absent until it is checked, or for an unversioned build. */
             version?: string;
-            /** @description Most live workers the host may run. */
+            /** @description Most live workers the host may run. This computer's setting for the host, its only source: changed only by pairing with a limit or a settings change; the host keeps none. */
             workerLimit: number;
         };
         WorkerPlacementView: {

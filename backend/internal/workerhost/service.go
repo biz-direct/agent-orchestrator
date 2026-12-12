@@ -120,6 +120,8 @@ type Service struct {
 	pairMu sync.Mutex
 	// slots enforces each host's worker limit across concurrent spawns.
 	slots slots
+	// counts is each host's newest live-worker count.
+	counts liveCounts
 	// rotation breaks ties between equally loaded pool servers.
 	rotation poolRotation
 	// requests keeps the server a pool spawn's request id went to.
@@ -229,6 +231,9 @@ type HostView struct {
 // release and its last update.
 func (s *Service) view(ctx context.Context, h domain.WorkerHost) HostView {
 	v := viewOf(h)
+	if n, ok := s.counts.of(h.Name); ok {
+		v.LiveWorkers = n
+	}
 	if v.State == domain.WorkerHostStateNeedsUpdate && hostIsBehind(v.ProtocolVersion) {
 		v.UpdateCommand = UpdateCommand(s.version)
 	}
@@ -377,6 +382,7 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 		}
 		host.URL = base
 		if in.WorkerLimit != nil && *in.WorkerLimit != host.Settings.WorkerLimit {
+			s.logLimitChange(name, host.Settings.WorkerLimit, *in.WorkerLimit, "pairing again")
 			host.Settings.WorkerLimit = *in.WorkerLimit
 			if err := s.registry.UpdateWorkerHostSettings(ctx, name, host.Settings); err != nil {
 				return HostView{}, err
@@ -402,6 +408,13 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 		return HostView{}, err
 	}
 	return s.view(ctx, host), nil
+}
+
+// logLimitChange records a change of a host's worker limit and what changed
+// it, so a limit that moved can be traced to the request that moved it. Only
+// pairing with a limit and a settings change write it.
+func (s *Service) logLimitChange(host string, from, to int, by string) {
+	s.log.Info("worker hosts: worker limit changed", "host", host, "from", from, "to", to, "by", by)
 }
 
 // pairingRefusal maps a failed account-token exchange to the error the user
@@ -533,6 +546,9 @@ func (s *Service) UpdateSettings(ctx context.Context, name string, change Settin
 	if settings != host.Settings {
 		if err := s.registry.UpdateWorkerHostSettings(ctx, name, settings); err != nil {
 			return HostView{}, err
+		}
+		if settings.WorkerLimit != host.Settings.WorkerLimit {
+			s.logLimitChange(name, host.Settings.WorkerLimit, settings.WorkerLimit, "settings")
 		}
 		host.Settings = settings
 	}

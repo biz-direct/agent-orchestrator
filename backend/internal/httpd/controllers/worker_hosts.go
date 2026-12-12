@@ -64,9 +64,9 @@ type WorkerHostView struct {
 	AddedAt           time.Time             `json:"addedAt"`
 	State             string                `json:"state" enum:"unknown,connected,unreachable,needs_sign_in,needs_update" description:"Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host; signIns says which. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated."`
 	StateReason       string                `json:"stateReason,omitempty" description:"Why the host is not connected, in words for the user."`
-	LiveWorkers       int                   `json:"liveWorkers" description:"Live worker sessions on the host, whoever started them."`
+	LiveWorkers       int                   `json:"liveWorkers" description:"Live worker sessions on the host, whoever started them, counted as the worker limit counts them: from the newest listing, refreshed after each spawn, restore and stop from this computer and at each health check."`
 	CheckedAt         *time.Time            `json:"checkedAt,omitempty" description:"When the state was last checked."`
-	WorkerLimit       int                   `json:"workerLimit" description:"Most live workers the host may run."`
+	WorkerLimit       int                   `json:"workerLimit" description:"Most live workers the host may run. This computer's setting for the host, its only source: changed only by pairing with a limit or a settings change; the host keeps none."`
 	RetentionDays     int                   `json:"retentionDays" description:"Days a destroyed worker's conversation and branch are kept on the host."`
 	IdleNoticeMinutes int                   `json:"idleNoticeMinutes" description:"Minutes a worker with no PR may stay idle before the orchestrator is told."`
 	ProtocolVersion   int                   `json:"protocolVersion" description:"Worker-host protocol the host last announced; 0 for a release from before protocol versions."`
