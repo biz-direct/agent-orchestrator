@@ -561,7 +561,7 @@ func TestOrchestratorPromptTeachesMachineResources(t *testing.T) {
 		"`critical`",
 		"`SERVERS` shows the slots taken on each paired server",
 		"`ao session pin <id>`",
-		"Park, wake and pin work only on workers on this computer",
+		"Park and wake work only on workers on this computer",
 		"`SESSION_ON_WORKER_HOST`",
 		"does not mean it ended, so never respawn it",
 		"Follow it up with `ao send` instead",
@@ -580,5 +580,44 @@ func TestOrchestratorPromptTeachesMachineResources(t *testing.T) {
 	}
 	if strings.Contains(workerSystemPrompt(promptProject{ID: "demo"}, true, ""), "## Machine Resources") {
 		t.Error("machine resource guidance belongs to orchestrators only")
+	}
+}
+
+// A project orchestrator learns placement, the overrides, that a refused
+// remote spawn is retried or raised, revival, and raising slot holders. Bot
+// orchestrators and workers never place on servers, so they do not get it.
+func TestOrchestratorPromptTeachesRemoteWorkers(t *testing.T) {
+	got := orchestratorSystemPrompt(promptProject{ID: "demo"})
+	_, section, ok := strings.Cut(got, "## Remote Workers")
+	if !ok {
+		t.Fatalf("orchestrator prompt has no remote workers section:\n%s", got)
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	for _, want := range []string{
+		"`ao worker-host placement`",
+		"`--local`",
+		"`--worker-host <name>`",
+		"`--worker-host pool`",
+		"never falls back",
+		"`WORKER_HOST_FULL`",
+		"retry later or raise it with the human. Never work around it",
+		"Raise a stuck worker, or one idle with no PR, with the human",
+		"`ao session restore <id>` revives a destroyed remote worker",
+		"`ao worker-host refresh <name>`",
+		"`ao worker-host update <name>` only when the human asks or agrees",
+		"`commands/worker-host.md`",
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("remote workers section missing %q", want)
+		}
+	}
+	if words := len(strings.Fields(section)); words > 250 {
+		t.Errorf("remote workers section is %d words; keep it short and leave details to worker-host.md", words)
+	}
+	if strings.Contains(botOrchestratorRole(), "## Remote Workers") {
+		t.Error("bot orchestrators have no project placement and should not get the remote workers section")
+	}
+	if strings.Contains(workerSystemPrompt(promptProject{ID: "demo"}, true, ""), "## Remote Workers") {
+		t.Error("the remote workers section belongs to orchestrators only")
 	}
 }

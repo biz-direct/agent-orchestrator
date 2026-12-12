@@ -136,7 +136,8 @@ func printWorkerHost(out io.Writer, host workerHostView) error {
 		_, _ = fmt.Fprintf(tw, "Checked:\t%s\n", host.CheckedAt.Local().Format(time.RFC3339))
 	}
 	_, _ = fmt.Fprintf(tw, "Live workers:\t%d of %d\n", host.LiveWorkers, host.WorkerLimit)
-	_, _ = fmt.Fprintf(tw, "Worker limit:\t%d\n", host.WorkerLimit)
+	// The limit is this computer's setting for the host; the host keeps none.
+	_, _ = fmt.Fprintf(tw, "Worker limit:\t%d (this computer's setting; change it with ao worker-host set %s --worker-limit N)\n", host.WorkerLimit, host.Name)
 	_, _ = fmt.Fprintf(tw, "Retention:\t%d days\n", host.RetentionDays)
 	_, _ = fmt.Fprintf(tw, "Idle notice:\t%s\n", (time.Duration(host.IdleNoticeMinutes) * time.Minute).String())
 	return tw.Flush()

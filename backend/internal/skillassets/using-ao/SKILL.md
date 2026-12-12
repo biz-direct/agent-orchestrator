@@ -38,6 +38,7 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 | `browser` | Inspect and control the session's shared live browser | Verifying a web app through snapshots, interactions, waits, screenshots, console, and errors; `batch` runs a known multi-step flow in one call | [commands/browser.md](commands/browser.md) |
 | `browser` (remote host) | Drive the host's shared remote Chromium, used when `AO_AGENT_BROWSER_URL` is set | Same browser verification on a self-hosted remote host; one browser is shared across sessions | [commands/browser-remote.md](commands/browser-remote.md) |
 | `login`, `hosts`, `remote` | Sign in to the user's Orchestrator account, list its machines and run commands on one with `--host`, or turn this machine's remote access on or off | Setting up a VM or other headless machine so the user's desktops and phones can use it, or working on another of the user's machines | [commands/hosts.md](commands/hosts.md) |
+| `worker-host` | Pair servers on the LAN, choose where development work runs (placement, pools), check, update and remove servers | Placing workers on a server, handling a refused remote spawn, or reviving a destroyed remote worker | [commands/worker-host.md](commands/worker-host.md) |
 | `device` | Open, install onto and release an iOS Simulator or Android Emulator for this session | Verifying a mobile app on a device the user watches in the Device tab | [commands/device.md](commands/device.md) |
 | `start` | Fetch (if needed) and open the Orchestrator desktop app | Launching the app | [commands/start.md](commands/start.md) |
 | `stop` | Stop the Orchestrator daemon | Shutting down Orchestrator | [commands/stop.md](commands/stop.md) |
@@ -70,6 +71,7 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
   `ao://settings/mobile`. Read [commands/links.md](commands/links.md) for every link.
 - When the user asks to bring a repository's Conductor settings (scripts, environment variables, prompt) into Orchestrator, read [commands/conductor.md](commands/conductor.md) first.
 - Orchestrators: before spawning a batch of workers, or to follow a worker up later, read "Managing machine resources" in [commands/orchestrator.md](commands/orchestrator.md).
+- Orchestrators: before spawning onto servers, after a refused remote spawn, or to revive a destroyed remote worker, read "Remote workers" in [commands/orchestrator.md](commands/orchestrator.md).
 - `--agent` is an alias for `--harness` on `ao spawn`.
 - Every command accepts `-h / --help` for the full flag list.
 - For frontend launch or preview selection, read

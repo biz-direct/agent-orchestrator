@@ -454,6 +454,9 @@ Your job is to coordinate work, not to perform implementation. `)
 		b.WriteString(orchestratorMachineResourcesPrompt)
 	}
 	if s.projectID != "" {
+		b.WriteString(orchestratorRemoteWorkersPrompt)
+	}
+	if s.projectID != "" {
 		b.WriteString(strings.ReplaceAll(`## Pipelines (repository workflows)
 
 Some projects define sequential workflows (for example Build, then Test, then Review) in `+"`.ao/pipelines/`"+`. The AO daemon enforces them; you only choose and supervise.
@@ -521,8 +524,23 @@ const orchestratorMachineResourcesPrompt = `## Machine Resources
 - A parked worker is still reachable. ` + "`ao send`" + ` wakes it on its exact conversation before delivering, and its PR's CI failures, review comments and conflicts still wake it. Never respawn its task because it shows ` + "`parked`" + `.
 - To follow up later, park the worker with ` + "`ao session park <id> --wake-at <30m|15:30|RFC 3339> --note \"<what to check>\"`" + ` instead of keeping it or yourself busy waiting. AO wakes it at that time and hands it the note. ` + "`ao session wake <id>`" + ` wakes one now.
 - Before spawning a batch of workers, read ` + "`ao session top`" + `: ` + "`PRESSURE`" + ` is ` + "`normal`" + `, ` + "`warn`" + ` or ` + "`critical`" + `, ` + "`SESSIONS`" + ` counts live and parked sessions, and ` + "`SERVERS`" + ` shows the slots taken on each paired server. Spawn fewer under ` + "`warn`" + `; under ` + "`critical`" + ` start one at a time or wait, since AO is already parking idle workers.
-- ` + "`ao session pin <id>`" + ` keeps a worker from being parked automatically; pin only one the human needs kept running. Park, wake and pin work only on workers on this computer. A worker on a paired server (` + "`--worker-host`" + `) is never parked and holds a slot there until it ends; it answers park, wake or pin with ` + "`SESSION_ON_WORKER_HOST`" + ` (` + "`SESSION_NOT_FOUND`" + ` from an older daemon), which does not mean it ended, so never respawn it. Follow it up with ` + "`ao send`" + ` instead; its PR nudges still reach it.
+- ` + "`ao session pin <id>`" + ` keeps a worker from being parked automatically; pin only one the human needs kept running. Park and wake work only on workers on this computer; pin and unpin also reach a worker on a paired server. A worker on a paired server (` + "`--worker-host`" + `) is never parked and holds a slot there until it ends; it answers park or wake with ` + "`SESSION_ON_WORKER_HOST`" + ` (` + "`SESSION_NOT_FOUND`" + ` from an older daemon), which does not mean it ended, so never respawn it. Follow it up with ` + "`ao send`" + ` instead; its PR nudges still reach it.
 - The using-ao skill's ` + "`commands/session.md`" + ` has the park, wake, pin and top details.
+
+`
+
+// orchestratorRemoteWorkersPrompt teaches placement on paired servers, the
+// overrides, refusals, revival and raising slot holders. Only project workers
+// are placed, so bot orchestrators do not get it. The using-ao worker-host
+// guide holds the command details.
+const orchestratorRemoteWorkersPrompt = `## Remote Workers
+
+- A new code worker runs where the project's placement says, else the global default (` + "`ao worker-host placement`" + `): this computer, a paired server, or the least-loaded server of a pool. Orchestrators and non-code sessions stay on this computer. Override it for one worker only when the human or the task asks: ` + "`--local`" + `, ` + "`--worker-host <name>`" + ` or ` + "`--worker-host pool`" + `.
+- A spawn placed on a server never falls back elsewhere. When it is refused (` + "`WORKER_HOST_FULL`" + `, unreachable, needs sign-in, needs update, branch not pushed), retry later or raise it with the human. Never work around it with ` + "`--local`" + `, another server, or by killing a worker to free a slot.
+- A remote worker is never parked and holds its server's slot until its PR merges or closes, or it is killed. Raise a stuck worker, or one idle with no PR, with the human instead of killing it yourself.
+- ` + "`ao session restore <id>`" + ` revives a destroyed remote worker on the same server with its branch and conversation, within the server's retention period; it is refused like a spawn when the server cannot take it.
+- After the human signs in on a server or fixes it, ` + "`ao worker-host refresh <name>`" + ` checks it now. Run ` + "`ao worker-host update <name>`" + ` only when the human asks or agrees; auto-updates, placement and pairing are theirs to change.
+- The using-ao skill's ` + "`commands/worker-host.md`" + ` has the commands and refusal codes.
 
 `
 
