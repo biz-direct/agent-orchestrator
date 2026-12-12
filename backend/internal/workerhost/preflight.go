@@ -234,23 +234,23 @@ var hostAccountRefusals = map[string]bool{
 }
 
 // hostAccountRefusal turns a host's refusal for want of an agent sign-in into
-// WORKER_HOST_NEEDS_SIGN_IN naming the agent; any other error is returned as
-// it is.
-func hostAccountRefusal(hostName, harness string, err error) error {
+// WORKER_HOST_NEEDS_SIGN_IN naming the agent. translated is false for any
+// other error, which the caller reports as it is.
+func hostAccountRefusal(hostName, harness string, err error) (translated bool, refusal error) {
 	var remote *RemoteError
 	if !errors.As(err, &remote) || !hostAccountRefusals[remote.Code] {
-		return err
+		return false, nil
 	}
 	if harness == "" && remote.Code == "CODEX_ACCOUNT_AUTH_UNVERIFIED" {
 		harness = string(domain.HarnessCodex)
 	}
 	if harness == "" {
-		return err
+		return false, nil
 	}
-	refusal := agentNeedsSignIn(hostName, agentSignInOf(harness, "", signedOut))
+	refusal = agentNeedsSignIn(hostName, agentSignInOf(harness, "", signedOut))
 	var api *apierr.Error
 	if errors.As(refusal, &api) {
 		api.Details["hostCode"] = remote.Code
 	}
-	return refusal
+	return true, refusal
 }
