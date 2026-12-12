@@ -561,7 +561,10 @@ func TestOrchestratorPromptTeachesMachineResources(t *testing.T) {
 		"`critical`",
 		"`SERVERS` shows the slots taken on each paired server",
 		"`ao session pin <id>`",
-		"(`--worker-host`) are not parked automatically",
+		"Park, wake and pin work only on workers on this computer",
+		"`SESSION_ON_WORKER_HOST`",
+		"does not mean it ended, so never respawn it",
+		"Follow it up with `ao send` instead",
 		"`commands/session.md`",
 	} {
 		if !strings.Contains(got, want) {

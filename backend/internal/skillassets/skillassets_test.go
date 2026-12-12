@@ -457,7 +457,9 @@ func TestEmbeddedOrchestratorGuidanceManagesMachineResources(t *testing.T) {
 		"`critical`",
 		"`ao send` wakes it",
 		"`ao session pin <id>`",
-		"(`--worker-host`) are not parked automatically",
+		"Park, wake and pin work only on workers on this computer",
+		"`SESSION_ON_WORKER_HOST`",
+		"do not respawn it: follow it up with `ao send`",
 	} {
 		if !strings.Contains(section, required) {
 			t.Errorf("machine resources section missing %q", required)
@@ -477,6 +479,7 @@ func TestEmbeddedOrchestratorGuidanceManagesMachineResources(t *testing.T) {
 		"`meta.workerHosts`",
 		"--wake-at",
 		"### ao session pin",
+		"they answer `SESSION_ON_WORKER_HOST` (\"not supported for server workers\")",
 	} {
 		if !strings.Contains(session, required) {
 			t.Errorf("session guide missing %q", required)

@@ -2555,6 +2555,9 @@ func (c *SessionsController) pin(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/pin")
 		return
 	}
+	if c.refuseRemote(w, r, "pin") {
+		return
+	}
 	sess, err := c.Svc.Pin(r.Context(), sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -2566,6 +2569,9 @@ func (c *SessionsController) pin(w http.ResponseWriter, r *http.Request) {
 func (c *SessionsController) unpin(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "DELETE", "/api/v1/sessions/{sessionId}/pin")
+		return
+	}
+	if c.refuseRemote(w, r, "unpin") {
 		return
 	}
 	sess, err := c.Svc.Unpin(r.Context(), sessionID(r))
@@ -2631,6 +2637,9 @@ func (c *SessionsController) park(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if c.refuseRemote(w, r, "park") {
+		return
+	}
 	var in ParkSessionRequest
 	if err := decodeJSON(r, &in); err != nil && !errors.Is(err, io.EOF) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
@@ -2651,6 +2660,9 @@ func (c *SessionsController) park(w http.ResponseWriter, r *http.Request) {
 func (c *SessionsController) wake(w http.ResponseWriter, r *http.Request) {
 	parker, ok := c.parker(w, r, "/api/v1/sessions/{sessionId}/wake")
 	if !ok {
+		return
+	}
+	if c.refuseRemote(w, r, "wake") {
 		return
 	}
 	session, err := parker.Wake(r.Context(), sessionID(r))
