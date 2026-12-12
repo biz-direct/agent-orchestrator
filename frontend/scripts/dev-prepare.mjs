@@ -8,7 +8,7 @@
 //   skip    - this checkout's output was built from the same key and is intact;
 //   restore - another checkout built the same key: clone it from the cache;
 //   build   - run the original build script, then store its output in the cache.
-// The cache lives in ~/.ao/build-cache/outputs (AO_BUILD_CACHE_DIR overrides).
+// The cache lives in ~/.ao-dev/build-cache/outputs (AO_BUILD_CACHE_DIR overrides).
 //
 // AO_DEV_BUILD_CACHE=0 runs every build script in order, exactly as the old
 // predev chain did. AO_DEV_DAEMON_REUSE=<path to an ao binary> copies that

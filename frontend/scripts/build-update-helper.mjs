@@ -22,7 +22,7 @@ export function buildUpdateHelper({ arch = process.arch, platform = process.plat
   if (platform !== "darwin") throw new Error("The macOS update helper must be built on macOS");
   const { output, args } = helperBuildOptions(arch);
   mkdirSync(path.dirname(output), { recursive: true });
-  const moduleCache = path.join(homedir(), ".ao", "build-cache", "update-helper", arch);
+  const moduleCache = path.join(homedir(), ".ao-dev", "build-cache", "update-helper", arch);
   mkdirSync(moduleCache, { recursive: true });
   const result = run("xcrun", [...args, "-module-cache-path", moduleCache], { stdio: "inherit" });
   if (result.error) throw result.error;
