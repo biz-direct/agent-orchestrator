@@ -340,6 +340,7 @@ func (s *Service) forgetUpdate(name string) {
 	defer s.updateMu.Unlock()
 	delete(s.updates, name)
 	delete(s.releases, name)
+	delete(s.signIns, name)
 }
 
 // updateAvailable reports whether this computer can offer to update a server:
