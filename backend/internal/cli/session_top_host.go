@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
@@ -45,6 +46,26 @@ type sessionTopHost struct {
 	SwapTotalBytes  *uint64  `json:"swapTotalBytes"`
 	// LiveSessions counts the listed sessions whose process tree is running.
 	LiveSessions int `json:"liveSessions"`
+	// ParkedSessions counts the listed sessions that are parked: their agent
+	// is stopped and holds no memory until something wakes it.
+	ParkedSessions int `json:"parkedSessions"`
+}
+
+// sessionTopWorkerHost is one paired server's slot usage as of its last
+// check: LiveWorkers of WorkerLimit slots are taken.
+type sessionTopWorkerHost struct {
+	Name        string `json:"name"`
+	State       string `json:"state"`
+	LiveWorkers int    `json:"liveWorkers"`
+	WorkerLimit int    `json:"workerLimit"`
+}
+
+func newSessionTopWorkerHosts(hosts []workerHostView) []sessionTopWorkerHost {
+	out := make([]sessionTopWorkerHost, 0, len(hosts))
+	for _, h := range hosts {
+		out = append(out, sessionTopWorkerHost{Name: h.Name, State: h.State, LiveWorkers: h.LiveWorkers, WorkerLimit: h.WorkerLimit})
+	}
+	return out
 }
 
 func newSessionTopHost(sys *systemMemoryDTO, entries []sessionTopEntry) sessionTopHost {
@@ -52,6 +73,9 @@ func newSessionTopHost(sys *systemMemoryDTO, entries []sessionTopEntry) sessionT
 	for _, e := range entries {
 		if e.RSSBytes != nil {
 			host.LiveSessions++
+		}
+		if e.Parked != nil {
+			host.ParkedSessions++
 		}
 	}
 	if sys == nil {
@@ -97,8 +121,9 @@ func newSessionTopHost(sys *systemMemoryDTO, entries []sessionTopEntry) sessionT
 
 const hostUnavailable = "unavailable"
 
-// writeSessionTopHost prints the host summary block, then a blank line.
-func writeSessionTopHost(out io.Writer, host sessionTopHost) error {
+// writeSessionTopHost prints the host summary block, then a blank line. A
+// SERVERS row lists each paired worker host's slots when there are any.
+func writeSessionTopHost(out io.Writer, host sessionTopHost, servers []sessionTopWorkerHost) error {
 	pressure := hostUnavailable
 	if host.PressureLevel != nil {
 		pressure = fmt.Sprintf("%s (%s %g)", *host.PressureLevel, *host.PressureSource, *host.PressureRaw)
@@ -121,14 +146,26 @@ func writeSessionTopHost(out io.Writer, host sessionTopHost) error {
 		}
 		swap += fmt.Sprintf(" (%s of %s used)", formatBytes(*host.SwapUsedBytes), formatBytes(*host.SwapTotalBytes))
 	}
-	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	for _, row := range [][2]string{
+	sessions := fmt.Sprintf("%d live", host.LiveSessions)
+	if host.ParkedSessions > 0 {
+		sessions += fmt.Sprintf(", %d parked", host.ParkedSessions)
+	}
+	rows := [][2]string{
 		{"PRESSURE", pressure},
 		{"MEMORY", memory},
 		{"LOAD", load},
 		{"SWAP", swap},
-		{"SESSIONS", fmt.Sprintf("%d live", host.LiveSessions)},
-	} {
+		{"SESSIONS", sessions},
+	}
+	if len(servers) > 0 {
+		slots := make([]string, 0, len(servers))
+		for _, s := range servers {
+			slots = append(slots, fmt.Sprintf("%s %d of %d slots (%s)", s.Name, s.LiveWorkers, s.WorkerLimit, workerHostStateLabel(s.State)))
+		}
+		rows = append(rows, [2]string{"SERVERS", strings.Join(slots, ", ")})
+	}
+	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	for _, row := range rows {
 		if _, err := fmt.Fprintf(table, "%s\t%s\n", row[0], row[1]); err != nil {
 			return err
 		}
