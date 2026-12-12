@@ -16,9 +16,9 @@ import (
 )
 
 const (
-	DefaultLiveDialTimeout = 5 * time.Second
+	defaultLiveDialTimeout = 5 * time.Second
 	// Applies only to plain reads (see liveHeaderTimed): writes such as resume-agent may run for minutes.
-	DefaultLiveResponseHeaderTimeout = 30 * time.Second
+	defaultLiveResponseHeaderTimeout = 30 * time.Second
 )
 
 // Drops a pooled connection to a host that vanished without closing it within about 30s.
@@ -32,10 +32,10 @@ type LiveTimeouts struct {
 
 func (t LiveTimeouts) withDefaults() LiveTimeouts {
 	if t.Dial <= 0 {
-		t.Dial = DefaultLiveDialTimeout
+		t.Dial = defaultLiveDialTimeout
 	}
 	if t.ResponseHeader <= 0 {
-		t.ResponseHeader = DefaultLiveResponseHeaderTimeout
+		t.ResponseHeader = defaultLiveResponseHeaderTimeout
 	}
 	return t
 }
