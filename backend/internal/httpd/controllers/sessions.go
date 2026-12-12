@@ -2379,17 +2379,22 @@ func (c *SessionsController) rename(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, RenameSessionResponse{OK: true, SessionID: sessionID(r), DisplayName: displayName})
 }
 
-func (c *SessionsController) setMergePolicy(w http.ResponseWriter, r *http.Request) {
+// decodeSessionSwitch reads a PATCH switch's body, forwarding it to a remote worker's host; ok means apply it here.
+func decodeSessionSwitch[T any](c *SessionsController, w http.ResponseWriter, r *http.Request, action string) (in T, ok bool) {
 	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "PATCH", "/api/v1/sessions/{sessionId}/merge-policy")
-		return
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/sessions/{sessionId}/"+action)
+		return in, false
 	}
-	var in SetSessionMergePolicyRequest
 	if err := decodeJSON(r, &in); err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
-		return
+		return in, false
 	}
-	if c.forwardedToRemote(w, r, http.MethodPatch, "merge-policy", in) {
+	return in, !c.forwardedToRemote(w, r, http.MethodPatch, action, in)
+}
+
+func (c *SessionsController) setMergePolicy(w http.ResponseWriter, r *http.Request) {
+	in, ok := decodeSessionSwitch[SetSessionMergePolicyRequest](c, w, r, "merge-policy")
+	if !ok {
 		return
 	}
 	sess, err := c.Svc.SetTerminateOnPRMerge(r.Context(), sessionID(r), in.TerminateOnPRMerge)
@@ -2406,16 +2411,8 @@ func (c *SessionsController) setMergePolicy(w http.ResponseWriter, r *http.Reque
 }
 
 func (c *SessionsController) setAutoInjectReviewPolicy(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "PATCH", "/api/v1/sessions/{sessionId}/auto-inject-review")
-		return
-	}
-	var in SetSessionAutoInjectReviewRequest
-	if err := decodeJSON(r, &in); err != nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
-		return
-	}
-	if c.forwardedToRemote(w, r, http.MethodPatch, "auto-inject-review", in) {
+	in, ok := decodeSessionSwitch[SetSessionAutoInjectReviewRequest](c, w, r, "auto-inject-review")
+	if !ok {
 		return
 	}
 	sess, err := c.Svc.SetAutoInjectReview(r.Context(), sessionID(r), in.AutoInjectReview)
