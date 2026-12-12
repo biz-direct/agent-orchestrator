@@ -113,6 +113,8 @@ type Service struct {
 	slots slots
 	// rotation breaks ties between equally loaded pool servers.
 	rotation poolRotation
+	// requests keeps the server a pool spawn's request id went to.
+	requests poolRequests
 
 	mirrorOnce sync.Once
 	mirror     *mirror

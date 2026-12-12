@@ -272,3 +272,108 @@ func TestPairRefusesThePoolKeyword(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func (h *poolHost) cloneAttempts() int {
+	h.fake.mu.Lock()
+	defer h.fake.mu.Unlock()
+	return len(h.fake.cloneAttempts)
+}
+
+// A server that cannot clone the project is skipped for the next one, and
+// is not tried again while its failure is fresh; when every server fails the
+// refusal lists each.
+func TestPoolFallsThroughAServerThatCannotStartTheWorker(t *testing.T) {
+	ctx := context.Background()
+	svc, hosts := newPool(t, map[string]int{"a": 4, "b": 3})
+	hosts["a"].addWorkers(1)
+	hosts["b"].fake.set(func(h *fakeHost) {
+		h.cloneRefusals = map[string]string{"https://github.com/acme/app": "Authentication failed"}
+	})
+
+	rs := spawnInPool(t, svc, "a", "b")
+	if rs.Host != "a" || len(rs.PoolChoice.Skipped) != 1 || rs.PoolChoice.Skipped[0].Host != "b" {
+		t.Fatalf("b cannot clone, so a takes the worker: %+v on %s", rs.PoolChoice, rs.Host)
+	}
+	// b is still the least loaded, but it just failed: a takes the next one
+	// without b being tried again.
+	if rs := spawnInPool(t, svc, "a", "b"); rs.Host != "a" {
+		t.Fatalf("got %s", rs.Host)
+	}
+	if n := hosts["b"].cloneAttempts(); n != 1 {
+		t.Fatalf("b was tried again during its cooldown: %d clones", n)
+	}
+
+	hosts["a"].fake.set(func(h *fakeHost) {
+		h.spawnRefusal = &RemoteError{Status: 500, Code: "SPAWN_FAILED", Message: "tmux died"}
+	})
+	_, err := svc.SpawnRemoteSession(ctx, SpawnInput{Pool: []string{"a", "b"}, LocalProjectID: "app"})
+	_, servers := poolRefusalOf(t, err)
+	codes := map[string]string{}
+	for _, skip := range servers {
+		codes[skip.Host] = skip.Code
+	}
+	if len(codes) != 2 || codes["a"] != "SPAWN_FAILED" || codes["b"] == "" {
+		t.Fatalf("every attempt has its reason: %+v", servers)
+	}
+}
+
+// A session request the server rejects as invalid would be rejected by every
+// server, so it is not retried elsewhere.
+func TestPoolDoesNotRetryAnInvalidRequest(t *testing.T) {
+	svc, hosts := newPool(t, map[string]int{"a": 3, "b": 3})
+	for _, host := range hosts {
+		host.fake.set(func(h *fakeHost) {
+			h.spawnRefusal = &RemoteError{Status: 400, Code: "UNKNOWN_HARNESS", Message: "unknown agent"}
+		})
+	}
+	_, err := svc.SpawnRemoteSession(context.Background(), SpawnInput{Pool: []string{"a", "b"}, LocalProjectID: "app"})
+	if apiCode(err) != "UNKNOWN_HARNESS" {
+		t.Fatalf("got %v", err)
+	}
+	asked := 0
+	for _, host := range hosts {
+		host.fake.mu.Lock()
+		for _, call := range host.fake.calls {
+			if call == "spawn" {
+				asked++
+			}
+		}
+		host.fake.mu.Unlock()
+	}
+	if asked != 1 {
+		t.Fatalf("an invalid request went to %d servers", asked)
+	}
+}
+
+// A retried request, even racing the first attempt, gets the worker the
+// first attempt started instead of a second one on another server.
+func TestPoolRetryWithTheSameRequestIDStartsOneWorker(t *testing.T) {
+	svc, hosts := newPool(t, map[string]int{"a": 3, "b": 3})
+	for _, host := range hosts {
+		host.fake.set(func(h *fakeHost) { h.delay = 50 * time.Millisecond })
+	}
+	const tries = 3
+	ids := make([]string, tries)
+	errs := make([]error, tries)
+	var wg sync.WaitGroup
+	for i := range tries {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rs, err := svc.SpawnRemoteSession(context.Background(), SpawnInput{Pool: []string{"a", "b"}, LocalProjectID: "app", ClientRequestID: "req-1"})
+			ids[i], errs[i] = rs.ID, err
+		}()
+	}
+	wg.Wait()
+	for i := range tries {
+		if errs[i] != nil || ids[i] != ids[0] {
+			t.Fatalf("attempt %d: %q, %v (first %q)", i, ids[i], errs[i], ids[0])
+		}
+	}
+	if total := hosts["a"].live() + hosts["b"].live(); total != 1 {
+		t.Fatalf("%d workers started for one request", total)
+	}
+	if rs := spawnInPool(t, svc, "a", "b"); rs.ID == ids[0] {
+		t.Fatal("a new request id gets a worker of its own")
+	}
+}

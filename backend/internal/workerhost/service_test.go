@@ -89,6 +89,8 @@ type fakeHost struct {
 	// URL of every clone request.
 	cloneRefusals map[string]string
 	cloneAttempts []string
+	// spawnRefusal, when set, is how the host answers a session request.
+	spawnRefusal *RemoteError
 }
 
 // set changes the fake host's state under its lock.
@@ -322,6 +324,11 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.calls = append(f.calls, "spawn")
 		if r.Header.Get(domain.WorkerPlacementHeader) == "1" {
 			f.placed = append(f.placed, "spawn")
+		}
+		if refusal := f.spawnRefusal; refusal != nil {
+			f.mu.Unlock()
+			write(w, refusal.Status, map[string]any{"code": refusal.Code, "message": refusal.Message})
+			return
 		}
 		early := f.listOnArrival
 		f.mu.Unlock()

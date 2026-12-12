@@ -6,16 +6,135 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
-// poolRotation remembers the server each pool picked last, so ties rotate.
+// Variables so tests can shorten them.
+var (
+	// poolFailureCooldown is how long a server that failed to start a
+	// project's pool worker is picked only when no other server can be.
+	poolFailureCooldown = 2 * time.Minute
+	// poolRequestTTL is how long a pool spawn's request id keeps its server.
+	poolRequestTTL = time.Hour
+)
+
+// poolRotation remembers the server each pool picked last, so ties rotate,
+// and the servers that recently failed to start a project's worker.
 type poolRotation struct {
-	mu   sync.Mutex
-	last map[string]string
+	mu     sync.Mutex
+	last   map[string]string
+	failed map[string]time.Time
+}
+
+func failureKey(host, projectID string) string { return host + "\x00" + projectID }
+
+func (r *poolRotation) recordFailure(host, projectID string, at time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.failed == nil {
+		r.failed = map[string]time.Time{}
+	}
+	r.failed[failureKey(host, projectID)] = at
+}
+
+func (r *poolRotation) coolingDown(host, projectID string, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	at, ok := r.failed[failureKey(host, projectID)]
+	return ok && now.Sub(at) < poolFailureCooldown
+}
+
+// poolRequests keeps each pool spawn's server by client request id, so a
+// retried request reaches the server the first attempt went to, which
+// dedupes it, and never starts a second worker elsewhere.
+type poolRequests struct {
+	mu      sync.Mutex
+	entries map[string]*poolRequest
+}
+
+type poolRequest struct {
+	mu sync.Mutex
+	at time.Time
+	// host is set once a session request may have reached it; sessionID
+	// once the worker started there.
+	host      string
+	sessionID string
+}
+
+// lock returns the request's entry, held until unlock, so attempts with one
+// id run one at a time.
+func (r *poolRequests) lock(id string, now time.Time) (*poolRequest, func()) {
+	r.mu.Lock()
+	if r.entries == nil {
+		r.entries = map[string]*poolRequest{}
+	}
+	for key, entry := range r.entries {
+		if now.Sub(entry.at) > poolRequestTTL {
+			delete(r.entries, key)
+		}
+	}
+	entry := r.entries[id]
+	if entry == nil {
+		entry = &poolRequest{at: now}
+		r.entries[id] = entry
+	}
+	r.mu.Unlock()
+	entry.mu.Lock()
+	return entry, entry.mu.Unlock
+}
+
+// spawnInPool starts a worker on a pool server. A server that refuses before
+// any worker exists there (it cannot clone the project, take the rules, or
+// start the session) is skipped and the next one is tried; the refusal of a
+// pool where every server failed lists each reason. A request id the pool
+// placed before goes back to the same server.
+func (s *Service) spawnInPool(ctx context.Context, in SpawnInput) (RemoteSession, error) {
+	var request *poolRequest
+	if id := strings.TrimSpace(in.ClientRequestID); id != "" {
+		entry, unlock := s.requests.lock(id, s.now())
+		defer unlock()
+		request = entry
+		switch {
+		case entry.sessionID != "":
+			return s.GetRemoteSession(ctx, entry.sessionID)
+		case entry.host != "":
+			retry := in
+			retry.Host, retry.Pool = entry.host, nil
+			return s.SpawnRemoteSession(ctx, retry)
+		}
+	}
+	var failed []domain.WorkerPoolSkip
+	for {
+		c, host, release, choice, err := s.claimFromPool(ctx, in, failed)
+		if err != nil {
+			return RemoteSession{}, err
+		}
+		sending := func() {
+			if request != nil {
+				request.host = host.Name
+			}
+		}
+		rs, retryable, err := s.startWorker(ctx, c, host, release, choice, in, sending)
+		if err == nil {
+			if request != nil {
+				request.sessionID = rs.ID
+			}
+			return rs, nil
+		}
+		if !retryable {
+			return RemoteSession{}, err
+		}
+		if request != nil {
+			request.host = ""
+		}
+		s.rotation.recordFailure(host.Name, in.LocalProjectID, s.now())
+		s.log.Warn("worker hosts: pool server could not start the worker; trying the next", "host", host.Name, "project", in.LocalProjectID, "error", err)
+		failed = append(failed, poolSkip(host.Name, err))
+	}
 }
 
 func (r *poolRotation) lastOf(pool string) string {
@@ -51,14 +170,17 @@ type poolCandidate struct {
 // wins, and a tie goes to the next server after the one picked last. The
 // claims of every candidate are held while the counts are read and the slot
 // is taken, so concurrent spawns see each other and never overfill a server.
-func (s *Service) claimFromPool(ctx context.Context, in SpawnInput) (*client, domain.WorkerHost, func(string), *domain.WorkerPoolChoice, error) {
+func (s *Service) claimFromPool(ctx context.Context, in SpawnInput, failed []domain.WorkerPoolSkip) (*client, domain.WorkerHost, func(string), *domain.WorkerPoolChoice, error) {
 	pool := poolMembers(in.Pool)
-	var skipped []domain.WorkerPoolSkip
+	skipped := slices.Clone(failed)
 	skip := func(host string, err error) {
 		skipped = append(skipped, poolSkip(host, err))
 	}
 	var candidates []*poolCandidate
 	for _, name := range pool {
+		if slices.ContainsFunc(failed, func(f domain.WorkerPoolSkip) bool { return f.Host == name }) {
+			continue
+		}
 		c, host, err := s.clientFor(ctx, name)
 		if err == nil {
 			err = s.refuseHostState(ctx, host)
@@ -119,6 +241,15 @@ func (s *Service) claimFromPool(ctx context.Context, in SpawnInput) (*client, do
 		return nil, domain.WorkerHost{}, nil, nil, poolRefusal(pool, skipped)
 	}
 
+	// A server that just failed to start this project's worker is picked
+	// only when no other server can take it.
+	now := s.now()
+	fresh := slices.DeleteFunc(slices.Clone(eligible), func(c *poolCandidate) bool {
+		return s.rotation.coolingDown(c.host.Name, in.LocalProjectID, now)
+	})
+	if len(fresh) > 0 {
+		eligible = fresh
+	}
 	key := strings.Join(pool, ",")
 	chosen, tied := pickLeastLoaded(eligible, s.rotation.lastOf(key))
 	release := chosen.claims.admit("", chosen.holders)

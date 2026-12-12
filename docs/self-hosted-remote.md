@@ -383,7 +383,13 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   that are unreachable, need sign-in or an update, or are full are skipped, and
   the spawn result and the session say which server was chosen and why. When
   no pool server can take the worker the spawn is refused with
-  `WORKER_HOST_POOL_UNAVAILABLE`, giving every server's reason. A restore
+  `WORKER_HOST_POOL_UNAVAILABLE`, giving every server's reason. A server
+  that fails to start the worker (it cannot clone the project, take the
+  rules, or start the session) is skipped for the next one and is picked
+  only as a last resort for the next two minutes; a request the server
+  rejects as invalid, or that got no answer, is not retried elsewhere. A
+  retried request with the same client request id returns the worker the
+  first attempt started, or goes back to the same server. A restore
   always goes back to the server that holds the worker.
   `ao spawn --worker-host pool` uses the project's pool, else the global pool,
   else every server.
