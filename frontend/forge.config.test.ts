@@ -183,15 +183,18 @@ describe("native runtime resources", () => {
 
 type MacSignOptions = {
 	identity?: string;
+	keychain?: string;
 	optionsForFile?: typeof macSignOptionsForFile;
 };
 
 async function loadMacSignOptions(env: {
 	APPLE_SIGNING_IDENTITY?: string;
 	CSC_LINK?: string;
+	AO_SIGNING_KEYCHAIN?: string;
 }): Promise<MacSignOptions | undefined> {
 	vi.stubEnv("APPLE_SIGNING_IDENTITY", env.APPLE_SIGNING_IDENTITY ?? "");
 	vi.stubEnv("CSC_LINK", env.CSC_LINK ?? "");
+	vi.stubEnv("AO_SIGNING_KEYCHAIN", env.AO_SIGNING_KEYCHAIN ?? "");
 	vi.resetModules();
 	const { default: envConfig } = await import("./forge.config");
 	return envConfig.packagerConfig?.osxSign as MacSignOptions | undefined;
@@ -288,6 +291,19 @@ describe("macOS signing", () => {
 
 		expect(signOptions?.identity).toBe(identity);
 		expect(signOptions?.optionsForFile).toEqual(expect.any(Function));
+	});
+
+	it("signs only from the CI job keychain when one is set", async () => {
+		const keychain = "/runner/_temp/ao-signing-1-1-42.keychain-db";
+		const withKeychain = await loadMacSignOptions({
+			APPLE_SIGNING_IDENTITY: "Developer ID Application: AO (TEAMID)",
+			AO_SIGNING_KEYCHAIN: keychain,
+		});
+		expect(withKeychain?.keychain).toBe(keychain);
+		const withoutKeychain = await loadMacSignOptions({
+			APPLE_SIGNING_IDENTITY: "Developer ID Application: AO (TEAMID)",
+		});
+		expect(withoutKeychain).not.toHaveProperty("keychain");
 	});
 
 	it("leaves unsigned local packages unsigned", async () => {

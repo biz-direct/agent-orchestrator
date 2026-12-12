@@ -38,14 +38,17 @@ Release builds (`fork-release.yml`, `build-artifacts.yml`, and `host-packages.ym
 
 On the self-hosted Mac the build:
 
-- signs with the Developer ID identity in that Mac's keychain: the variable `AO_MAC_SIGNING_IDENTITY`, or else the only `Developer ID Application` identity found there;
-- notarizes with the notarytool keychain profile `AO_NOTARY_PROFILE` (default `ao-notary`) when it works, and with the `APPLE_API_KEY_*` secrets otherwise;
+- fails early unless 15 GB are free on the runner's volume (repository variable `AO_MAC_MIN_FREE_GB` to change it);
+- signs from a keychain made for the job by `scripts/mac-signing-keychain.sh`: it imports the Developer ID `.p12` from the `CSC_LINK`/`CSC_KEY_PASSWORD` secrets, locks it with a random password that exists only for the job, puts it first in the user keychain search list, and an `always()` step deletes it and takes only that entry off the list as it is then, so a change made to the list during the job is kept. The runner's launchd job runs in its own security session (`SessionCreate`), where the login keychain is locked and cannot prompt, so signing from the login keychain fails with `errSecInternalComponent` (#166). The identity is the variable `AO_MAC_SIGNING_IDENTITY`, else the `APPLE_SIGNING_IDENTITY` secret, else the only `Developer ID Application` identity in that keychain;
+- notarizes with the `APPLE_API_KEY_*` secrets (a notarytool keychain profile is unreadable from the job's session);
 - builds against `AO_MAC_SDKROOT` (default `/Library/Developer/CommandLineTools/SDKs/MacOSX26.2.sdk`), because a newer SDK makes the bundled tmux weak-import `pipe2` and crash on macOS 26, and the job fails if tmux imports it;
 - keeps its caches in `RUNNER_TEMP` and empties its workspace afterwards.
 
-Nothing is imported into that Mac's keychain.
+The login keychain, the default keychain and the runner's launchd job are never changed.
 
-The repository is public, so `scripts/fork-ci-manual-only.test.mjs` also fails if any workflow that can reach a self-hosted runner (directly or through a reusable workflow) triggers on anything but `workflow_dispatch`, `workflow_call`, or `fork-release.yml`'s push to `main` or of a `v*` tag. It also fails if any of that workflow's jobs lacks the owner check (`github.actor` and `github.triggering_actor` equal to `luis-cortina`).
+`mac-sign-smoke.yml` (manual, owner-only, from `main`) proves this path without a release: it makes the job keychain, signs a dummy app with the hardened runtime and a secure timestamp, checks it with `codesign` and `spctl` (which must report `Unnotarized Developer ID`), and fails if the job keychain is still on the search list or left on disk.
+
+The repository is public, so `scripts/fork-ci-manual-only.test.mjs` also fails if any workflow that can reach a self-hosted runner (directly or through a reusable workflow) triggers on anything but `workflow_dispatch`, `workflow_call`, or `fork-release.yml`'s push to `main` or of a `v*` tag. It also fails if any of that workflow's jobs lacks the owner check (`github.actor` and `github.triggering_actor` equal to `luis-cortina`), if `mac-sign-smoke.yml` is not dispatch-only from `main`, or if the signing-keychain script could touch the login or default keychain or a workflow skips its `always()` cleanup.
 
 Before every push, run the full proof from the repository root:
 

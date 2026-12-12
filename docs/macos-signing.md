@@ -69,6 +69,10 @@ Only the Account Holder can create Developer ID certificates.
 No keychain password secret is needed: the workflow's
 `.github/actions/macos-signing-setup` imports the `.p12` into a temporary
 keychain with a generated password (via `apple-actions/import-codesign-certs`).
+On the fork's self-hosted Mac (`ao-mac`), `scripts/mac-signing-keychain.sh`
+does the same in a keychain that exists only for the job, without touching the
+login or default keychain (see `docs/fork-ci.md`); `mac-sign-smoke.yml` checks
+it without a release.
 
 ### Set them with `gh`
 
