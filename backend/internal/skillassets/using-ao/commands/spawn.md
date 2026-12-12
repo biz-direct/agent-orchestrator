@@ -43,6 +43,10 @@ Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`,
 
 `command-code` is Terminal UI only: spawn it with `--agent command-code --mode tui`.
 
+## Memory pressure
+
+A spawn on this computer while its memory pressure is `critical` (the level `ao session top` shows) first parks idle workers to make room, longest-idle first, one at a time, re-reading pressure between parks, until it reads `normal` or three have been parked. They are parked with reason `pressure` and follow every automatic-parking rule. The spawn then runs and prints `memory pressure is critical: parked <ids> first`; `--json` carries them in `pressure.parked`. When nothing could be parked the spawn still runs and prints a warning (`pressure.warning` in `--json`), so check `ao session top` before starting more work. A spawn placed on a server (`--worker-host`) parks nothing here. Below `critical` a spawn parks nothing and has no `pressure` field. Turn it off with the memory-pressure switch in Settings > General; turning automatic parking off turns it off too.
+
 ## Examples
 
 ```bash

@@ -44,6 +44,7 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		AccountHandoff:          row.AccountHandoff,
 		AutoPark:                row.AutoPark,
 		AutoParkIdleMinutes:     row.AutoParkIdleMinutes,
+		AutoParkPressure:        row.AutoParkPressure,
 		UpdatedAt:               row.UpdatedAt,
 	}, nil
 }
@@ -94,6 +95,10 @@ func (s settingsStore) SetBotsExperience(ctx context.Context, enabled bool, now 
 
 func (s settingsStore) SetAutoPark(ctx context.Context, enabled bool, idleMinutes int, now time.Time) error {
 	return s.store.SetAutoPark(ctx, enabled, idleMinutes, now)
+}
+
+func (s settingsStore) SetAutoParkPressure(ctx context.Context, enabled bool, now time.Time) error {
+	return s.store.SetAutoParkPressure(ctx, enabled, now)
 }
 
 func (s settingsStore) SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error {

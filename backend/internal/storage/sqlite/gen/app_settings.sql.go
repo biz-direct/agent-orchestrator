@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, global_orchestrator_rules, harness_defaults, version_refresh, global_worker_rules, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, suggest_next_message, auto_park, auto_park_idle_minutes FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, global_orchestrator_rules, harness_defaults, version_refresh, global_worker_rules, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, suggest_next_message, auto_park, auto_park_idle_minutes, auto_park_pressure FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -42,6 +42,7 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.SuggestNextMessage,
 		&i.AutoPark,
 		&i.AutoParkIdleMinutes,
+		&i.AutoParkPressure,
 	)
 	return i, err
 }
@@ -100,6 +101,20 @@ type SetAutoParkParams struct {
 
 func (q *Queries) SetAutoPark(ctx context.Context, arg SetAutoParkParams) error {
 	_, err := q.db.ExecContext(ctx, setAutoPark, arg.AutoPark, arg.AutoParkIdleMinutes, arg.UpdatedAt)
+	return err
+}
+
+const setAutoParkPressure = `-- name: SetAutoParkPressure :exec
+UPDATE app_settings SET auto_park_pressure = ?, updated_at = ? WHERE id = 1
+`
+
+type SetAutoParkPressureParams struct {
+	AutoParkPressure bool
+	UpdatedAt        time.Time
+}
+
+func (q *Queries) SetAutoParkPressure(ctx context.Context, arg SetAutoParkPressureParams) error {
+	_, err := q.db.ExecContext(ctx, setAutoParkPressure, arg.AutoParkPressure, arg.UpdatedAt)
 	return err
 }
 

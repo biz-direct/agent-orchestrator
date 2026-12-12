@@ -626,6 +626,7 @@ type Manager struct {
 	updateStops updateStops
 	parks       parkLocks
 	autoParks   autoParkBackoff
+	pressure    pressureParking
 	// versionRetries are sessions a version move could not start again.
 	versionRetries versionRetries
 	// versionMoves bounds the version moves restarting sessions at once.

@@ -3886,6 +3886,8 @@
 	"settings.autoPark.description": "Stoppt den Agenten eines Workers, der so lange untätig war, oder zwei Minuten nachdem er fertig gemeldet hat, um Speicher freizugeben. Er setzt sein eigenes Gespräch fort, sobald eine Nachricht, ein PR-Hinweis oder Aufwecken eintrifft. Orchestratoren, angeheftete und auf dem Bildschirm geöffnete Worker werden nie geparkt.",
 	"settings.autoPark.idleLabel": "Untätige Worker parken nach",
 	"settings.autoPark.minutes": "{{minutes}} Minuten",
+	"settings.autoPark.pressureLabel": "Worker bei Speicherdruck parken",
+	"settings.autoPark.pressureDescription": "Solange der Speicherdruck kritisch ist, werden inaktive Worker einzeln geparkt, der am längsten inaktive zuerst, bis der Druck wieder normal ist, ohne die Leerlaufzeit abzuwarten. Eine neue Aufgabe, die bei kritischem Druck startet, parkt sie zuerst. Beschäftigte, angeheftete oder geöffnete Worker werden nie geparkt.",
 	"chat.versionSwitch.chip": "Update bereit",
 	"chat.versionSwitch.title": "{{agent}} {{version}} ist installiert",
 	"chat.versionSwitch.pendingBody": "Dieser Chat läuft noch mit der vorherigen Version. Er wechselt zur neuen, wenn der Agent untätig ist, oder mit deiner nächsten Nachricht.",

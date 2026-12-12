@@ -58,6 +58,8 @@ export interface Settings {
 	autoPark?: boolean;
 	/** Minutes a worker stays idle before it is parked. */
 	autoParkIdleMinutes?: number;
+	/** Idle workers are parked while memory pressure is critical. Absent on a daemon that predates it. */
+	autoParkPressure?: boolean;
 }
 
 const settingsReadTimeoutMs = 10_000;
@@ -116,6 +118,7 @@ export function settingsQueryOptions(hostId?: string) {
 				// Absent on a daemon that predates automatic parking, which hides the rows.
 				autoPark: data?.autoPark,
 				autoParkIdleMinutes: data?.autoParkIdleMinutes,
+				autoParkPressure: data?.autoParkPressure,
 			};
 		},
 	};
@@ -293,10 +296,13 @@ export function useUpdateSessionRetention() {
 	};
 }
 
+/** Either the idle switch and period together, or the pressure switch, or all three. */
+type AutoParkUpdate = { enabled: boolean; idleMinutes: number; pressure?: boolean } | { pressure: boolean };
+
 export function useUpdateAutoPark() {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
-		mutationFn: async (body: { enabled: boolean; idleMinutes: number }) => {
+		mutationFn: async (body: AutoParkUpdate) => {
 			const { data, error } = await apiClient.PATCH("/api/v1/settings/auto-park", { body });
 			if (error) throw error;
 			return data;
@@ -305,7 +311,7 @@ export function useUpdateAutoPark() {
 	});
 
 	return {
-		update: (body: { enabled: boolean; idleMinutes: number }) => mutation.mutate(body),
+		update: (body: AutoParkUpdate) => mutation.mutate(body),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};
