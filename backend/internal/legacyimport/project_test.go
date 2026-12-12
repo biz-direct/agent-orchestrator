@@ -101,7 +101,7 @@ func TestBuildProjectConfig_NonMainBranchKept(t *testing.T) {
 func TestBuildProjectConfig_CarriesPromptRules(t *testing.T) {
 	var notes []string
 	cfg := buildProjectConfig(legacyProjectConfig{
-		AgentRules:       stringNode("Run focused tests."),
+		AgentRules:       *stringNode("Run focused tests."),
 		AgentRulesFile:   stringNode(" docs/rules.md "),
 		OrchestratorRule: stringNode("Coordinate through workers."),
 	}, &notes)

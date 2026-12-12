@@ -35,7 +35,7 @@ type legacyProjectConfig struct {
 	AgentConfig      *legacyAgentConfig `yaml:"agentConfig"`
 	Worker           *legacyRole        `yaml:"worker"`
 	Orchestrator     *legacyRole        `yaml:"orchestrator"`
-	AgentRules       *yaml.Node         `yaml:"agentRules"`
+	AgentRules       yaml.Node          `yaml:"agentRules"`
 	AgentRulesFile   *yaml.Node         `yaml:"agentRulesFile"`
 	OrchestratorRule *yaml.Node         `yaml:"orchestratorRules"`
 	OrchestratorFile *yaml.Node         `yaml:"orchestratorRulesFile"`

@@ -74,6 +74,30 @@ func TestRun_EndToEnd(t *testing.T) {
 	}
 }
 
+func TestRun_WorkerRulesByteLimit(t *testing.T) {
+	root := t.TempDir()
+	atLimit := strings.Repeat("é", domain.MaxWorkerRulesBytes/2)
+	mustWrite(t, filepath.Join(root, "config.yaml"), `projects:
+  fits:
+    path: /repos/fits
+    agentRules: " `+atLimit+` "
+  exceeds:
+    path: /repos/exceeds
+    agentRules: "`+atLimit+`x"
+`)
+	store := newFakeStore()
+	report, err := Run(context.Background(), store, runOpts(root))
+	if err != nil || report.ProjectsImported != 2 {
+		t.Fatalf("import: %+v, %v", report, err)
+	}
+	if got := store.projects["fits"].Config.AgentRules; got != " "+atLimit+" " {
+		t.Fatalf("rules at the trimmed byte limit were changed, got %d bytes", len(got))
+	}
+	if store.projects["exceeds"].Config.AgentRules != "" || !strings.Contains(strings.Join(report.Notes, "\n"), "exceeds: agentRules dropped: worker rules exceed 32768 bytes") {
+		t.Fatalf("oversized rules were not dropped and reported: %+v", report)
+	}
+}
+
 func TestRun_Idempotent(t *testing.T) {
 	root := writeLegacyRoot(t)
 	store := newFakeStore()

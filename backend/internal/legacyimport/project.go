@@ -111,13 +111,13 @@ func buildProjectConfig(pc legacyProjectConfig, notes *[]string) domain.ProjectC
 	cfg.Worker = buildRoleOverride(pc.Worker, notes, "worker")
 	cfg.Orchestrator = buildRoleOverride(pc.Orchestrator, notes, "orchestrator")
 	var droppedRules bool
-	if v, ok := legacyStringValue(pc.AgentRules); ok {
+	if v, ok := legacyStringValue(&pc.AgentRules); ok {
 		if err := domain.ValidateWorkerRulesSize(v); err != nil {
 			*notes = append(*notes, "agentRules dropped: "+err.Error())
 		} else {
 			cfg.AgentRules = v
 		}
-	} else if pc.AgentRules != nil {
+	} else if pc.AgentRules.Kind != 0 {
 		droppedRules = true
 	}
 	if v, ok := legacyStringValue(pc.AgentRulesFile); ok {
