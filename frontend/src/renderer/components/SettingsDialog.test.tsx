@@ -389,6 +389,19 @@ describe("SettingsDialog", () => {
 		expect(screen.queryByRole("button", { name: "Share" })).not.toBeInTheDocument();
 	});
 
+	it("explains Cloud and Coder prompt scope and links to the project's inline instructions", async () => {
+		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
+		useUiStore.getState().openProjectSettings("cloud-1", { section: "prompts" });
+		renderSettingsDialog();
+
+		expect(await screen.findByText(/AO Cloud and Coder sessions use the inline orchestrator prompt/)).toBeInTheDocument();
+		const instructions = screen.getAllByRole("button", { name: "Instructions" }).find((button) => !button.closest("nav"));
+		expect(instructions).toBeDefined();
+		await userEvent.click(instructions!);
+		const nav = screen.getByRole("navigation", { name: "Settings sections" });
+		expect(within(nav).getByRole("button", { name: "Instructions" })).toHaveAttribute("aria-current", "page");
+	});
+
 	it("has no Sharing page where the project's organization can't share it", async () => {
 		// Sharing is off for the organization (or Cloud is), as for a session's Share.
 		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];

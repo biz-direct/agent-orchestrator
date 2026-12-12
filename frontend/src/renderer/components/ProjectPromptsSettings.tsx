@@ -13,6 +13,7 @@ import { MAX_ORCHESTRATOR_RULES_BYTES, orchestratorRulesBytes } from "./settings
 import { PromptRuleSources, rulesFileSourceState } from "./settings/PromptRuleSources";
 import { EffectivePromptPanel } from "./settings/PromptViews";
 import { Input } from "./ui/input";
+import { Pressable } from "./ui/pressable";
 import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
 
@@ -79,7 +80,7 @@ function RolePromptFields({
 				filePath={trimmedFile}
 			/>
 			<section className="flex flex-col gap-2" aria-label={t(worker ? "settings.prompts.project.workerGlobalPreview" : "settings.prompts.project.globalPreview")}>
-				<button
+				<Pressable
 					type="button"
 					className="flex items-center gap-1.5 text-left text-sm font-medium text-foreground"
 					aria-expanded={previewOpen}
@@ -88,14 +89,14 @@ function RolePromptFields({
 					<ChevronRight className={cn("size-icon-sm transition-transform", previewOpen && "rotate-90")} aria-hidden="true" />
 					<span>{t(worker ? "settings.prompts.project.workerGlobalPreview" : "settings.prompts.project.globalPreview")}</span>
 					{skipGlobal ? <span className="text-xs font-normal text-muted-foreground">{t("settings.prompts.project.skipped")}</span> : null}
-				</button>
+				</Pressable>
 				{previewOpen ? (
 					trimmedGlobal ? (
 						<pre
 							data-testid={worker ? "global-worker-prompt-preview" : "global-prompt-preview"}
 							className={cn(
-								"max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-input/50 px-3 py-2 font-mono text-xs text-foreground",
-								skipGlobal && "opacity-50",
+								"max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-input/50 px-3 py-2 font-mono text-xs",
+								skipGlobal ? "text-muted-foreground" : "text-foreground",
 							)}
 						>
 							{trimmedGlobal}

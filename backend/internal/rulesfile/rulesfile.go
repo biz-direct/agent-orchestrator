@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // Reason says why a rules file could not be used.
@@ -94,6 +95,11 @@ func Read(field, projectRoot, rel string, limit int) ([]byte, error) {
 	if err != nil {
 		return fail(ReasonUnreadable, fmt.Errorf("resolve project root: %w", err))
 	}
+	root, err := os.OpenRoot(realRoot)
+	if err != nil {
+		return fail(ReasonUnreadable, fmt.Errorf("open project root: %w", err))
+	}
+	defer func() { _ = root.Close() }()
 	realPath, err := filepath.EvalSymlinks(filepath.Join(realRoot, clean))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -106,7 +112,18 @@ func Read(field, projectRoot, rel string, limit int) ([]byte, error) {
 		return fail(ReasonOutsideRepo, nil)
 	}
 
-	f, err := os.Open(realPath) //nolint:gosec // realPath is verified to sit inside the project's real root
+	info, err := root.Stat(within)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fail(ReasonNotFound, nil)
+		}
+		return fail(ReasonUnreadable, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fail(ReasonNotRegular, nil)
+	}
+
+	f, err := root.OpenFile(within, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return fail(ReasonNotFound, nil)
@@ -114,7 +131,7 @@ func Read(field, projectRoot, rel string, limit int) ([]byte, error) {
 		return fail(ReasonUnreadable, err)
 	}
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
+	info, err = f.Stat()
 	if err != nil {
 		return fail(ReasonUnreadable, err)
 	}

@@ -2559,6 +2559,16 @@ func TestManager_SetInstructionsPreservesConfig(t *testing.T) {
 		t.Fatalf("clear orchestrator rules: %#v config %#v", got, got.Config)
 	}
 
+	atLimit := strings.Repeat("é", domain.MaxOrchestratorRulesBytes/2)
+	if _, err := m.SetInstructions(ctx, "ao", project.SetInstructionsInput{OrchestratorRules: ptr(" " + atLimit + "\n")}); err != nil {
+		t.Fatalf("trimmed value at byte limit: %v", err)
+	}
+	_, err = m.SetInstructions(ctx, "ao", project.SetInstructionsInput{OrchestratorRules: ptr(atLimit + "x")})
+	var apiErr *apierr.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != "ORCHESTRATOR_RULES_TOO_LARGE" {
+		t.Fatalf("oversize instructions error = %v", err)
+	}
+
 	for _, tc := range []struct {
 		id string
 		in project.SetInstructionsInput

@@ -96,6 +96,11 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	if err := preflightTUISwitchTarget(ctx, target, targetAgent, m.dataDir); err != nil {
 		return err
 	}
+	if rec.Kind == domain.KindOrchestrator {
+		if _, err := m.buildSystemPromptSections(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, false); err != nil {
+			return err
+		}
+	}
 
 	lastInputAt, releaseInput := m.beginTerminalInputDrain(rec)
 	if releaseInput == nil {

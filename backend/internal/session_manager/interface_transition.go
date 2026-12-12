@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/rulesfile"
 )
 
 const (
@@ -476,6 +477,10 @@ func (m *Manager) runInterfaceTransition(
 	accountStarting := false
 	var sourceRuntimeHandle ports.RuntimeHandle
 	fail := func(code string, cause error) {
+		var rulesErr *rulesfile.Error
+		if errors.As(cause, &rulesErr) {
+			code = rulesErr.Code()
+		}
 		if sourcePrepared && !sourceStopped {
 			m.abortSourceHandoff(transition)
 		}
@@ -1101,6 +1106,11 @@ func (m *Manager) preflightInterfaceTarget(
 		permissions := effectiveAgentConfig(rec.Harness, rec.Kind, project.Config).Permissions
 		if _, err := m.loadHarnessEndpointEnv(rec.Harness, launch.env, envKeysCaseInsensitive); err != nil {
 			return err
+		}
+		if rec.Kind == domain.KindOrchestrator {
+			if _, err := m.buildSystemPromptSections(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true); err != nil {
+				return err
+			}
 		}
 		return m.chat.PreflightChat(ctx, rec.Harness, permissions)
 	}
@@ -2217,7 +2227,10 @@ func oppositeSessionMode(mode domain.SessionMode) domain.SessionMode {
 }
 
 func interfaceTransitionErrorCode(err error) string {
+	var rulesErr *rulesfile.Error
 	switch {
+	case errors.As(err, &rulesErr):
+		return rulesErr.Code()
 	case errors.Is(err, ports.ErrChatUnsupported), errors.Is(err, ErrInterfaceHandoffUnsupported):
 		return "INTERFACE_HANDOFF_UNSUPPORTED"
 	case errors.Is(err, ports.ErrChatDriverUnavailable), errors.Is(err, ports.ErrAgentBinaryNotFound):

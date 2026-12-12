@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -184,5 +185,63 @@ func TestSettingsGlobalWorkerRules(t *testing.T) {
 	svc.err = errors.New("db down")
 	if w := patchWorkerRules(c, `{"globalWorkerRules":"x"}`); w.Code < 500 {
 		t.Fatalf("store failure status = %d, want 5xx", w.Code)
+	}
+}
+
+type orchestratorRulesSettingsStore struct {
+	settingssvc.Store
+	rules string
+}
+
+func (s *orchestratorRulesSettingsStore) GetAppSettings(context.Context) (settingssvc.Snapshot, error) {
+	return settingssvc.Snapshot{GlobalOrchestratorRules: s.rules}, nil
+}
+
+func (s *orchestratorRulesSettingsStore) SetGlobalOrchestratorRules(_ context.Context, rules string, _ time.Time) error {
+	s.rules = rules
+	return nil
+}
+
+func TestSettingsGlobalOrchestratorRules(t *testing.T) {
+	router := chi.NewRouter()
+	svc := settingssvc.New(&orchestratorRulesSettingsStore{}, nil, settingssvc.Offering{}, time.Now)
+	(&SettingsController{Svc: svc}).Register(router)
+	patch := func(value string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		body, err := json.Marshal(map[string]string{"globalOrchestratorRules": value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPatch, "/settings/global-orchestrator-rules", strings.NewReader(string(body))))
+		return w
+	}
+	read := func(w *httptest.ResponseRecorder, want string) {
+		t.Helper()
+		var response SettingsResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != http.StatusOK || response.GlobalOrchestratorRules != want {
+			t.Fatalf("status=%d rules bytes=%d, want %d, error=%v", w.Code, len(response.GlobalOrchestratorRules), len(want), err)
+		}
+	}
+
+	read(promptsGet(t, router, "/settings"), "")
+	atLimit := strings.Repeat("é", domain.MaxOrchestratorRulesBytes/2)
+	read(patch(" "+atLimit+"\n"), atLimit)
+	if w := patch(atLimit + "x"); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "ORCHESTRATOR_RULES_TOO_LARGE") {
+		t.Fatalf("oversize response: status=%d body=%s", w.Code, w.Body)
+	}
+	read(promptsGet(t, router, "/settings"), atLimit)
+	read(patch("  "), "")
+	read(promptsGet(t, router, "/settings"), "")
+}
+
+func TestProviderSwitchPreservesRulesFileError(t *testing.T) {
+	err := &domain.ProviderSwitchError{
+		Kind:  domain.ProviderSwitchRefusalRecoveryRequired,
+		Cause: &rulesfile.Error{Field: rulesfile.FieldOrchestratorRulesFile, Path: "docs/rules.md", Reason: rulesfile.ReasonNotFound},
+	}
+	w := httptest.NewRecorder()
+	writeProviderSwitchError(w, httptest.NewRequest(http.MethodPost, "/conversation/switch-provider", nil), err)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "ORCHESTRATOR_RULES_FILE_INVALID") || !strings.Contains(w.Body.String(), "docs/rules.md") {
+		t.Fatalf("provider switch error: status=%d body=%s", w.Code, w.Body)
 	}
 }

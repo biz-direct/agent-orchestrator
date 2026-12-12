@@ -99,7 +99,7 @@ Orchestrators get two optional layers of your own instructions on top of AO's bu
 1. **Global orchestrator prompt** (**Settings → Prompts**): applies to every project's orchestrator on this computer. A project can opt out with **Skip global orchestrator prompt**.
 2. **Project orchestrator prompt** (project **Settings → Prompts**, stored as `orchestratorRules`): applies to that project only and comes after the global layer. It can also point at a repository-relative rules file (`orchestratorRulesFile`), whose contents follow the inline text.
 
-The layers only add; they cannot remove AO's built-in instructions. Each value is plain text up to 32 KiB. Edits reach an orchestrator the next time it is spawned or restored, not while it is running. The global prompt is stored per AO daemon, so remote hosts keep their own, and AO Cloud and Coder sessions do not use it yet.
+Use plain text. The global and inline project prompts each allow 32 KiB of UTF-8 after trimming whitespace. The rules file allows 32 KiB. Click **Save** to apply your settings the next time an orchestrator is spawned or restored. Each daemon stores its own global prompt. Global Settings edits this computer's prompt, and a remote project's Prompts page previews the prompt on its own host. AO Cloud and Coder use the inline orchestrator prompt from the project's **Instructions** page.
 
 Workers are layered the same way on top of AO's built-in worker prompt:
 
