@@ -14,7 +14,9 @@ import (
 // host (reported by GET /api/v1/identity) and as a controller. Bump it only
 // when the contract between a controller and its worker hosts changes in a way
 // an older peer cannot follow, not on every release; then decide in
-// ProtocolSupported which older host versions a controller still accepts.
+// ProtocolSupported which older host versions a controller still accepts. A
+// change to the shape of the synced project settings is such a change: hosts
+// decode them strictly (see syncedSettingsShapes in protocol_test.go).
 const ProtocolVersion = 1
 
 // ProtocolSupported reports whether a controller built from this release can

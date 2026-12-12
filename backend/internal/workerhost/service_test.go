@@ -85,6 +85,7 @@ type fakeHost struct {
 	configs           map[string]map[string]any
 	rulesFail         bool
 	configFail        bool
+	configTooNew      bool
 	calls             []string
 	// cloneRefusals makes a clone of these URLs answer 400 GIT_CLONE_FAILED
 	// with the given message, as git refusing it; cloneAttempts records the
@@ -306,6 +307,10 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.calls = append(f.calls, "config")
 		if f.configFail {
 			write(w, http.StatusBadRequest, map[string]any{"code": "INVALID_CONFIG", "message": "agentRulesFile not found"})
+			return
+		}
+		if f.configTooNew {
+			write(w, http.StatusBadRequest, map[string]any{"code": "INVALID_JSON", "message": "Invalid JSON body"})
 			return
 		}
 		if f.configs == nil {
@@ -1189,11 +1194,12 @@ func TestRemoteWorkersFollowThisComputersRulesAndProjectSettings(t *testing.T) {
 
 func TestRemoteSpawnRefusedWhenHostRejectsRules(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		fail func(*fakeHost)
+		name, code string
+		fail       func(*fakeHost)
 	}{
-		{"global worker rules", func(h *fakeHost) { h.rulesFail = true }},
-		{"project settings", func(h *fakeHost) { h.configFail = true }},
+		{"global worker rules", "WORKER_HOST_RULES_SYNC_FAILED", func(h *fakeHost) { h.rulesFail = true }},
+		{"project settings", "WORKER_HOST_RULES_SYNC_FAILED", func(h *fakeHost) { h.configFail = true }},
+		{"settings the host's release does not know", "WORKER_HOST_NEEDS_UPDATE", func(h *fakeHost) { h.configTooNew = true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -1203,8 +1209,8 @@ func TestRemoteSpawnRefusedWhenHostRejectsRules(t *testing.T) {
 			}
 			host.set(tc.fail)
 			_, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
-			if apiCode(err) != "WORKER_HOST_RULES_SYNC_FAILED" || !strings.Contains(apiMessage(err), "Server vm did not accept") {
-				t.Fatalf("spawn error = %v, want WORKER_HOST_RULES_SYNC_FAILED", err)
+			if apiCode(err) != tc.code || !strings.Contains(apiMessage(err), "Server vm ") {
+				t.Fatalf("spawn error = %v, want %s", err, tc.code)
 			}
 			host.mu.Lock()
 			spawned := len(host.spawned)
