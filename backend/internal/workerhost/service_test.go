@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -39,6 +40,7 @@ type fakeHost struct {
 	actions []string
 	// placed lists the calls that carried the worker-placement header.
 	placed  []string
+	zones   []string
 	reports []remoteReport
 	// delay holds back the answers to the Setup calls (clone, spawn, restore)
 	// and to the session listing, to exercise the per-call timeouts.
@@ -319,6 +321,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.calls = append(f.calls, "spawn")
 		if r.Header.Get(domain.WorkerPlacementHeader) == "1" {
 			f.placed = append(f.placed, "spawn")
+			f.zones = append(f.zones, r.Header.Get(clienttz.Header))
 		}
 		early := f.listOnArrival
 		f.mu.Unlock()
@@ -381,6 +384,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.actions = append(f.actions, r.PathValue("id")+":"+r.PathValue("action"))
 		if r.Header.Get(domain.WorkerPlacementHeader) == "1" {
 			f.placed = append(f.placed, r.PathValue("action"))
+			f.zones = append(f.zones, r.Header.Get(clienttz.Header))
 		}
 		f.calls = append(f.calls, r.PathValue("action"))
 		switch r.PathValue("action") {
@@ -1226,6 +1230,7 @@ func TestForgetChecksAgainBeforeCallingAServerGone(t *testing.T) {
 
 func TestRemoteSpawnAndRestoreSayTheWorkerIsPlacedByAController(t *testing.T) {
 	svc, host, _, _ := pairedWithClone(t)
+	svc.userTimeZone = func(context.Context) string { return "America/Edmonton" }
 	ctx := context.Background()
 	spawned, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
 	if err != nil {
@@ -1238,5 +1243,8 @@ func TestRemoteSpawnAndRestoreSayTheWorkerIsPlacedByAController(t *testing.T) {
 	defer host.mu.Unlock()
 	if strings.Join(host.placed, ",") != "spawn,restore" {
 		t.Fatalf("calls with the placement header = %q, want spawn and restore", host.placed)
+	}
+	if strings.Join(host.zones, ",") != "America/Edmonton,America/Edmonton" {
+		t.Fatalf("time zones sent = %q, want the user's zone on spawn and restore", host.zones)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
@@ -89,6 +90,7 @@ func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.R
 		Projects:        workerHostProjects{projects: projects},
 		Orchestrators:   workerHostOrchestrators{sessions: sessions},
 		WorkerRules:     rules,
+		UserTimeZone:    func(ctx context.Context) string { return sessionmanager.UserTimeZone(ctx, dataDir) },
 		Log:             log,
 	})
 	if err := svc.ImportSpikeState(ctx, filepath.Join(dataDir, spikeWorkerHostsFile)); err != nil {

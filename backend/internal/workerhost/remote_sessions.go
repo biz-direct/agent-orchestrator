@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -308,7 +309,7 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		RestoreMode string          `json:"restoreMode"`
 		Session     json.RawMessage `json:"session"`
 	}
-	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), map[string]string{domain.WorkerPlacementHeader: "1"}, body, &restored); err != nil {
+	if err := c.setupCall().do(ctx, http.MethodPost, sessionPath(sessionID, "restore"), s.placementHeaders(ctx), body, &restored); err != nil {
 		return RemoteSession{}, "", forwardFailure(err)
 	}
 	worker = s.recordSnapshot(ctx, worker, restored.Session)
@@ -354,6 +355,18 @@ func forwardFailure(err error) error {
 	default:
 		return apierr.Unavailable(code, message)
 	}
+}
+
+// placementHeaders mark a call that starts a worker on the host and carry the
+// user's time zone, which the host records for its agent prompts.
+func (s *Service) placementHeaders(ctx context.Context) map[string]string {
+	headers := map[string]string{domain.WorkerPlacementHeader: "1"}
+	if s.userTimeZone != nil {
+		if zone := s.userTimeZone(ctx); zone != "" {
+			headers[clienttz.Header] = zone
+		}
+	}
+	return headers
 }
 
 // SpawnInput describes a worker to start on a host for a local project.
@@ -441,7 +454,7 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 	var spawned struct {
 		Session json.RawMessage `json:"session"`
 	}
-	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", map[string]string{domain.WorkerPlacementHeader: "1"}, request, &spawned); err != nil {
+	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", s.placementHeaders(ctx), request, &spawned); err != nil {
 		return RemoteSession{}, forwardFailure(err)
 	}
 	facts := factsOf(spawned.Session)

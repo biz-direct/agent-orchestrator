@@ -81,9 +81,12 @@ type Deps struct {
 	// WorkerRules are this computer's global worker rules, copied to a host
 	// before each remote worker starts; nil copies none.
 	WorkerRules WorkerRules
-	HTTP        *http.Client
-	Now         func() time.Time
-	Log         *slog.Logger
+	// UserTimeZone is the user's IANA zone, sent with each remote spawn and
+	// restore so the host's agent prompts name it rather than the host's own.
+	UserTimeZone func(context.Context) string
+	HTTP         *http.Client
+	Now          func() time.Time
+	Log          *slog.Logger
 }
 
 // Service pairs worker hosts, tracks their health and runs worker sessions on
@@ -96,6 +99,7 @@ type Service struct {
 	projects      Projects
 	orchestrators Orchestrators
 	workerRules   WorkerRules
+	userTimeZone  func(context.Context) string
 	http          *http.Client
 	now           func() time.Time
 	log           *slog.Logger
@@ -133,7 +137,7 @@ func New(d Deps) *Service {
 	}
 	return &Service{
 		registry: d.Registry, credentials: &credentials{path: d.CredentialsPath}, localHostID: d.LocalHostID,
-		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, http: d.HTTP, now: d.Now, log: d.Log,
+		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, userTimeZone: d.UserTimeZone, http: d.HTTP, now: d.Now, log: d.Log,
 		updatePoll: updatePoll,
 	}
 }

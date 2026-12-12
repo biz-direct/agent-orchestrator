@@ -10,12 +10,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 )
 
-// userTimeZone is the zone agent prompts name as the user's. The zone the
+// UserTimeZone is the zone agent prompts name as the user's. The zone the
 // desktop app last reported wins, because the daemon may run on a remote host
 // or cloud machine in another zone. Without a report (CLI-only use, before
 // any desktop request) it falls back to this machine's zone, which is the
 // user's own when the daemon runs locally.
-func userTimeZone(ctx context.Context, dataDir string) string {
+func UserTimeZone(ctx context.Context, dataDir string) string {
 	if ctx.Err() != nil {
 		return ""
 	}
