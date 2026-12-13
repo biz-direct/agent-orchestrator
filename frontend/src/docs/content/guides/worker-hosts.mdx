@@ -1,0 +1,39 @@
+---
+title: Worker hosts
+description: Set automatic worker limits for your servers and see why a server refused a start.
+---
+
+## Set an automatic worker limit
+
+In **Settings → Servers**, edit a paired server and set **Worker limit mode** to **Auto**. Orchestrator checks the server's resources before starting or restoring a worker. It sets aside estimated memory for that worker and any starts already in progress, then checks that enough memory will remain for both memory limits.
+
+If you see **Update the server to use auto limits**, update it from **Settings → Servers** or run `ao worker-host update <name>`. Older compatible servers use their **Fixed** worker limit.
+
+From the computer that paired the server, run `ao worker-host set <name> --worker-limit auto`. This example keeps the default memory settings and adds a CPU limit and an eight-worker cap on a server named `vm`.
+
+```bash
+ao worker-host set vm --worker-limit auto --memory-target 80 --min-free-gb 4 \
+  --load-per-core 1.5 --max-workers 8
+```
+
+| Option | What it controls | Default |
+| --- | --- | --- |
+| `--memory-target` | Maximum used memory as a percentage of RAM | `80`, leaving 20% available |
+| `--min-free-gb` | Minimum available memory in GB | `4` GB |
+| `--load-per-core` | Five-minute CPU load per logical core. Starts are refused at or above the limit | `0` (off) |
+| `--max-workers` | Hard cap on live workers, including parked workers, and starts in progress | `0` (off) |
+| `--worker-footprint-gb` | Estimated memory to set aside per start, in GB | `0` (learn from recent workers, using 1.5 GB until enough samples are available) |
+
+To return to **Fixed**, set `--worker-limit` to a whole number from 1 to 64.
+
+## When a server is at capacity
+
+`WORKER_HOST_AT_CAPACITY` names the limit that refused the start or restore. The reasons are `memory` (used-memory target), `floor` (minimum available memory), `load` (CPU load is too high or unavailable with the CPU limit enabled), and `cap` (hard worker cap).
+
+For a temporary shortage, wait for capacity to free up and retry. If an idle server reports `memory` or `floor`, check its available RAM against the worker estimate plus the larger of the two memory thresholds. The default 4 GB floor and initial 1.5 GB estimate require at least 5.5 GB available. If the worker cannot fit, adjust the memory settings or use a server with more RAM.
+
+If the CPU load reading is unavailable, restore the reading on the server or turn off the CPU limit with `ao worker-host set <name> --load-per-core 0`.
+
+A server pool skips servers that cannot take the worker. In an all-Auto pool, the eligible server with the most memory headroom wins. Headroom is the memory left above both thresholds after pending reservations. When eligible servers use both modes, the pool compares the share of each Auto server's usable memory budget still available with the share of free worker slots on each Fixed server.
+
+When measured memory usage crosses the target or available memory drops below the floor, Orchestrator can park eligible idle workers one at a time, longest idle first. Only memory pressure triggers this parking.
