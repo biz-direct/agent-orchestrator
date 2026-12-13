@@ -95,6 +95,32 @@ func withTaskPrompt(rec domain.SessionRecord, prompt string) domain.SessionRecor
 	return rec
 }
 
+func TestStartCodexCrewRoleBindsOrchestratorToolsToTheRole(t *testing.T) {
+	m, _, launcher, _, owner := newCrewRoleManager(t)
+	m.runFilePath = "/ao-test/running.json"
+	role, err := m.StartCrewRole(context.Background(), ports.CrewRoleStart{
+		Owner: owner.ID, RoleID: "builder", Harness: domain.HarnessCodex,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.started) != 1 {
+		t.Fatalf("started %d controllers, want one", len(launcher.started))
+	}
+	start := launcher.started[0]
+	if start.Permissions != domain.PermissionModeAcceptEdits || !strings.Contains(start.SystemPrompt, codexWorkerToolsPrompt) {
+		t.Fatal("Codex role should inherit accept-edits and get the MCP coordination instructions")
+	}
+	servers := start.MCPServers
+	if len(servers) != 1 || servers[0].Name != "ao" || servers[0].Type != "stdio" {
+		t.Fatalf("Codex role MCP servers = %+v, want the Orchestrator stdio server", servers)
+	}
+	env := servers[0].Env
+	if role.ID == owner.ID || env[EnvSessionID] != string(role.ID) || env[EnvRunFile] != m.runFilePath || env[EnvDataDir] != m.dataDir {
+		t.Fatalf("server coordinates = %v, want role %s and the daemon paths", env, role.ID)
+	}
+}
+
 func TestStartCrewRoleRefusesUnsupportedHarnessWithoutCreatingAnything(t *testing.T) {
 	m, st, launcher, _, owner := newCrewRoleManager(t)
 	before := len(st.sessions)
