@@ -20,6 +20,39 @@ func checkState(t *testing.T, svc *Service, want domain.WorkerHostState, reasonP
 	}
 }
 
+func TestHealthRequestsParkingOnlyForMemoryPressure(t *testing.T) {
+	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app")
+	host.set(func(h *fakeHost) { h.capacity = capacityFixture(10, 8) })
+	pairWithLimit(t, svc, url, 3)
+	floor, load := 5.0, 1.5
+	setAutoLimit(t, svc, "vm", &AutoLimitChange{MinFreeGB: &floor, LoadPerCore: &load})
+
+	for _, tc := range []struct {
+		availableGB float64
+		reason      string
+		parkCalls   int
+	}{
+		{10, "load", 0},
+		{3, "memory", 1},
+		{4.5, "floor", 2},
+	} {
+		host.set(func(h *fakeHost) { h.capacity = capacityFixture(tc.availableGB, 8) })
+		view, err := svc.Check(t.Context(), "vm")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.Capacity == nil || view.Capacity.PressureReason != tc.reason {
+			t.Fatalf("capacity = %+v, want pressure reason %q", view.Capacity, tc.reason)
+		}
+		host.mu.Lock()
+		parkCalls := host.capacityParks
+		host.mu.Unlock()
+		if parkCalls != tc.parkCalls {
+			t.Fatalf("park requests with pressure reason %q = %d, want %d", tc.reason, parkCalls, tc.parkCalls)
+		}
+	}
+}
+
 // A failed sign-in check proves nothing, so it never promotes a host to
 // connected: the last observation stands until a check succeeds.
 func TestHealthKeepsLastObservationWhenSignInCheckFails(t *testing.T) {

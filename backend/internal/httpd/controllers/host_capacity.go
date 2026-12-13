@@ -75,7 +75,7 @@ func (c *HostCapacityController) park(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := c.Parker.ParkDelegatedForPressure(context.WithoutCancel(r.Context()), func(context.Context) (bool, error) {
 		resources, err := measureHostResources()
-		return err == nil && policy.PressureReason(resources) != "", err
+		return err == nil && policy.MemoryPressureReason(resources) != "", err
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)

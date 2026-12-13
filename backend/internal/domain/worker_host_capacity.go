@@ -64,15 +64,22 @@ func (r WorkerHostResources) Valid() bool {
 
 // ResourceLimit names the first resource gate that refuses the projected reservation.
 func (l WorkerHostAutoLimit) ResourceLimit(r WorkerHostResources, reserveGB float64) string {
-	available := float64(r.AvailableBytes) / WorkerHostGB
-	if available-reserveGB < l.TargetFreeGB(r) {
-		return "memory"
-	}
-	if available-reserveGB < l.MinFreeGB {
-		return "floor"
+	if reason := l.memoryLimit(r, reserveGB); reason != "" {
+		return reason
 	}
 	if l.LoadPerCore > 0 && (r.Load5 < 0 || r.Load5/float64(r.CPUCount) >= l.LoadPerCore) {
 		return "load"
+	}
+	return ""
+}
+
+func (l WorkerHostAutoLimit) memoryLimit(r WorkerHostResources, reserveGB float64) string {
+	available := float64(r.AvailableBytes)/WorkerHostGB - reserveGB
+	if available < l.TargetFreeGB(r) {
+		return "memory"
+	}
+	if available < l.MinFreeGB {
+		return "floor"
 	}
 	return ""
 }
@@ -88,4 +95,9 @@ func (l WorkerHostAutoLimit) PressureReason(r WorkerHostResources) string {
 		l.LoadPerCore = 0
 	}
 	return l.ResourceLimit(r, 0)
+}
+
+// MemoryPressureReason names the observed memory threshold that can trigger parking.
+func (l WorkerHostAutoLimit) MemoryPressureReason(r WorkerHostResources) string {
+	return l.memoryLimit(r, 0)
 }

@@ -82,7 +82,7 @@ disable the CPU gate, remove the hard cap or return the footprint to learning.
 Set a numeric `--worker-limit` to select Fixed. Update older servers to use Auto.
 
 `ao session top` and `ao worker-host ls` show slot usage and available host
-measurements. Auto mode can park idle delegated workers during pressure,
+measurements. Auto mode can park idle delegated workers during memory pressure,
 oldest idle first. It skips working, waiting, pinned and visible workers.
 For a pool, fixed servers rank by share of slots free, auto servers by available
 memory beyond the target and floor after reservations. In mixed pools, auto

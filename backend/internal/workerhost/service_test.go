@@ -54,6 +54,7 @@ type fakeHost struct {
 	// worker's row before it runs Setup.
 	listOnArrival bool
 	capacity      *CapacityReading
+	capacityParks int
 	spawnArrived  chan struct{}
 	spawnHold     chan struct{}
 	// The host's health, all good by default.
@@ -203,6 +204,12 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			return
 		}
 		write(w, http.StatusOK, f.capacity)
+	}))
+	mux.HandleFunc("POST "+capacityPath+"/park", authed(func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.capacityParks++
+		write(w, http.StatusOK, struct{}{})
 	}))
 	mux.HandleFunc("GET /api/v1/github/status", authed(func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()

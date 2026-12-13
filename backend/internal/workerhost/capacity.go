@@ -280,7 +280,7 @@ func (s *Service) checkCapacity(ctx context.Context, c *client, host domain.Work
 		return
 	}
 	count.setCapacity(true, &reading, s.now())
-	if limit.MemoryTarget == 0 || limit.PressureReason(reading.Resources) == "" {
+	if limit.MemoryTarget == 0 || limit.MemoryPressureReason(reading.Resources) == "" {
 		return
 	}
 	claims := s.slots.of(host.Name)

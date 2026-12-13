@@ -437,10 +437,11 @@ the measurements used. `ao worker-host show` and `ao session top` report the lat
 server measurements. Older compatible servers use their fixed limits. Update
 them to enable Auto. A numeric `--worker-limit N` selects Fixed.
 
-During a health check, a server over its memory or enabled CPU target can park
-one delegated worker, oldest idle first. The server remeasures before parking
-and stops as soon as the readings recover. Working, waiting, pinned or visible
-workers and workers whose controller or project turned off automatic parking are ineligible.
+During a health check, a server above its used-memory target or below its
+available-memory floor can park one delegated worker, oldest idle first. The
+server remeasures before parking and stops as soon as memory recovers. Working,
+waiting, pinned or visible workers and workers whose controller or project
+turned off automatic parking are ineligible.
 
 For pool placement, fixed servers rank by the share of their slots that are
 free. Auto servers rank by available GB above the larger of the two memory
