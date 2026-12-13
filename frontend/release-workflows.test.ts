@@ -21,6 +21,8 @@ type WorkflowSource = { name: string; contents: string };
 // never hide a failure; only best-effort cleanup that runs after the job's
 // real work may. Each entry names one step by its exact `name:`.
 const continueOnErrorAllowlist = new Set([
+  // Keychain removal is best-effort cleanup and must not fail a completed build.
+  "Remove the job signing keychain",
   // Empties a self-hosted runner's workspace after the build; a leftover file
   // must not fail (and so skip) the release.
   "Clean self-hosted workspace",
