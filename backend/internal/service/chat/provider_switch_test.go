@@ -1601,6 +1601,37 @@ func TestProviderSwitchFailureRestoresSourceController(t *testing.T) {
 	}
 }
 
+func TestLiveProviderSwitchSelectsTheTargetSystemPrompt(t *testing.T) {
+	const codexPrompt = "Project rules\n\nUse session_send for controller coordination."
+	const claudePrompt = "Project rules\n\nUse ao send for controller coordination."
+	h, _, driver := newEditHarnessWithOptions(t, false,
+		func(st *store.Store) chatsvc.Store { return st },
+		func(reader chatsvc.SnapshotReader) chatsvc.SnapshotReader { return reader }, nil,
+		func(cfg *chatsvc.StartConfig) {
+			cfg.SystemPrompt = codexPrompt
+			cfg.SystemPromptForHarness = func(harness domain.AgentHarness) string {
+				if harness == domain.HarnessCodex {
+					return codexPrompt
+				}
+				return claudePrompt
+			}
+		})
+	for _, test := range []struct {
+		harness domain.AgentHarness
+		prompt  string
+	}{
+		{domain.HarnessClaudeCode, claudePrompt},
+		{domain.HarnessCodex, codexPrompt},
+	} {
+		if err := h.svc.SwitchProvider(context.Background(), testSession, domain.ProviderSwitchRequest{TargetHarness: test.harness}); err != nil {
+			t.Fatalf("switch to %s: %v", test.harness, err)
+		}
+		if got := lastStart(driver).SystemPrompt; got != test.prompt {
+			t.Fatalf("system prompt for %s = %q, want %q", test.harness, got, test.prompt)
+		}
+	}
+}
+
 func TestProviderSwitchFromClaudeToCodexClearsPreviousModelReroute(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()

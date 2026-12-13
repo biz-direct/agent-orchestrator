@@ -19,7 +19,7 @@ type asyncChatSpawn struct {
 	record            domain.SessionRecord
 	branch            string
 	prompt            string
-	systemPrompt      string
+	systemPrompt      sessionPrompt
 	systemPromptFile  string
 	promptBytes       int
 	systemPromptBytes int
@@ -519,14 +519,14 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 	// A retry decides attribution again, before its prompt is written, and
 	// carries the decision to its workspace setup.
 	attribution := spawnAttribution{coAuthor: m.recordSpawnAttributionFor(ctx, project, rec.ID), decided: true}
-	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
+	systemPrompt, err := m.buildSessionPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, rec.Harness, true, true)
 	if err != nil {
 		return RestoreResult{}, false, err
 	}
 	// The retry reuses the original session id, so this rewrites the same
 	// prompt file the SessionStart hook reads; without it a retried chat
 	// session would start with hooks but no standing instructions.
-	systemPromptFile, err := m.prepareSystemPromptFile(rec.ID, rec.Harness, systemPrompt)
+	systemPromptFile, err := m.prepareSystemPromptFile(rec.ID, rec.Harness, systemPrompt.text)
 	if err != nil {
 		return RestoreResult{}, false, wrapSpawnStage(rec.ID, ErrSpawnSystemPrompt, err)
 	}

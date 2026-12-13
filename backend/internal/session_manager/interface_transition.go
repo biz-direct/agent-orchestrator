@@ -1173,10 +1173,11 @@ func (m *Manager) preflightTerminalLaunch(
 	if err != nil {
 		return err
 	}
-	systemPrompt, err := m.launchSystemPrompt(ctx, rec, launch, false)
+	standingPrompt, err := m.launchSystemPrompt(ctx, rec, launch, false)
 	if err != nil {
 		return err
 	}
+	systemPrompt := standingPrompt.text
 	config := restoredAgentConfig(rec, project.Config)
 	config.Launch = m.sessionLaunchOptions(ctx, rec.ID)
 	_, launchPath, err := m.importLaunch(ctx, "preflight terminal", rec, rec.Metadata.WorkspacePath, env, false)

@@ -1526,12 +1526,12 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	// spawnTexts also decides attribution for this spawn; the spawn carries
 	// that decision to its workspace setup.
-	prompt, systemPrompt, spawnAttr, err := m.spawnTexts(ctx, cfg, id)
+	prompt, standingPrompt, spawnAttr, err := m.spawnTexts(ctx, cfg, id)
 	if cfg.Transfer != nil {
 		// The resumed conversation already holds the task; the prompt is a note about the move.
 		prompt = cfg.Prompt
 		if note := strings.TrimSpace(cfg.Transfer.SystemNote); note != "" && err == nil {
-			systemPrompt = strings.TrimSpace(systemPrompt + "\n\n" + note)
+			standingPrompt = standingPrompt.withNote(note)
 		}
 	}
 	if err != nil {
@@ -1545,6 +1545,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPrompt, err)
 	}
+	systemPrompt := standingPrompt.text
 	promptBytes := len(prompt)
 	systemPromptBytes := len(systemPrompt)
 	systemPromptFile, err := m.prepareSystemPromptFile(id, cfg.Harness, systemPrompt)
@@ -1644,7 +1645,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			record:            rec,
 			branch:            branch,
 			prompt:            appendAttachmentReferences(prompt, spawnAttachmentRefs(cfg.Attachments)),
-			systemPrompt:      systemPrompt,
+			systemPrompt:      standingPrompt,
 			systemPromptFile:  systemPromptFile,
 			promptBytes:       promptBytes,
 			systemPromptBytes: systemPromptBytes,
@@ -1739,7 +1740,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			workspace:        ws,
 			workspaceProject: workspaceProject,
 			prompt:           prompt,
-			systemPrompt:     systemPrompt,
+			systemPrompt:     standingPrompt,
 			systemPromptFile: systemPromptFile,
 		})
 		started(err)
@@ -4796,10 +4797,11 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	if !ok {
 		return RestoreResult{}, relaunchFailed("agent adapter", errors.Errorf("%s %s: no agent adapter for harness %q", operation, rec.ID, rec.Harness))
 	}
-	systemPrompt, err := m.launchSystemPrompt(ctx, rec, launch, false)
+	standingPrompt, err := m.launchSystemPrompt(ctx, rec, launch, false)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("system prompt", errors.Errorf("%s %s: system prompt: %w", operation, rec.ID, err))
 	}
+	systemPrompt := standingPrompt.text
 	if !forceFresh {
 		systemPrompt = m.withLegacySwitchHandoff(ctx, rec, systemPrompt)
 	}
@@ -7696,13 +7698,13 @@ func appendAttachmentReferences(prompt string, refs []string) string {
 // promptless spawn delivers no user prompt at all: the agent simply lands at an
 // empty input box rather than receiving an auto-generated kickoff turn.
 func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, sessionID domain.SessionID) (prompt, systemPrompt string, err error) {
-	prompt, systemPrompt, _, err = m.spawnTexts(ctx, cfg, sessionID)
-	return prompt, systemPrompt, err
+	prompt, launchPrompt, _, err := m.spawnTexts(ctx, cfg, sessionID)
+	return prompt, launchPrompt.text, err
 }
 
 // spawnTexts is buildSpawnTexts that also returns the spawn's attribution
 // decision, made before the first prompt asks for the footer.
-func (m *Manager) spawnTexts(ctx context.Context, cfg ports.SpawnConfig, sessionID domain.SessionID) (prompt, systemPrompt string, attr spawnAttribution, err error) {
+func (m *Manager) spawnTexts(ctx context.Context, cfg ports.SpawnConfig, sessionID domain.SessionID) (prompt string, launchPrompt sessionPrompt, attr spawnAttribution, err error) {
 	prompt = buildPrompt(cfg)
 	if cfg.Fork != nil {
 		// The lineage row is written after spawn returns, so name the
@@ -7711,11 +7713,11 @@ func (m *Manager) spawnTexts(ctx context.Context, cfg ports.SpawnConfig, session
 	}
 	// Decide attribution once, before the first prompt asks for the footer.
 	attr = m.recordSpawnAttribution(ctx, cfg.ProjectID, sessionID)
-	systemPrompt, err = m.buildSystemPrompt(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, domain.NormalizeSessionMode(cfg.RequestedMode) == domain.SessionModeChat)
+	launchPrompt, err = m.buildSessionPrompt(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, cfg.Harness, domain.NormalizeSessionMode(cfg.RequestedMode) == domain.SessionModeChat, true)
 	if err != nil {
-		return "", "", spawnAttribution{}, err
+		return "", sessionPrompt{}, spawnAttribution{}, err
 	}
-	return prompt, systemPrompt, attr, nil
+	return prompt, launchPrompt, attr, nil
 }
 
 // buildSystemPrompt derives the standing instructions for a session of the
@@ -7726,32 +7728,51 @@ func (m *Manager) spawnTexts(ctx context.Context, cfg ports.SpawnConfig, session
 // agent runs as a chat session, the only mode with the html tools and ao render.
 // requestedOutput is the deliverable requested at spawn.
 func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput, chat bool) (string, error) {
-	return m.buildSessionPrompt(ctx, kind, projectID, sessionID, requestedOutput, chat, true)
+	prompt, err := m.buildSessionPrompt(ctx, kind, projectID, sessionID, requestedOutput, "", chat, true)
+	return prompt.text, err
 }
 
 // buildSessionPrompt builds the standing instructions a session is about to be
 // launched with. When record is set it also notes which rules went in, so the
 // prompt views can tell whether a running session lags behind the saved rules.
 // A reconnect to a live provider applies nothing new and must pass record=false.
-func (m *Manager) buildSessionPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput, chat, record bool) (string, error) {
-	sections, err := m.buildSystemPromptSections(ctx, kind, projectID, sessionID, requestedOutput, chat)
+func (m *Manager) buildSessionPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput, harness domain.AgentHarness, chat, record bool) (sessionPrompt, error) {
+	cfg, err := m.resolveSystemPromptConfig(ctx, kind, projectID, sessionID, requestedOutput, harness, chat)
 	if err != nil {
-		return "", err
+		return sessionPrompt{}, err
 	}
+	sections := buildSystemPromptSections(*cfg)
 	if record {
 		m.pendingRules.Store(sessionID, rulesFingerprint(sections))
 	}
-	texts := make([]string, 0, len(sections))
-	for _, section := range sections {
-		texts = append(texts, section.Text)
+	text := joinPromptSections(sections)
+	prompt := sessionPrompt{text: text}
+	if chat && cfg.Role == sessionPromptRoleWorker && !cfg.Standalone {
+		prompt.forHarness = func(harness domain.AgentHarness) string {
+			codex := harness == domain.HarnessCodex
+			if cfg.CodexChat == codex {
+				return text
+			}
+			target := *cfg
+			target.CodexChat = codex
+			return buildSystemPromptText(target)
+		}
 	}
-	return strings.Join(texts, "\n\n"), nil
+	return prompt, nil
 }
 
 // buildSystemPromptSections is buildSystemPrompt with each block labelled by
 // the layer it came from. Spawn, restore, and the effective-prompt preview all
 // run it, so a preview cannot drift from what a new session gets.
 func (m *Manager) buildSystemPromptSections(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput, chat bool) ([]PromptSection, error) {
+	cfg, err := m.resolveSystemPromptConfig(ctx, kind, projectID, sessionID, requestedOutput, "", chat)
+	if err != nil {
+		return nil, err
+	}
+	return buildSystemPromptSections(*cfg), nil
+}
+
+func (m *Manager) resolveSystemPromptConfig(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput, harness domain.AgentHarness, chat bool) (*systemPromptConfig, error) {
 	project, err := m.loadProject(ctx, projectID)
 	if err != nil {
 		return nil, err
@@ -7760,7 +7781,7 @@ func (m *Manager) buildSystemPromptSections(ctx context.Context, kind domain.Ses
 	// project; it gets the onboarding guide instead of the worker role and none
 	// of the artifact or computer-use guidance.
 	onboarding := kind == domain.KindWorker && projectID == "" && requestedOutput == domain.RequestedOutputOnboarding
-	cfg := systemPromptConfig{
+	cfg := &systemPromptConfig{
 		Role:       promptRoleForKind(kind),
 		Standalone: projectID == "",
 		Onboarding: onboarding,
@@ -7789,13 +7810,14 @@ func (m *Manager) buildSystemPromptSections(ctx context.Context, kind domain.Ses
 		}
 	case domain.KindWorker:
 		cfg.OrchestratorSessionID, cfg.RemoteWorker = ctx.Value(remoteWorkerPromptKey{}).(string)
-		if chat {
-			rec, found, err := m.store.GetSession(ctx, sessionID)
+		if chat && harness == "" {
+			rec, _, err := m.store.GetSession(ctx, sessionID)
 			if err != nil {
 				return nil, err
 			}
-			cfg.CodexChat = found && rec.Harness == domain.HarnessCodex
+			harness = rec.Harness
 		}
+		cfg.CodexChat = chat && harness == domain.HarnessCodex
 		if projectID != "" && !cfg.RemoteWorker {
 			orchestratorID, ok, err := m.activeOrchestratorSessionID(ctx, projectID)
 			if err != nil {
@@ -7830,7 +7852,7 @@ func (m *Manager) buildSystemPromptSections(ctx context.Context, kind domain.Ses
 			cfg.GlobalWorkerRules = global
 		}
 	default:
-		return nil, nil
+		return cfg, nil
 	}
 
 	if projectID != "" {
@@ -7880,7 +7902,7 @@ func (m *Manager) buildSystemPromptSections(ctx context.Context, kind domain.Ses
 		}
 	}
 	cfg.TimeZone = UserTimeZone(ctx, m.dataDir)
-	return buildSystemPromptSections(cfg), nil
+	return cfg, nil
 }
 
 // SetDevicesOffered supplies whether new sessions are told about `ao device`.

@@ -73,7 +73,7 @@ func (m *Manager) LaunchColdChatSwitch(
 	if err != nil {
 		return errors.Errorf("switch %s: %w", id, err)
 	}
-	systemPrompt, err := m.launchSystemPrompt(ctx, rec, launch, true)
+	systemPrompt, err := m.launchSystemPrompt(ctx, targetRec, launch, true)
 	if err != nil {
 		return errors.Errorf("switch %s: system prompt: %w", id, err)
 	}
@@ -102,7 +102,8 @@ func (m *Manager) LaunchColdChatSwitch(
 		WorkspacePath:           rec.Metadata.WorkspacePath,
 		Env:                     maps.Clone(env),
 		Permissions:             sourcePermissions,
-		SystemPrompt:            systemPrompt,
+		SystemPrompt:            systemPrompt.text,
+		SystemPromptForHarness:  systemPrompt.forHarness,
 		AdditionalDirectories:   additionalDirectories,
 		MCPServers:              m.aoMCPServers(ctx, target, env),
 		ExpectedControllerOwner: rec.ControllerOwner(),

@@ -101,8 +101,8 @@ func TestBotWorkerTerminalPreflightUsesTheBotsPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(prompt, "## How You Talk") {
-		t.Fatalf("terminal prompt is not the bot's:\n%s", prompt)
+	if !strings.Contains(prompt.text, "## How You Talk") {
+		t.Fatalf("terminal prompt is not the bot's:\n%s", prompt.text)
 	}
 }
 

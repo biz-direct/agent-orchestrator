@@ -168,7 +168,7 @@ func (m *Manager) StartCrewRole(ctx context.Context, start ports.CrewRoleStart) 
 	if current, err := m.getRecord(ctx, rec.ID); err != nil || current.IsTerminated {
 		return fail(errors.Errorf("%w: role %s was removed while starting", ports.ErrCrewRoleNotFound, rec.ID))
 	}
-	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
+	systemPrompt, err := m.buildSessionPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, start.Harness, true, true)
 	if err != nil {
 		return fail(errors.Errorf("role system prompt: %w", err))
 	}
@@ -181,7 +181,8 @@ func (m *Manager) StartCrewRole(ctx context.Context, start ports.CrewRoleStart) 
 		SessionID: rec.ID, ProjectID: rec.ProjectID, Kind: domain.KindWorker, Harness: start.Harness,
 		DataDir: m.dataDir, WorkspacePath: owner.Metadata.WorkspacePath, Env: env,
 		Model: agentConfig.Model, Effort: agentConfig.Effort, Permissions: agentConfig.Permissions,
-		SystemPrompt:            systemPrompt,
+		SystemPrompt:            systemPrompt.text,
+		SystemPromptForHarness:  systemPrompt.forHarness,
 		ExpectedControllerOwner: rec.ControllerOwner(),
 		ProviderConversationID:  rec.Metadata.ProviderConversationID,
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {

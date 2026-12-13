@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/rulesfile"
 )
 
@@ -182,12 +183,30 @@ func appendGlobalRules(sections []PromptSection, heading, rules string) []Prompt
 }
 
 func buildSystemPromptText(cfg systemPromptConfig) string {
-	sections := buildSystemPromptSections(cfg)
+	return joinPromptSections(buildSystemPromptSections(cfg))
+}
+
+func joinPromptSections(sections []PromptSection) string {
 	texts := make([]string, 0, len(sections))
 	for _, section := range sections {
 		texts = append(texts, section.Text)
 	}
 	return strings.Join(texts, "\n\n")
+}
+
+type sessionPrompt struct {
+	text       string
+	forHarness func(domain.AgentHarness) string
+}
+
+func (p sessionPrompt) withNote(note string) sessionPrompt {
+	p.text = strings.TrimSpace(p.text + "\n\n" + note)
+	if render := p.forHarness; render != nil {
+		p.forHarness = func(harness domain.AgentHarness) string {
+			return strings.TrimSpace(render(harness) + "\n\n" + note)
+		}
+	}
+	return p
 }
 
 // buildSystemPromptSections is the single assembly path: spawn, restore, and

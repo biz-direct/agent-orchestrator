@@ -3,6 +3,7 @@ package sessionmanager
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -51,6 +52,38 @@ func TestLaunchColdChatSwitchBuildsTheTargetLaunch(t *testing.T) {
 	m.agentOpMu.Unlock()
 	if held {
 		t.Fatal("agent operation still held after the switch returned")
+	}
+}
+
+func TestLaunchColdChatSwitchSelectsTheTargetCoordinationPrompt(t *testing.T) {
+	for _, test := range []struct {
+		source, target domain.AgentHarness
+		want           string
+	}{
+		{domain.HarnessClaudeCode, domain.HarnessCodex, "`session_send` with `sessionId` set to `mer-orchestrator-1`"},
+		{domain.HarnessCodex, domain.HarnessClaudeCode, "ao send --session mer-orchestrator-1"},
+	} {
+		t.Run(string(test.target), func(t *testing.T) {
+			m, st, _ := newChatManager(t, &recordingLauncher{})
+			seedExitedChatSession(st, "mer-1")
+			rec := st.sessions["mer-1"]
+			rec.Harness = test.source
+			st.sessions[rec.ID] = rec
+			st.sessions["mer-orchestrator-1"] = domain.SessionRecord{
+				ID: "mer-orchestrator-1", ProjectID: chatTestProject, Kind: domain.KindOrchestrator,
+			}
+			err := m.LaunchColdChatSwitch(context.Background(), rec.ID, test.target,
+				func(_ context.Context, start ChatStart) error {
+					if !strings.Contains(start.SystemPrompt, test.want) ||
+						strings.Contains(start.SystemPrompt, codexWorkerToolsPrompt) != (test.target == domain.HarnessCodex) {
+						t.Errorf("cold switch to %s system prompt = %q", test.target, start.SystemPrompt)
+					}
+					return nil
+				})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

@@ -405,7 +405,7 @@ func TestSpawnAttributionIsDecidedOnceBeforeThePrompt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Contains(systemPrompt, attribution.PRFooter); got != start {
+			if got := strings.Contains(systemPrompt.text, attribution.PRFooter); got != start {
 				t.Fatalf("first prompt footer = %v, want %v", got, start)
 			}
 			// The setting flips while the workspace is still being set up.
