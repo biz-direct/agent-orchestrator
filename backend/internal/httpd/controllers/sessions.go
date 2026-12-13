@@ -2860,6 +2860,11 @@ func (c *SessionsController) sendMessage(w http.ResponseWriter, r *http.Request,
 			envelope.WriteError(w, r, apierr.Forbidden("WORKER_SEND_REQUIRED", "This route requires a message from a local worker session"))
 			return
 		}
+		message = "[from " + caller.From(r.Context()) + "] " + message
+		if len(message) > maxMessageLen {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "MESSAGE_TOO_LONG", "Message including the sender prefix is too long", nil)
+			return
+		}
 		if c.relayWorkerSend(w, r, in, message, true) {
 			return
 		}

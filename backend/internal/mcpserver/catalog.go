@@ -223,7 +223,7 @@ func sessionSendTool() catalogTool {
 		desc: "Sends a message to another session's agent. A Codex worker in a shell sandbox can send to its project's orchestrator, including on its controller.",
 		props: map[string]any{
 			"sessionId": stringProp("Target session ID, including the orchestrator ID in your worker instructions."),
-			"message":   stringProp("The message, at most 4096 bytes."),
+			"message":   stringProp("The message. The 4096-byte limit includes the sender prefix added for sandboxed Codex workers."),
 		},
 		required: []string{"sessionId", "message"},
 		route:    &route,

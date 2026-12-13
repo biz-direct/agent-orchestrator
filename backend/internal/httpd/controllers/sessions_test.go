@@ -5282,8 +5282,6 @@ func TestSessionsAPI_SendValidation(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusBadRequest, "MESSAGE_REQUIRED")
 }
 
-// `ao send` into a chat whose next turn cannot apply its settings, such as a
-// model its agent does not offer, must say why rather than answer 500.
 func TestWorkerSendToOrchestratorIsScopedToItsProject(t *testing.T) {
 	svc := &fakeSessionService{sessions: map[domain.SessionID]domain.Session{
 		"app-worker": {SessionRecord: domain.SessionRecord{ID: "app-worker", ProjectID: "app", Kind: domain.KindWorker}},
@@ -5292,18 +5290,29 @@ func TestWorkerSendToOrchestratorIsScopedToItsProject(t *testing.T) {
 		"other-orch": {SessionRecord: domain.SessionRecord{ID: "other-orch", ProjectID: "other", Kind: domain.KindOrchestrator}},
 	}}
 	srv := newSessionTestServer(t, svc)
+	const prefix = "[from app-worker] "
+	const message = "[from app-peer] coordination"
+	limit := strings.Repeat("x", 4096-len(prefix)-len("é")) + "é"
 	for _, test := range []struct {
-		target, sender string
-		status         int
+		target, sender, message string
+		wantText                string
+		status                  int
 	}{
-		{"app-orch", "", http.StatusForbidden},
-		{"app-orch", "other-orch", http.StatusForbidden},
-		{"other-orch", "app-worker", http.StatusForbidden},
-		{"app-peer", "app-worker", http.StatusForbidden},
-		{"app-orch", "app-worker", http.StatusOK},
+		{"app-orch", "", message, "", http.StatusForbidden},
+		{"app-orch", "other-orch", message, "", http.StatusForbidden},
+		{"other-orch", "app-worker", message, "", http.StatusForbidden},
+		{"app-peer", "app-worker", message, "", http.StatusForbidden},
+		{"app-orch", "app-worker", message, prefix + message, http.StatusOK},
+		{"app-orch", "app-worker", limit, prefix + limit, http.StatusOK},
+		{"app-orch", "app-worker", limit + "x", "", http.StatusBadRequest},
 	} {
+		svc.sent = ""
+		payload, err := json.Marshal(controllers.SendSessionMessageRequest{Message: test.message, SenderSessionID: "app-worker"})
+		if err != nil {
+			t.Fatal(err)
+		}
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/v1/sessions/"+test.target+"/send-to-orchestrator",
-			strings.NewReader(`{"message":"coordination","senderSessionId":"app-worker"}`))
+			bytes.NewReader(payload))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -5315,12 +5324,17 @@ func TestWorkerSendToOrchestratorIsScopedToItsProject(t *testing.T) {
 		}
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		if resp.StatusCode != test.status || (svc.sent != "") != (test.status == http.StatusOK) {
+		if resp.StatusCode != test.status || svc.sent != test.wantText {
 			t.Fatalf("send from %q to %q: status = %d, body = %s, delivered = %q", test.sender, test.target, resp.StatusCode, body, svc.sent)
+		}
+		if test.status == http.StatusBadRequest {
+			assertErrorCode(t, body, resp.StatusCode, http.StatusBadRequest, "MESSAGE_TOO_LONG")
 		}
 	}
 }
 
+// `ao send` into a chat whose next turn cannot apply its settings, such as a
+// model its agent does not offer, must say why rather than answer 500.
 func TestSessionsAPI_SendReportsAnInvalidChatSetting(t *testing.T) {
 	svc := newFakeSessionService()
 	svc.sendErr = fmt.Errorf("%w: this chat can't switch to %q", ports.ErrChatConfigOptionInvalid, "claude-fable-5-2")
