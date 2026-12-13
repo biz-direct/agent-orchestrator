@@ -53,6 +53,7 @@ type RemoteSession struct {
 	ID             string
 	Host           string
 	HostState      domain.WorkerHostState
+	Capacity       *CapacityView
 	LocalProjectID string
 	Session        json.RawMessage
 	// PoolChoice is how the server was picked, for a worker placed from a
@@ -83,7 +84,7 @@ func hostState(host domain.WorkerHost) domain.WorkerHostState {
 	return host.Health.State
 }
 
-func (s *Service) remoteSessionOf(worker domain.MirroredRemoteWorker, state domain.WorkerHostState) RemoteSession {
+func (s *Service) remoteSessionOf(worker domain.MirroredRemoteWorker, host domain.WorkerHost) RemoteSession {
 	snapshot := worker.Mirror.Snapshot
 	if len(snapshot) == 0 {
 		snapshot, _ = json.Marshal(map[string]any{
@@ -91,7 +92,11 @@ func (s *Service) remoteSessionOf(worker domain.MirroredRemoteWorker, state doma
 			"createdAt": worker.CreatedAt, "updatedAt": worker.CreatedAt,
 		})
 	}
-	return RemoteSession{ID: worker.SessionID, Host: worker.Host, HostState: state, LocalProjectID: worker.LocalProjectID, Session: snapshot, PoolChoice: worker.PoolChoice}
+	_, capacity := s.counts.of(host.Name).capacityView(host.Settings.AutoLimit, s.now())
+	if hostState(host) == domain.WorkerHostStateUnreachable {
+		capacity = nil
+	}
+	return RemoteSession{ID: worker.SessionID, Host: worker.Host, HostState: hostState(host), Capacity: capacity, LocalProjectID: worker.LocalProjectID, Session: snapshot, PoolChoice: worker.PoolChoice}
 }
 
 // OwnsSession reports whether this daemon placed the session on a worker
@@ -144,9 +149,8 @@ func (s *Service) GetRemoteSession(ctx context.Context, sessionID string) (Remot
 	if err != nil {
 		return RemoteSession{}, err
 	}
-	state := hostState(host)
-	if state == domain.WorkerHostStateUnreachable {
-		return s.remoteSessionOf(worker, state), nil
+	if hostState(host) == domain.WorkerHostStateUnreachable {
+		return s.remoteSessionOf(worker, host), nil
 	}
 	live := *c
 	live.timeout = liveReadTimeout
@@ -154,14 +158,15 @@ func (s *Service) GetRemoteSession(ctx context.Context, sessionID string) (Remot
 	if err != nil {
 		var remote *RemoteError
 		if !errors.As(err, &remote) {
-			return s.remoteSessionOf(worker, domain.WorkerHostStateUnreachable), nil
+			host.Health.State = domain.WorkerHostStateUnreachable
+			return s.remoteSessionOf(worker, host), nil
 		}
 		return RemoteSession{}, forwardFailure(err)
 	}
 	if synced.Mirror.Gone {
 		return RemoteSession{}, apierr.NotFound("SESSION_NOT_FOUND", goneMessage(host, synced))
 	}
-	return s.remoteSessionOf(synced, state), nil
+	return s.remoteSessionOf(synced, host), nil
 }
 
 // RemoteListFilter narrows ListRemoteSessions like the session list's query.
@@ -190,14 +195,14 @@ func (s *Service) ListRemoteSessions(ctx context.Context, filter RemoteListFilte
 	if err != nil {
 		return nil, err
 	}
-	states := make(map[string]domain.WorkerHostState, len(hosts))
+	hostByName := make(map[string]domain.WorkerHost, len(hosts))
 	for _, host := range hosts {
-		states[host.Name] = hostState(host)
+		hostByName[host.Name] = host
 	}
 	wantTerminated := filter.Active != nil && !*filter.Active
 	out := []RemoteSession{}
 	for _, worker := range workers {
-		state, known := states[worker.Host]
+		host, known := hostByName[worker.Host]
 		if !known || worker.Mirror.Gone {
 			continue
 		}
@@ -207,7 +212,7 @@ func (s *Service) ListRemoteSessions(ctx context.Context, filter RemoteListFilte
 		if factsOf(worker.Mirror.Snapshot).IsTerminated != wantTerminated {
 			continue
 		}
-		out = append(out, s.remoteSessionOf(worker, state))
+		out = append(out, s.remoteSessionOf(worker, host))
 	}
 	return out, nil
 }
@@ -355,14 +360,22 @@ func (s *Service) UpdateRemoteSession(ctx context.Context, sessionID, method, ac
 		return RemoteSession{}, nil, err
 	}
 	if action == "park" || action == "wake" {
-		version, err := hostProtocol(ctx, c)
+		identity, err := readHostIdentity(ctx, c)
 		if err != nil {
 			return RemoteSession{}, nil, forwardFailure(err)
 		}
-		if version < parkingProtocolVersion {
+		if identity.WorkerHostProtocol < parkingProtocolVersion {
 			return RemoteSession{}, nil, apierr.Conflict("SESSION_ON_WORKER_HOST",
 				action+" is not supported for server workers on this host. Use ao send to reach the worker.",
 				map[string]any{"action": action})
+		}
+		c.autoLimit = identity.WorkerHostCapacity == CapacityCapability
+		if action == "wake" && c.autoLimit && host.Settings.AutoLimit.MemoryTarget > 0 {
+			release, err := s.claimSlot(ctx, c, host, sessionID)
+			if err != nil {
+				return RemoteSession{}, nil, err
+			}
+			defer release(sessionID)
 		}
 	}
 	path := "/api/v1/sessions/" + url.PathEscape(sessionID)
@@ -388,7 +401,7 @@ func (s *Service) UpdateRemoteSession(ctx context.Context, sessionID, method, ac
 	} else {
 		s.log.Debug("worker hosts: read updated worker", "session", sessionID, "error", err)
 	}
-	return s.remoteSessionOf(worker, hostState(host)), answer, nil
+	return s.remoteSessionOf(worker, host), answer, nil
 }
 
 // RestoreInput carries the restore route's optional model and effort picks.
@@ -442,7 +455,7 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 	}
 	worker = s.recordSnapshot(ctx, worker, restored.Session)
 	s.recount(ctx, c, host.Name, sessionID, !factsOf(restored.Session).IsTerminated)
-	return s.remoteSessionOf(worker, hostState(host)), restored.RestoreMode, nil
+	return s.remoteSessionOf(worker, host), restored.RestoreMode, nil
 }
 
 func remoteSessionNotFound(err error) bool {
@@ -628,7 +641,7 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 	worker = s.recordSnapshot(ctx, worker, spawned.Session)
 	s.watchSession(host.Name, facts.ID)
 	s.recount(ctx, c, host.Name, facts.ID, !facts.IsTerminated)
-	return s.remoteSessionOf(worker, hostState(host)), false, nil
+	return s.remoteSessionOf(worker, host), false, nil
 }
 
 // refusedBeforeStart reports a session request the server answered with a

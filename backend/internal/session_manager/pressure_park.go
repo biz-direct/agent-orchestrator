@@ -103,10 +103,33 @@ func (m *Manager) PressureParkWorkers(ctx context.Context) (domain.SessionID, er
 	if now := m.clock(); !p.lastParkAt.IsZero() && now.Sub(p.lastParkAt) < PressureParkSettle {
 		return "", nil
 	}
-	id, err := m.parkOneForPressure(ctx)
+	id, err := m.parkOneForPressure(ctx, false)
 	if id != "" {
 		p.lastParkAt = m.clock()
 		m.logger.Info("parked a worker for memory pressure", "sessionID", id)
+	}
+	return id, err
+}
+
+// ParkDelegatedForPressure parks at most one eligible delegated worker per settle interval.
+func (m *Manager) ParkDelegatedForPressure(ctx context.Context, pressured func(context.Context) (bool, error)) (domain.SessionID, error) {
+	p := &m.pressure
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := m.parkingStore(); !ok {
+		return "", nil
+	}
+	if !p.lastParkAt.IsZero() && m.clock().Sub(p.lastParkAt) < PressureParkSettle {
+		return "", nil
+	}
+	over, err := pressured(ctx)
+	if err != nil || !over {
+		return "", err
+	}
+	id, err := m.parkOneForPressure(ctx, true)
+	if id != "" {
+		p.lastParkAt = m.clock()
+		m.logger.Info("parked a delegated worker for server pressure", "sessionID", id)
 	}
 	return id, err
 }
@@ -126,7 +149,7 @@ func (m *Manager) RelievePressureForSpawn(ctx context.Context) (SpawnPressureRel
 	var relief SpawnPressureRelief
 	var errs []error
 	for len(relief.Parked) < spawnPressureMaxParks {
-		id, err := m.parkOneForPressure(ctx)
+		id, err := m.parkOneForPressure(ctx, false)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -173,7 +196,7 @@ func (m *Manager) awaitPressureRelief(ctx context.Context) bool {
 // parkOneForPressure parks the longest-idle worker that automatic parking
 // would park, ignoring only its idle period. It tries the next worker when
 // one refuses, and returns "" when none could be parked.
-func (m *Manager) parkOneForPressure(ctx context.Context) (domain.SessionID, error) {
+func (m *Manager) parkOneForPressure(ctx context.Context, delegatedOnly bool) (domain.SessionID, error) {
 	recs, err := m.store.ListAllSessions(ctx)
 	if err != nil {
 		return "", errors.Errorf("list sessions to park: %w", err)
@@ -186,7 +209,8 @@ func (m *Manager) parkOneForPressure(ctx context.Context) (domain.SessionID, err
 	allowed := make(map[domain.ProjectID]bool)
 	var candidates []domain.SessionRecord
 	for _, rec := range recs {
-		if _, placed := delegated[rec.ID]; placed || !m.autoParkCandidate(rec) || m.autoParks.waiting(rec.ID, now) || quietSince(rec).IsZero() {
+		idle, placed := delegated[rec.ID]
+		if placed != delegatedOnly || (placed && idle <= 0) || !m.autoParkCandidate(rec) || m.autoParks.waiting(rec.ID, now) || quietSince(rec).IsZero() {
 			continue
 		}
 		ok, known := allowed[rec.ProjectID]

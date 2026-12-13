@@ -1,6 +1,7 @@
 package workerhost
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -160,8 +161,7 @@ type poolCandidate struct {
 	claims *hostSlots
 	// Filled while the claims are locked.
 	holders []SlotHolder
-	free    int
-	limit   int
+	slotCapacity
 }
 
 // claimFromPool picks the pool server for a new worker and claims a slot on
@@ -255,7 +255,7 @@ func (s *Service) claimFromPool(ctx context.Context, in SpawnInput, failed []dom
 	}
 	key := strings.Join(pool, ",")
 	chosen, tied := pickLeastLoaded(eligible, s.rotation.lastOf(key))
-	release := chosen.claims.admit("", chosen.holders)
+	release := chosen.claims.admit("", chosen.holders, chosen.footprintGB)
 	unlock()
 	s.rotation.record(key, chosen.host.Name)
 	rule := domain.PoolRuleLeastLoaded
@@ -263,6 +263,9 @@ func (s *Service) claimFromPool(ctx context.Context, in SpawnInput, failed []dom
 		rule = domain.PoolRuleRoundRobin
 	}
 	choice := &domain.WorkerPoolChoice{Pool: pool, Rule: rule, FreeSlots: chosen.free, WorkerLimit: chosen.limit, Skipped: skipped}
+	if chosen.budgetGB > 0 {
+		choice.HeadroomGB = &chosen.headroomGB
+	}
 	return chosen.client, chosen.host, release, choice, nil
 }
 
@@ -279,28 +282,26 @@ func (s *Service) countSlots(ctx context.Context, candidate *poolCandidate) erro
 	if err != nil {
 		return apierr.Unavailable("WORKER_HOST_UNREACHABLE", "Could not count the workers on server "+candidate.host.Name+": "+err.Error())
 	}
-	limit := workerLimitOf(current)
-	starting := candidate.claims.inFlight(holders)
-	if len(holders)+starting >= limit {
-		return hostFullError(candidate.host.Name, limit, holders, starting)
-	}
-	candidate.holders, candidate.limit, candidate.free = holders, limit, limit-len(holders)-starting
-	return nil
+	candidate.holders = holders
+	candidate.slotCapacity, err = s.availableSlots(ctx, candidate.client, current, holders, candidate.claims, "")
+	return err
 }
 
 // pickLeastLoaded returns the candidate with the largest share of free
 // slots. Among equals it takes the first, in name order, after last, and
 // reports the tie.
 func pickLeastLoaded(candidates []*poolCandidate, last string) (*poolCandidate, bool) {
+	mixed := slices.ContainsFunc(candidates, func(c *poolCandidate) bool { return c.budgetGB > 0 }) &&
+		slices.ContainsFunc(candidates, func(c *poolCandidate) bool { return c.limit > 0 })
 	top := candidates[0]
 	for _, candidate := range candidates[1:] {
-		if loadCompare(candidate, top) > 0 {
+		if loadCompare(candidate, top, mixed) > 0 {
 			top = candidate
 		}
 	}
 	best := make([]*poolCandidate, 0, len(candidates))
 	for _, candidate := range candidates {
-		if loadCompare(candidate, top) == 0 {
+		if loadCompare(candidate, top, mixed) == 0 {
 			best = append(best, candidate)
 		}
 	}
@@ -316,10 +317,21 @@ func pickLeastLoaded(candidates []*poolCandidate, last string) (*poolCandidate, 
 	return best[0], true
 }
 
-// loadCompare is above zero when a has the larger share of free slots,
-// compared without division.
-func loadCompare(a, b *poolCandidate) int {
-	return a.free*b.limit - b.free*a.limit
+func loadCompare(a, b *poolCandidate, mixed bool) int {
+	if mixed {
+		return cmp.Compare(headroomShare(a), headroomShare(b))
+	}
+	if a.budgetGB > 0 {
+		return cmp.Compare(a.headroomGB, b.headroomGB)
+	}
+	return cmp.Compare(a.free*b.limit, b.free*a.limit)
+}
+
+func headroomShare(c *poolCandidate) float64 {
+	if c.budgetGB > 0 {
+		return c.headroomGB / c.budgetGB
+	}
+	return float64(c.free) / float64(c.limit)
 }
 
 // poolMembers is the pool's distinct server names in name order.

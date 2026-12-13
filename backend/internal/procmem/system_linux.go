@@ -41,7 +41,7 @@ func ReadSystem() (System, error) {
 	// Linux's page size is not always 4 KiB (some arches use 16 KiB or 64
 	// KiB) — read the kernel's own answer rather than assuming.
 	sys.SwapPageBytes = pageSizeBytes()
-	sys.Load1 = readLoad1()
+	sys.Load1, sys.Load5 = readLoadAverages()
 	sys.CPUBusyTicks, sys.CPUTotalTicks = readCPUTicks()
 	if some, ok := readPSISome10("/proc/pressure/memory"); ok {
 		sys.PressureRaw, sys.PressureSource = some, PressureSourcePSI
@@ -67,6 +67,7 @@ func readMeminfo(sys *System) error {
 	}
 	defer func() { _ = f.Close() }()
 	var swapFree uint64
+	var hasAvailable bool
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		key, kib, ok := strings.Cut(sc.Text(), ":")
@@ -86,6 +87,7 @@ func readMeminfo(sys *System) error {
 			sys.TotalBytes = n * 1024
 		case "MemAvailable":
 			sys.AvailableBytes = n * 1024
+			hasAvailable = true
 		case "SwapTotal":
 			sys.SwapTotalBytes = n * 1024
 		case "SwapFree":
@@ -97,6 +99,9 @@ func readMeminfo(sys *System) error {
 	}
 	if sys.TotalBytes == 0 {
 		return errors.Errorf("procmem: /proc/meminfo missing MemTotal")
+	}
+	if !hasAvailable {
+		return errors.Errorf("procmem: /proc/meminfo missing MemAvailable")
 	}
 	if sys.SwapTotalBytes >= swapFree {
 		sys.SwapUsedBytes = sys.SwapTotalBytes - swapFree
@@ -137,20 +142,19 @@ func readCPUTicks() (busy, total uint64) {
 	return ParseCPUTicks(string(data))
 }
 
-// readLoad1 is the one-minute load average from /proc/loadavg; zero when
-// unreadable.
-func readLoad1() float64 {
+func readLoadAverages() (float64, float64) {
 	data, err := os.ReadFile("/proc/loadavg")
 	if err != nil {
-		return 0
+		return 0, -1
 	}
 	fields := strings.Fields(string(data))
-	if len(fields) == 0 {
-		return 0
+	if len(fields) < 2 {
+		return 0, -1
 	}
-	load, err := strconv.ParseFloat(fields[0], 64)
+	load1, _ := strconv.ParseFloat(fields[0], 64)
+	load5, err := strconv.ParseFloat(fields[1], 64)
 	if err != nil {
-		return 0
+		return load1, -1
 	}
-	return load
+	return load1, load5
 }

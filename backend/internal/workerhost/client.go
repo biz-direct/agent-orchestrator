@@ -47,11 +47,12 @@ func (e *RemoteError) Error() string {
 // client calls one worker host's API with its bearer credential. timeout
 // bounds each call; zero leaves the call bounded only by ctx (see setupCall).
 type client struct {
-	http    *http.Client
-	base    string
-	bearer  string
-	hostID  string
-	timeout time.Duration
+	http      *http.Client
+	base      string
+	bearer    string
+	hostID    string
+	timeout   time.Duration
+	autoLimit bool
 }
 
 // setupCall returns a copy of c without a per-call timeout, for a clone, a

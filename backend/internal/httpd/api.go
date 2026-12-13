@@ -142,9 +142,10 @@ type APIDeps struct {
 	HostID string
 	// Endpoints reports how this daemon can currently be reached, for the
 	// phone's endpoint-refresh route.
-	Endpoints  controllers.EndpointSource
-	HostUpdate controllers.HostUpdater
-	Installer  controllers.Installer
+	Endpoints    controllers.EndpointSource
+	HostUpdate   controllers.HostUpdater
+	HostCapacity controllers.HostCapacityController
+	Installer    controllers.Installer
 	// HostClones and HostCloneLive serve a controller's reset of its copy of
 	// a project on this worker host.
 	HostClones    controllers.HostCloneRemover
@@ -260,6 +261,7 @@ type API struct {
 	identity      *controllers.IdentityController
 	endpoints     *controllers.EndpointsController
 	hostUpdate    *controllers.HostUpdateController
+	hostCapacity  *controllers.HostCapacityController
 	hostProjects  *controllers.HostProjectsController
 	telemetryID   *controllers.TelemetryIdentityController
 	systemInstall *controllers.SystemInstallController
@@ -363,9 +365,10 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		cloudSuggest:  &controllers.CloudSuggestionsController{Svc: deps.CloudSuggestions, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
-		identity:      &controllers.IdentityController{HostID: deps.HostID},
+		identity:      &controllers.IdentityController{HostID: deps.HostID, AutoLimit: deps.HostCapacity.Parker != nil},
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
 		hostUpdate:    &controllers.HostUpdateController{Updater: deps.HostUpdate},
+		hostCapacity:  &deps.HostCapacity,
 		hostProjects:  &controllers.HostProjectsController{Projects: deps.HostClones, Sessions: deps.HostCloneLive},
 		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions, LifetimeWork: deps.LifetimeWork, DaemonVersion: deps.DaemonVersion},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
@@ -592,6 +595,7 @@ func (a *API) Register(root chi.Router) {
 			a.identity.Register(r)
 			a.endpoints.Register(r)
 			a.hostUpdate.Register(r)
+			a.hostCapacity.Register(r)
 			a.hostProjects.Register(r)
 			a.telemetryID.Register(r)
 			a.systemInstall.Register(r)

@@ -53,6 +53,10 @@ type fakeHost struct {
 	// before the delay holds the answer back, as a real host writes the
 	// worker's row before it runs Setup.
 	listOnArrival bool
+	capacity      *CapacityReading
+	capacityParks int
+	spawnArrived  chan struct{}
+	spawnHold     chan struct{}
 	// The host's health, all good by default.
 	githubSignedOut bool
 	agentSignedOut  bool
@@ -167,6 +171,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.mu.Lock()
 		f.identityCalls++
 		id, protocol, legacy, refusal, hold := f.identity, f.protocol, f.legacy, f.identityRefusal, f.identityHold
+		supportsCapacity := f.capacity != nil
 		f.mu.Unlock()
 		if hold != nil {
 			<-hold
@@ -186,8 +191,26 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		default:
 			identity["workerHostProtocol"] = ProtocolVersion
 		}
+		if supportsCapacity {
+			identity["workerHostCapacity"] = 1
+		}
 		write(w, http.StatusOK, identity)
 	})
+	mux.HandleFunc("GET "+capacityPath, authed(func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.capacity == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		write(w, http.StatusOK, f.capacity)
+	}))
+	mux.HandleFunc("POST "+capacityPath+"/park", authed(func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.capacityParks++
+		write(w, http.StatusOK, struct{}{})
+	}))
 	mux.HandleFunc("GET /api/v1/github/status", authed(func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -384,7 +407,12 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			"activity": map[string]any{"state": "active"}, "prs": []any{}, "url": "https://host.example/link",
 		}
 		f.sessions = append(f.sessions, session)
+		arrived, hold := f.spawnArrived, f.spawnHold
 		f.mu.Unlock()
+		if hold != nil {
+			arrived <- struct{}{}
+			<-hold
+		}
 		if early {
 			f.wait()
 		}

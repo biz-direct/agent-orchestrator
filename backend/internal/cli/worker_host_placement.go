@@ -36,6 +36,7 @@ type poolChoiceView struct {
 	Rule        string   `json:"rule"`
 	FreeSlots   int      `json:"freeSlots"`
 	WorkerLimit int      `json:"workerLimit"`
+	HeadroomGB  *float64 `json:"headroomGB,omitempty"`
 	Skipped     []struct {
 		Host   string `json:"host"`
 		Code   string `json:"code"`
@@ -61,6 +62,9 @@ func poolChoiceLine(choice *poolChoiceView) string {
 		rule = "tied, next in turn"
 	}
 	line := fmt.Sprintf("%s of pool %s: %d of %d slots were free", rule, strings.Join(choice.Pool, ", "), choice.FreeSlots, choice.WorkerLimit)
+	if choice.HeadroomGB != nil {
+		line = fmt.Sprintf("%s of pool %s: %.2f GB of memory headroom", rule, strings.Join(choice.Pool, ", "), *choice.HeadroomGB)
+	}
 	if len(choice.Skipped) > 0 {
 		skipped := make([]string, 0, len(choice.Skipped))
 		for _, skip := range choice.Skipped {
@@ -73,7 +77,7 @@ func poolChoiceLine(choice *poolChoiceView) string {
 
 func poolSkipLabel(code string) string {
 	switch code {
-	case "WORKER_HOST_FULL":
+	case "WORKER_HOST_FULL", "WORKER_HOST_AT_CAPACITY":
 		return "full"
 	case "WORKER_HOST_UNREACHABLE":
 		return "unreachable"

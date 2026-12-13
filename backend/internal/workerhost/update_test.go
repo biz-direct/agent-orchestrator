@@ -681,7 +681,7 @@ func TestUpdateAvailable(t *testing.T) {
 		{domain.WorkerHostStateConnected, ProtocolVersion, "", false},
 		{domain.WorkerHostStateUnreachable, ProtocolVersion, "0.3.2", false},
 		{domain.WorkerHostStateNeedsUpdate, 0, "", true},
-		{domain.WorkerHostStateNeedsUpdate, ProtocolVersion + 1, "0.5.0", false},
+		{domain.WorkerHostStateNeedsUpdate, 4, "0.5.0", false},
 	} {
 		if got := svc.updateAvailable(c.state, c.protocol, c.release); got != c.want {
 			t.Errorf("updateAvailable(%s, %d, %q) = %v, want %v", c.state, c.protocol, c.release, got, c.want)

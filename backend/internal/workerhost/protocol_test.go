@@ -42,8 +42,8 @@ func TestNeedsUpdateRefusesNewWorkersOnly(t *testing.T) {
 		// the command that installs this computer's release there.
 		hostBehind bool
 	}{
-		{"older version", func(f *fakeHost) { f.protocol = intPtr(ProtocolVersion - 1) }, ProtocolVersion - 1, true},
-		{"newer version", func(f *fakeHost) { f.protocol = intPtr(ProtocolVersion + 1) }, ProtocolVersion + 1, false},
+		{"older version", func(f *fakeHost) { f.protocol = intPtr(2) }, 2, true},
+		{"newer version", func(f *fakeHost) { f.protocol = intPtr(4) }, 4, false},
 		{"missing version", func(f *fakeHost) { f.legacy = true }, 0, true},
 	}
 	for _, tc := range cases {

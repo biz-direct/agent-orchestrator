@@ -28,7 +28,7 @@ func mobileControlOriginMiddleware(allowedOrigins []string) func(http.Handler) h
 	allowed := exactAllowedOrigins(allowedOrigins)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			hostUpdate := r.URL.Path == hostUpdatePath || r.URL.Path == hostUpdatePath+"/check" || strings.HasPrefix(r.URL.Path, hostProjectsPath)
+			hostUpdate := r.URL.Path == hostUpdatePath || r.URL.Path == hostUpdatePath+"/check" || r.URL.Path == "/api/v1/remote-host/capacity/park" || strings.HasPrefix(r.URL.Path, hostProjectsPath)
 			if !remoteAccessControlPath(r.URL.Path) && !hostUpdate {
 				next.ServeHTTP(w, r)
 				return

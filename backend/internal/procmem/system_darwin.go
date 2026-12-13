@@ -30,7 +30,7 @@ func ReadPressure() (Pressure, error) {
 // Mach's per-processor ticks need cgo, and `top -l 1` has no earlier sample to
 // measure against, so MemoryReader derives CPU from the ps table instead.
 func ReadSystem() (System, error) {
-	sys := System{CPUCount: runtime.NumCPU()}
+	sys := System{CPUCount: runtime.NumCPU(), Load5: -1}
 	total, err := unix.SysctlUint64("hw.memsize")
 	if err != nil {
 		return System{}, errors.Errorf("procmem: read hw.memsize: %w", err)
@@ -55,7 +55,7 @@ func ReadSystem() (System, error) {
 		sys.SwapTotalBytes, sys.SwapUsedBytes = parseSwapUsage(raw)
 	}
 	if raw, err := unix.SysctlRaw("vm.loadavg"); err == nil {
-		sys.Load1 = parseLoadavg(raw)
+		sys.Load1, sys.Load5 = parseLoadavg(raw)
 	}
 
 	// macOS has no PSI, but it does have its own kernel pressure verdict —

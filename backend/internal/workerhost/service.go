@@ -181,17 +181,21 @@ func New(d Deps) *Service {
 // HostView is a paired host with its settings and last known health, without
 // its credential.
 type HostView struct {
-	Name              string                 `json:"name"`
-	URL               string                 `json:"url"`
-	HostID            string                 `json:"hostId"`
-	AddedAt           time.Time              `json:"addedAt"`
-	State             domain.WorkerHostState `json:"state"`
-	StateReason       string                 `json:"stateReason,omitempty"`
-	LiveWorkers       int                    `json:"liveWorkers"`
-	CheckedAt         *time.Time             `json:"checkedAt,omitempty"`
-	WorkerLimit       int                    `json:"workerLimit"`
-	RetentionDays     int                    `json:"retentionDays"`
-	IdleNoticeMinutes int                    `json:"idleNoticeMinutes"`
+	Name              string                      `json:"name"`
+	URL               string                      `json:"url"`
+	HostID            string                      `json:"hostId"`
+	AddedAt           time.Time                   `json:"addedAt"`
+	State             domain.WorkerHostState      `json:"state"`
+	StateReason       string                      `json:"stateReason,omitempty"`
+	LiveWorkers       int                         `json:"liveWorkers"`
+	CheckedAt         *time.Time                  `json:"checkedAt,omitempty"`
+	WorkerLimit       int                         `json:"workerLimit"`
+	LimitMode         string                      `json:"limitMode"`
+	AutoLimit         *domain.WorkerHostAutoLimit `json:"autoLimit,omitempty"`
+	SupportsAutoLimit bool                        `json:"supportsAutoLimit,omitempty"`
+	Capacity          *CapacityView               `json:"capacity,omitempty"`
+	RetentionDays     int                         `json:"retentionDays"`
+	IdleNoticeMinutes int                         `json:"idleNoticeMinutes"`
 	// ProtocolVersion is the worker-host protocol the host last announced; 0
 	// for a release from before protocol versions.
 	ProtocolVersion int `json:"protocolVersion"`
@@ -231,11 +235,18 @@ type HostView struct {
 // release and its last update.
 func (s *Service) view(ctx context.Context, h domain.WorkerHost) HostView {
 	v := viewOf(h)
+	v.SupportsAutoLimit, v.Capacity = s.counts.of(h.Name).capacityView(h.Settings.AutoLimit, s.now())
+	if h.Settings.AutoLimit.MemoryTarget > 0 && (v.SupportsAutoLimit || v.State == domain.WorkerHostStateUnreachable || v.State == domain.WorkerHostStateUnknown) {
+		v.LimitMode = domain.WorkerHostLimitAuto
+	}
 	if n, ok := s.counts.of(h.Name).total(); ok {
 		v.LiveWorkers = n
 	}
 	if v.State == domain.WorkerHostStateNeedsUpdate && hostIsBehind(v.ProtocolVersion) {
 		v.UpdateCommand = UpdateCommand(s.version)
+	}
+	if h.Settings.AutoLimit.MemoryTarget > 0 {
+		v.AutoLimit = &h.Settings.AutoLimit
 	}
 	v.Version = s.releaseOf(h.Name)
 	v.UpdateAvailable = s.updateAvailable(v.State, v.ProtocolVersion, v.Version)
@@ -271,7 +282,7 @@ func viewOf(h domain.WorkerHost) HostView {
 	return HostView{
 		Name: h.Name, URL: h.URL, HostID: h.HostID, AddedAt: h.AddedAt,
 		State: state, StateReason: h.Health.Reason, LiveWorkers: h.Health.LiveWorkers, CheckedAt: h.Health.CheckedAt,
-		WorkerLimit: h.Settings.WorkerLimit, RetentionDays: h.Settings.RetentionDays, IdleNoticeMinutes: h.Settings.IdleNoticeMinutes,
+		LimitMode: domain.WorkerHostLimitFixed, WorkerLimit: h.Settings.WorkerLimit, RetentionDays: h.Settings.RetentionDays, IdleNoticeMinutes: h.Settings.IdleNoticeMinutes,
 		ProtocolVersion: h.Health.ProtocolVersion,
 		AutoUpdate:      AutoUpdateChoice(h.AutoUpdate), LastUpdatedAt: h.LastUpdatedAt, LastUpdatedTo: h.LastUpdatedTo,
 	}
@@ -296,7 +307,8 @@ type identityResponse struct {
 	WorkerHostProtocol int `json:"workerHostProtocol"`
 	// WorkerHostUpdate is absent (0) on a host whose update route would not
 	// install this fork's release; see hostupdate.UpdateCapability.
-	WorkerHostUpdate int `json:"workerHostUpdate"`
+	WorkerHostUpdate   int `json:"workerHostUpdate"`
+	WorkerHostCapacity int `json:"workerHostCapacity"`
 }
 
 // Pair verifies the host, exchanges the connection password for a scoped
@@ -502,6 +514,8 @@ func (s *Service) host(ctx context.Context, name string) (domain.WorkerHost, err
 // SettingsChange changes some of a host's settings; nil leaves one as it is.
 type SettingsChange struct {
 	WorkerLimit       *int
+	LimitMode         string
+	AutoLimit         *AutoLimitChange
 	RetentionDays     *int
 	IdleNoticeMinutes *int
 	// AutoUpdate is "default", "on" or "off".
@@ -518,6 +532,9 @@ func (s *Service) UpdateSettings(ctx context.Context, name string, change Settin
 		return HostView{}, err
 	}
 	settings := host.Settings
+	if settings.AutoLimit, err = s.updatedAutoLimit(ctx, host, change); err != nil {
+		return HostView{}, err
+	}
 	apply := func(value *int, field string, maxValue int, target *int) error {
 		if value == nil {
 			return nil
@@ -542,6 +559,11 @@ func (s *Service) UpdateSettings(ctx context.Context, name string, change Settin
 		if autoUpdate, err = parseAutoUpdateChoice(*change.AutoUpdate); err != nil {
 			return HostView{}, err
 		}
+	}
+	if settings.AutoLimit != host.Settings.AutoLimit {
+		claims := s.slots.of(name)
+		claims.mu.Lock()
+		defer claims.mu.Unlock()
 	}
 	if settings != host.Settings {
 		if err := s.registry.UpdateWorkerHostSettings(ctx, name, settings); err != nil {

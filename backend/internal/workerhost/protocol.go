@@ -94,29 +94,32 @@ func needsUpdateError(hostName string, hostVersion int, controllerVersion string
 // hostProtocol asks a host which worker-host protocol it speaks. A host that
 // announces none answers 0.
 func hostProtocol(ctx context.Context, c *client) (int, error) {
-	var identity struct {
-		HostID             string `json:"hostId"`
-		WorkerHostProtocol int    `json:"workerHostProtocol"`
-	}
+	identity, err := readHostIdentity(ctx, c)
+	return identity.WorkerHostProtocol, err
+}
+
+func readHostIdentity(ctx context.Context, c *client) (identityResponse, error) {
+	var identity identityResponse
 	if err := c.do(ctx, http.MethodGet, "/api/v1/identity", nil, nil, &identity); err != nil {
-		return 0, err
+		return identityResponse{}, err
 	}
 	if c.hostID != "" && identity.HostID != c.hostID {
-		return 0, errors.Errorf("the address now answers as host %q, not %q", identity.HostID, c.hostID)
+		return identityResponse{}, errors.Errorf("the address now answers as host %q, not %q", identity.HostID, c.hostID)
 	}
-	return identity.WorkerHostProtocol, nil
+	return identity, nil
 }
 
 // requireProtocol refuses a new worker (spawn or revival) on a host whose
 // protocol this controller does not support. It probes the host each time, so
 // a host updated a moment ago is accepted at once.
 func (s *Service) requireProtocol(ctx context.Context, c *client, hostName string) error {
-	version, err := hostProtocol(ctx, c)
+	identity, err := readHostIdentity(ctx, c)
 	if err != nil {
 		return apierr.Unavailable("WORKER_HOST_UNREACHABLE", "Could not reach server "+hostName+": "+err.Error())
 	}
-	if !ProtocolSupported(version) {
-		return needsUpdateError(hostName, version, s.version)
+	if !ProtocolSupported(identity.WorkerHostProtocol) {
+		return needsUpdateError(hostName, identity.WorkerHostProtocol, s.version)
 	}
+	c.autoLimit = identity.WorkerHostCapacity == CapacityCapability
 	return nil
 }

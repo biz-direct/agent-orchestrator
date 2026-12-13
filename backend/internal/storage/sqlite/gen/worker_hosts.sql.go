@@ -58,7 +58,7 @@ func (q *Queries) GetRemovedWorkerHostSession(ctx context.Context, sessionID str
 }
 
 const getWorkerHost = `-- name: GetWorkerHost :one
-SELECT name, url, host_id, worker_limit, retention_days, idle_notice_minutes, state, state_reason, live_workers, checked_at, added_at, protocol_version, auto_update, last_updated_at, last_updated_to FROM worker_hosts WHERE name = ?1
+SELECT name, url, host_id, worker_limit, retention_days, idle_notice_minutes, state, state_reason, live_workers, checked_at, added_at, protocol_version, auto_update, last_updated_at, last_updated_to, auto_limit FROM worker_hosts WHERE name = ?1
 `
 
 func (q *Queries) GetWorkerHost(ctx context.Context, name string) (WorkerHost, error) {
@@ -80,6 +80,7 @@ func (q *Queries) GetWorkerHost(ctx context.Context, name string) (WorkerHost, e
 		&i.AutoUpdate,
 		&i.LastUpdatedAt,
 		&i.LastUpdatedTo,
+		&i.AutoLimit,
 	)
 	return i, err
 }
@@ -96,8 +97,8 @@ func (q *Queries) GetWorkerHostDefaults(ctx context.Context) (WorkerHostDefault,
 }
 
 const insertWorkerHost = `-- name: InsertWorkerHost :exec
-INSERT INTO worker_hosts (name, url, host_id, worker_limit, retention_days, idle_notice_minutes, added_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+INSERT INTO worker_hosts (name, url, host_id, worker_limit, retention_days, idle_notice_minutes, added_at, auto_limit)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
 `
 
 type InsertWorkerHostParams struct {
@@ -108,6 +109,7 @@ type InsertWorkerHostParams struct {
 	RetentionDays     int64
 	IdleNoticeMinutes int64
 	AddedAt           time.Time
+	AutoLimit         string
 }
 
 func (q *Queries) InsertWorkerHost(ctx context.Context, arg InsertWorkerHostParams) error {
@@ -119,6 +121,7 @@ func (q *Queries) InsertWorkerHost(ctx context.Context, arg InsertWorkerHostPara
 		arg.RetentionDays,
 		arg.IdleNoticeMinutes,
 		arg.AddedAt,
+		arg.AutoLimit,
 	)
 	return err
 }
@@ -279,7 +282,7 @@ func (q *Queries) ListWorkerHostSessions(ctx context.Context) ([]WorkerHostSessi
 }
 
 const listWorkerHosts = `-- name: ListWorkerHosts :many
-SELECT name, url, host_id, worker_limit, retention_days, idle_notice_minutes, state, state_reason, live_workers, checked_at, added_at, protocol_version, auto_update, last_updated_at, last_updated_to FROM worker_hosts ORDER BY name
+SELECT name, url, host_id, worker_limit, retention_days, idle_notice_minutes, state, state_reason, live_workers, checked_at, added_at, protocol_version, auto_update, last_updated_at, last_updated_to, auto_limit FROM worker_hosts ORDER BY name
 `
 
 func (q *Queries) ListWorkerHosts(ctx context.Context) ([]WorkerHost, error) {
@@ -307,6 +310,7 @@ func (q *Queries) ListWorkerHosts(ctx context.Context) ([]WorkerHost, error) {
 			&i.AutoUpdate,
 			&i.LastUpdatedAt,
 			&i.LastUpdatedTo,
+			&i.AutoLimit,
 		); err != nil {
 			return nil, err
 		}
@@ -427,14 +431,16 @@ const updateWorkerHostSettings = `-- name: UpdateWorkerHostSettings :exec
 UPDATE worker_hosts
 SET worker_limit = ?1,
     retention_days = ?2,
-    idle_notice_minutes = ?3
-WHERE name = ?4
+    idle_notice_minutes = ?3,
+    auto_limit = ?4
+WHERE name = ?5
 `
 
 type UpdateWorkerHostSettingsParams struct {
 	WorkerLimit       int64
 	RetentionDays     int64
 	IdleNoticeMinutes int64
+	AutoLimit         string
 	Name              string
 }
 
@@ -443,6 +449,7 @@ func (q *Queries) UpdateWorkerHostSettings(ctx context.Context, arg UpdateWorker
 		arg.WorkerLimit,
 		arg.RetentionDays,
 		arg.IdleNoticeMinutes,
+		arg.AutoLimit,
 		arg.Name,
 	)
 	return err

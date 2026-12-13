@@ -88,6 +88,23 @@ func NewMemoryReader(deps MemoryReaderDeps) *MemoryReader {
 // that are terminated, have no runtime handle, or whose runtime cannot name a
 // root pid are omitted rather than reported as zero.
 func (r *MemoryReader) ListMemory(ctx context.Context, projectID domain.ProjectID) ([]domain.SessionMemory, error) {
+	return r.listMemory(ctx, projectID, "")
+}
+
+// WorkerRSS samples the resident memory of live worker process trees.
+func (r *MemoryReader) WorkerRSS(ctx context.Context) (map[string]uint64, error) {
+	workers, err := r.listMemory(ctx, "", domain.KindWorker)
+	if err != nil {
+		return nil, err
+	}
+	rss := make(map[string]uint64, len(workers))
+	for _, worker := range workers {
+		rss[string(worker.SessionID)] = worker.RSSBytes
+	}
+	return rss, nil
+}
+
+func (r *MemoryReader) listMemory(ctx context.Context, projectID domain.ProjectID, kind domain.SessionKind) ([]domain.SessionMemory, error) {
 	if r == nil || r.deps.Store == nil || r.deps.Runtime == nil {
 		return nil, errors.Errorf("session memory reader is unavailable")
 	}
@@ -110,7 +127,7 @@ func (r *MemoryReader) ListMemory(ctx context.Context, projectID domain.ProjectI
 	sampledAt := r.deps.Now()
 	out := make([]domain.SessionMemory, 0, len(recs))
 	for _, rec := range recs {
-		if rec.IsTerminated {
+		if rec.IsTerminated || (kind != "" && rec.Kind != kind) {
 			continue
 		}
 		roots := r.rootPIDs(ctx, rec)

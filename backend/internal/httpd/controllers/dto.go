@@ -3768,7 +3768,8 @@ type IdentityResponse struct {
 	// FORK: WorkerHostUpdate is set when POST /api/v1/remote-host/update
 	// installs a named fork release (see hostupdate.UpdateCapability). A
 	// controller never sends that request to a host without it.
-	WorkerHostUpdate int `json:"workerHostUpdate,omitempty" description:"1 when POST /api/v1/remote-host/update installs a named, checksum-verified release of this fork; absent on older hosts."`
+	WorkerHostUpdate   int `json:"workerHostUpdate,omitempty" description:"1 when POST /api/v1/remote-host/update installs a named, checksum-verified release of this fork; absent on older hosts."`
+	WorkerHostCapacity int `json:"workerHostCapacity,omitempty" description:"1 when this host supports worker auto limits; absent on older hosts."`
 }
 
 // RemoteHostUpdateResponse is the body of GET and POST /api/v1/remote-host/update.

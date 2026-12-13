@@ -15,9 +15,10 @@ ao worker-host refresh [name]
 ao worker-host placement [--json]
 ao worker-host placement set <local|<server>|pool <server>...|default> [--project <id>]
 ao worker-host spawn <server> [ao spawn flags]
-ao worker-host set <name> [--worker-limit N] [--retention-days N] [--idle-notice 2h] [--auto-update on|off|default]
+ao worker-host set <name> [--worker-limit N|auto] [--retention-days N] [--idle-notice 2h] [--auto-update on|off|default]
 ao worker-host update <name> [--version X.Y.Z] [--no-wait] [--force]
 ao worker-host auto-update [on|off]
+ao worker-host set <name> --worker-limit auto [--memory-target 80] [--min-free-gb 4] [--load-per-core 1.5] [--max-workers N] [--worker-footprint-gb 1.5]
 ao worker-host add <name> --url <ip:port> [--worker-limit N] [--password-stdin]
 ao worker-host rm <name> [--forget]
 ao worker-host project reset <server> --project <id>
@@ -53,6 +54,8 @@ error says why:
 | Code | Meaning | What to do |
 |---|---|---|
 | `WORKER_HOST_FULL` | Every slot is taken; the message lists each holder, how long it has been alive and idle, and whether it has a PR | Wait for one to finish, then retry. Raise a stuck or long-idle holder with the user |
+| `WORKER_HOST_AT_CAPACITY` | Auto mode refused a start for the memory target, free-memory floor, CPU load or hard cap. The refusal includes the numbers | Wait for headroom and retry, or raise sustained pressure with the user. A pool tries the next eligible server |
+| `WORKER_HOST_CAPACITY_UNAVAILABLE` | A fresh resource measurement failed | Refresh the server, then retry |
 | `WORKER_HOST_POOL_UNAVAILABLE` | No pool server can take it; lists each server's reason | As for each reason |
 | `WORKER_HOST_UNREACHABLE` | The server does not answer | Retry later; raise it if it stays down |
 | `WORKER_HOST_NEEDS_SIGN_IN` | GitHub or the coding agent is not signed in there | Ask the user to sign in on the server, then `ao worker-host refresh <name>` and retry |
@@ -65,18 +68,31 @@ Retry or raise a refusal; never work around it. Do not respawn the task with
 `--local` or on another server, and do not kill another worker to free a slot,
 unless the user asks.
 
-## Remote workers that hold slots
+## Worker limits
 
-A remote worker holds its server's slot until the session ends, including
-while parked. If a worker is stuck or idle with no PR, raise it with the user,
-who decides whether to kill it. Before spawning several workers,
-`ao session top` (`SERVERS`) or `ao worker-host ls` shows the free slots.
+Fixed mode counts live workers, including parked workers, against its slot
+limit. If a worker is stuck or idle with no PR, raise it with the user, who
+decides whether to kill it.
+
+Auto mode admits with actual memory headroom and reserves memory for each
+pending start. It defaults to 80% used memory and at least 4 GB free, with
+a 1.5 GB start estimate until recent worker RSS is available. The optional CPU
+gate uses five-minute load per core. Its suggested threshold is 1.5. Use 0 to
+disable the CPU gate, remove the hard cap or return the footprint to learning.
+Set a numeric `--worker-limit` to select Fixed. Update older servers to use Auto.
+
+`ao session top` and `ao worker-host ls` show slot usage and available host
+measurements. Auto mode can park idle delegated workers during memory pressure,
+oldest idle first. It skips working, waiting, pinned and visible workers.
+For a pool, fixed servers rank by share of slots free, auto servers by available
+memory beyond the target and floor after reservations. In mixed pools, auto
+servers use that headroom as a share of the memory budget above the floors.
 
 ## Reviving a destroyed remote worker
 
 `ao session restore <id>` brings a destroyed remote worker back on the same
 server, on its branch with its conversation. It counts against the worker
-limit and is refused like a spawn (`WORKER_HOST_FULL`, unreachable, needs
+limit and is refused like a spawn (`WORKER_HOST_FULL`, `WORKER_HOST_AT_CAPACITY`, unreachable, needs
 sign-in, needs update): retry or raise it. After the server's retention period
 (30 days by default) it is refused with `WORKER_HOST_SESSION_EXPIRED` or
 `WORKER_HOST_SESSION_GONE`, and after its server was removed with
@@ -97,7 +113,7 @@ unaffected. Details: "Reviving a remote worker" in [session.md](session.md).
 - `auto-update on` keeps every server whose own setting is `default` on this
   computer's release; `set <name> --auto-update` overrides it per server. Both
   are the user's choice.
-- `set` changes the worker limit (1-64, default 3), the retention period in
+- `set` changes the worker limit (1-64 or auto, fixed at 3 by default), the retention period in
   days (default 30) and the idle-notice period (default 2h).
 - `add` pairs a server and `rm` forgets one. `rm` is refused while the server
   has live workers; `rm --forget` is for a server gone for good. Both are the

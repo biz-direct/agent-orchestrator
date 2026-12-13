@@ -281,3 +281,45 @@ func TestPressureParkWithoutAReaderDoesNothing(t *testing.T) {
 		t.Fatalf("parkings = %v", st.parkings)
 	}
 }
+
+func TestServerPressureParkingRechecksTargetAndParksOnlyIdleDelegatedWorkers(t *testing.T) {
+	m, st, now, _ := newPressureParkManager(t)
+	st.delegated = map[domain.SessionID]time.Duration{"mer-1": time.Hour, "mer-2": time.Hour, "mer-3": time.Hour}
+	for id, state := range map[domain.SessionID]domain.ActivityState{
+		"active": domain.ActivityActive, "waiting": domain.ActivityWaitingInput, "pinned": domain.ActivityIdle, "local": domain.ActivityIdle,
+	} {
+		rec := st.sessions["mer-2"]
+		rec.ID, rec.Activity.State = id, state
+		rec.Activity.LastActivityAt = now.Add(-time.Hour)
+		rec.IsPinned = id == "pinned"
+		st.sessions[id] = rec
+		if id != "local" {
+			st.delegated[id] = time.Hour
+		}
+	}
+	policy := domain.DefaultWorkerHostAutoLimit()
+	policy.LoadPerCore = 1.5
+	resources := domain.WorkerHostResources{TotalBytes: 20 * domain.WorkerHostGB, Load5: 8, CPUCount: 4}
+	pressure := func(context.Context) (bool, error) { return policy.MemoryPressureReason(resources) != "", nil }
+	for _, step := range []struct {
+		availableGB uint64
+		parked      domain.SessionID
+		advance     time.Duration
+	}{
+		{10, "", 0},
+		{3, "mer-2", 0},
+		{3, "", PressureParkSettle},
+		{3, "mer-3", PressureParkSettle},
+		{10, "", 0},
+	} {
+		resources.AvailableBytes = step.availableGB * domain.WorkerHostGB
+		got, err := m.ParkDelegatedForPressure(t.Context(), pressure)
+		if err != nil || got != step.parked {
+			t.Fatalf("parked %q with %d GB available, %v; want %q", got, step.availableGB, err, step.parked)
+		}
+		*now = now.Add(step.advance)
+	}
+	if len(st.parkings) != 2 {
+		t.Fatalf("unexpected parked workers: %+v", st.parkings)
+	}
+}

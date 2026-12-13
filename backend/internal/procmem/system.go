@@ -28,6 +28,7 @@ type System struct {
 	// (Windows); every reader that does have one only ever sets it to >= 0.
 	CPUCount int
 	Load1    float64
+	Load5    float64
 	// CPUBusyTicks and CPUTotalTicks are the aggregate "cpu" line of
 	// /proc/stat: jiffies spent busy (everything but idle and iowait) and in
 	// total across all cores since boot. Two readings apart give the host's
@@ -246,13 +247,14 @@ func parseSwapUsage(raw []byte) (total, used uint64) {
 // parseLoadavg decodes the loadavg struct behind vm.loadavg: three fixed-point
 // averages, then the scale to divide them by. The scale sits at offset 16
 // because the 64-bit field is aligned past the three 32-bit ones.
-func parseLoadavg(raw []byte) float64 {
+func parseLoadavg(raw []byte) (float64, float64) {
 	if len(raw) < 24 {
-		return 0
+		return 0, -1
 	}
 	scale := binary.LittleEndian.Uint64(raw[16:24])
 	if scale == 0 {
-		return 0
+		return 0, -1
 	}
-	return float64(binary.LittleEndian.Uint32(raw[0:4])) / float64(scale)
+	return float64(binary.LittleEndian.Uint32(raw[0:4])) / float64(scale),
+		float64(binary.LittleEndian.Uint32(raw[4:8])) / float64(scale)
 }

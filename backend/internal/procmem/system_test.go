@@ -144,12 +144,13 @@ func TestParseLoadavgDividesByItsOwnScale(t *testing.T) {
 	// struct loadavg: uint32[3] ldavg, then long fscale at offset 16.
 	raw := make([]byte, 24)
 	binary.LittleEndian.PutUint32(raw[0:4], 150)
+	binary.LittleEndian.PutUint32(raw[4:8], 200)
 	binary.LittleEndian.PutUint64(raw[16:24], 100)
-	if got := parseLoadavg(raw); got != 1.5 {
-		t.Fatalf("load1 = %v, want 1.5", got)
+	if load1, load5 := parseLoadavg(raw); load1 != 1.5 || load5 != 2 {
+		t.Fatalf("load1 = %v, load5 = %v, want 1.5/2", load1, load5)
 	}
-	if got := parseLoadavg([]byte{1, 2, 3}); got != 0 {
-		t.Fatalf("a short buffer must read as zero, got %v", got)
+	if load1, load5 := parseLoadavg([]byte{1, 2, 3}); load1 != 0 || load5 != -1 {
+		t.Fatalf("short buffer: load1 = %v, load5 = %v", load1, load5)
 	}
 }
 

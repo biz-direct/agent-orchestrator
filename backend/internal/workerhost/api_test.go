@@ -366,14 +366,14 @@ func TestAPIMarksHostNeedsUpdate(t *testing.T) {
 		}
 	}
 
-	fake.SetProtocol(workerhost.ProtocolVersion + 1)
-	check(workerhost.ProtocolVersion+1, false)
+	fake.SetProtocol(4)
+	check(4, false)
 	// It comes before a missing sign-in, which would not make the host usable.
 	fake.SetGitHubSignedOut(true)
-	check(workerhost.ProtocolVersion+1, false)
+	check(4, false)
 	fake.SetGitHubSignedOut(false)
-	fake.SetProtocol(workerhost.ProtocolVersion - 1)
-	check(workerhost.ProtocolVersion-1, true)
+	fake.SetProtocol(2)
+	check(2, true)
 	fake.SetLegacy()
 	check(0, true)
 

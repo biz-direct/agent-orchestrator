@@ -1563,6 +1563,7 @@ func Run(buildVersion string) (retErr error) {
 	hostUpdater := hostupdate.New(cfg.Telemetry.AppVersion, cfg.DataDir, browserBroker)
 	// FORK: a host update that would stop live sessions is refused over them.
 	hostUpdater.SetLiveSessions(liveSessionIDs(sessionSvc))
+	hostParker, _ := wiredSessMgr.(controllers.HostCapacityParker)
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
@@ -1574,6 +1575,7 @@ func Run(buildVersion string) (retErr error) {
 		HostID:             hostIdentity.HostID,
 		Endpoints:          bs,
 		HostUpdate:         hostUpdater,
+		HostCapacity:       controllers.HostCapacityController{Parker: hostParker, RSS: memoryReader.WorkerRSS},
 		HostClones:         projectSvc,
 		HostCloneLive:      projectSessions(sessionSvc),
 		Agents:             agentSvc,

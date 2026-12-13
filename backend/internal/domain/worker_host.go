@@ -30,6 +30,7 @@ const (
 // WorkerHostSettings are the per-host limits the controller enforces.
 type WorkerHostSettings struct {
 	WorkerLimit       int
+	AutoLimit         WorkerHostAutoLimit
 	RetentionDays     int
 	IdleNoticeMinutes int
 }
@@ -115,6 +116,7 @@ type WorkerPoolChoice struct {
 	// FreeSlots and WorkerLimit are the chosen server's, before this worker.
 	FreeSlots   int              `json:"freeSlots"`
 	WorkerLimit int              `json:"workerLimit"`
+	HeadroomGB  *float64         `json:"headroomGB,omitempty"`
 	Skipped     []WorkerPoolSkip `json:"skipped,omitempty"`
 }
 
