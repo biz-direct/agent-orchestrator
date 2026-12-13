@@ -106,6 +106,7 @@ func (m *Manager) LaunchColdChatSwitch(
 		SystemPromptForHarness:  systemPrompt.forHarness,
 		AdditionalDirectories:   additionalDirectories,
 		MCPServers:              m.aoMCPServers(ctx, target, env),
+		OrchestratorMCPServers:  m.aoMCPServers,
 		ExpectedControllerOwner: rec.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			_, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, targetRec, launch.env, expected)

@@ -1609,6 +1609,10 @@ func TestLiveProviderSwitchSelectsTheTargetSystemPrompt(t *testing.T) {
 		func(reader chatsvc.SnapshotReader) chatsvc.SnapshotReader { return reader }, nil,
 		func(cfg *chatsvc.StartConfig) {
 			cfg.SystemPrompt = codexPrompt
+			cfg.OrchestratorMCPServers = func(context.Context, domain.AgentHarness, map[string]string) []ports.ChatMCPServerConfig {
+				t.Fatal("the switch should keep the existing Orchestrator server")
+				return nil
+			}
 			cfg.SystemPromptForHarness = func(harness domain.AgentHarness) string {
 				if harness == domain.HarnessCodex {
 					return codexPrompt
@@ -1629,6 +1633,53 @@ func TestLiveProviderSwitchSelectsTheTargetSystemPrompt(t *testing.T) {
 		if got := lastStart(driver).SystemPrompt; got != test.prompt {
 			t.Fatalf("system prompt for %s = %q, want %q", test.harness, got, test.prompt)
 		}
+	}
+}
+
+func TestLiveProviderSwitchAddsMissingOrchestratorToolsForCodex(t *testing.T) {
+	const sourcePrompt = "Use ao send for controller coordination."
+	const targetPrompt = "Use session_send and report for controller coordination."
+	wantServers := []ports.ChatMCPServerConfig{{Name: "ao", Type: "stdio", Command: "/opt/ao/bin/ao", Args: []string{"mcp"},
+		Env: map[string]string{"AO_SESSION_ID": string(testSession), "AO_RUN_FILE": "/ao-test/running.json"},
+	}}
+	h, _, driver := newEditHarnessWithOptions(t, false,
+		func(st *store.Store) chatsvc.Store { return st },
+		func(reader chatsvc.SnapshotReader) chatsvc.SnapshotReader { return reader }, nil,
+		func(cfg *chatsvc.StartConfig) {
+			cfg.Harness = domain.HarnessUnreal
+			cfg.SystemPrompt = sourcePrompt
+			cfg.SystemPromptForHarness = func(domain.AgentHarness) string { return targetPrompt }
+			cfg.MCPServers = nil
+			cfg.Env["AO_SESSION_ID"] = string(testSession)
+			cfg.Env["AO_RUN_FILE"] = "/ao-test/running.json"
+			cfg.OrchestratorMCPServers = func(_ context.Context, harness domain.AgentHarness, env map[string]string) []ports.ChatMCPServerConfig {
+				if harness != domain.HarnessCodex {
+					t.Fatalf("server requested for %s, want Codex", harness)
+				}
+				return []ports.ChatMCPServerConfig{{Name: "ao", Type: "stdio", Command: "/opt/ao/bin/ao", Args: []string{"mcp"},
+					Env: map[string]string{"AO_SESSION_ID": env["AO_SESSION_ID"], "AO_RUN_FILE": env["AO_RUN_FILE"]},
+				}}
+			}
+		})
+	ctx := context.Background()
+	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, PermissionMode: domain.PermissionModeAcceptEdits}
+	driver.startErr = errProviderSwitchTarget
+	if err := h.svc.SwitchProvider(ctx, testSession, request); !errors.Is(err, errProviderSwitchTarget) {
+		t.Fatalf("failed switch = %v, want target-start error", err)
+	}
+	driver.mu.Lock()
+	rollbackCalls := append([]ports.ChatResumeConfig(nil), driver.resumeCalls...)
+	driver.startErr = nil
+	driver.mu.Unlock()
+	if len(rollbackCalls) != 1 || len(rollbackCalls[0].MCPServers) != 0 || rollbackCalls[0].SystemPrompt != sourcePrompt {
+		t.Fatalf("source rollback should keep its original prompt and empty MCP server list, got %+v", rollbackCalls)
+	}
+	if err := h.svc.SwitchProvider(ctx, testSession, request); err != nil {
+		t.Fatal(err)
+	}
+	got := lastStart(driver)
+	if got.SystemPrompt != targetPrompt || got.Permissions != domain.PermissionModeAcceptEdits || !reflect.DeepEqual(got.MCPServers, wantServers) {
+		t.Fatalf("Codex launch = %+v, want the MCP instructions and session-bound stdio server", got)
 	}
 }
 

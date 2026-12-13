@@ -791,6 +791,7 @@ func newEditHarnessWithOptions(
 	if err != nil || !found {
 		t.Fatalf("GetSession: found=%v err=%v", found, err)
 	}
+	record.Harness = start.Harness
 	record.Metadata.ProviderConversationID = "thread-1"
 	record.Metadata.ControllerGeneration = ctrl.Generation()
 	if err := st.UpdateSession(context.Background(), record); err != nil {

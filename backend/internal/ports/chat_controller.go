@@ -70,6 +70,7 @@ type ChatControllerStart struct {
 	SystemPromptForHarness func(domain.AgentHarness) string
 	AdditionalDirectories  []string
 	MCPServers             []ChatMCPServerConfig
+	OrchestratorMCPServers func(context.Context, domain.AgentHarness, map[string]string) []ChatMCPServerConfig
 	// ExpectedControllerOwner is the durable controller identity observed before
 	// this launch. PrepareControllerEnv uses it as a compare-and-swap fence.
 	ExpectedControllerOwner domain.SessionControllerOwner

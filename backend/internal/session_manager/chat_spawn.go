@@ -302,6 +302,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		AutoCompactWindow:       in.cfg.AutoCompactWindow,
 		AdditionalDirectories:   workspaceProjectDirectories(in.workspace.Path, in.workspaceProject),
 		MCPServers:              m.sessionMCPServers(ctx, in.cfg.Harness, in.cfg.ProjectID, in.workspace.Path, env),
+		OrchestratorMCPServers:  m.aoMCPServers,
 		ExpectedControllerOwner: in.record.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(
@@ -742,6 +743,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		SystemPromptForHarness:  launchPrompt.forHarness,
 		AdditionalDirectories:   additionalDirectories,
 		MCPServers:              m.sessionMCPServers(ctx, rec.Harness, rec.ProjectID, launchPath, env),
+		OrchestratorMCPServers:  m.aoMCPServers,
 		ExpectedControllerOwner: rec.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			if preparedImportEnv {

@@ -188,6 +188,7 @@ func (m *Manager) StartCrewRole(ctx context.Context, start ports.CrewRoleStart) 
 		SystemPrompt:            systemPrompt.text,
 		SystemPromptForHarness:  systemPrompt.forHarness,
 		MCPServers:              mcpServers,
+		OrchestratorMCPServers:  m.aoMCPServers,
 		ExpectedControllerOwner: rec.ControllerOwner(),
 		ProviderConversationID:  rec.Metadata.ProviderConversationID,
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {

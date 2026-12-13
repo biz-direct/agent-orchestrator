@@ -1740,6 +1740,12 @@ func TestChatStartsPassTheAOToolServerWithOnlyDaemonCoordinates(t *testing.T) {
 		if start.Env[EnvBrowserCapability] == "" || !reflect.DeepEqual(start.MCPServers, want) {
 			t.Fatalf("start %d: MCPServers = %+v, want %+v", i, start.MCPServers, want)
 		}
+		if start.OrchestratorMCPServers == nil {
+			t.Fatalf("start %d: missing server resolver for provider switches", i)
+		}
+		if got := start.OrchestratorMCPServers(ctx, domain.HarnessCodex, start.Env); !reflect.DeepEqual(got, want) {
+			t.Fatalf("start %d: switch MCP servers = %+v, want %+v", i, got, want)
+		}
 	}
 	if got := mgr.aoMCPServers(context.Background(), domain.HarnessUnreal, launcher.started[0].Env); got != nil {
 		t.Fatalf("unreal agent got tool servers %+v; its driver refuses them", got)
