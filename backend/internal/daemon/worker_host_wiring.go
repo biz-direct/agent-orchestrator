@@ -89,8 +89,13 @@ func (o workerHostOrchestrators) ActiveOrchestrator(ctx context.Context, project
 }
 
 func (o workerHostOrchestrators) DeliverWorkerMessage(ctx context.Context, projectID domain.ProjectID, message workerhost.RelayMessage) error {
-	target, err := o.sessions.GetRecord(ctx, message.TargetID)
-	if err != nil || projectID == "" || target.ProjectID != projectID {
+	targetID := message.TargetID
+	if message.OrchestratorID != "" {
+		targetID = message.OrchestratorID
+	}
+	target, err := o.sessions.GetRecord(ctx, targetID)
+	if err != nil || projectID == "" || target.ProjectID != projectID ||
+		message.OrchestratorID != "" && target.Kind != domain.KindOrchestrator {
 		var apiErr *apierr.Error
 		if err == nil || errors.As(err, &apiErr) && apiErr.Code == "SESSION_NOT_FOUND" {
 			return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session on the worker's controller")

@@ -7789,6 +7789,13 @@ func (m *Manager) buildSystemPromptSections(ctx context.Context, kind domain.Ses
 		}
 	case domain.KindWorker:
 		cfg.OrchestratorSessionID, cfg.RemoteWorker = ctx.Value(remoteWorkerPromptKey{}).(string)
+		if chat {
+			rec, found, err := m.store.GetSession(ctx, sessionID)
+			if err != nil {
+				return nil, err
+			}
+			cfg.CodexChat = found && rec.Harness == domain.HarnessCodex
+		}
 		if projectID != "" && !cfg.RemoteWorker {
 			orchestratorID, ok, err := m.activeOrchestratorSessionID(ctx, projectID)
 			if err != nil {

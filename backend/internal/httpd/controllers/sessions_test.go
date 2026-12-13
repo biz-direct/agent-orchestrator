@@ -31,6 +31,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
@@ -5283,6 +5284,43 @@ func TestSessionsAPI_SendValidation(t *testing.T) {
 
 // `ao send` into a chat whose next turn cannot apply its settings, such as a
 // model its agent does not offer, must say why rather than answer 500.
+func TestWorkerSendToOrchestratorIsScopedToItsProject(t *testing.T) {
+	svc := &fakeSessionService{sessions: map[domain.SessionID]domain.Session{
+		"app-worker": {SessionRecord: domain.SessionRecord{ID: "app-worker", ProjectID: "app", Kind: domain.KindWorker}},
+		"app-orch":   {SessionRecord: domain.SessionRecord{ID: "app-orch", ProjectID: "app", Kind: domain.KindOrchestrator}},
+		"app-peer":   {SessionRecord: domain.SessionRecord{ID: "app-peer", ProjectID: "app", Kind: domain.KindWorker}},
+		"other-orch": {SessionRecord: domain.SessionRecord{ID: "other-orch", ProjectID: "other", Kind: domain.KindOrchestrator}},
+	}}
+	srv := newSessionTestServer(t, svc)
+	for _, test := range []struct {
+		target, sender string
+		status         int
+	}{
+		{"app-orch", "", http.StatusForbidden},
+		{"app-orch", "other-orch", http.StatusForbidden},
+		{"other-orch", "app-worker", http.StatusForbidden},
+		{"app-peer", "app-worker", http.StatusForbidden},
+		{"app-orch", "app-worker", http.StatusOK},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/v1/sessions/"+test.target+"/send-to-orchestrator",
+			strings.NewReader(`{"message":"coordination","senderSessionId":"app-worker"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(caller.Header, test.sender)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != test.status || (svc.sent != "") != (test.status == http.StatusOK) {
+			t.Fatalf("send from %q to %q: status = %d, body = %s, delivered = %q", test.sender, test.target, resp.StatusCode, body, svc.sent)
+		}
+	}
+}
+
 func TestSessionsAPI_SendReportsAnInvalidChatSetting(t *testing.T) {
 	svc := newFakeSessionService()
 	svc.sendErr = fmt.Errorf("%w: this chat can't switch to %q", ports.ErrChatConfigOptionInvalid, "claude-fable-5-2")

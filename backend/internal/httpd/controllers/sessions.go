@@ -332,6 +332,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/kill", c.kill)
 	r.Post("/sessions/{sessionId}/rollback", c.rollback)
 	r.Post("/sessions/{sessionId}/send", c.send)
+	r.Post("/sessions/{sessionId}/send-to-orchestrator", c.sendToOrchestrator)
 	r.Post("/sessions/{sessionId}/activity", c.activity)
 	r.Post("/sessions/{sessionId}/activity/codewhale", c.codewhaleActivity)
 	r.Post("/sessions/{sessionId}/pin", c.pin)
@@ -2814,6 +2815,14 @@ func (c *SessionsController) cleanup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
+	c.sendMessage(w, r, false)
+}
+
+func (c *SessionsController) sendToOrchestrator(w http.ResponseWriter, r *http.Request) {
+	c.sendMessage(w, r, true)
+}
+
+func (c *SessionsController) sendMessage(w http.ResponseWriter, r *http.Request, orchestratorOnly bool) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
 		return
@@ -2846,7 +2855,30 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	}
 	message := domain.SanitizeControlChars(in.Message)
 	name := senderName(r, in.SenderName, in.SenderSessionID)
-	if remote, handled := c.remoteSessionID(w, r); handled || remote {
+	if orchestratorOnly {
+		if !isWorkerSend(r, in) {
+			envelope.WriteError(w, r, apierr.Forbidden("WORKER_SEND_REQUIRED", "This route requires a message from a local worker session"))
+			return
+		}
+		if c.relayWorkerSend(w, r, in, message, true) {
+			return
+		}
+		sender, err := c.Svc.GetRecord(r.Context(), domain.SessionID(in.SenderSessionID))
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		target, err := c.Svc.GetRecord(r.Context(), sessionID(r))
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		if sender.Kind != domain.KindWorker || sender.ProjectID == "" ||
+			target.Kind != domain.KindOrchestrator || target.ProjectID != sender.ProjectID {
+			envelope.WriteError(w, r, apierr.Forbidden("WORKER_ORCHESTRATOR_REQUIRED", "Send to the orchestrator of this worker's project"))
+			return
+		}
+	} else if remote, handled := c.remoteSessionID(w, r); handled || remote {
 		if remote {
 			c.sendRemote(w, r, in, message, name)
 		}
@@ -2864,7 +2896,7 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
 	}
 	var apiErr *apierr.Error
-	if errors.As(err, &apiErr) && apiErr.Code == "SESSION_NOT_FOUND" && c.relayWorkerSend(w, r, in, message) {
+	if !orchestratorOnly && errors.As(err, &apiErr) && apiErr.Code == "SESSION_NOT_FOUND" && c.relayWorkerSend(w, r, in, message, false) {
 		return
 	}
 	if errors.Is(err, chatsvc.ErrControllerHandoff) {
@@ -2893,16 +2925,24 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, response)
 }
 
-func (c *SessionsController) relayWorkerSend(w http.ResponseWriter, r *http.Request, in SendSessionMessageRequest, message string) bool {
+func isWorkerSend(r *http.Request, in SendSessionMessageRequest) bool {
 	ctx := r.Context()
 	sender := caller.From(ctx)
-	if c.MessageRelay == nil || sender == "" || sender != in.SenderSessionID || in.UserAuthored || in.Attachment != nil ||
-		requestscope.IsLAN(ctx) || access.CallerFrom(ctx).Kind == access.CallerToken {
+	return sender != "" && sender == in.SenderSessionID && !in.UserAuthored && in.Attachment == nil &&
+		!requestscope.IsLAN(ctx) && access.CallerFrom(ctx).Kind != access.CallerToken
+}
+
+func (c *SessionsController) relayWorkerSend(w http.ResponseWriter, r *http.Request, in SendSessionMessageRequest, message string, orchestratorOnly bool) bool {
+	if c.MessageRelay == nil || !isWorkerSend(r, in) {
 		return false
 	}
-	result, handled, err := c.MessageRelay.Send(ctx, workerhost.RelayMessage{
-		WorkerID: domain.SessionID(sender), TargetID: sessionID(r), Text: message,
-	})
+	relay := workerhost.RelayMessage{WorkerID: domain.SessionID(in.SenderSessionID), Text: message}
+	if orchestratorOnly {
+		relay.OrchestratorID = sessionID(r)
+	} else {
+		relay.TargetID = sessionID(r)
+	}
+	result, handled, err := c.MessageRelay.Send(r.Context(), relay)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return true

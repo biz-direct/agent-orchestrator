@@ -13,6 +13,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
@@ -55,6 +56,20 @@ var errDaemonUnavailable = errors.New("the Orchestrator daemon is unavailable")
 // errDaemonNotRunning distinguishes a missing/stale run file from transport
 // failures so hooks can keep expected restart noise out of the agent's stderr.
 var errDaemonNotRunning = errors.New("the Orchestrator daemon is not running")
+
+const sandboxDaemonMessage = "The ao CLI can't reach the daemon from inside this sandbox. Use the Orchestrator MCP tools."
+
+func sandboxNetworkBlocked(err error) bool {
+	return errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) ||
+		os.Getenv("CODEX_SANDBOX_NETWORK_DISABLED") == "1" && errors.Is(err, syscall.ECONNREFUSED)
+}
+
+func daemonConnectionError(err error) error {
+	if sandboxNetworkBlocked(err) {
+		return daemonUnavailableError{message: sandboxDaemonMessage, cause: err}
+	}
+	return daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
+}
 
 // daemonUnavailableError keeps the established user-facing diagnostics while
 // giving the few idempotent CLI operations that can safely retry a typed signal.
@@ -123,19 +138,9 @@ func (c *commandContext) postJSON(ctx context.Context, path string, body, out an
 // postStream streams body to POST /api/v1/<path> on the running daemon without
 // buffering it in memory and decodes a 2xx JSON response into out.
 func (c *commandContext) postStream(ctx context.Context, path string, body io.Reader, contentType string, out any) error {
-	cfg, err := config.Load()
+	info, err := c.daemonRunInfo(ctx)
 	if err != nil {
 		return err
-	}
-	info, err := runfile.Read(cfg.RunFilePath)
-	if err != nil {
-		return err
-	}
-	if info == nil {
-		return daemonUnavailableError{message: "Orchestrator daemon is not running — start it with `ao start`", cause: errDaemonNotRunning}
-	}
-	if !c.daemonAlive(ctx, info) {
-		return daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s) — start it with `ao start`", cfg.RunFilePath), cause: errDaemonNotRunning}
 	}
 	fullPath := "/api/v1/" + strings.TrimPrefix(path, "/")
 	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, fullPath)
@@ -167,7 +172,7 @@ func (c *commandContext) postStream(ctx context.Context, path string, body io.Re
 	}
 	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
 	if err != nil {
-		return daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
+		return daemonConnectionError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -401,7 +406,7 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	return nil
 }
 
-func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+func (c *commandContext) daemonRunInfo(ctx context.Context) (*runfile.Info, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
@@ -413,8 +418,22 @@ func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, 
 	if info == nil {
 		return nil, daemonUnavailableError{message: "Orchestrator daemon is not running — start it with `ao start`", cause: errDaemonNotRunning}
 	}
-	if !c.daemonAlive(ctx, info) {
+	if c.deps.ProcessAlive(info.PID) {
+		return info, nil
+	}
+	if _, err := c.probeOwnedDaemon(ctx, info); err != nil {
+		if sandboxNetworkBlocked(err) || c.pidMayBeHidden() && probeTimedOut(err) {
+			return nil, daemonConnectionError(err)
+		}
 		return nil, daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s) — start it with `ao start`", cfg.RunFilePath), cause: errDaemonNotRunning}
+	}
+	return info, nil
+}
+
+func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+	info, err := c.daemonRunInfo(ctx)
+	if err != nil {
+		return nil, err
 	}
 	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, path)
 	req, err := newJSONRequest(ctx, method, url, payload, headers) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
@@ -434,7 +453,7 @@ func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, 
 	client.Timeout = timeout
 	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
 	if err != nil {
-		return nil, daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
+		return nil, daemonConnectionError(err)
 	}
 	return resp, nil
 }

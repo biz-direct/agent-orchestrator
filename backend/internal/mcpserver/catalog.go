@@ -177,18 +177,32 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 		}
 		return errors.New("this tool must run inside an Orchestrator session, or with an agent token in " + agentTokenEnv)
 	}
-	var conversation struct {
-		Harness  string `json:"harness"`
-		Settings struct {
-			ApprovalMode string `json:"approvalMode"`
-			PlanMode     bool   `json:"planMode"`
-		} `json:"settings"`
+	conversation, err := s.conversationPermissions(ctx, caller)
+	if err != nil {
+		return err
 	}
+	return conversation.requireFullAccess()
+}
+
+type conversationPermissions struct {
+	Harness  domain.AgentHarness `json:"harness"`
+	Settings struct {
+		ApprovalMode domain.PermissionMode `json:"approvalMode"`
+		PlanMode     bool                  `json:"planMode"`
+	} `json:"settings"`
+}
+
+func (s *server) conversationPermissions(ctx context.Context, caller string) (conversationPermissions, error) {
+	var conversation conversationPermissions
 	if err := s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(caller)+"/conversation?limit=1", nil, &conversation); err != nil {
-		return fmt.Errorf("could not read this session's permission mode: %w", err)
+		return conversation, fmt.Errorf("could not read this session's permission mode: %w", err)
 	}
+	return conversation, nil
+}
+
+func (conversation conversationPermissions) requireFullAccess() error {
 	// Codex's default is full access, and the mode picker shows it as such.
-	if mode := conversation.Settings.ApprovalMode; string(domain.PortablePermissionMode(domain.AgentHarness(conversation.Harness), domain.PermissionMode(mode))) != fullAccessMode {
+	if mode := conversation.Settings.ApprovalMode; string(domain.PortablePermissionMode(conversation.Harness, mode)) != fullAccessMode {
 		if mode == "" {
 			mode = "not set"
 		}
@@ -199,6 +213,42 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 		return errors.New("this session is in plan mode. Tools that start or change sessions do not run while it plans")
 	}
 	return nil
+}
+
+func sessionSendTool() catalogTool {
+	route := routeTool{method: http.MethodPost, path: "sessions/{sessionId}/send",
+		body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"senderSessionId": caller} }}
+	return catalogTool{
+		name: "session_send", title: "Send a message to a session", act: true, ungated: true, notSelf: true,
+		desc: "Sends a message to another session's agent. A Codex worker in a shell sandbox can send to its project's orchestrator, including on its controller.",
+		props: map[string]any{
+			"sessionId": stringProp("Target session ID, including the orchestrator ID in your worker instructions."),
+			"message":   stringProp("The message, at most 4096 bytes."),
+		},
+		required: []string{"sessionId", "message"},
+		route:    &route,
+		call: func(ctx context.Context, s *server, args map[string]any) (any, error) {
+			if caller := callerSession(); caller != "" {
+				conversation, err := s.conversationPermissions(ctx, caller)
+				if err != nil {
+					return nil, err
+				}
+				mode := domain.PortablePermissionMode(conversation.Harness, conversation.Settings.ApprovalMode)
+				if conversation.Harness == domain.HarnessCodex && !conversation.Settings.PlanMode &&
+					(mode == domain.PermissionModeAcceptEdits || mode == domain.PermissionModeAuto) {
+					scopedRoute := route
+					scopedRoute.path = "sessions/{sessionId}/send-to-orchestrator"
+					return scopedRoute.call(ctx, s, args)
+				}
+				if err := conversation.requireFullAccess(); err != nil {
+					return nil, err
+				}
+			} else if err := s.requireFullAccess(ctx); err != nil {
+				return nil, err
+			}
+			return route.call(ctx, s, args)
+		},
+	}
 }
 
 func (r routeTool) call(ctx context.Context, s *server, args map[string]any) (any, error) {
@@ -606,11 +656,7 @@ var catalog = []catalogTool{
 		required: []string{"prompt"},
 		call:     callSessionSpawn,
 	},
-	otherSession(routed("session_send", "Send a message to a session", "Sends a message to another session's agent. The agent reads it as its next instruction.", true,
-		map[string]any{"sessionId": otherSessionProp, "message": stringProp("The message, at most 4096 bytes.")},
-		[]string{"sessionId", "message"},
-		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/send",
-			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"senderSessionId": caller} }})),
+	sessionSendTool(),
 	destructive(otherSession(routed("session_interrupt", "Interrupt a session's turn", "Stops the turn a session runs now. The session stays, and a later message starts it again.", true,
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/stop-turn"}))),
@@ -659,7 +705,7 @@ var catalog = []catalogTool{
 		call:     callPendingRespond,
 	},
 	ownSession(routed("pr_claim", "Attach a pull request to this session", "Attaches an existing pull request to this session, by number or URL. It changes ownership only and checks out nothing. "+
-		"It does not take a pull request from a session that owns it; use ao session claim-pr for that.", true,
+		"If the pull request needs a takeover or a review-only claim, ask the user or orchestrator to do that in Orchestrator.", true,
 		map[string]any{"pr": stringProp("Pull request number or URL.")}, []string{"pr"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/pr/claim",
 			body: func(string, map[string]any) map[string]any { return map[string]any{"allowTakeover": false} },
@@ -702,6 +748,14 @@ var catalog = []catalogTool{
 			"enabled":      map[string]any{"type": "boolean", "description": "false pauses the automation."},
 		}, []string{"automationId"},
 		routeTool{method: http.MethodPatch, path: "automations/{automationId}"})),
+	ownSession(catalogTool{
+		name: "artifact_add", title: "Register this session's artifacts", act: true,
+		desc: "Registers finished files or bundle directories from this session's artifact directory as deliverables.",
+		props: map[string]any{"paths": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
+			"description": "Absolute paths or paths relative to the artifact directory."}},
+		required: []string{"paths"},
+		call:     (routeTool{method: http.MethodPost, path: "sessions/{sessionId}/artifact-registrations"}).call,
+	}),
 	{
 		name: "report", title: "Report progress", act: true, ungated: true, session: true,
 		desc: "Records this worker's progress for the project's orchestrator: a checkpoint, a need for input, a blocker, or completion.",
@@ -709,9 +763,15 @@ var catalog = []catalogTool{
 			"state":   enumProp("What kind of report this is.", "checkpoint", "needs_input", "stuck", "done"),
 			"note":    stringProp("What happened, in one or two sentences."),
 			"message": stringProp("A free-form message for the orchestrator."),
+			"outputs": map[string]any{"type": "array", "items": map[string]any{"type": "object",
+				"properties": map[string]any{
+					"kind":      enumProp("Output type.", "artifact", "pr_created", "pr_reviewed"),
+					"reference": stringProp("An absolute path to a registered artifact or a complete pull or merge request URL."),
+				},
+				"required": []string{"kind", "reference"},
+			}},
 		},
-		required: []string{"state"},
-		call:     callReport,
+		call: callReport,
 	},
 	connectorTools[0],
 	connectorTools[1],

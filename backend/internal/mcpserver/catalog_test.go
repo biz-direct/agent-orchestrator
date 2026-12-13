@@ -320,36 +320,40 @@ func TestReadToolCallsItsRouteAndTrimsTheAnswer(t *testing.T) {
 
 func TestActToolNeedsFullAccess(t *testing.T) {
 	for _, tc := range []struct {
-		name, conversation string
-		wantSend           bool
+		name, conversation, route string
 	}{
-		{"default mode is refused", `{"settings":{"approvalMode":"default"}}`, false},
+		{"default mode is refused", `{"settings":{"approvalMode":"default"}}`, ""},
 		// Codex runs its default with no approvals or sandbox and shows it as Full access.
-		{"Codex default mode is full access", `{"harness":"codex","settings":{"approvalMode":"default"}}`, true},
-		{"Codex approve-for-me is refused", `{"harness":"codex","settings":{"approvalMode":"auto"}}`, false},
-		{"Claude default mode is refused", `{"harness":"claude-code","settings":{"approvalMode":"default"}}`, false},
-		{"unset mode is refused", `{"settings":{}}`, false},
-		{"full access runs", bypassConversation, true},
+		{"Codex default mode is full access", `{"harness":"codex","settings":{"approvalMode":"default"}}`, "send"},
+		{"Codex auto can coordinate", `{"harness":"codex","settings":{"approvalMode":"auto"}}`, "send-to-orchestrator"},
+		{"Codex accept-edits can coordinate", `{"harness":"codex","settings":{"approvalMode":"accept-edits"}}`, "send-to-orchestrator"},
+		{"Codex auto plan mode is refused", `{"harness":"codex","settings":{"approvalMode":"auto","planMode":true}}`, ""},
+		{"Claude default mode is refused", `{"harness":"claude-code","settings":{"approvalMode":"default"}}`, ""},
+		{"unset mode is refused", `{"settings":{}}`, ""},
+		{"full access runs", bypassConversation, "send"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			daemon := startFakeDaemon(t, map[string]func() (int, string){
-				"GET /api/v1/sessions/ao-1/conversation": fixed(200, tc.conversation),
-				"POST /api/v1/sessions/ao-2/send":        fixed(200, `{"ok":true}`),
+				"GET /api/v1/sessions/ao-1/conversation":          fixed(200, tc.conversation),
+				"POST /api/v1/sessions/ao-2/send":                 fixed(200, `{"ok":true}`),
+				"POST /api/v1/sessions/ao-2/send-to-orchestrator": fixed(200, `{"ok":true}`),
 			})
 			text, isError := callTool(t, "session_send", map[string]any{"sessionId": "ao-2", "message": "status?"})
 			sent := false
 			for _, call := range daemon.seen() {
 				sent = sent || call.method == "POST"
 			}
-			if sent != tc.wantSend || isError == tc.wantSend {
+			wantSend := tc.route != ""
+			if sent != wantSend || isError == wantSend {
 				t.Fatalf("sent = %v, isError = %v, text = %s", sent, isError, text)
 			}
-			if !tc.wantSend && !strings.Contains(text, "full access") {
+			if !wantSend && !strings.Contains(text, "full access") {
 				t.Errorf("refusal does not say what to do: %s", text)
 			}
-			if tc.wantSend {
-				if body := daemon.last(t, "POST", "/api/v1/sessions/ao-2/send").body; !strings.Contains(body, `"senderSessionId":"ao-1"`) || !strings.Contains(body, `"message":"status?"`) {
-					t.Errorf("send body = %s", body)
+			if wantSend {
+				call := daemon.last(t, "POST", "/api/v1/sessions/ao-2/"+tc.route)
+				if !strings.Contains(call.body, `"senderSessionId":"ao-1"`) || !strings.Contains(call.body, `"message":"status?"`) || call.caller != "ao-1" {
+					t.Errorf("send = %+v", call)
 				}
 			}
 		})

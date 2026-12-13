@@ -6348,6 +6348,20 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/send-to-orchestrator", id: "sendToWorkerOrchestrator", tag: "sessions",
+			summary:    "Send a message from a loopback worker session to its project's orchestrator, including on its controller",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.SendSessionMessageRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SendSessionMessageResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/activity", id: "setSessionActivity", tag: "sessions",
 			summary:    "Report an agent activity-state signal for a session",
 			pathParams: []any{controllers.SessionIDParam{}},

@@ -510,9 +510,9 @@ func callReport(ctx context.Context, s *server, args map[string]any) (any, error
 	if caller == "" {
 		return nil, errors.New("report must run inside an Orchestrator session (AO_SESSION_ID is not set)")
 	}
-	body := map[string]any{"sessionId": caller, "state": stringArg(args, "state")}
-	for _, name := range []string{"note", "message"} {
-		if value := stringArg(args, name); value != "" {
+	body := map[string]any{"sessionId": caller}
+	for _, name := range []string{"state", "note", "message", "outputs"} {
+		if value, ok := args[name]; ok {
 			body[name] = value
 		}
 	}
