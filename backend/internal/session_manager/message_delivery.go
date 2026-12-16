@@ -20,7 +20,10 @@ func (m *Manager) confirmPiPrompt(ctx context.Context, target domain.SessionReco
 	if deliveryID != "" && !hasReceipts || deliveryID == "" && !hasHistory {
 		return ErrDeliveryUnconfirmed
 	}
-	want := strings.TrimSpace(domain.CapMultiline(message, domain.MaxTerminalTurnTextBytes))
+	var want string
+	if deliveryID == "" {
+		want = strings.TrimSpace(domain.CapMultiline(message, domain.MaxTerminalTurnTextBytes))
+	}
 	ctx, cancel := context.WithTimeout(ctx, m.sendConfirm.attemptDeadline*time.Duration(m.sendConfirm.maxAttempts))
 	defer cancel()
 	ticker := time.NewTicker(m.sendConfirm.pollInterval)

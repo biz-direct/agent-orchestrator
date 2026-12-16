@@ -6805,7 +6805,9 @@ func (m *Manager) sendWithConfirmationStop(
 		var writeAt time.Time
 		composerBusy = func(ctx context.Context, rec domain.SessionRecord) (bool, func()) {
 			busy, release := check(ctx, rec)
-			if !busy && rec.Harness == domain.HarnessPi && stop == nil && !strings.HasPrefix(text, "/") {
+			// Pi queues input during an active run without emitting a new prompt-submit hook.
+			if !busy && rec.Harness == domain.HarnessPi && rec.Activity.State != domain.ActivityActive &&
+				stop == nil && !strings.HasPrefix(text, "/") {
 				confirmPi, target, writeAt = true, rec, m.clock()
 			}
 			return busy, release
@@ -6891,6 +6893,10 @@ func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionI
 	}
 	if !ok {
 		return message, nil
+	}
+	if rec.Harness == domain.HarnessPi {
+		// Raw CR and tab would reach Pi as editor keybindings rather than pasted text.
+		return strings.NewReplacer("\r\n", "\n", "\r", "\n", "\t", "    ").Replace(message), nil
 	}
 	if rec.Harness != domain.HarnessCopilot || rec.Kind != domain.KindOrchestrator {
 		return message, nil

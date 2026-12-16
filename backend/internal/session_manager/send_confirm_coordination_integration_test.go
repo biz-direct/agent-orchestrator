@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -22,6 +23,9 @@ func TestSendPiRequiresPromptSubmission(t *testing.T) {
 		unrelated bool
 		slash     bool
 		starting  bool
+		active    bool
+		message   string
+		paneText  string
 	}{
 		{name: "coordination accepted", submitted: true},
 		{name: "coordination not accepted"},
@@ -30,6 +34,11 @@ func TestSendPiRequiresPromptSubmission(t *testing.T) {
 		{name: "old identical human turn does not count", human: true},
 		{name: "native slash command does not require a turn", human: true, slash: true},
 		{name: "startup input is refused", starting: true},
+		{name: "active Pi accepts queued input without a new turn hook", active: true},
+		{
+			name: "human accepted after editor normalization", human: true, submitted: true,
+			message: "reply with\r\n\tACK\rplease", paneText: "reply with\n    ACK\nplease",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -54,7 +63,10 @@ func TestSendPiRequiresPromptSubmission(t *testing.T) {
 			if !tc.starting {
 				apply(ports.ActivitySignal{Event: "session-start", State: domain.ActivityIdle, Timestamp: at})
 			}
-			message := "reply with ACK"
+			if tc.active {
+				apply(ports.ActivitySignal{Event: "user-prompt-submit", State: domain.ActivityActive, Timestamp: at.Add(time.Second)})
+			}
+			message := cmp.Or(tc.message, "reply with ACK")
 			if tc.slash {
 				message = "/settings"
 			}
@@ -69,6 +81,9 @@ func TestSendPiRequiresPromptSubmission(t *testing.T) {
 				now := time.Now().UTC()
 				sig := ports.ActivitySignal{Event: "user-prompt-submit", State: domain.ActivityActive, Timestamp: now}
 				if tc.human {
+					if tc.paneText != "" && text != tc.paneText {
+						t.Fatalf("pane input = %q, want %q", text, tc.paneText)
+					}
 					sig.TurnUserRequest = text
 				} else {
 					delivered, ok := domain.CoordinationDeliveryID(text)
@@ -95,7 +110,7 @@ func TestSendPiRequiresPromptSubmission(t *testing.T) {
 				}
 				return
 			}
-			if tc.submitted || tc.slash {
+			if tc.submitted || tc.slash || tc.active {
 				if err != nil {
 					t.Fatalf("send failed: %v", err)
 				}
