@@ -560,6 +560,8 @@ type MessageDeliveryOptions struct {
 	SenderSessionID string
 	SenderName      string
 	AuthoredByUser  bool
+	// SubmissionPending is set when a pane write succeeds but submission is still unconfirmed.
+	SubmissionPending *bool `json:"-"`
 }
 
 // ChatTurnSettings are the per-turn choices a provider accepts alongside the

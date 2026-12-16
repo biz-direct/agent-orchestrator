@@ -244,6 +244,8 @@ type SendInput struct {
 	UserAuthored bool
 	// Attachment is the send route's attachment object, forwarded unchanged.
 	Attachment json.RawMessage
+	// SubmissionPending is set when the remote host reports a write without a submission acknowledgement.
+	SubmissionPending *bool `json:"-"`
 }
 
 // RemotePROwner names the live remote worker whose mirrored view holds an
@@ -300,8 +302,17 @@ func (s *Service) SendRemoteSession(ctx context.Context, sessionID string, in Se
 	if len(in.Attachment) > 0 {
 		body["attachment"] = in.Attachment
 	}
-	if err := c.do(ctx, http.MethodPost, sessionPath(sessionID, "send"), nil, body, nil); err != nil {
+	var raw json.RawMessage
+	if err := c.do(ctx, http.MethodPost, sessionPath(sessionID, "send"), nil, body, &raw); err != nil {
 		return forwardFailure(err)
+	}
+	if in.SubmissionPending != nil {
+		var receipt struct {
+			SubmissionPending bool `json:"submissionPending"`
+		}
+		if json.Unmarshal(raw, &receipt) == nil && receipt.SubmissionPending {
+			*in.SubmissionPending = true
+		}
 	}
 	s.requestSync(host.Name, sessionID)
 	return nil

@@ -38421,6 +38421,10 @@ components:
           type: boolean
         sessionId:
           type: string
+        submissionPending:
+          description: The message was written to the terminal but submission was
+            not yet confirmed. Do not resend automatically.
+          type: boolean
         url:
           description: Web address that opens this session in the Orchestrator app
             on a computer or phone, or offers to install it.

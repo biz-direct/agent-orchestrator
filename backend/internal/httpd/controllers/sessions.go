@@ -2890,13 +2890,15 @@ func (c *SessionsController) sendMessage(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	var err error
-	if in.UserAuthored || in.SenderSessionID != "" || name != "" {
-		sender, ok := c.Svc.(sessionMessageOptionsSender)
-		if !ok {
-			apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
-			return
-		}
-		err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name})
+	var submissionPending bool
+	if sender, ok := c.Svc.(sessionMessageOptionsSender); ok {
+		err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, ports.MessageDeliveryOptions{
+			AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name,
+			SubmissionPending: &submissionPending,
+		})
+	} else if in.UserAuthored || in.SenderSessionID != "" || name != "" {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
+		return
 	} else {
 		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
 	}
@@ -2923,7 +2925,7 @@ func (c *SessionsController) sendMessage(w http.ResponseWriter, r *http.Request,
 	if recorder, ok := c.Svc.(UserMessageRecorder); ok {
 		recordUserMessage(r.Context(), recorder, sessionID(r), in.SenderSessionID, false)
 	}
-	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message}
+	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message, SubmissionPending: submissionPending}
 	if rec, getErr := c.Svc.GetRecord(r.Context(), sessionID(r)); getErr == nil {
 		response.URL = sessionLinkURL(c.HostID, rec.ProjectID, rec.ID)
 	}

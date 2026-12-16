@@ -10,15 +10,28 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-func (m *Manager) confirmPiPrompt(ctx context.Context, target domain.SessionRecord, deliveryID, message string, writeAt time.Time) error {
+type terminalPromptReader interface {
+	LatestTerminalTurnRequest(context.Context, domain.SessionID, domain.AgentHarness) (int64, string, error)
+}
+
+type terminalPromptBaseline struct {
+	id   int64
+	text string
+	err  error
+}
+
+func (m *Manager) confirmPiPrompt(ctx context.Context, target domain.SessionRecord, deliveryID, message string, baseline terminalPromptBaseline) error {
 	launchID := target.Metadata.RuntimeLaunchID
 	if launchID == "" {
 		return ErrDeliveryUnconfirmed
 	}
 	receipts, hasReceipts := m.store.(semanticDeliveryStore)
-	history, hasHistory := m.store.(terminalTurnLister)
+	history, hasHistory := m.store.(terminalPromptReader)
 	if deliveryID != "" && !hasReceipts || deliveryID == "" && !hasHistory {
 		return ErrDeliveryUnconfirmed
+	}
+	if baseline.err != nil {
+		return errors.Join(ErrDeliveryUnconfirmed, baseline.err)
 	}
 	var want string
 	if deliveryID == "" {
@@ -47,12 +60,15 @@ func (m *Manager) confirmPiPrompt(ctx context.Context, target domain.SessionReco
 			return ErrDeliveryUnconfirmed
 		}
 		if deliveryID == "" {
-			turns, err := history.ListTerminalTurns(ctx, target.ID)
+			id, text, err := history.LatestTerminalTurnRequest(ctx, target.ID, target.Harness)
 			if err != nil {
 				return errors.Join(ErrDeliveryUnconfirmed, err)
 			}
-			for _, turn := range turns {
-				if turn.Harness == target.Harness && !turn.At.Before(writeAt) && turn.UserRequest == want {
+			if id > baseline.id && text == want {
+				return nil
+			}
+			if id != 0 && id == baseline.id {
+				if appended, ok := strings.CutPrefix(text, baseline.text+"\n\n"); ok && appended == want {
 					return nil
 				}
 			}

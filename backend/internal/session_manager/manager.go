@@ -6800,23 +6800,29 @@ func (m *Manager) sendWithConfirmationStop(
 	var composerBusy func(context.Context, domain.SessionRecord) (bool, func())
 	if text := strings.TrimSpace(message); text != "" {
 		check := m.composerBusyCheck()
-		var confirmPi bool
 		var target domain.SessionRecord
-		var writeAt time.Time
+		var baseline terminalPromptBaseline
 		composerBusy = func(ctx context.Context, rec domain.SessionRecord) (bool, func()) {
 			busy, release := check(ctx, rec)
 			// Pi queues input during an active run without emitting a new prompt-submit hook.
 			if !busy && rec.Harness == domain.HarnessPi && rec.Activity.State != domain.ActivityActive &&
-				stop == nil && !strings.HasPrefix(text, "/") {
-				confirmPi, target, writeAt = true, rec, m.clock()
+				stop == nil && !strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "!") {
+				target = rec
+				if history, ok := m.store.(terminalPromptReader); ok && coordinationID == "" {
+					baseline.id, baseline.text, baseline.err = history.LatestTerminalTurnRequest(ctx, id, rec.Harness)
+				}
 			}
 			return busy, release
 		}
 		recordPrompt := afterWrite
 		afterWrite = func(ctx context.Context) error {
-			if confirmPi {
-				if err := m.confirmPiPrompt(ctx, target, coordinationID, text, writeAt); err != nil {
-					return err
+			if target.ID != "" {
+				if err := m.confirmPiPrompt(ctx, target, coordinationID, text, baseline); err != nil {
+					m.logger.Info("send: Pi submission still pending after pane write", "sessionID", id, "error", err)
+					if options.SubmissionPending != nil {
+						*options.SubmissionPending = true
+					}
+					return nil
 				}
 			}
 			if recordPrompt != nil {

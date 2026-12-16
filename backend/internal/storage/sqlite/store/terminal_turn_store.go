@@ -68,6 +68,17 @@ func (s *Store) ListTerminalTurns(ctx context.Context, id domain.SessionID) ([]d
 	return turns, nil
 }
 
+// LatestTerminalTurnRequest returns the newest turn's stable ID and request text.
+func (s *Store) LatestTerminalTurnRequest(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) (int64, string, error) {
+	row, err := s.qr.LatestTerminalTurnRequest(ctx, gen.LatestTerminalTurnRequestParams{
+		SessionID: string(id), Harness: string(harness),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", nil
+	}
+	return row.ID, row.UserRequest, err
+}
+
 // DeleteTerminalTurnsForThread removes the turns of one provider thread after
 // its history was imported into the conversation tables, so a turn never sits
 // in both stores. Rows recorded before the hook reported a thread id match on

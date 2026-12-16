@@ -76,6 +76,7 @@ type fakeSessionService struct {
 	sent                       string
 	sentAttachment             *ports.SpawnAttachment
 	sentDeliveryOptions        ports.MessageDeliveryOptions
+	sendSubmissionPending      bool
 	delegationInput            sessionsvc.DelegateTaskInput
 	delegationErr              error
 	sendErr                    error
@@ -543,6 +544,9 @@ func (f *fakeSessionService) SendWithOptions(_ context.Context, _ domain.Session
 	f.sent = message
 	f.sentAttachment = attachment
 	f.sentDeliveryOptions = options
+	if f.sendSubmissionPending && options.SubmissionPending != nil {
+		*options.SubmissionPending = true
+	}
 	return f.sendErr
 }
 
@@ -5622,6 +5626,17 @@ func TestSessionsAPI_SendCarriesUserAuthorshipSeparatelyFromDelivery(t *testing.
 	}
 	if !svc.sentDeliveryOptions.AuthoredByUser {
 		t.Fatal("send dropped user-authored delivery fact")
+	}
+}
+
+func TestSessionsAPI_SendPendingSubmissionIsNotAnError(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.sendSubmissionPending = true
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"check the queue"}`)
+	var reply controllers.SendSessionMessageResponse
+	if err := json.Unmarshal(body, &reply); err != nil || status != http.StatusOK || !reply.OK || !reply.SubmissionPending {
+		t.Fatalf("pending send: status = %d, body = %s, decode error = %v", status, body, err)
 	}
 }
 

@@ -87,6 +87,24 @@ func TestSend_Success(t *testing.T) {
 	}
 }
 
+func TestSend_PendingWarnsWithoutFailing(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	cfg := setConfigEnv(t)
+	srv, _ := sendServer(t, http.StatusOK, `{"ok":true,"url":"https://example.test/session","submissionPending":true}`)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	args := []string{"send", "--session", "demo-1", "--message", "check the queue"}
+	_, errOut, err := executeCLI(t, deps, args...)
+	if err != nil || !strings.Contains(errOut, "not yet confirmed. Do not resend") {
+		t.Fatalf("pending send: err = %v, stderr = %q", err, errOut)
+	}
+	out, errOut, err := executeCLI(t, deps, append(args, "--json")...)
+	var result sendResult
+	if err != nil || errOut != "" || json.Unmarshal([]byte(out), &result) != nil || !result.SubmissionPending {
+		t.Fatalf("pending JSON send: err = %v, stdout = %q, stderr = %q", err, out, errOut)
+	}
+}
+
 func TestSend_SteerActiveTurnUsesProviderSteeringWithoutQueueing(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "source-2")
 	clearCallerEnv(t)
