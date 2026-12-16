@@ -31435,6 +31435,8 @@ components:
           type: string
         roleAgent:
           type: string
+        routingDecision:
+          $ref: '#/components/schemas/RoutePreviewResult'
         scmStatus:
           enum:
           - pr_open
@@ -33366,6 +33368,9 @@ components:
         brief:
           maxLength: 102400
           type: string
+        category:
+          maxLength: 63
+          type: string
         clientRequestId:
           maxLength: 128
           type: string
@@ -33374,6 +33379,11 @@ components:
           type:
           - "null"
           - string
+        effortHint:
+          enum:
+          - normal
+          - higher
+          type: string
         fastMode:
           type: boolean
         mode:
@@ -33387,6 +33397,9 @@ components:
         pipeline:
           $ref: '#/components/schemas/PipelineSelection'
         projectId:
+          type: string
+        suggestedCategory:
+          maxLength: 63
           type: string
         taskPreparation:
           type: string
@@ -33407,6 +33420,8 @@ components:
           $ref: '#/components/schemas/PipelineIntentView'
         placement:
           $ref: '#/components/schemas/SpawnPlacement'
+        routingDecision:
+          $ref: '#/components/schemas/RoutePreviewResult'
         workerId:
           type: string
       required:
@@ -37212,6 +37227,8 @@ components:
           type: boolean
         skipGlobalWorkerRules:
           type: boolean
+        smartRouting:
+          $ref: '#/components/schemas/SmartRoutingConfig'
         symlinks:
           items:
             type: string
@@ -41228,6 +41245,17 @@ components:
       - state
       - createdAt
       type: object
+    SmartRoutingConfig:
+      properties:
+        mode:
+          enum:
+          - "off"
+          - preview
+          - "on"
+          type: string
+      required:
+      - mode
+      type: object
     SpawnOrchestratorRequest:
       properties:
         approvalMode:
@@ -41343,8 +41371,15 @@ components:
           type: string
         branch:
           type: string
+        category:
+          maxLength: 63
+          type: string
         clientRequestId:
           maxLength: 128
+          type: string
+        defaultHarness:
+          description: Project default carried by the CLI to preserve server placement
+            behavior. Not a local harness pin.
           type: string
         displayName:
           maxLength: 100
@@ -41353,6 +41388,11 @@ components:
           type: boolean
         effort:
           maxLength: 32
+          type: string
+        effortHint:
+          enum:
+          - normal
+          - higher
           type: string
         fastMode:
           type: boolean
@@ -41431,6 +41471,9 @@ components:
           enum:
           - artifact
           - onboarding
+          type: string
+        suggestedCategory:
+          maxLength: 63
           type: string
         terminateOnPrMerge:
           type:

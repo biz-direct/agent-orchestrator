@@ -27,6 +27,7 @@ const (
 // may be empty to open an idle worker that the user can instruct later. Empty
 // RequestedAgent means the spawn uses the project's worker-agent default.
 type DelegateTaskInput struct {
+	WorkerRouting     *ports.WorkerRoutingInput
 	ProjectID         domain.ProjectID
 	Brief             string
 	BaseBranch        string
@@ -49,8 +50,9 @@ type DelegateTaskInput struct {
 // DelegateTaskOutcome identifies the spawned worker. OrchestratorID remains
 // optional for wire compatibility; title refinement never requires one.
 type DelegateTaskOutcome struct {
-	OrchestratorID domain.SessionID
-	WorkerID       domain.SessionID
+	OrchestratorID  domain.SessionID
+	WorkerID        domain.SessionID
+	RoutingDecision *domain.RoutePreviewResult
 }
 
 // PrepareTask starts the reversible worktree-only half of task creation.
@@ -76,7 +78,7 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 	if rec, found, err := s.replayClientRequest(ctx, in.ClientRequestID, in.ClientRequestHash); err != nil {
 		return DelegateTaskOutcome{}, err
 	} else if found {
-		return DelegateTaskOutcome{WorkerID: rec.ID}, nil
+		return DelegateTaskOutcome{WorkerID: rec.ID, RoutingDecision: rec.Metadata.RoutingDecision}, nil
 	}
 	project, err := s.requireProject(ctx, in.ProjectID)
 	if err != nil {
@@ -100,6 +102,7 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 
 	effort, effortOverride := optionalTuningValue(in.Effort)
 	spawnCfg := ports.SpawnConfig{
+		WorkerRouting:     in.WorkerRouting,
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: in.ClientRequestHash,
 		ProjectID:         in.ProjectID,
@@ -128,6 +131,9 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 		FastMode:          in.FastMode,
 		AutoCompactWindow: in.AutoCompactWindow,
 	}
+	if err := s.routeNewWorker(ctx, project, &spawnCfg); err != nil {
+		return DelegateTaskOutcome{}, err
+	}
 	// This path does not go through spawn, so it runs the same check itself.
 	if err := refuseUnsupportedStartSettings(spawnCfg, project); err != nil {
 		return DelegateTaskOutcome{}, err
@@ -143,7 +149,7 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 	if prompt != "" && project.Kind.WithDefault() == domain.ProjectKindScratch && !worker.ClientRequestCommitted {
 		s.refineDelegatedTaskTitleInBackground(worker.ID, in)
 	}
-	return DelegateTaskOutcome{WorkerID: worker.ID}, nil
+	return DelegateTaskOutcome{WorkerID: worker.ID, RoutingDecision: worker.Metadata.RoutingDecision}, nil
 }
 
 func (s *Service) requireUnusedTaskBranch(ctx context.Context, project domain.ProjectRecord, branch string) error {

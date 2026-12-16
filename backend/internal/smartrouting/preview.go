@@ -19,41 +19,34 @@ type QuotaLookup func(context.Context, domain.AgentHarness) (limits *domain.Agen
 
 // PreviewSources supplies read-only local observations and the time they are evaluated.
 type PreviewSources struct {
-	Catalog CatalogLookup
-	Quota   QuotaLookup
-	Now     time.Time
+	Catalog       CatalogLookup
+	Quota         QuotaLookup
+	Now           time.Time
+	WorkerDefault Choice
 }
 
 // PreviewInput separates manual pins from category and effort recommendations.
 type PreviewInput struct {
-	Category          string
-	SuggestedCategory string
-	EffortHint        string
-	Harness           string
-	Model             string
-	Effort            string
-	AccountID         string
+	Category            string
+	SuggestedCategory   string
+	EffortHint          string
+	Harness             string
+	Model               string
+	Effort              string
+	EffortPinned        bool
+	StartSettingsPinned bool
+	AccountID           string
 }
 
-// PreviewResult explains a recommendation or why no candidate was selected.
-type PreviewResult struct {
-	Category        string            `json:"category,omitempty"`
-	CategoryReason  Reason            `json:"categoryReason,omitempty" enum:"category_selected,general_default,unknown_suggestion,unconfigured_fast,unknown_explicit_category"`
-	Candidate       *PreviewCandidate `json:"candidate,omitempty"`
-	EffectiveEffort string            `json:"effectiveEffort,omitempty"`
-	Reason          string            `json:"reason" enum:"manual_override,unknown_explicit_category,project_defaults,no_eligible_choice,approved_choice,subscription_headroom"`
-	Detail          string            `json:"detail"`
-}
+// PreviewResult is the read-only selector's decision.
+type PreviewResult = domain.RoutePreviewResult
 
-// PreviewCandidate identifies an approved harness and model.
-type PreviewCandidate struct {
-	Harness domain.AgentHarness `json:"harness"`
-	Model   string              `json:"model"`
-}
+// PreviewCandidate identifies the chosen harness and model.
+type PreviewCandidate = domain.RoutePreviewCandidate
 
 // Preview evaluates a project policy against saved model discovery results.
 func Preview(ctx context.Context, projectRoot string, input PreviewInput, sources PreviewSources) (PreviewResult, error) {
-	if input.Harness != "" || input.Model != "" || input.Effort != "" || input.AccountID != "" {
+	if input.Harness != "" || input.Model != "" || input.Effort != "" || input.EffortPinned || input.AccountID != "" || input.StartSettingsPinned {
 		return PreviewResult{Reason: "manual_override", Detail: "Manual pins take precedence; no routing candidate was selected."}, nil
 	}
 	policy, err := Load(ctx, projectRoot)
@@ -70,7 +63,20 @@ func Preview(ctx context.Context, projectRoot string, input PreviewInput, source
 		out.Reason = "project_defaults"
 		out.Detail = "General has no approved choices; keep the existing worker defaults."
 	default:
-		return previewChoices(ctx, out, plan.Category.Choices, input.EffortHint == "higher", sources)
+		out, err = previewChoices(ctx, out, plan.Category.Choices, input.EffortHint == "higher", sources)
+		if err != nil {
+			return PreviewResult{}, err
+		}
+		if out.Category == General && out.Reason == "no_eligible_choice" && sources.Quota != nil && sources.WorkerDefault.Harness != "" {
+			limits, unavailable := sources.Quota(ctx, sources.WorkerDefault.Harness)
+			if ctx.Err() != nil {
+				return PreviewResult{}, ctx.Err()
+			}
+			if unavailable == "" && assessQuota(limits, sources.WorkerDefault, sources.Now).state == quotaHealthy {
+				out.Reason = "project_defaults"
+				out.Detail += " Keep the existing worker defaults; the default subscription has verified room."
+			}
+		}
 	}
 	return out, nil
 }

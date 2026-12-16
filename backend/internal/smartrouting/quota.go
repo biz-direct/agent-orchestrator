@@ -52,6 +52,7 @@ func assessQuota(limits *domain.AgentAccountLimits, choice Choice, now time.Time
 		if !w.AppliesToModel(provider, choice.Model) {
 			continue
 		}
+		// Claude can report a zero-usage placeholder without a reset.
 		if w.ResetsAt == nil || !w.ResetsAt.After(now) ||
 			math.IsNaN(w.UsedPercent) || w.UsedPercent < 0 || w.UsedPercent > 100 {
 			return quotaAssessment{}
@@ -80,18 +81,21 @@ func reachedQuotaWindow(limits *domain.AgentAccountLimits, provider domain.Agent
 			continue
 		}
 		scope = strings.TrimSpace(scope)
-		resetElapsed := false
+		hasWindow, hasCurrentWindow := false, false
 		for _, window := range limits.Windows {
-			if !strings.EqualFold(strings.TrimSpace(window.Scope), scope) || window.ResetsAt == nil {
+			if !strings.EqualFold(strings.TrimSpace(window.Scope), scope) {
 				continue
 			}
-			if !window.ResetsAt.After(now) {
-				resetElapsed = true
-			} else if window.UsedPercent == 100 {
+			hasWindow = true
+			if window.ResetsAt != nil && !window.ResetsAt.After(now) {
+				continue
+			}
+			hasCurrentWindow = true
+			if window.ResetsAt != nil && window.UsedPercent == 100 {
 				return quotaWindowName(window)
 			}
 		}
-		if resetElapsed {
+		if hasWindow && !hasCurrentWindow {
 			continue
 		}
 		if scope == "" {

@@ -48,6 +48,11 @@ type spawnOptions struct {
 	pipeline        string
 	noPipeline      bool
 	local           bool
+
+	category          string
+	suggestedCategory string
+	effortHint        string
+
 	// removedRepo catches the removed --repo flag, so using it is a clear
 	// usage error rather than an unknown flag.
 	removedRepo []string
@@ -69,6 +74,7 @@ type spawnRequest struct {
 	Kind                string `json:"kind,omitempty"`
 	Mode                string `json:"mode,omitempty"`
 	Harness             string `json:"harness,omitempty"`
+	DefaultHarness      string `json:"defaultHarness,omitempty"`
 	Branch              string `json:"branch,omitempty"`
 	BaseBranch          string `json:"baseBranch,omitempty"`
 	Prompt              string `json:"prompt,omitempty"`
@@ -76,6 +82,9 @@ type spawnRequest struct {
 	Effort              string `json:"effort,omitempty"`
 	ApprovalMode        string `json:"approvalMode,omitempty"`
 	AccountID           string `json:"accountId,omitempty"`
+	Category            string `json:"category,omitempty"`
+	SuggestedCategory   string `json:"suggestedCategory,omitempty"`
+	EffortHint          string `json:"effortHint,omitempty"`
 	RequestedOutput     string `json:"requestedOutput,omitempty"`
 	DisplayName         string `json:"displayName"`
 	DisplayNameExplicit bool   `json:"displayNameExplicit,omitempty"`
@@ -99,6 +108,8 @@ type spawnedSession struct {
 	ProvisionError string                `json:"provisionError,omitempty"`
 	IsTerminated   bool                  `json:"isTerminated,omitempty"`
 	WorkerHost     *sessionWorkerHostDTO `json:"workerHost,omitempty"`
+
+	RoutingDecision *projectRoutePreviewResult `json:"routingDecision,omitempty"`
 }
 
 type spawnResult struct {
@@ -178,6 +189,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if opts.kind != "" && opts.kind != "worker" && opts.kind != "orchestrator" {
 				return usageError{fmt.Errorf(`--kind must be "worker" or "orchestrator"`)}
 			}
+			if opts.effortHint != "" && opts.effortHint != "normal" && opts.effortHint != "higher" {
+				return usageError{fmt.Errorf("--effort-hint must be normal or higher")}
+			}
 			if opts.output != "" && opts.output != "artifact" {
 				return usageError{fmt.Errorf(`--output must be "artifact"`)}
 			}
@@ -235,7 +249,16 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				opts.project = project.ID
 			}
 
-			if !botWorker {
+			var defaultHarness string
+			if strings.TrimSpace(opts.harness) == "" && !opts.standalone && !botWorker && !remote &&
+				opts.kind != "orchestrator" && opts.claimPR == "" &&
+				strings.TrimSpace(opts.model) == "" && strings.TrimSpace(opts.effort) == "" && strings.TrimSpace(opts.account) == "" &&
+				project.Config != nil && project.Config.SmartRouting != nil &&
+				(project.Config.SmartRouting.Mode == "preview" || project.Config.SmartRouting.Mode == "on") &&
+				opts.pipeline == "" && (opts.noPipeline || project.Config.DefaultPipeline == nil || project.Config.DefaultPipeline.Mode != "workflow") {
+				defaultHarness = resolveSpawnHarness("", opts.kind, project)
+				opts.harness = ""
+			} else if !botWorker {
 				opts.harness = resolveSpawnHarness(opts.harness, opts.kind, project)
 			}
 
@@ -251,8 +274,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				}
 			}
 
-			if !opts.skipAgentCheck && opts.harness != "" && !remote {
-				if err := ctx.preflightSpawnAgentAuth(cmd.Context(), cmd, opts.harness); err != nil {
+			preflightHarness := opts.harness
+			if preflightHarness == "" && defaultHarness != "" && project.Config.SmartRouting.Mode == "preview" {
+				preflightHarness = defaultHarness
+			}
+			if !opts.skipAgentCheck && preflightHarness != "" && !remote {
+				if err := ctx.preflightSpawnAgentAuth(cmd.Context(), cmd, preflightHarness); err != nil {
 					if !errors.As(err, new(agentNotInstalledError)) || !ctx.placedOnServer(cmd.Context(), opts, workerHost, botWorker) {
 						return err
 					}
@@ -277,6 +304,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				TrackerProvider:     opts.trackerProvider,
 				Kind:                opts.kind,
 				Harness:             opts.harness,
+				DefaultHarness:      defaultHarness,
 				Mode:                opts.mode,
 				Branch:              opts.branch,
 				BaseBranch:          strings.TrimSpace(opts.baseBranch),
@@ -285,6 +313,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				Effort:              strings.TrimSpace(opts.effort),
 				ApprovalMode:        strings.TrimSpace(opts.permission),
 				AccountID:           strings.TrimSpace(opts.account),
+				Category:            opts.category,
+				SuggestedCategory:   opts.suggestedCategory,
+				EffortHint:          opts.effortHint,
 				RequestedOutput:     opts.output,
 				DisplayName:         name,
 				DisplayNameExplicit: true,
@@ -371,6 +402,19 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					return err
 				}
 			}
+			if decision := res.Session.RoutingDecision; decision != nil {
+				choice := ""
+				if decision.Candidate != nil {
+					choice = decision.Candidate.Harness + " / " + decision.Candidate.Model
+					if decision.EffectiveEffort != "" {
+						choice += " (" + decision.EffectiveEffort + ")"
+					}
+					choice += ": "
+				}
+				if _, err := fmt.Fprintf(out, "routing (%s): %s%s\n", decision.Reason, choice, decision.Detail); err != nil {
+					return err
+				}
+			}
 			if p := res.Pipeline; p != nil {
 				label := fmt.Sprintf("pipeline %s (%s): %s", p.WorkflowID, p.Source, p.State)
 				if p.NormalWorker {
@@ -421,6 +465,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&opts.noPipeline, "no-pipeline", false, "Run this task as an ordinary worker even when the project has a default workflow")
 	f.StringVar(&opts.workerHost, "worker-host", "", "Run this session on the named server (see ao worker-host ls), \"pool\" for the least-loaded server of the project's pool (or of every server), or \"local\" for this Mac, instead of where placement would put it (see ao worker-host placement); a server worker branches from the project's origin")
 	f.BoolVar(&opts.local, "local", false, "Run this session on this Mac whatever the placement settings say (same as --worker-host local)")
+	f.StringVar(&opts.category, "category", "", "Request an explicit Smart Routing category")
+	f.StringVar(&opts.suggestedCategory, "suggested-category", "", "Suggest a Smart Routing category; unknown suggestions use General")
+	f.StringVar(&opts.effortHint, "effort-hint", "", "Smart Routing effort hint: normal or higher")
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")

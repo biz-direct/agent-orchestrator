@@ -1,6 +1,6 @@
 # Smart Routing policy
 
-Smart Routing is in development. You can preview a project's routing decision and edit its categories. Worker and reviewer launches do not use the policy yet.
+Smart Routing can recommend or select a harness, model, and effort for a new local worker. Review launches do not use the worker policy.
 
 ## Project file
 
@@ -43,6 +43,18 @@ Preview checks the registered project and normally keeps the first configured ch
 For the local default Claude and Codex subscriptions, preview can use readings already cached by the account service. If a relevant session, weekly, or model-specific window is at least 95% used or the provider explicitly reports that it is exhausted, the first later approved choice with verified room takes precedence. Healthy choices and unknown readings keep their configured order; preview does not compare plan sizes or change accounts. Missing, incomplete, stale, and expired readings cannot verify room. Known per-token logins or custom endpoints are not automatic choices, and exhausted included quota with paid overage enabled is not an automatic fallback.
 
 A manual `--harness`, `--model`, `--effort`, or `--account` pin bypasses routing without validating or changing the pin. The equivalent API is `GET /api/v1/projects/{id}/routing/preview`, available with project read access. The result is a recommendation, not a launch or account-availability guarantee: preview does not classify tasks, refresh subscription readings, spend reset credits, start a turn, or change project files or sessions.
+
+## Use routing for new workers
+
+Project settings use `smartRouting.mode`: **Off** (the default) leaves task creation unchanged, **Preview** records a recommendation but launches with the usual settings, and **On** uses the approved choice at launch. The setting is stored in Orchestrator, not in the repository. The session's `routingDecision` uses the same shape as route preview and describes that one launch decision.
+
+```sh
+ao spawn --project my-project --name "Tighten onboarding" --suggested-category visual-ui --effort-hint higher
+```
+
+Use `--category` to request a category explicitly. Unknown suggestions use General. In On mode, an explicit specialty that cannot be honored asks for a manual choice instead; a harness, model, effort, or account pin takes precedence. Routing applies to ordinary local workers, including orchestrator delegation, not to pipelines, crews, scheduled tasks, reviewer launches, standalone sessions, transfers, imports, restores, forks, or workers placed on another host. It does not change the agent mid-task.
+
+Explicit Chat Fast mode or an auto-compaction window also keeps the usual launch. If configured General choices are unavailable, Smart Routing can keep the project default when its subscription has verified room. An unreadable policy still asks for a manual choice in On and reports the policy error.
 
 ## Edit categories
 

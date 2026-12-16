@@ -278,7 +278,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, routing_decision
 FROM sessions WHERE id = ?
 `
 
@@ -372,6 +372,7 @@ type GetSessionRow struct {
 	ParentSessionID                  *domain.SessionID
 	OwnerID                          string
 	OwnerName                        string
+	RoutingDecision                  string
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -467,6 +468,7 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.ParentSessionID,
 		&i.OwnerID,
 		&i.OwnerName,
+		&i.RoutingDecision,
 	)
 	return i, err
 }
@@ -513,7 +515,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, routing_decision
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -607,6 +609,7 @@ type GetSessionByAutomationRunIDRow struct {
 	ParentSessionID                  *domain.SessionID
 	OwnerID                          string
 	OwnerName                        string
+	RoutingDecision                  string
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -702,6 +705,7 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.ParentSessionID,
 		&i.OwnerID,
 		&i.OwnerName,
+		&i.RoutingDecision,
 	)
 	return i, err
 }
@@ -734,7 +738,7 @@ INSERT INTO sessions (
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
     client_request_id, client_request_hash, import_source, display_name_explicit, role_agent,
-    bot_id, bot_repo_id, parent_session_id
+    bot_id, bot_repo_id, parent_session_id, routing_decision
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -742,7 +746,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 `
 
@@ -816,6 +820,7 @@ type InsertSessionParams struct {
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	RoutingDecision                  string
 }
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
@@ -889,6 +894,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.BotID,
 		arg.BotRepoID,
 		arg.ParentSessionID,
+		arg.RoutingDecision,
 	)
 	return err
 }
@@ -913,7 +919,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, routing_decision
 FROM sessions WHERE (?1 <> 0 OR attached_to_session_id = '') ORDER BY project_id, num
 `
 
@@ -1007,6 +1013,7 @@ type ListAllSessionsRow struct {
 	ParentSessionID                  *domain.SessionID
 	OwnerID                          string
 	OwnerName                        string
+	RoutingDecision                  string
 }
 
 func (q *Queries) ListAllSessions(ctx context.Context, includeAttached interface{}) ([]ListAllSessionsRow, error) {
@@ -1108,6 +1115,7 @@ func (q *Queries) ListAllSessions(ctx context.Context, includeAttached interface
 			&i.ParentSessionID,
 			&i.OwnerID,
 			&i.OwnerName,
+			&i.RoutingDecision,
 		); err != nil {
 			return nil, err
 		}
@@ -1333,7 +1341,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, routing_decision
 FROM sessions
 WHERE bot_id = ?1 AND is_task_preparation = 0
 ORDER BY created_at, id
@@ -1429,6 +1437,7 @@ type ListSessionsByBotRow struct {
 	ParentSessionID                  *domain.SessionID
 	OwnerID                          string
 	OwnerName                        string
+	RoutingDecision                  string
 }
 
 // Every session one bot started, including its home session, oldest first.
@@ -1532,6 +1541,7 @@ func (q *Queries) ListSessionsByBot(ctx context.Context, botID *domain.BotID) ([
 			&i.ParentSessionID,
 			&i.OwnerID,
 			&i.OwnerName,
+			&i.RoutingDecision,
 		); err != nil {
 			return nil, err
 		}
@@ -1566,7 +1576,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, routing_decision
 FROM sessions WHERE project_id IS ? AND attached_to_session_id = '' ORDER BY num
 `
 
@@ -1660,6 +1670,7 @@ type ListSessionsByProjectRow struct {
 	ParentSessionID                  *domain.SessionID
 	OwnerID                          string
 	OwnerName                        string
+	RoutingDecision                  string
 }
 
 func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
@@ -1761,6 +1772,7 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.ParentSessionID,
 			&i.OwnerID,
 			&i.OwnerName,
+			&i.RoutingDecision,
 		); err != nil {
 			return nil, err
 		}
@@ -1999,18 +2011,19 @@ UPDATE sessions SET
     model = ?10,
     effort = ?11,
     session_permissions = ?12,
-    requested_output = ?13,
-    created_at = ?14,
-    updated_at = ?15,
-    auto_inject_review = ?16,
-    auto_inject_ci = ?17,
-    terminate_on_pr_merge = ?18,
-    provision_state = ?19,
+    routing_decision = ?13,
+    requested_output = ?14,
+    created_at = ?15,
+    updated_at = ?16,
+    auto_inject_review = ?17,
+    auto_inject_ci = ?18,
+    terminate_on_pr_merge = ?19,
+    provision_state = ?20,
     provision_error = '',
-    client_request_id = ?20,
-    client_request_hash = ?21,
+    client_request_id = ?21,
+    client_request_hash = ?22,
     is_task_preparation = 0
-WHERE id = ?22 AND is_task_preparation = 1
+WHERE id = ?23 AND is_task_preparation = 1
 `
 
 type PromoteTaskPreparationParams struct {
@@ -2026,6 +2039,7 @@ type PromoteTaskPreparationParams struct {
 	Model               string
 	Effort              string
 	SessionPermissions  string
+	RoutingDecision     string
 	RequestedOutput     string
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
@@ -2054,6 +2068,7 @@ func (q *Queries) PromoteTaskPreparation(ctx context.Context, arg PromoteTaskPre
 		arg.Model,
 		arg.Effort,
 		arg.SessionPermissions,
+		arg.RoutingDecision,
 		arg.RequestedOutput,
 		arg.CreatedAt,
 		arg.UpdatedAt,

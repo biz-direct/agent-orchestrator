@@ -285,6 +285,9 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 	if refuseRemoteSpawn(w, r, remoteTarget(host, pool), remoteSpawnUnsupported(in.Kind, len(in.Attachments) > 0 || referencesStagedAttachments(in.Prompt), runsPipeline(in.Pipeline), in.RequestedOutput, in.AccountID)) {
 		return
 	}
+	if in.Harness == "" {
+		in.Harness = in.DefaultHarness
+	}
 	approval, err := c.remoteSpawnApproval(r.Context(), in)
 	if err != nil {
 		envelope.WriteError(w, r, err)

@@ -238,11 +238,19 @@ func (s *Service) AutoSpawnPauses(ctx context.Context, project domain.ProjectRec
 
 // spawnUnlessAutoPaused runs spawn, refusing an automatic start whose project
 // launch configuration is paused, and keeps the breaker's counts.
-func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConfig, spawn func(context.Context) (domain.Session, int, int, error)) (domain.Session, int, int, error) {
+func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConfig, spawn func(context.Context, ports.SpawnConfig, domain.ProjectRecord) (domain.Session, int, int, error)) (domain.Session, int, int, error) {
+	var project domain.ProjectRecord
 	var attempt *autoSpawnAttempt
-	if cfg.ProjectID != "" && s.store != nil {
-		project, ok, err := s.store.GetProject(ctx, string(cfg.ProjectID))
-		if err == nil && ok {
+	if cfg.ProjectID != "" {
+		var err error
+		project, err = s.requireProject(ctx, cfg.ProjectID)
+		if err != nil {
+			return domain.Session{}, 0, 0, err
+		}
+		if s.store != nil {
+			if err := s.routeNewWorker(ctx, project, &cfg); err != nil {
+				return domain.Session{}, 0, 0, err
+			}
 			harness := autoSpawnHarness(cfg, project)
 			launch := cfg
 			launch.Harness = harness
@@ -263,7 +271,7 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			ctx = context.WithValue(ctx, autoSpawnAttemptKey{}, attempt)
 		}
 	}
-	sess, promptBytes, systemPromptBytes, err := spawn(ctx)
+	sess, promptBytes, systemPromptBytes, err := spawn(ctx, cfg, project)
 	if err != nil || sess.ProvisionState != domain.SessionProvisionProvisioning {
 		s.settleAutoSpawn(attempt, err == nil, err)
 	}

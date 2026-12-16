@@ -141,9 +141,12 @@ type projectConfig struct {
 	AgentConfig           agentConfig          `json:"agentConfig,omitempty"`
 	Worker                roleOverride         `json:"worker,omitempty"`
 	Orchestrator          roleOverride         `json:"orchestrator,omitempty"`
-	TrackerIntake         trackerIntakeConfig  `json:"trackerIntake,omitempty"`
-	AutoReview            bool                 `json:"autoReview,omitempty"`
-	TerminateOnPRMerge    *bool                `json:"terminateOnPrMerge,omitempty"`
+	SmartRouting          *struct {
+		Mode string `json:"mode"`
+	} `json:"smartRouting,omitempty"`
+	TrackerIntake      trackerIntakeConfig `json:"trackerIntake,omitempty"`
+	AutoReview         bool                `json:"autoReview,omitempty"`
+	TerminateOnPRMerge *bool               `json:"terminateOnPrMerge,omitempty"`
 	// The auto-fix defaults for new sessions round-trip so a CLI edit keeps them.
 	AutoInjectCI     *bool `json:"autoInjectCI,omitempty"`
 	AutoInjectReview *bool `json:"autoInjectReview,omitempty"`

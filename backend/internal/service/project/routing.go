@@ -7,6 +7,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 )
 
@@ -16,6 +18,11 @@ func (m *Service) PreviewRoute(ctx context.Context, id domain.ProjectID, input s
 	if err != nil {
 		return smartrouting.PreviewResult{}, err
 	}
+	return m.PreviewProjectRoute(ctx, row, input)
+}
+
+// PreviewProjectRoute evaluates the registered project snapshot supplied by the caller.
+func (m *Service) PreviewProjectRoute(ctx context.Context, row domain.ProjectRecord, input smartrouting.PreviewInput) (smartrouting.PreviewResult, error) {
 	switch input.EffortHint {
 	case "", "normal", "higher":
 	default:
@@ -26,6 +33,9 @@ func (m *Service) PreviewRoute(ctx context.Context, id domain.ProjectID, input s
 		sources.Quota = func(ctx context.Context, harness domain.AgentHarness) (*domain.AgentAccountLimits, string) {
 			return m.routingQuota(ctx, harness, row.Config.Env)
 		}
+		harness := row.Config.Worker.Harness
+		tuning := sessionmanager.EffectiveSpawnAgentConfig(ports.SpawnConfig{Kind: domain.KindWorker, Harness: harness}, row.Config)
+		sources.WorkerDefault = smartrouting.Choice{Harness: harness, Model: tuning.Model}
 	}
 	result, err := smartrouting.Preview(ctx, row.Path, input, sources)
 	if err != nil {

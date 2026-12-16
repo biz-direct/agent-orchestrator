@@ -1004,6 +1004,7 @@ func Run(buildVersion string) (retErr error) {
 	// when no launchable agent is found, empty roles stay empty so the next
 	// start fills them once an agent is installed.
 	sessionSvc.SetPreferredProjectAgent(preferredProjectAgent(agentSvc))
+	sessionSvc.SetRoutePreview(projectSvc.PreviewProjectRoute)
 	go projectSvc.WarmCanonicalRepos(ctx)
 	reportSessions, ok := sessMgr.(reportSemanticSession)
 	if !ok {

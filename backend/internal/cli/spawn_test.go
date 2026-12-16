@@ -576,6 +576,40 @@ func TestSpawnResolvesProjectFromEnvAndDefaultAgent(t *testing.T) {
 	}
 }
 
+func TestSpawnRoutingHintsDoNotPinTheProjectDefault(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var req spawnRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/projects/demo":
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","config":{"worker":{"agent":"codex"},"smartRouting":{"mode":"on"}}}}`)
+		case "/api/v1/sessions":
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-1","status":"idle","routingDecision":{"reason":"approved_choice","candidate":{"harness":"claude-code","model":"opus"},"detail":"Fixture choice."}}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo",
+		"--name", "worker", "--suggested-category", "visual-ui", "--effort-hint", "higher")
+	if err != nil {
+		t.Fatalf("spawn failed: %v stderr=%s", err, errOut)
+	}
+	if req.Harness != "" || req.DefaultHarness != "codex" || req.SuggestedCategory != "visual-ui" || req.EffortHint != "higher" {
+		t.Fatalf("spawn request = %#v", req)
+	}
+	if !strings.Contains(out, "routing (approved_choice): claude-code / opus") {
+		t.Fatalf("spawn output omitted the route: %q", out)
+	}
+}
+
 func TestSpawnResolvesProjectFromAOSessionID(t *testing.T) {
 	cfg := setConfigEnv(t)
 	var requests []string

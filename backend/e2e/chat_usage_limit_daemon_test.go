@@ -215,6 +215,24 @@ type usageLimitDaemonFixture struct {
 
 func newUsageLimitDaemonFixture(t *testing.T) *usageLimitDaemonFixture {
 	t.Helper()
+	installUsageLimitProviderStubs(t)
+	callsPath := filepath.Join(t.TempDir(), "provider-deliveries.jsonl")
+	t.Setenv("AO_E2E_USAGE_CALLS", callsPath)
+	d := startDaemon(t, t.TempDir())
+	project := seedProject(t, d, "usage-limit-daemon")
+	fixture := &usageLimitDaemonFixture{daemon: d, callsPath: callsPath, sessions: make(map[string]string), markers: make(map[string]string)}
+	for _, harness := range []string{"claude-code", "codex"} {
+		session := spawn(t, d, map[string]any{"projectId": project, "kind": "worker", "harness": harness, "mode": "chat", "prompt": "Complete the warmup."}).Session.ID
+		d.awaitConversation(session, 30*time.Second, harness+" fixture warmup", func(s snapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == "completed" && s.Controller == "ready"
+		})
+		fixture.sessions[harness] = session
+	}
+	return fixture
+}
+
+func installUsageLimitProviderStubs(t *testing.T) {
+	t.Helper()
 	binDir := t.TempDir()
 	testBinary, err := os.Executable()
 	if err != nil {
@@ -244,19 +262,6 @@ func newUsageLimitDaemonFixture(t *testing.T) *usageLimitDaemonFixture {
 	for _, name := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"} {
 		t.Setenv(name, "")
 	}
-	callsPath := filepath.Join(t.TempDir(), "provider-deliveries.jsonl")
-	t.Setenv("AO_E2E_USAGE_CALLS", callsPath)
-	d := startDaemon(t, t.TempDir())
-	project := seedProject(t, d, "usage-limit-daemon")
-	fixture := &usageLimitDaemonFixture{daemon: d, callsPath: callsPath, sessions: make(map[string]string), markers: make(map[string]string)}
-	for _, harness := range []string{"claude-code", "codex"} {
-		session := spawn(t, d, map[string]any{"projectId": project, "kind": "worker", "harness": harness, "mode": "chat", "prompt": "Complete the warmup."}).Session.ID
-		d.awaitConversation(session, 30*time.Second, harness+" fixture warmup", func(s snapshot) bool {
-			return len(s.Turns) == 1 && s.Turns[0].State == "completed" && s.Controller == "ready"
-		})
-		fixture.sessions[harness] = session
-	}
-	return fixture
 }
 
 type usageLimitTriggerResult struct {

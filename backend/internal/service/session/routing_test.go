@@ -1,0 +1,143 @@
+package session
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
+)
+
+func TestWorkerRoutingChecksCallerAndParent(t *testing.T) {
+	store := newFakeStore()
+	for _, rec := range []domain.SessionRecord{
+		{ID: "orchestrator", Kind: domain.KindOrchestrator, ProjectID: "mer"},
+		{ID: "worker", Kind: domain.KindWorker, ProjectID: "mer"},
+		{ID: "terminated", Kind: domain.KindOrchestrator, ProjectID: "mer", IsTerminated: true},
+		{ID: "other-project", Kind: domain.KindOrchestrator, ProjectID: "other"},
+	} {
+		store.sessions[rec.ID] = rec
+	}
+	svc := &Service{store: store}
+	svc.SetRoutePreview(func(context.Context, domain.ProjectRecord, smartrouting.PreviewInput) (domain.RoutePreviewResult, error) {
+		return domain.RoutePreviewResult{Reason: "approved_choice", Candidate: &domain.RoutePreviewCandidate{Harness: domain.HarnessClaudeCode, Model: "opus"}}, nil
+	})
+	project := domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{SmartRouting: &domain.SmartRoutingConfig{Mode: domain.SmartRoutingOn}}}
+	project.Config.Worker.Harness = domain.HarnessCodex
+	for _, tc := range []struct {
+		name, caller string
+		parent       domain.SessionID
+		routes       bool
+	}{
+		{"direct user", "", "", true},
+		{"same-project orchestrator parent", "", "orchestrator", true},
+		{"same-project orchestrator caller", "orchestrator", "", true},
+		{"worker caller cannot borrow orchestrator parent", "worker", "orchestrator", false},
+		{"worker parent", "", "worker", false},
+		{"terminated orchestrator caller", "terminated", "", false},
+		{"cross-project orchestrator caller", "other-project", "", false},
+		{"unknown parent", "", "missing", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			if tc.caller != "" {
+				ctx = access.WithCaller(ctx, access.Caller{Kind: access.CallerSession, ID: tc.caller})
+			}
+			cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: tc.parent, WorkerRouting: &ports.WorkerRoutingInput{}}
+			err := svc.routeNewWorker(ctx, project, &cfg)
+			wantHarness := domain.HarnessCodex
+			if tc.routes {
+				wantHarness = domain.HarnessClaudeCode
+			}
+			if err != nil || (cfg.RoutingDecision != nil) != tc.routes || autoSpawnHarness(cfg, project) != wantHarness {
+				t.Fatalf("routing = %+v, harness = %q, error = %v; want routing=%t and %s",
+					cfg.RoutingDecision, autoSpawnHarness(cfg, project), err, tc.routes, wantHarness)
+			}
+		})
+	}
+}
+
+func TestWorkerRoutingKeepsExplicitStartSettings(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".ao"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	policy := "version: 1\ncategories: [{id: general, choices: [{harness: claude-code, model: opus}]}]\n"
+	if err := os.WriteFile(filepath.Join(root, ".ao", "routing.yaml"), []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project := domain.ProjectRecord{ID: "mer", Path: root, Config: domain.ProjectConfig{SmartRouting: &domain.SmartRoutingConfig{Mode: domain.SmartRoutingOn}}}
+	project.Config.Worker.Harness = domain.HarnessCodex
+	svc := &Service{}
+	svc.SetRoutePreview(func(ctx context.Context, project domain.ProjectRecord, in smartrouting.PreviewInput) (domain.RoutePreviewResult, error) {
+		return smartrouting.Preview(ctx, project.Path, in, smartrouting.PreviewSources{
+			Catalog: func(context.Context, domain.AgentHarness) (ports.AgentModelCatalog, bool, error) {
+				return ports.AgentModelCatalog{AgentID: "claude-code", Models: []ports.AgentModelInfo{{ID: "opus"}}}, true, nil
+			},
+		})
+	})
+	for _, tc := range []struct {
+		name, compact, reason string
+		fast                  bool
+		harness               domain.AgentHarness
+	}{
+		{"without a pin", "", "approved_choice", false, domain.HarnessClaudeCode},
+		{"fast mode", "", "manual_override", true, domain.HarnessCodex},
+		{"auto-compact off", "off", "manual_override", false, domain.HarnessCodex},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, FastMode: tc.fast, AutoCompactWindow: tc.compact, WorkerRouting: &ports.WorkerRoutingInput{}}
+			err := svc.routeNewWorker(t.Context(), project, &cfg)
+			if err != nil || cfg.RoutingDecision == nil || cfg.RoutingDecision.Reason != tc.reason ||
+				autoSpawnHarness(cfg, project) != tc.harness || cfg.FastMode != tc.fast || cfg.AutoCompactWindow != tc.compact {
+				t.Fatalf("routing = %+v, config = %+v, err = %v", cfg.RoutingDecision, cfg, err)
+			}
+		})
+	}
+}
+
+func TestWorkerRoutingExplainsUnreadablePolicy(t *testing.T) {
+	const failure = "routing.yaml line 3: unknown field"
+	for _, mode := range []domain.SmartRoutingMode{domain.SmartRoutingPreview, domain.SmartRoutingOn} {
+		t.Run(string(mode), func(t *testing.T) {
+			var logs bytes.Buffer
+			svc := &Service{logger: slog.New(slog.NewTextHandler(&logs, nil))}
+			svc.SetRoutePreview(func(context.Context, domain.ProjectRecord, smartrouting.PreviewInput) (domain.RoutePreviewResult, error) {
+				return domain.RoutePreviewResult{}, apierr.Invalid("ROUTING_POLICY_UNREADABLE", failure, nil)
+			})
+			project := domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{SmartRouting: &domain.SmartRoutingConfig{Mode: mode}}}
+			cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, WorkerRouting: &ports.WorkerRoutingInput{}}
+			err := svc.routeNewWorker(t.Context(), project, &cfg)
+			if mode == domain.SmartRoutingOn && spawnCode(err) != "ROUTING_MANUAL_CHOICE_REQUIRED" || mode == domain.SmartRoutingPreview && err != nil {
+				t.Fatalf("mode %s: err = %v", mode, err)
+			}
+			if mode == domain.SmartRoutingOn && !strings.Contains(err.Error(), failure) {
+				t.Fatalf("manual-choice error hid the policy cause: %v", err)
+			}
+			if cfg.RoutingDecision == nil || cfg.RoutingDecision.Reason != "no_eligible_choice" ||
+				!strings.Contains(cfg.RoutingDecision.Detail, failure) || !strings.Contains(logs.String(), failure) || cfg.Harness != "" {
+				t.Fatalf("decision = %+v, logs = %q, harness = %s", cfg.RoutingDecision, logs.String(), cfg.Harness)
+			}
+		})
+	}
+}
+
+func TestWorkerRoutingDoesNotGrantUnrealBypass(t *testing.T) {
+	project := domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{SmartRouting: &domain.SmartRoutingConfig{Mode: domain.SmartRoutingOn}}}
+	svc := &Service{}
+	svc.SetRoutePreview(func(context.Context, domain.ProjectRecord, smartrouting.PreviewInput) (domain.RoutePreviewResult, error) {
+		return domain.RoutePreviewResult{Candidate: &domain.RoutePreviewCandidate{Harness: domain.HarnessUnreal, Model: "unreal"}}, nil
+	})
+	cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, WorkerRouting: &ports.WorkerRoutingInput{}}
+	if err := svc.routeNewWorker(t.Context(), project, &cfg); spawnCode(err) != "ROUTING_MANUAL_CHOICE_REQUIRED" || cfg.AgentConfig.Permissions != "" || cfg.Harness != "" {
+		t.Fatalf("err = %v, config = %+v", err, cfg)
+	}
+}

@@ -1044,6 +1044,7 @@ type Session struct {
 	ParentSessionID                  *domain.SessionID
 	OwnerID                          string
 	OwnerName                        string
+	RoutingDecision                  string
 }
 
 type SessionAgentAccount struct {

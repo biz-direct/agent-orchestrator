@@ -1,7 +1,9 @@
 package smartrouting
 
+import "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+
 // Reason explains how a category request resolved.
-type Reason string
+type Reason = domain.RoutingCategoryReason
 
 // CategorySelected and the other reason codes describe category resolution.
 const (

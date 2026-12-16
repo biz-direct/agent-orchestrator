@@ -64,21 +64,61 @@ func TestAssessQuotaHonorsFreshCodexExhaustion(t *testing.T) {
 		at, reset           time.Time
 		used                float64
 		want                quotaState
+		oldSessionWindow    bool
 	}{
-		{"reported overall exhaustion", "", "account-wide subscription limit", now, reset, 42, quotaConstrained},
-		{"reported active weekly exhaustion", "", "weekly window", now, reset, 100, quotaConstrained},
-		{"stale report", "", "", now.Add(-6 * time.Minute), reset, 100, quotaUnknown},
-		{"exhausted window reset", "", "", now, now, 100, quotaUnknown},
-		{"different model exhausted", "spark", "", now, reset, 100, quotaUnknown},
+		{"reported overall exhaustion", "", "account-wide subscription limit", now, reset, 42, quotaConstrained, false},
+		{"reported active weekly exhaustion", "", "weekly window", now, reset, 100, quotaConstrained, false},
+		{"expired window does not clear a current same-scope limit", "", "account-wide subscription limit", now, reset, 42, quotaConstrained, true},
+		{"stale report", "", "", now.Add(-6 * time.Minute), reset, 100, quotaUnknown, false},
+		{"exhausted window reset", "", "", now, now, 100, quotaUnknown, false},
+		{"different model exhausted", "spark", "", now, reset, 100, quotaUnknown, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			limits := domain.AgentAccountLimits{
 				FetchedAt: tc.at, Incomplete: true, ReachedScopes: []string{tc.scope},
 				Windows: []domain.AgentAccountLimitWindow{{Scope: tc.scope, UsedPercent: tc.used, ResetsAt: &tc.reset, DurationMinutes: 7 * 24 * 60}},
 			}
+			if tc.oldSessionWindow {
+				limits.Windows = append(limits.Windows, domain.AgentAccountLimitWindow{UsedPercent: 100, ResetsAt: &now, DurationMinutes: 300})
+			}
 			got := assessQuota(&limits, choice, now)
 			if got.state != tc.want || got.window != tc.window {
 				t.Fatalf("quota = %+v, want state %v and %q", got, tc.want, tc.window)
+			}
+		})
+	}
+}
+
+func TestPreviewGeneralFallsBackOnlyToAHealthyDefault(t *testing.T) {
+	root := t.TempDir()
+	writePolicy(t, root, samplePolicy)
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(time.Hour)
+	for _, tc := range []struct {
+		name, category, unavailable, want string
+		used                              float64
+		unknown                           bool
+	}{
+		{"missing catalog with healthy default", "", "", "project_defaults", 20, false},
+		{"specialty cannot use the default", "visual-ui", "", "no_eligible_choice", 20, false},
+		{"per-token default", "", "bills per token", "no_eligible_choice", 20, false},
+		{"constrained default", "", "", "no_eligible_choice", 96, false},
+		{"unknown default quota", "", "", "no_eligible_choice", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Preview(t.Context(), root, PreviewInput{Category: tc.category}, PreviewSources{
+				Now: now, WorkerDefault: Choice{Harness: domain.HarnessClaudeCode, Model: "opus"},
+				Quota: func(context.Context, domain.AgentHarness) (*domain.AgentAccountLimits, string) {
+					if tc.unknown {
+						return nil, ""
+					}
+					return &domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{
+						{UsedPercent: tc.used, ResetsAt: &reset, DurationMinutes: 300},
+					}}, tc.unavailable
+				},
+			})
+			if err != nil || got.Reason != tc.want || got.Candidate != nil {
+				t.Fatalf("decision = %+v, err = %v; want %s and no override", got, err, tc.want)
 			}
 		})
 	}
