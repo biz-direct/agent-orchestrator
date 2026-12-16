@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "@/components/app-icons";
 import type { components } from "../../../api/schema";
 import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
-import { splitClaudeModels } from "../../lib/agent-model-choices";
+import { isConcreteModelID, newestClaudeFamilyModel } from "../../lib/agent-model-choices";
 import { apiClient, apiErrorCode } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { AgentModelCombobox } from "../settings/AgentModelCombobox";
@@ -193,14 +193,15 @@ function ReviewBody({ result }: { result: RoutingEditResult }) {
 }
 
 /**
- * The catalog model a choice names. Claude Code's catalog lists the newest
- * model of a family in place of its alias, such as "opus", which takes that
- * model's efforts.
+ * The catalog model a choice should name, so the router can match it by ID.
+ * Claude Code's family aliases ("opus", "sonnet[1m]", "fable") name no model
+ * the router can match, so they become the newest effort-capable model of
+ * that family. An empty model takes the catalog's default.
  */
-export function routingChoiceModel<T extends { id: string; label: string }>(harness: string, model: string, models: T[]): T | undefined {
-	if (!model) return undefined;
-	return models.find((entry) => entry.id === model) ??
-		(harness === "claude-code" && !model.includes("-") ? splitClaudeModels(models).current.find((entry) => entry.id.includes(`-${model}-`)) : undefined);
+export function routableChoiceModel<T extends { id: string; label: string; isDefault?: boolean; efforts?: string[] }>(harness: string, model: string, models: T[]): T | undefined {
+	const named = model || models.find((entry) => entry.isDefault && isConcreteModelID(entry.id))?.id || "";
+	if (!named) return undefined;
+	return (harness === "claude-code" ? newestClaudeFamilyModel(models, named) : undefined) ?? models.find((entry) => entry.id === named);
 }
 
 function ChoiceRow({ index, count, choice, projectId, agents, onChange, onMove, onRemove }: {
@@ -216,7 +217,13 @@ function ChoiceRow({ index, count, choice, projectId, agents, onChange, onMove, 
 	const { t } = useTranslation();
 	const catalog = useQuery({ ...agentModelsQueryOptions(choice.harness, projectId, undefined, true), enabled: choice.harness !== "" });
 	const models = catalog.data?.models ?? [];
-	const efforts = (routingChoiceModel(choice.harness, choice.model, models)?.efforts ?? []).filter((value) => value && value.toLowerCase() !== "default");
+	// Once the catalog is read, an empty model takes the catalog's default and
+	// a Claude alias its concrete model, so the row names what it shows.
+	const routable = catalog.isSuccess && choice.harness ? routableChoiceModel(choice.harness, choice.model, models)?.id : undefined;
+	useEffect(() => {
+		if (routable && routable !== choice.model) onChange({ model: routable });
+	}, [routable, choice.model, onChange]);
+	const efforts = ((choice.model ? routableChoiceModel(choice.harness, choice.model, models) : undefined)?.efforts ?? []).filter((value) => value && value.toLowerCase() !== "default");
 	const known = new Set(efforts);
 	for (const saved of [choice.effort, choice.higherEffort]) if (saved && !known.has(saved)) efforts.push(saved);
 	const effortOptions = [{ value: "", label: t("settings.routing.modelDefaultEffort") }, ...efforts.map((value) => ({ value, label: formatEffortLabel(value, t) }))];

@@ -167,10 +167,51 @@ it("offers a Claude model's efforts when the picked model is the catalog's defau
 	expect(patchMock.mock.calls[0][1].body.choices).toEqual([{ harness: "claude-code", model: "claude-fable-5-2", effort: "high" }]);
 });
 
-it("offers the efforts of the newest model in a saved Claude alias's family", async () => {
+const dryRun = { data: { path: ".ao/routing.yaml", applied: false, previousRevision: "sha256:a", revision: "sha256:a", changes: ["Changed"], diff: "" } };
+
+async function reviewedChoices() {
+	await userEvent.click(screen.getByRole("button", { name: "Review changes" }));
+	await waitFor(() => expect(patchMock).toHaveBeenCalled());
+	return patchMock.mock.calls[0][1].body.choices;
+}
+
+it("saves a saved Claude alias as its family's newest model, which the router can match", async () => {
 	withClaudePolicy("opus");
+	patchMock.mockResolvedValue(dryRun);
 	renderPage();
 	await userEvent.click(await screen.findByRole("button", { name: "Edit General" }));
-	// The menu lists efforts once Claude's catalog has loaded.
-	await waitFor(async () => expect(await effortOptions()).toEqual(expect.arrayContaining(["Model default", "Low", "Max"])));
+	await waitFor(() => expect(screen.getByRole("button", { name: "Model (choice 1)" })).toHaveTextContent("Opus 5.5"));
+	expect(await effortOptions()).toEqual(expect.arrayContaining(["Model default", "Low", "Max"]));
+	expect(await reviewedChoices()).toEqual([{ harness: "claude-code", model: "claude-opus-5-5" }]);
+});
+
+it("names Claude's default model, with its efforts, when a choice switches to Claude Code", async () => {
+	withClaudePolicy("claude-opus-5-5");
+	const read = getMock.getMockImplementation();
+	getMock.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => path === "/api/v1/projects/{id}/routing"
+		? { data: policy("sha256:a") }
+		: read?.(path, init));
+	patchMock.mockResolvedValue(dryRun);
+	renderPage();
+	await userEvent.click(await screen.findByRole("button", { name: "Edit General" }));
+	await userEvent.click(screen.getByRole("button", { name: "Agent (choice 1)" }));
+	await userEvent.click(await screen.findByRole("menuitem", { name: "Claude Code" }));
+	await waitFor(() => expect(screen.getByRole("button", { name: "Model (choice 1)" })).toHaveTextContent("Fable 5.2"));
+	expect(await effortOptions()).toEqual(expect.arrayContaining(["Model default", "High", "Max"]));
+	await userEvent.click(screen.getByRole("button", { name: "Effort (choice 1)" }));
+	await userEvent.click(await screen.findByRole("menuitem", { name: "High" }));
+	expect(await reviewedChoices()).toEqual([{ harness: "claude-code", model: "claude-fable-5-2", effort: "high" }]);
+});
+
+it("names the agent's default model in an added choice", async () => {
+	const read = getMock.getMockImplementation();
+	getMock.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => path === "/api/v1/agents/{agent}/models" && init?.params?.path?.agent === "codex"
+		? { data: { agentId: "codex", selectionMode: "catalog", models: [{ id: "gpt-6.2-sol", label: "GPT 6.2 Sol", isDefault: true, efforts: ["low", "high"] }, { id: "gpt-6.3", label: "GPT 6.3", efforts: ["low"] }] } }
+		: read?.(path, init));
+	patchMock.mockResolvedValue(dryRun);
+	renderPage();
+	await userEvent.click(await screen.findByRole("button", { name: "Edit General" }));
+	await userEvent.click(screen.getByRole("button", { name: "Add choice" }));
+	await waitFor(() => expect(screen.getByRole("button", { name: "Model (choice 2)" })).toHaveTextContent("GPT 6.2 Sol"));
+	expect(await reviewedChoices()).toEqual([{ harness: "codex", model: "gpt-6.2-sol" }, { harness: "codex", model: "gpt-6.2-sol" }]);
 });
