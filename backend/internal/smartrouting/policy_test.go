@@ -1,8 +1,10 @@
 package smartrouting
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -138,7 +140,149 @@ func TestLoadRefusesNonRegularAndSymlinkedPolicies(t *testing.T) {
 			if _, err := Load(t.Context(), root); err == nil || !strings.Contains(err.Error(), "symlink") {
 				t.Fatalf("error = %v, want symlink refusal", err)
 			}
+			description := "Plan the work."
+			choices := []Choice{{Harness: "codex", Model: "planner"}}
+			for _, revision := range []string{NoPolicyRevision, revisionOf([]byte(samplePolicy), true)} {
+				_, err := Edit(t.Context(), root, EditInput{Action: EditAdd, Category: "planning", Description: &description, Choices: &choices, ExpectedRevision: revision})
+				if !errors.Is(err, ErrUnreadablePolicy) {
+					t.Fatalf("edit through %s = %v, want refusal", rel, err)
+				}
+			}
+			if data, err := os.ReadFile(filepath.Join(outside, PolicyPath)); err != nil || string(data) != samplePolicy {
+				t.Fatalf("edit escaped the project root: %q %v", data, err)
+			}
 		})
+	}
+}
+
+func TestEditAppliesOneValidatedChangeAndPreservesTheRest(t *testing.T) {
+	root := t.TempDir()
+	original := "# Team routing policy\n" + samplePolicy
+	writePolicy(t, root, original)
+	state, err := ReadState(t.Context(), root)
+	if err != nil || !state.Exists || len(state.Categories) != 3 || !state.Categories[0].BuiltIn || state.Categories[2].ID != "visual-ui" {
+		t.Fatalf("state = %+v %v", state, err)
+	}
+	planning, choices := "Plan multi-step work.", []Choice{{Harness: "claude-code", Model: "opus", Effort: "high"}}
+	add := EditInput{Action: EditAdd, Category: "planning", Description: &planning, Choices: &choices, ExpectedRevision: state.Revision}
+	dry := add
+	dry.DryRun = true
+	result, err := Edit(t.Context(), root, dry)
+	if err != nil || result.Applied || result.Revision != state.Revision || !strings.Contains(result.Diff, "+  - id: planning") || len(result.Changes) != 1 {
+		t.Fatalf("dry run = %+v %v", result, err)
+	}
+	assertPolicy(t, root, original)
+	result, err = Edit(t.Context(), root, add)
+	if err != nil || !result.Applied || result.PreviousRevision != state.Revision || result.Revision == state.Revision {
+		t.Fatalf("add = %+v %v", result, err)
+	}
+	if _, err := Edit(t.Context(), root, add); !errors.Is(err, ErrStaleRevision) {
+		t.Fatalf("stale edit = %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, PolicyPath))
+	if err != nil || !strings.HasPrefix(string(data), "# Team routing policy\n") {
+		t.Fatalf("comment lost: %q %v", data, err)
+	}
+	policy, err := Load(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := parse([]byte(samplePolicy))
+	if got := policy.Categories(); len(got) != 4 || !reflect.DeepEqual(got[:3], before.Categories()) || got[3].ID != "planning" {
+		t.Fatalf("categories after add = %+v", got)
+	}
+
+	revision := result.Revision
+	edit := func(in EditInput) EditResult {
+		t.Helper()
+		in.ExpectedRevision = revision
+		result, err := Edit(t.Context(), root, in)
+		if err != nil || !result.Applied {
+			t.Fatalf("edit %+v = %+v %v", in, result, err)
+		}
+		revision = result.Revision
+		return result
+	}
+	guidance, none, quick := "Screenshots and mockups only.", []Choice{}, []Choice{{Harness: "codex", Model: "quick"}}
+	if result := edit(EditInput{Action: EditUpdate, Category: "visual-ui", Description: &guidance}); !strings.Contains(result.Changes[0], "guidance") {
+		t.Fatalf("update changes = %v", result.Changes)
+	}
+	edit(EditInput{Action: EditUpdate, Category: General, Choices: &none})
+	edit(EditInput{Action: EditUpdate, Category: Fast, Choices: &quick})
+	edit(EditInput{Action: EditRemove, Category: "planning"})
+	policy, err = Load(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := policy.Categories()
+	if len(got) != 3 || got[0].Choices[0].Model != "quick" || len(got[1].Choices) != 0 ||
+		got[2].Description != guidance || !reflect.DeepEqual(got[2].Choices, before.Categories()[2].Choices) {
+		t.Fatalf("categories after edits = %+v", got)
+	}
+	settled, _ := os.ReadFile(filepath.Join(root, PolicyPath))
+
+	empty, unknown := "", []Choice{{Harness: "nonexistent", Model: "x"}}
+	for _, tc := range []struct {
+		name string
+		in   EditInput
+		want error
+	}{
+		{"remove built-in", EditInput{Action: EditRemove, Category: General}, ErrInvalidEdit},
+		{"add built-in", EditInput{Action: EditAdd, Category: Fast, Description: &guidance, Choices: &quick}, ErrInvalidEdit},
+		{"add existing", EditInput{Action: EditAdd, Category: "visual-ui", Description: &guidance, Choices: &quick}, ErrInvalidEdit},
+		{"update missing", EditInput{Action: EditUpdate, Category: "planning", Description: &guidance}, ErrInvalidEdit},
+		{"empty specialty choices", EditInput{Action: EditUpdate, Category: "visual-ui", Choices: &none}, ErrInvalidEdit},
+		{"empty specialty guidance", EditInput{Action: EditUpdate, Category: "visual-ui", Description: &empty}, ErrInvalidEdit},
+		{"unknown harness", EditInput{Action: EditAdd, Category: "planning", Description: &planning, Choices: &unknown}, ErrInvalidEdit},
+		{"bad ID", EditInput{Action: EditAdd, Category: "Planning", Description: &planning, Choices: &quick}, ErrInvalidEdit},
+		{"missing revision", EditInput{Action: EditRemove, Category: "visual-ui"}, ErrInvalidEdit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name != "missing revision" {
+				tc.in.ExpectedRevision = revision
+			}
+			if _, err := Edit(t.Context(), root, tc.in); !errors.Is(err, tc.want) {
+				t.Fatalf("error = %v, want %v", err, tc.want)
+			}
+			assertPolicy(t, root, string(settled))
+		})
+	}
+}
+
+func TestEditCreatesPolicyAndRefusesInvalidCurrentFile(t *testing.T) {
+	root := t.TempDir()
+	state, err := ReadState(t.Context(), root)
+	if err != nil || state.Exists || state.Revision != NoPolicyRevision || len(state.Categories) != 2 {
+		t.Fatalf("empty state = %+v %v", state, err)
+	}
+	guidance, choices := "Match mockups.", []Choice{{Harness: "codex", Model: "astra", Effort: "low", HigherEffort: "medium"}}
+	result, err := Edit(t.Context(), root, EditInput{Action: EditAdd, Category: "visual-ui", Description: &guidance, Choices: &choices, ExpectedRevision: NoPolicyRevision})
+	if err != nil || !result.Applied || !strings.HasPrefix(result.Diff, "--- /dev/null") {
+		t.Fatalf("create = %+v %v", result, err)
+	}
+	if policy, err := Load(t.Context(), root); err != nil || len(policy.Categories()) != 3 {
+		t.Fatalf("created policy = %+v %v", policy, err)
+	}
+	broken := strings.Replace(samplePolicy, "version: 1", "version: 2", 1)
+	writePolicy(t, root, broken)
+	if _, err := ReadState(t.Context(), root); !errors.Is(err, ErrUnreadablePolicy) {
+		t.Fatalf("read invalid = %v", err)
+	}
+	_, err = Edit(t.Context(), root, EditInput{Action: EditRemove, Category: "visual-ui", ExpectedRevision: revisionOf([]byte(broken), true)})
+	if !errors.Is(err, ErrUnreadablePolicy) {
+		t.Fatalf("edit invalid = %v", err)
+	}
+	assertPolicy(t, root, broken)
+}
+
+func assertPolicy(t *testing.T, root, want string) {
+	t.Helper()
+	if data, err := os.ReadFile(filepath.Join(root, PolicyPath)); err != nil || string(data) != want {
+		t.Fatalf("policy file = %q %v, want unchanged", data, err)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, ".ao"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf(".ao holds %v %v, want only the policy", entries, err)
 	}
 }
 

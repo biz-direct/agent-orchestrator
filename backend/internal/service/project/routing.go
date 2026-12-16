@@ -32,3 +32,44 @@ func (m *Service) PreviewRoute(ctx context.Context, id domain.ProjectID, input s
 	}
 	return result, nil
 }
+
+// RoutingPolicy reads the registered project's policy with the revision an edit must name.
+func (m *Service) RoutingPolicy(ctx context.Context, id domain.ProjectID) (smartrouting.PolicyState, error) {
+	row, err := m.activeProject(ctx, id)
+	if err != nil {
+		return smartrouting.PolicyState{}, err
+	}
+	state, err := smartrouting.ReadState(ctx, row.Path)
+	if err != nil {
+		return smartrouting.PolicyState{}, routingPolicyError(ctx, err)
+	}
+	return state, nil
+}
+
+// EditRoutingPolicy applies one user-directed category change to the registered project's policy.
+func (m *Service) EditRoutingPolicy(ctx context.Context, id domain.ProjectID, in smartrouting.EditInput) (smartrouting.EditResult, error) {
+	row, err := m.activeProject(ctx, id)
+	if err != nil {
+		return smartrouting.EditResult{}, err
+	}
+	result, err := smartrouting.Edit(ctx, row.Path, in)
+	if err != nil {
+		return smartrouting.EditResult{}, routingPolicyError(ctx, err)
+	}
+	return result, nil
+}
+
+func routingPolicyError(ctx context.Context, err error) error {
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, smartrouting.ErrStaleRevision):
+		return apierr.Conflict("ROUTING_POLICY_STALE", err.Error(), nil)
+	case errors.Is(err, smartrouting.ErrInvalidEdit):
+		return apierr.Invalid("ROUTING_POLICY_EDIT_INVALID", err.Error(), nil)
+	case errors.Is(err, smartrouting.ErrUnreadablePolicy):
+		return apierr.Invalid("ROUTING_POLICY_UNREADABLE", err.Error(), nil)
+	default:
+		return apierr.InternalCause("ROUTING_POLICY_WRITE_FAILED", "Failed to update the routing policy", err)
+	}
+}

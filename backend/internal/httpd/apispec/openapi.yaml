@@ -9463,6 +9463,109 @@ paths:
         project settings
       tags:
       - projects
+  /api/v1/projects/{id}/routing:
+    get:
+      operationId: getProjectRoutingPolicy
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingPolicyState'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Read the project's Smart Routing categories and the revision an edit
+        must name
+      tags:
+      - projects
+    patch:
+      operationId: editProjectRoutingPolicy
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoutingPolicyEditRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingPolicyEditResult'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Add, update, or remove one Smart Routing category at the user's direction;
+        refuses stale or invalid results and never commits
+      tags:
+      - projects
   /api/v1/projects/{id}/routing/preview:
     get:
       operationId: previewProjectRoute
@@ -38431,6 +38534,117 @@ components:
       required:
       - reason
       - detail
+      type: object
+    RoutingCategory:
+      properties:
+        builtIn:
+          type: boolean
+        choices:
+          items:
+            $ref: '#/components/schemas/RoutingChoice'
+          type: array
+        description:
+          type: string
+        id:
+          type: string
+      required:
+      - id
+      - description
+      - builtIn
+      - choices
+      type: object
+    RoutingChoice:
+      properties:
+        effort:
+          type: string
+        harness:
+          type: string
+        higherEffort:
+          type: string
+        model:
+          type: string
+      required:
+      - harness
+      - model
+      type: object
+    RoutingPolicyEditRequest:
+      properties:
+        action:
+          description: add a project category, update a category's description or
+            choices, or remove a project category.
+          enum:
+          - add
+          - update
+          - remove
+          type: string
+        category:
+          description: Category ID.
+          type: string
+        choices:
+          description: Replacement ordered choices. Empty clears a built-in's choices.
+          items:
+            $ref: '#/components/schemas/RoutingChoice'
+          type:
+          - "null"
+          - array
+        description:
+          description: New guidance for when to use the category. Empty restores a
+            built-in default.
+          type:
+          - "null"
+          - string
+        dryRun:
+          description: Validate and return the change without writing it.
+          type: boolean
+        expectedRevision:
+          description: Revision from the policy read; a changed file refuses the edit.
+          type: string
+      required:
+      - action
+      - category
+      - expectedRevision
+      type: object
+    RoutingPolicyEditResult:
+      properties:
+        applied:
+          type: boolean
+        changes:
+          items:
+            type: string
+          type: array
+        diff:
+          type: string
+        path:
+          type: string
+        previousRevision:
+          type: string
+        revision:
+          type: string
+      required:
+      - path
+      - applied
+      - previousRevision
+      - revision
+      - changes
+      - diff
+      type: object
+    RoutingPolicyState:
+      properties:
+        categories:
+          items:
+            $ref: '#/components/schemas/RoutingCategory'
+          type: array
+        exists:
+          type: boolean
+        path:
+          type: string
+        revision:
+          type: string
+      required:
+      - path
+      - exists
+      - revision
+      - categories
       type: object
     SaveMediaArtifactRequest:
       properties:
