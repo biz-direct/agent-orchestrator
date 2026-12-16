@@ -1,16 +1,203 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
+
+func TestSendPiRequiresPromptSubmission(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		human     bool
+		submitted bool
+		unrelated bool
+		slash     bool
+		starting  bool
+		active    bool
+		merged    bool
+		late      bool
+		message   string
+		paneText  string
+	}{
+		{name: "coordination accepted", submitted: true},
+		{name: "coordination not accepted"},
+		{name: "idle during compaction, accepted after the deadline", late: true},
+		{name: "unrelated activity", unrelated: true},
+		{name: "human accepted despite a lagging hook clock", human: true, submitted: true},
+		{name: "human accepted by appending to an open turn", human: true, submitted: true, merged: true},
+		{name: "old identical human turn does not count", human: true},
+		{name: "native slash command does not require a turn", human: true, slash: true, message: "/settings"},
+		{name: "native shell command does not require a turn", human: true, slash: true, message: "!!pwd"},
+		{name: "startup input is refused", starting: true},
+		{name: "active Pi accepts queued input without a new turn hook", active: true},
+		{
+			name: "human accepted after editor normalization", human: true, submitted: true,
+			message: "reply with\r\n\tACK\rplease", paneText: "reply with\n    ACK\nplease",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			st := sqlitetest.MustOpen(t)
+			at := time.Now().UTC().Add(-time.Minute)
+			rec, err := st.CreateSession(ctx, domain.SessionRecord{
+				Kind: domain.KindWorker, Harness: domain.HarnessPi, Mode: domain.SessionModeTUI,
+				CreatedAt: at, UpdatedAt: at, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: at},
+				Metadata: domain.SessionMetadata{RuntimeHandleID: "h1", RuntimeLaunchID: "pi-launch"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			lcm := lifecycle.New(st, nil)
+			apply := func(sig ports.ActivitySignal) {
+				t.Helper()
+				sig.Valid, sig.LaunchID = true, "pi-launch"
+				if err := lcm.ApplyActivitySignal(ctx, rec.ID, sig); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !tc.starting {
+				apply(ports.ActivitySignal{Event: "session-start", State: domain.ActivityIdle, Timestamp: at})
+			}
+			if tc.active {
+				apply(ports.ActivitySignal{Event: "user-prompt-submit", State: domain.ActivityActive, Timestamp: at.Add(time.Second)})
+			}
+			message := cmp.Or(tc.message, "reply with ACK")
+			if tc.merged {
+				if err := st.RecordTerminalTurnRequest(ctx, domain.TerminalTurn{SessionID: rec.ID, Harness: domain.HarnessPi, UserRequest: "previous prompt", RequestedAt: at}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.human && !tc.submitted && !tc.slash {
+				apply(ports.ActivitySignal{Event: "user-prompt-submit", State: domain.ActivityActive, Timestamp: at.Add(time.Second), TurnUserRequest: message})
+				apply(ports.ActivitySignal{Event: "stop", State: domain.ActivityIdle, Timestamp: at.Add(2 * time.Second)})
+			}
+			msg := &fakeMessenger{onSend: func(_ domain.SessionID, text string) {
+				if !tc.submitted && !tc.unrelated {
+					return
+				}
+				now := at.Add(3 * time.Second)
+				sig := ports.ActivitySignal{Event: "user-prompt-submit", State: domain.ActivityActive, Timestamp: now}
+				if tc.human {
+					if tc.paneText != "" && text != tc.paneText {
+						t.Fatalf("pane input = %q, want %q", text, tc.paneText)
+					}
+					sig.TurnUserRequest = text
+				} else {
+					delivered, ok := domain.CoordinationDeliveryID(text)
+					if !ok {
+						t.Fatalf("pi send has no delivery ID: %q", text)
+					}
+					if tc.unrelated {
+						delivered = "another-send"
+					}
+					sig.ConversationCheckpointOrigin = domain.ConversationCheckpointOriginCoordination
+					sig.CoordinationID = delivered
+				}
+				apply(sig)
+				if !tc.unrelated {
+					apply(ports.ActivitySignal{Event: "stop", State: domain.ActivityIdle, Timestamp: now.Add(time.Millisecond)})
+				}
+			}}
+			m := New(Deps{Store: st, Lifecycle: lcm, Agents: singleAgent{agent: pi.New()}, Runtime: &fakeRuntime{}, Workspace: &fakeWorkspace{}, Messenger: msg, Logger: slog.New(slog.DiscardHandler)})
+			m.sendConfirm = sendConfirmConfig{pollInterval: time.Millisecond, attemptDeadline: 20 * time.Millisecond, maxAttempts: 1}
+			pending := false
+			err = m.SendWithOptions(ctx, rec.ID, message, nil, ports.MessageDeliveryOptions{
+				AuthoredByUser: tc.human, SubmissionPending: &pending,
+			})
+			if tc.starting {
+				if !errors.Is(err, ErrStartupPending) || len(msg.msgs) != 0 {
+					t.Fatalf("starting Pi send: %d writes, error = %v; want no writes and ErrStartupPending", len(msg.msgs), err)
+				}
+				return
+			}
+			wantPending := !tc.submitted && !tc.slash && !tc.active
+			if err != nil || pending != wantPending {
+				t.Fatalf("send error = %v, pending = %v, want success with pending = %v", err, pending, wantPending)
+			}
+			if len(msg.msgs) != 1 {
+				t.Fatalf("pane writes = %d, want 1", len(msg.msgs))
+			}
+			if tc.human && !tc.submitted && !tc.slash {
+				current, _, err := st.GetSession(ctx, rec.ID)
+				if err != nil || !current.Metadata.LatestUserPromptAt.Equal(at.Add(time.Second).Truncate(time.Microsecond)) {
+					t.Fatalf("unconfirmed prompt recorded as latest: %v, %v", current.Metadata.LatestUserPromptAt, err)
+				}
+			}
+			if tc.merged {
+				turns, err := st.ListTerminalTurns(ctx, rec.ID)
+				if err != nil || len(turns) != 1 || turns[0].UserRequest != "previous prompt\n\n"+message {
+					t.Fatalf("merged turn = %+v, %v", turns, err)
+				}
+			}
+			if tc.late {
+				id, ok := domain.CoordinationDeliveryID(msg.msgs[0])
+				if !ok {
+					t.Fatal("missing delivery ID")
+				}
+				apply(ports.ActivitySignal{
+					Event: "user-prompt-submit", State: domain.ActivityActive, Timestamp: at.Add(4 * time.Second),
+					ConversationCheckpointOrigin: domain.ConversationCheckpointOriginCoordination, CoordinationID: id,
+				})
+				if accepted, err := st.SemanticDeliveryAccepted(ctx, rec.ID, "pi-launch", id); err != nil || !accepted || len(msg.msgs) != 1 {
+					t.Fatalf("late receipt = %v, %v; pane writes = %d", accepted, err, len(msg.msgs))
+				}
+			}
+		})
+	}
+}
+
+func TestPendingPiWriteDoesNotReplayTransitionOrFailAutomationSend(t *testing.T) {
+	ctx := t.Context()
+	at := time.Now().UTC()
+	st := sqlitetest.MustOpen(t)
+	rec, err := st.CreateSession(ctx, domain.SessionRecord{
+		Kind: domain.KindWorker, Harness: domain.HarnessPi, Mode: domain.SessionModeTUI,
+		CreatedAt: at, UpdatedAt: at, FirstSignalAt: at,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: at},
+		Metadata: domain.SessionMetadata{RuntimeHandleID: "pi-handle", RuntimeLaunchID: "pi-launch"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	transition, created, err := st.CreateSessionInterfaceTransition(ctx, domain.SessionInterfaceTransition{
+		ID: "pi-transition", SessionID: rec.ID, SourceMode: domain.SessionModeChat, TargetMode: domain.SessionModeTUI,
+		CreatedAt: at, UpdatedAt: at, Policy: domain.SessionInterfaceTransitionDrain, HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict,
+		Phase: domain.SessionInterfaceTransitionCompleted,
+	})
+	if err != nil || !created {
+		t.Fatalf("create transition: %v, created = %v", err, created)
+	}
+	if err := st.EnqueueSessionInterfaceTransitionMessage(ctx, transition.ID, "outbox-1", "queued during handoff", at, ports.MessageDeliveryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	msg := &fakeMessenger{}
+	m := New(Deps{Store: st, Lifecycle: lifecycle.New(st, nil), Agents: singleAgent{agent: pi.New()}, Runtime: &fakeRuntime{}, Workspace: &fakeWorkspace{}, Messenger: msg, Logger: slog.New(slog.DiscardHandler)})
+	m.sendConfirm = sendConfirmConfig{pollInterval: time.Millisecond, attemptDeadline: 20 * time.Millisecond, maxAttempts: 1}
+	for range 2 {
+		if err := m.deliverTransitionMessages(ctx, transition); err != nil {
+			t.Fatalf("drain transition: %v", err)
+		}
+	}
+	if len(msg.msgs) != 1 {
+		t.Fatalf("draining twice wrote %d prompts, want 1", len(msg.msgs))
+	}
+	if err := m.SendWithClientMessageID(ctx, rec.ID, "reused automation worker", "automation-run-1"); err != nil {
+		t.Fatalf("automation send failed after pane write: %v", err)
+	}
+	if len(msg.msgs) != 2 {
+		t.Fatalf("pane writes = %d, want one transition and one automation prompt", len(msg.msgs))
+	}
+}
 
 // TestSend_CoordinationAcceptanceMarker_RealStore is the real-data counterpart
 // to TestSend_ConfirmAcceptsCoordinationAcceptanceMarker. Instead of hand-setting

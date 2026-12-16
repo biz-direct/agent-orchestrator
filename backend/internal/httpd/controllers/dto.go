@@ -1681,10 +1681,11 @@ type SendSessionMessageRequest struct {
 
 // SendSessionMessageResponse is the body of POST /api/v1/sessions/{sessionId}/send.
 type SendSessionMessageResponse struct {
-	OK        bool             `json:"ok"`
-	SessionID domain.SessionID `json:"sessionId"`
-	URL       string           `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
-	Message   string           `json:"message"`
+	OK                bool             `json:"ok"`
+	SessionID         domain.SessionID `json:"sessionId"`
+	URL               string           `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
+	Message           string           `json:"message"`
+	SubmissionPending bool             `json:"submissionPending,omitempty" description:"The message was written to the terminal but submission was not yet confirmed. Do not resend automatically."`
 }
 
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.

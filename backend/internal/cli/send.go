@@ -31,12 +31,13 @@ type sendOptions struct {
 
 // sendResult is what `ao send --json` prints.
 type sendResult struct {
-	SessionID       string                  `json:"sessionId"`
-	URL             string                  `json:"url,omitempty"`
-	ClientMessageID string                  `json:"clientMessageId,omitempty"`
-	Delivery        *steerOrSendAPIResponse `json:"delivery,omitempty"`
-	Wait            *sessionWaitResult      `json:"wait,omitempty"`
-	Reply           string                  `json:"reply,omitempty"`
+	SubmissionPending bool                    `json:"submissionPending,omitempty"`
+	SessionID         string                  `json:"sessionId"`
+	URL               string                  `json:"url,omitempty"`
+	ClientMessageID   string                  `json:"clientMessageId,omitempty"`
+	Delivery          *steerOrSendAPIResponse `json:"delivery,omitempty"`
+	Wait              *sessionWaitResult      `json:"wait,omitempty"`
+	Reply             string                  `json:"reply,omitempty"`
 }
 
 // sendAPIRequest mirrors the daemon's SendSessionMessageRequest body for
@@ -219,24 +220,25 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	// from sanitized issue refs; keep the URL well-formed regardless.
 	path := "sessions/" + url.PathEscape(session)
 	if !opts.steer {
-		var raw *rawResponse
-		var out any
-		if opts.result != nil {
-			raw = &rawResponse{}
-			out = raw
-		}
+		var raw rawResponse
 		err := c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, out)
+			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, &raw)
 		})
-		if raw != nil && raw.body != nil {
-			var receipt struct {
-				URL string `json:"url"`
-			}
-			_ = json.Unmarshal(raw.body, &receipt)
-			opts.result.URL = receipt.URL
-			return nil
+		if err != nil {
+			return err
 		}
-		return err
+		var receipt struct {
+			URL               string `json:"url"`
+			SubmissionPending bool   `json:"submissionPending"`
+		}
+		_ = json.Unmarshal(raw.body, &receipt)
+		if opts.result != nil {
+			opts.result.URL = receipt.URL
+			opts.result.SubmissionPending = receipt.SubmissionPending
+		} else if receipt.SubmissionPending {
+			_, _ = fmt.Fprintln(c.deps.Err, "Warning: the message was written to the terminal, but submission is not yet confirmed. Do not resend; check the receiving session.")
+		}
+		return nil
 	}
 	return c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
 }

@@ -5,6 +5,25 @@ import (
 	"unicode"
 )
 
+// MaxTerminalTurnTextBytes bounds the prompt text retained from terminal hooks.
+const MaxTerminalTurnTextBytes = 16 << 10
+
+// CapMultiline sanitizes text and preserves both ends when it exceeds the byte limit.
+func CapMultiline(value string, limit int) string {
+	value = SanitizeControlChars(strings.TrimSpace(value))
+	if limit <= 0 || len(value) <= limit {
+		return value
+	}
+	const marker = "\n[... truncated by AO ...]\n"
+	budget := limit - len(marker)
+	if budget <= 0 {
+		return ""
+	}
+	head := budget / 2
+	tail := budget - head
+	return strings.ToValidUTF8(value[:head]+marker+value[len(value)-tail:], "?")
+}
+
 // SanitizeControlChars removes control characters that are unsafe to deliver
 // into a live terminal pane, while preserving the whitespace that legitimate
 // multi-line text relies on (newline, carriage return, tab).

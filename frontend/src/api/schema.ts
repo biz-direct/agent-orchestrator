@@ -13336,6 +13336,8 @@ export interface components {
             message: string;
             ok: boolean;
             sessionId: string;
+            /** @description The message was written to the terminal but submission was not yet confirmed. Do not resend automatically. */
+            submissionPending?: boolean;
             /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
             url?: string;
         };

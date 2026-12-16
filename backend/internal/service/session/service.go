@@ -2440,7 +2440,7 @@ func mapSessionError(err error) error {
 			"The target agent is not authenticated; authenticate it before switching", nil)
 	case errors.Is(err, sessionmanager.ErrDeliveryUnconfirmed):
 		return apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED",
-			"Message was written to the terminal but the agent did not start a turn; prompt may be unsubmitted", nil)
+			"Message was written to the terminal, but no turn was confirmed; check the terminal before resending", nil)
 	case errors.Is(err, sessionmanager.ErrBaseBranchUnsupported):
 		return apierr.Invalid("BASE_BRANCH_UNSUPPORTED", "Base branches need a repository project", nil)
 	case errors.Is(err, sessionmanager.ErrScratchBranchUnsupported):

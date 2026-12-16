@@ -34,6 +34,12 @@ FROM session_terminal_turns
 WHERE session_id = sqlc.arg(session_id)
 ORDER BY id;
 
+-- name: LatestTerminalTurnRequest :one
+SELECT id, user_request
+FROM session_terminal_turns
+WHERE session_id = sqlc.arg(session_id) AND harness = sqlc.arg(harness)
+ORDER BY id DESC LIMIT 1;
+
 -- name: DeleteTerminalTurnsForThread :exec
 DELETE FROM session_terminal_turns
 WHERE session_id = sqlc.arg(session_id)

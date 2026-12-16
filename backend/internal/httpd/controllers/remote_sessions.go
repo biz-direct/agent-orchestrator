@@ -129,14 +129,16 @@ func (c *SessionsController) sendRemote(w http.ResponseWriter, r *http.Request, 
 	if in.SenderSessionID != "" && sender == "" {
 		sender = in.SenderSessionID
 	}
+	var submissionPending bool
 	err := c.Remote.SendRemoteSession(r.Context(), string(sessionID(r)), workerhost.SendInput{
 		Message: message, SenderName: sender, UserAuthored: in.UserAuthored, Attachment: attachment,
+		SubmissionPending: &submissionPending,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message}
+	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message, SubmissionPending: submissionPending}
 	if rs, getErr := c.Remote.GetRemoteSession(r.Context(), string(sessionID(r))); getErr == nil {
 		response.URL = sessionLinkURL(c.HostID, domain.ProjectID(rs.LocalProjectID), sessionID(r))
 	}

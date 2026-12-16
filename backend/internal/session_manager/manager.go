@@ -6393,18 +6393,9 @@ func (m *Manager) applyWorkspaceProjectPreserved(ctx context.Context, rows []por
 	}
 }
 
-// Send delivers a message to a running session's agent through the guarded
-// pane-write primitive, then best-effort confirms the agent actually accepted
-// it. The guard refuses delivery into a session that is gone, terminated, has
-// an exited agent, or is paused on a permission decision;
-// those refusals surface as typed sentinels so the API reports why instead of
-// silently dropping the message. AO has no delivery ack: the messenger returns
-// nil the moment the runtime paste + Enter commands exit 0, and for a large
-// multiline prompt a single Enter may not submit (claude-code leaves it as an
-// unsubmitted draft). confirmActive observes the durable Activity.State
-// (flipped to active by the user-prompt-submit hook) and re-sends Enter until
-// the session is active or the budget is exhausted. When budget is exhausted
-// without confirmation, it surfaces ErrDeliveryUnconfirmed.
+// Send delegates to the Chat queue or guarded terminal write. For Pi prompts a
+// successful write is not enough: wait for prompt acceptance without pressing
+// Enter again. Harnesses that safely support nudges use activity confirmation.
 func (m *Manager) Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error {
 	// Chat keeps its established automation relay attribution unless a trusted
 	// caller supplies the explicit user-authored fact through SendWithOptions.
@@ -6807,8 +6798,38 @@ func (m *Manager) sendWithConfirmationStop(
 	// it is the deliberate Enter that submits an existing draft. The check runs
 	// under the guard's held input lease, immediately before the write.
 	var composerBusy func(context.Context, domain.SessionRecord) (bool, func())
-	if strings.TrimSpace(message) != "" {
-		composerBusy = m.composerBusyCheck()
+	if text := strings.TrimSpace(message); text != "" {
+		check := m.composerBusyCheck()
+		var target domain.SessionRecord
+		var baseline terminalPromptBaseline
+		composerBusy = func(ctx context.Context, rec domain.SessionRecord) (bool, func()) {
+			busy, release := check(ctx, rec)
+			// Pi queues input during an active run without emitting a new prompt-submit hook.
+			if !busy && rec.Harness == domain.HarnessPi && rec.Activity.State != domain.ActivityActive &&
+				stop == nil && !strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "!") {
+				target = rec
+				if history, ok := m.store.(terminalPromptReader); ok && coordinationID == "" {
+					baseline.id, baseline.text, baseline.err = history.LatestTerminalTurnRequest(ctx, id, rec.Harness)
+				}
+			}
+			return busy, release
+		}
+		recordPrompt := afterWrite
+		afterWrite = func(ctx context.Context) error {
+			if target.ID != "" {
+				if err := m.confirmPiPrompt(ctx, target, coordinationID, text, baseline); err != nil {
+					m.logger.Info("send: Pi submission still pending after pane write", "sessionID", id, "error", err)
+					if options.SubmissionPending != nil {
+						*options.SubmissionPending = true
+					}
+					return nil
+				}
+			}
+			if recordPrompt != nil {
+				return recordPrompt(ctx)
+			}
+			return nil
+		}
 	}
 	// Keystrokes accepted after this instant were typed while or after this send
 	// wrote; confirmActive must not press Enter on them. Wall time, like the
@@ -6878,6 +6899,10 @@ func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionI
 	}
 	if !ok {
 		return message, nil
+	}
+	if rec.Harness == domain.HarnessPi {
+		// Raw CR and tab would reach Pi as editor keybindings rather than pasted text.
+		return strings.NewReplacer("\r\n", "\n", "\r", "\n", "\t", "    ").Replace(message), nil
 	}
 	if rec.Harness != domain.HarnessCopilot || rec.Kind != domain.KindOrchestrator {
 		return message, nil

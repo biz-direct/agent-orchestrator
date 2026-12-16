@@ -106,6 +106,30 @@ func (q *Queries) InsertTerminalTurn(ctx context.Context, arg InsertTerminalTurn
 	return err
 }
 
+const latestTerminalTurnRequest = `-- name: LatestTerminalTurnRequest :one
+SELECT id, user_request
+FROM session_terminal_turns
+WHERE session_id = ?1 AND harness = ?2
+ORDER BY id DESC LIMIT 1
+`
+
+type LatestTerminalTurnRequestParams struct {
+	SessionID string
+	Harness   string
+}
+
+type LatestTerminalTurnRequestRow struct {
+	ID          int64
+	UserRequest string
+}
+
+func (q *Queries) LatestTerminalTurnRequest(ctx context.Context, arg LatestTerminalTurnRequestParams) (LatestTerminalTurnRequestRow, error) {
+	row := q.db.QueryRowContext(ctx, latestTerminalTurnRequest, arg.SessionID, arg.Harness)
+	var i LatestTerminalTurnRequestRow
+	err := row.Scan(&i.ID, &i.UserRequest)
+	return i, err
+}
+
 const listTerminalTurns = `-- name: ListTerminalTurns :many
 SELECT harness, user_request, agent_response, requested_at
 FROM session_terminal_turns
