@@ -6393,18 +6393,9 @@ func (m *Manager) applyWorkspaceProjectPreserved(ctx context.Context, rows []por
 	}
 }
 
-// Send delivers a message to a running session's agent through the guarded
-// pane-write primitive, then best-effort confirms the agent actually accepted
-// it. The guard refuses delivery into a session that is gone, terminated, has
-// an exited agent, or is paused on a permission decision;
-// those refusals surface as typed sentinels so the API reports why instead of
-// silently dropping the message. AO has no delivery ack: the messenger returns
-// nil the moment the runtime paste + Enter commands exit 0, and for a large
-// multiline prompt a single Enter may not submit (claude-code leaves it as an
-// unsubmitted draft). confirmActive observes the durable Activity.State
-// (flipped to active by the user-prompt-submit hook) and re-sends Enter until
-// the session is active or the budget is exhausted. When budget is exhausted
-// without confirmation, it surfaces ErrDeliveryUnconfirmed.
+// Send delegates to the Chat queue or guarded terminal write. For Pi prompts a
+// successful write is not enough: wait for prompt acceptance without pressing
+// Enter again. Harnesses that safely support nudges use activity confirmation.
 func (m *Manager) Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error {
 	// Chat keeps its established automation relay attribution unless a trusted
 	// caller supplies the explicit user-authored fact through SendWithOptions.
@@ -6807,8 +6798,30 @@ func (m *Manager) sendWithConfirmationStop(
 	// it is the deliberate Enter that submits an existing draft. The check runs
 	// under the guard's held input lease, immediately before the write.
 	var composerBusy func(context.Context, domain.SessionRecord) (bool, func())
-	if strings.TrimSpace(message) != "" {
-		composerBusy = m.composerBusyCheck()
+	if text := strings.TrimSpace(message); text != "" {
+		check := m.composerBusyCheck()
+		var confirmPi bool
+		var target domain.SessionRecord
+		var writeAt time.Time
+		composerBusy = func(ctx context.Context, rec domain.SessionRecord) (bool, func()) {
+			busy, release := check(ctx, rec)
+			if !busy && rec.Harness == domain.HarnessPi && stop == nil && !strings.HasPrefix(text, "/") {
+				confirmPi, target, writeAt = true, rec, m.clock()
+			}
+			return busy, release
+		}
+		recordPrompt := afterWrite
+		afterWrite = func(ctx context.Context) error {
+			if confirmPi {
+				if err := m.confirmPiPrompt(ctx, target, coordinationID, text, writeAt); err != nil {
+					return err
+				}
+			}
+			if recordPrompt != nil {
+				return recordPrompt(ctx)
+			}
+			return nil
+		}
 	}
 	// Keystrokes accepted after this instant were typed while or after this send
 	// wrote; confirmActive must not press Enter on them. Wall time, like the

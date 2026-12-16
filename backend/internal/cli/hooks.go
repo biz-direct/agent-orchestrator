@@ -117,7 +117,7 @@ type setReviewActivityAPIRequest struct {
 const maxActivityMetaLen = 256
 
 const (
-	maxHookInteractionLen = 16 << 10
+	maxHookInteractionLen = domain.MaxTerminalTurnTextBytes
 	maxHookTranscriptPath = 4096
 )
 
@@ -707,18 +707,7 @@ func isAOCoordinationMessage(value string) bool {
 }
 
 func capHookText(value string, limit int) string {
-	value = domain.SanitizeControlChars(strings.TrimSpace(value))
-	if limit <= 0 || len(value) <= limit {
-		return value
-	}
-	const marker = "\n[... truncated by AO ...]\n"
-	budget := limit - len(marker)
-	if budget <= 0 {
-		return ""
-	}
-	head := budget / 2
-	tail := budget - head
-	return strings.ToValidUTF8(string([]byte(value)[:head])+marker+string([]byte(value)[len(value)-tail:]), "?")
+	return domain.CapMultiline(value, limit)
 }
 
 type sessionStartHookOutput struct {

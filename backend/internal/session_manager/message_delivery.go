@@ -2,12 +2,65 @@ package sessionmanager
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
+
+func (m *Manager) confirmPiPrompt(ctx context.Context, target domain.SessionRecord, deliveryID, message string, writeAt time.Time) error {
+	launchID := target.Metadata.RuntimeLaunchID
+	if launchID == "" {
+		return ErrDeliveryUnconfirmed
+	}
+	receipts, hasReceipts := m.store.(semanticDeliveryStore)
+	history, hasHistory := m.store.(terminalTurnLister)
+	if deliveryID != "" && !hasReceipts || deliveryID == "" && !hasHistory {
+		return ErrDeliveryUnconfirmed
+	}
+	want := strings.TrimSpace(domain.CapMultiline(message, domain.MaxTerminalTurnTextBytes))
+	ctx, cancel := context.WithTimeout(ctx, m.sendConfirm.attemptDeadline*time.Duration(m.sendConfirm.maxAttempts))
+	defer cancel()
+	ticker := time.NewTicker(m.sendConfirm.pollInterval)
+	defer ticker.Stop()
+	for {
+		if deliveryID != "" {
+			accepted, err := receipts.SemanticDeliveryAccepted(ctx, target.ID, launchID, deliveryID)
+			if err != nil {
+				return errors.Join(ErrDeliveryUnconfirmed, err)
+			}
+			if accepted {
+				return nil
+			}
+		}
+		current, found, err := m.store.GetSession(ctx, target.ID)
+		if err != nil {
+			return errors.Join(ErrDeliveryUnconfirmed, err)
+		}
+		if !found || current.IsTerminated || current.Activity.State == domain.ActivityExited ||
+			current.Metadata.RuntimeLaunchID != launchID {
+			return ErrDeliveryUnconfirmed
+		}
+		if deliveryID == "" {
+			turns, err := history.ListTerminalTurns(ctx, target.ID)
+			if err != nil {
+				return errors.Join(ErrDeliveryUnconfirmed, err)
+			}
+			for _, turn := range turns {
+				if turn.Harness == target.Harness && !turn.At.Before(writeAt) && turn.UserRequest == want {
+					return nil
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ErrDeliveryUnconfirmed
+		case <-ticker.C:
+		}
+	}
+}
 
 const (
 	messageDeliveryReadyPoll     = 150 * time.Millisecond
