@@ -106,6 +106,7 @@ var catalog = []Action{
 
 	everyProject("project.list", LevelRead, http.MethodGet, "/api/v1/projects"),
 	onProject("project.get", LevelRead, http.MethodGet, ""),
+	onProject("project.route-preview", LevelRead, http.MethodGet, "/routing/preview"),
 
 	everyProject("project.add", LevelOperate, http.MethodPost, "/api/v1/projects"),
 	onProject("project.update", LevelManage, http.MethodPut, ""),

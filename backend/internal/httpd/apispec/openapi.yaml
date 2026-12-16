@@ -9463,6 +9463,101 @@ paths:
         project settings
       tags:
       - projects
+  /api/v1/projects/{id}/routing/preview:
+    get:
+      operationId: previewProjectRoute
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Explicit category ID; takes precedence over the suggestion.
+        in: query
+        name: category
+        schema:
+          description: Explicit category ID; takes precedence over the suggestion.
+          type: string
+      - description: Category ID suggested by the caller; an unknown suggestion falls
+          back to General.
+        in: query
+        name: suggestedCategory
+        schema:
+          description: Category ID suggested by the caller; an unknown suggestion
+            falls back to General.
+          type: string
+      - description: Use the approved higher effort when requested and configured;
+          otherwise use the normal effort.
+        in: query
+        name: effortHint
+        schema:
+          description: Use the approved higher effort when requested and configured;
+            otherwise use the normal effort.
+          enum:
+          - normal
+          - higher
+          type: string
+      - description: Manual harness pin; bypasses routing.
+        in: query
+        name: harness
+        schema:
+          description: Manual harness pin; bypasses routing.
+          type: string
+      - description: Manual model pin; bypasses routing.
+        in: query
+        name: model
+        schema:
+          description: Manual model pin; bypasses routing.
+          type: string
+      - description: Manual effort pin; bypasses routing.
+        in: query
+        name: effort
+        schema:
+          description: Manual effort pin; bypasses routing.
+          type: string
+      - description: Manual account ID pin; bypasses routing.
+        in: query
+        name: accountId
+        schema:
+          description: Manual account ID pin; bypasses routing.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutePreviewResult'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Preview a Smart Routing choice without starting a worker or refreshing
+        models
+      tags:
+      - projects
   /api/v1/projects/{id}/tasks/prepare:
     post:
       operationId: prepareTask
@@ -38296,6 +38391,46 @@ components:
       required:
       - ok
       - sessionId
+      type: object
+    RoutePreviewCandidate:
+      properties:
+        harness:
+          type: string
+        model:
+          type: string
+      required:
+      - harness
+      - model
+      type: object
+    RoutePreviewResult:
+      properties:
+        candidate:
+          $ref: '#/components/schemas/RoutePreviewCandidate'
+        category:
+          type: string
+        categoryReason:
+          enum:
+          - category_selected
+          - general_default
+          - unknown_suggestion
+          - unconfigured_fast
+          - unknown_explicit_category
+          type: string
+        detail:
+          type: string
+        effectiveEffort:
+          type: string
+        reason:
+          enum:
+          - manual_override
+          - unknown_explicit_category
+          - project_defaults
+          - no_eligible_choice
+          - approved_choice
+          type: string
+      required:
+      - reason
+      - detail
       type: object
     SaveMediaArtifactRequest:
       properties:

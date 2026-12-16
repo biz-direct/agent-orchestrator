@@ -32,6 +32,7 @@ import (
 	pipelinessvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pipelines"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
@@ -457,6 +458,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCodexAccountIDParam":                      "CodexAccountIDParam",
 	"ControllersCodexAccountLoginIDParam":                 "CodexAccountLoginIDParam",
 	"ControllersGetProjectResponse":                       "ProjectGetResponse",
+	"SmartroutingPreviewResult":                           "RoutePreviewResult",
+	"SmartroutingPreviewCandidate":                        "RoutePreviewCandidate",
 	"ControllersProjectOrDegraded":                        "ProjectOrDegraded",
 	"ControllersListSessionsQuery":                        "ListSessionsQuery",
 	"ControllersListDirsQuery":                            "ListDirsQuery",
@@ -4780,6 +4783,18 @@ func projectOperations() []operation {
 			pathParams: []any{controllers.ProjectIDParam{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.GetProjectResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/projects/{id}/routing/preview", id: "previewProjectRoute", tag: "projects",
+			summary:    "Preview a Smart Routing choice without starting a worker or refreshing models",
+			pathParams: []any{controllers.ProjectIDParam{}, controllers.RoutePreviewQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, smartrouting.PreviewResult{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},

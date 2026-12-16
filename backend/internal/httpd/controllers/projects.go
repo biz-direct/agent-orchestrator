@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sync"
 
 	"github.com/go-chi/chi/v5"
@@ -16,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 )
 
 // ProjectsController owns the /projects routes. The controller depends only on
@@ -35,6 +37,7 @@ func (c *ProjectsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Post("/projects/clone/cleanup", c.cleanupPreparedClone)
 	r.Post("/projects/initialize", c.initialize)
 	r.Get("/projects/{id}", c.get)
+	r.Get("/projects/{id}/routing/preview", c.previewRoute)
 	r.Put("/projects/{id}", c.updateSettings)
 	r.Put("/projects/{id}/config", c.setConfig)
 	r.Get("/projects/{id}/orchestrator-rules-file", c.previewOrchestratorRulesFile)
@@ -43,6 +46,34 @@ func (c *ProjectsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Delete("/projects/{id}/permissions", c.forgetPermissions)
 	r.Patch("/projects/{id}/instructions", c.setInstructions)
 	r.Delete("/projects/{id}", c.remove)
+}
+
+func (c *ProjectsController) previewRoute(w http.ResponseWriter, r *http.Request) {
+	if c.Mgr == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/projects/{id}/routing/preview")
+		return
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_ROUTING_QUERY", "Invalid route preview query", nil)
+		return
+	}
+	for _, key := range []string{"category", "suggestedCategory", "effortHint", "harness", "model", "effort", "accountId"} {
+		if len(query[key]) > 1 {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_ROUTING_QUERY", "Specify each route preview input at most once", nil)
+			return
+		}
+	}
+	result, err := c.Mgr.PreviewRoute(r.Context(), projectID(r), smartrouting.PreviewInput{
+		Category: query.Get("category"), SuggestedCategory: query.Get("suggestedCategory"),
+		EffortHint: query.Get("effortHint"), Harness: query.Get("harness"), Model: query.Get("model"),
+		Effort: query.Get("effort"), AccountID: query.Get("accountId"),
+	})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
 }
 
 func (c *ProjectsController) checkCloneDestination(w http.ResponseWriter, r *http.Request) {

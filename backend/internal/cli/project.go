@@ -230,9 +230,89 @@ func newProjectCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.AddCommand(newProjectListCommand(ctx))
 	cmd.AddCommand(newProjectGetCommand(ctx))
+	cmd.AddCommand(newProjectRoutePreviewCommand(ctx))
 	cmd.AddCommand(newProjectAddCommand(ctx))
 	cmd.AddCommand(newProjectSetConfigCommand(ctx))
 	cmd.AddCommand(newProjectRemoveCommand(ctx))
+	return cmd
+}
+
+type projectRoutePreviewResult struct {
+	Category       string `json:"category,omitempty"`
+	CategoryReason string `json:"categoryReason,omitempty"`
+	Candidate      *struct {
+		Harness string `json:"harness"`
+		Model   string `json:"model"`
+	} `json:"candidate,omitempty"`
+	EffectiveEffort string `json:"effectiveEffort,omitempty"`
+	Reason          string `json:"reason"`
+	Detail          string `json:"detail"`
+}
+
+func newProjectRoutePreviewCommand(ctx *commandContext) *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "route-preview <id>",
+		Short: "Preview Smart Routing for a project without launching a worker",
+		Args:  usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := strings.TrimSpace(args[0])
+			if id == "" {
+				return usageError{errors.New("project id is required")}
+			}
+			query := url.Values{}
+			for _, flag := range []struct{ name, query string }{
+				{"category", "category"}, {"suggested-category", "suggestedCategory"}, {"effort-hint", "effortHint"},
+				{"harness", "harness"}, {"model", "model"}, {"effort", "effort"}, {"account", "accountId"},
+			} {
+				value, _ := cmd.Flags().GetString(flag.name)
+				if value != "" {
+					query.Set(flag.query, value)
+				}
+			}
+			switch query.Get("effortHint") {
+			case "", "normal", "higher":
+			default:
+				return usageError{errors.New("--effort-hint must be normal or higher")}
+			}
+			path := "projects/" + url.PathEscape(id) + "/routing/preview"
+			if len(query) > 0 {
+				path += "?" + query.Encode()
+			}
+			var result projectRoutePreviewResult
+			if err := ctx.getJSON(cmd.Context(), path, &result); err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), result)
+			}
+			out := cmd.OutOrStdout()
+			if result.Category != "" {
+				if _, err := fmt.Fprintf(out, "Category: %s (%s)\n", result.Category, result.CategoryReason); err != nil {
+					return err
+				}
+			}
+			if result.Candidate != nil {
+				effort := result.EffectiveEffort
+				if effort == "" {
+					effort = "model default"
+				}
+				if _, err := fmt.Fprintf(out, "Candidate: %s / %s (effort: %s)\n", result.Candidate.Harness, result.Candidate.Model, effort); err != nil {
+					return err
+				}
+			}
+			_, err := fmt.Fprintln(out, result.Detail)
+			return err
+		},
+	}
+	cmd.Flags().String("category", "", "Explicit category ID")
+	cmd.Flags().String("suggested-category", "", "Suggested category ID")
+	cmd.Flags().String("effort-hint", "", "Effort recommendation: normal or higher")
+	cmd.Flags().String("harness", "", "Manual harness pin (bypasses routing)")
+	cmd.Flags().String("model", "", "Manual model pin (bypasses routing)")
+	cmd.Flags().String("effort", "", "Manual effort pin (bypasses routing)")
+	cmd.Flags().String("account", "", "Manual account ID pin (bypasses routing)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output the route preview as JSON")
 	return cmd
 }
 

@@ -378,6 +378,19 @@ func (s *Service) ModelCatalog(ctx context.Context, agentID, projectID string, r
 	return s.gateModels(ctx, agentID, catalog), nil
 }
 
+// SavedModelCatalog applies the model gate to local discovery results without refreshing them.
+func (s *Service) SavedModelCatalog(ctx context.Context, harness domain.AgentHarness) (ports.AgentModelCatalog, bool, error) {
+	agentID := string(harness)
+	if _, ok := s.agent(agentID); !ok || !s.readyForModelUpdate(agentID) {
+		return ports.AgentModelCatalog{}, false, nil
+	}
+	cached, found, err := s.cachedCatalog(ctx, agentID, "")
+	if err != nil || !found {
+		return ports.AgentModelCatalog{}, false, err
+	}
+	return s.gateModels(ctx, agentID, cached.Catalog), true, nil
+}
+
 // RefreshModels serves the HTTP refresh operation. OpenCode 2 may still be
 // migrating its data store after one REST request's deadline, so return a
 // refreshing catalog after the first-load wait and let picker polling observe

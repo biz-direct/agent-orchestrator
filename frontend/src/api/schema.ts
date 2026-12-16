@@ -3388,6 +3388,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/routing/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview a Smart Routing choice without starting a worker or refreshing models */
+        get: operations["previewProjectRoute"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/tasks/prepare": {
         parameters: {
             query?: never;
@@ -13286,6 +13303,20 @@ export interface components {
             killed?: boolean;
             ok: boolean;
             sessionId: string;
+        };
+        RoutePreviewCandidate: {
+            harness: string;
+            model: string;
+        };
+        RoutePreviewResult: {
+            candidate?: components["schemas"]["RoutePreviewCandidate"];
+            category?: string;
+            /** @enum {string} */
+            categoryReason?: "category_selected" | "general_default" | "unknown_suggestion" | "unconfigured_fast" | "unknown_explicit_category";
+            detail: string;
+            effectiveEffort?: string;
+            /** @enum {string} */
+            reason: "manual_override" | "unknown_explicit_category" | "project_defaults" | "no_eligible_choice" | "approved_choice";
         };
         SaveMediaArtifactRequest: {
             /** @description Name for the file. Characters a file system refuses are replaced. */
@@ -27771,6 +27802,80 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    previewProjectRoute: {
+        parameters: {
+            query?: {
+                /** @description Explicit category ID; takes precedence over the suggestion. */
+                category?: string;
+                /** @description Category ID suggested by the caller; an unknown suggestion falls back to General. */
+                suggestedCategory?: string;
+                /** @description Use the approved higher effort when requested and configured; otherwise use the normal effort. */
+                effortHint?: "normal" | "higher";
+                /** @description Manual harness pin; bypasses routing. */
+                harness?: string;
+                /** @description Manual model pin; bypasses routing. */
+                model?: string;
+                /** @description Manual effort pin; bypasses routing. */
+                effort?: string;
+                /** @description Manual account ID pin; bypasses routing. */
+                accountId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutePreviewResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

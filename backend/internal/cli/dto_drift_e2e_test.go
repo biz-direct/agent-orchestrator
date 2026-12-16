@@ -39,6 +39,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 )
 
 // fakeSessionService captures the ports.SpawnConfig the controller decodes from
@@ -337,6 +338,10 @@ func (f *fakeProjectManager) PreviewOrchestratorRulesFile(context.Context, domai
 
 func (f *fakeProjectManager) PreviewAgentRulesFile(context.Context, domain.ProjectID, string) (projectsvc.OrchestratorRulesFilePreview, error) {
 	return projectsvc.OrchestratorRulesFilePreview{}, nil
+}
+
+func (f *fakeProjectManager) PreviewRoute(context.Context, domain.ProjectID, smartrouting.PreviewInput) (smartrouting.PreviewResult, error) {
+	return smartrouting.PreviewResult{}, nil
 }
 
 func (f *fakeProjectManager) ForgetPermissions(_ context.Context, id domain.ProjectID) (projectsvc.Project, error) {

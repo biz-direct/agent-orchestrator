@@ -131,6 +131,9 @@ func parse(data []byte) (Policy, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var node yaml.Node
 	if err := dec.Decode(&node); err != nil {
+		if errors.Is(err, io.EOF) {
+			return Policy{}, errors.New("policy is empty; specify version: 1 or remove the file")
+		}
 		return Policy{}, errors.Errorf("read YAML: %w", err)
 	}
 	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
@@ -138,6 +141,9 @@ func parse(data []byte) (Policy, error) {
 	}
 	if hasYAMLReferences(&node) {
 		return Policy{}, errors.New("YAML anchors, aliases, and merge keys are not supported")
+	}
+	if len(node.Content) == 1 && node.Content[0].Tag == "!!null" && node.Content[0].Value == "" {
+		return Policy{}, errors.New("policy is empty; specify version: 1 or remove the file")
 	}
 	var doc document
 	dec = yaml.NewDecoder(bytes.NewReader(data))
@@ -189,6 +195,9 @@ func validateCategory(c Category) error {
 		}
 		if choice.Effort != "" && !validIdentifier(choice.Effort) || choice.HigherEffort != "" && !validIdentifier(choice.HigherEffort) {
 			return errors.Errorf("category %q choice %d: effort must be an effort ID", c.ID, i+1)
+		}
+		if choice.HigherEffort != "" && choice.Effort == "" {
+			return errors.Errorf("category %q choice %d: higherEffort requires effort", c.ID, i+1)
 		}
 		key := choiceKey{choice.Harness, choice.Model}
 		if seen[key] {
