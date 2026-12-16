@@ -3108,7 +3108,6 @@
 	"settings.routing.mode.offDescription": "Yeni çalışanlar projenin varsayılanlarını kullanır.",
 	"settings.routing.mode.previewDescription": "Yeni çalışanlar projenin varsayılanlarını kullanır; her görev yönlendirmenin neyi seçeceğini kaydeder.",
 	"settings.routing.mode.onDescription": "Yeni çalışanlar yönlendirilen modeli ve efor düzeyini kullanır. Elle yapılan seçimler yine önceliklidir.",
-	"settings.routing.mode.pending": "Yeni çalışanlar henüz yönlendirmeyi kullanmıyor. Aşağıdaki önizleme neyi seçeceğini gösterir.",
 	"settings.routing.categories": "Kategoriler",
 	"settings.routing.fileExists": "Proje klasöründe {{path}} içinde kayıtlı. Değişiklikleri kendin incele ve commit et.",
 	"settings.routing.fileMissing": "Henüz {{path}} yok. Fast ve General, sen yapılandırana kadar çalışan varsayılanlarını kullanır.",

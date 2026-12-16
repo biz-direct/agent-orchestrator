@@ -2641,7 +2641,6 @@
 	"settings.routing.mode.offDescription": "Neue Worker nutzen die Standards des Projekts.",
 	"settings.routing.mode.previewDescription": "Neue Worker nutzen die Standards des Projekts; jede Aufgabe hält fest, was das Routing wählen würde.",
 	"settings.routing.mode.onDescription": "Neue Worker nutzen das geroutete Modell und den Aufwand. Manuelle Auswahl hat weiterhin Vorrang.",
-	"settings.routing.mode.pending": "Neue Worker nutzen das Routing noch nicht. Die Vorschau unten zeigt, was es wählen würde.",
 	"settings.routing.categories": "Kategorien",
 	"settings.routing.fileExists": "Gespeichert in {{path}} im Projektordner. Prüfe und committe Änderungen selbst.",
 	"settings.routing.fileMissing": "Noch keine {{path}}. Fast und General nutzen die Worker-Standards, bis du sie konfigurierst.",

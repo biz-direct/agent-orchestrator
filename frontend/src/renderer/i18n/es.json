@@ -2693,7 +2693,6 @@
 	"settings.routing.mode.offDescription": "Los nuevos workers usan los valores predeterminados del proyecto.",
 	"settings.routing.mode.previewDescription": "Los nuevos workers usan los valores predeterminados del proyecto; cada tarea registra lo que elegiría el enrutamiento.",
 	"settings.routing.mode.onDescription": "Los nuevos workers usan el modelo y el esfuerzo enrutados. Las elecciones manuales siguen teniendo prioridad.",
-	"settings.routing.mode.pending": "Los nuevos workers aún no usan el enrutamiento. La vista previa de abajo muestra lo que elegiría.",
 	"settings.routing.categories": "Categorías",
 	"settings.routing.fileExists": "Guardado en {{path}} en la carpeta del proyecto. Revisa y confirma los cambios tú mismo.",
 	"settings.routing.fileMissing": "Aún no hay {{path}}. Fast y General usan los valores predeterminados del worker hasta que los configures.",

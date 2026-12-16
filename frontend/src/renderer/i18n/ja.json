@@ -2641,7 +2641,6 @@
 	"settings.routing.mode.offDescription": "新しいワーカーはプロジェクトの既定値を使います。",
 	"settings.routing.mode.previewDescription": "新しいワーカーはプロジェクトの既定値を使い、各タスクにルーティングが選ぶ内容を記録します。",
 	"settings.routing.mode.onDescription": "新しいワーカーはルーティングされたモデルと推論レベルを使います。手動の選択が引き続き優先されます。",
-	"settings.routing.mode.pending": "新しいワーカーはまだルーティングを使いません。下のプレビューで選ばれる内容を確認できます。",
 	"settings.routing.categories": "カテゴリ",
 	"settings.routing.fileExists": "プロジェクトフォルダの {{path}} に保存されています。変更は自分で確認してコミットしてください。",
 	"settings.routing.fileMissing": "{{path}} はまだありません。設定するまで Fast と General はワーカーの既定値を使います。",

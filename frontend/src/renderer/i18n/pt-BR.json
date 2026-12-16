@@ -2693,7 +2693,6 @@
 	"settings.routing.mode.offDescription": "Novos workers usam os padrões do projeto.",
 	"settings.routing.mode.previewDescription": "Novos workers usam os padrões do projeto; cada tarefa registra o que o roteamento escolheria.",
 	"settings.routing.mode.onDescription": "Novos workers usam o modelo e o esforço roteados. Escolhas manuais continuam valendo.",
-	"settings.routing.mode.pending": "Novos workers ainda não usam o roteamento. A prévia abaixo mostra o que ele escolheria.",
 	"settings.routing.categories": "Categorias",
 	"settings.routing.fileExists": "Salvo em {{path}} na pasta do projeto. Revise e faça commit das mudanças você mesmo.",
 	"settings.routing.fileMissing": "Ainda não há {{path}}. Fast e General usam os padrões do worker até você configurá-los.",

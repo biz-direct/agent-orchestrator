@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -7,6 +7,7 @@ import type { components } from "../../api/schema";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
 import { isLaunchableAgent } from "../lib/agent-select-options";
 import { apiClient } from "../lib/api-client";
+import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { apiErrorException } from "../lib/api-error-exception";
 import { formatEffortLabel } from "./settings/EffortPicker";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
@@ -23,15 +24,10 @@ export type SmartRoutingMode = "off" | "preview" | "on";
 const routingQueryKey = (projectId: string) => ["project-routing", projectId] as const;
 const previewQueryKey = (projectId: string) => ["project-routing-preview", projectId] as const;
 
-/**
- * Smart Routing for one local project. `mode`/`onModeChange` are the seam for
- * the daemon's Off/Preview/On setting: without them the mode reads Off.
- */
-export function ProjectRoutingSettings({ projectId, mode, onModeChange }: {
-	projectId: string;
-	mode?: SmartRoutingMode;
-	onModeChange?: (mode: SmartRoutingMode) => void;
-}) {
+type Project = components["schemas"]["Project"];
+
+/** Smart Routing for one local project: its Off/Preview/On mode, categories and route preview. */
+export function ProjectRoutingSettings({ projectId }: { projectId: string }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [editing, setEditing] = useState<RoutingCategory | null | undefined>(undefined);
@@ -53,6 +49,31 @@ export function ProjectRoutingSettings({ projectId, mode, onModeChange }: {
 		void queryClient.invalidateQueries({ queryKey: previewQueryKey(projectId) });
 	};
 
+	const loadProject = async () => {
+		const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
+		if (error) throw apiErrorException(error);
+		if (data?.status !== "ok" || !data.project) throw new Error(t("settings.project.degraded"));
+		return data.project as Project;
+	};
+	const project = useQuery({ queryKey: ["project", projectId], queryFn: loadProject });
+	const mode: SmartRoutingMode = project.data?.config?.smartRouting?.mode ?? "off";
+	const saveMode = useMutation({
+		mutationFn: async (next: SmartRoutingMode) => {
+			// Re-read before the whole-config PUT so this cannot erase changes made elsewhere.
+			const current = await loadProject();
+			const { error } = await apiClient.PUT("/api/v1/projects/{id}/config", {
+				params: { path: { id: projectId } },
+				body: { config: { ...current.config, smartRouting: { mode: next } } },
+			});
+			if (error) throw apiErrorException(error);
+		},
+		onSettled: () => {
+			void queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+			void queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
+		},
+	});
+
+	const modeError = saveMode.error ?? project.error;
 	const modeOptions: { value: SmartRoutingMode; label: string }[] = [
 		{ value: "off", label: t("settings.routing.mode.off") },
 		{ value: "preview", label: t("settings.routing.mode.preview") },
@@ -62,11 +83,11 @@ export function ProjectRoutingSettings({ projectId, mode, onModeChange }: {
 	return (
 		<div className="flex flex-col gap-(--size-settings-section-gap)" data-testid="project-routing-settings">
 			<SettingsSection title={t("settings.routing.title")} titleHidden grouped>
-				<SettingsRow label={t("settings.routing.mode.label")}
-					description={onModeChange ? t(`settings.routing.mode.${mode ?? "off"}Description`) : t("settings.routing.mode.pending")}>
-					<SettingsOptionMenu aria-label={t("settings.routing.mode.label")} value={mode ?? "off"} options={modeOptions}
-						disabled={!onModeChange} onChange={(next) => onModeChange?.(next)} />
+				<SettingsRow label={t("settings.routing.mode.label")} description={t(`settings.routing.mode.${saveMode.isPending ? saveMode.variables : mode}Description`)}>
+					<SettingsOptionMenu aria-label={t("settings.routing.mode.label")} value={saveMode.isPending ? saveMode.variables : mode} options={modeOptions}
+						disabled={!project.data || saveMode.isPending} onChange={(next) => { if (next !== mode) saveMode.mutate(next); }} />
 				</SettingsRow>
+				{modeError ? <p role="alert" className="settings-content-row text-sm text-error">{modeError.message || t("settings.project.loadFailed")}</p> : null}
 			</SettingsSection>
 
 			<SettingsSection title={t("settings.routing.categories")} grouped

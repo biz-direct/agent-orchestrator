@@ -5,9 +5,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { ProjectRoutingSettings } from "./ProjectRoutingSettings";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { getMock, patchMock } = vi.hoisted(() => ({ getMock: vi.fn(), patchMock: vi.fn() }));
+const { getMock, patchMock, putMock } = vi.hoisted(() => ({ getMock: vi.fn(), patchMock: vi.fn(), putMock: vi.fn() }));
 vi.mock("../lib/api-client", () => ({
-	apiClient: { GET: getMock, PATCH: patchMock },
+	apiClient: { GET: getMock, PATCH: patchMock, PUT: putMock },
 	apiErrorCode: (error: { code?: string }) => error?.code,
 	apiErrorMessage: (error: { message?: string }) => error?.message ?? "request failed",
 }));
@@ -23,8 +23,12 @@ const policy = (revision: string) => ({
 	],
 });
 
+const project = { id: "p", name: "Project", config: { defaultBranch: "main", smartRouting: { mode: "on" } } };
+
 beforeEach(() => {
+	putMock.mockReset().mockResolvedValue({ data: { status: "ok", project } });
 	getMock.mockReset().mockImplementation(async (path: string) => {
+		if (path === "/api/v1/projects/{id}") return { data: { status: "ok", project } };
 		if (path === "/api/v1/projects/{id}/routing") return { data: policy("sha256:a") };
 		if (path === "/api/v1/projects/{id}/routing/preview") return { data: { category: "general", categoryReason: "general_default", reason: "approved_choice", candidate: { harness: "codex", model: "gpt-6.2-sol" }, detail: "" } };
 		return { data: { models: [] } };
@@ -37,12 +41,11 @@ function renderPage() {
 	return render(<QueryClientProvider client={client}><TooltipProvider><ProjectRoutingSettings projectId="p" /></TooltipProvider></QueryClientProvider>);
 }
 
-it("applies exactly the reviewed dry run and keeps the mode read-only until the daemon offers it", async () => {
+it("applies exactly the reviewed dry run", async () => {
 	patchMock.mockImplementation(async (_path: string, { body }: { body: { dryRun?: boolean } }) => ({
 		data: { path: ".ao/routing.yaml", applied: !body.dryRun, previousRevision: "sha256:a", revision: body.dryRun ? "sha256:a" : "sha256:b", changes: ["Changed \"general\" guidance."], diff: "+  description: Tests first\n" },
 	}));
 	renderPage();
-	expect(await screen.findByRole("button", { name: "Mode" })).toBeDisabled();
 	await userEvent.click(await screen.findByRole("button", { name: "Edit General" }));
 	fireEvent.change(screen.getByLabelText("When to use it"), { target: { value: "Tests first" } });
 	await userEvent.click(screen.getByRole("button", { name: "Review changes" }));
@@ -68,6 +71,7 @@ it("refuses a stale edit in place and rereads the policy", async () => {
 
 it("keeps a built-in's custom guidance when only its choices change", async () => {
 	getMock.mockImplementation(async (path: string) => {
+		if (path === "/api/v1/projects/{id}") return { data: { status: "ok", project } };
 		if (path === "/api/v1/projects/{id}/routing") {
 			const state = policy("sha256:a");
 			state.categories[1] = { ...state.categories[1], description: "Tests first" };
@@ -85,4 +89,16 @@ it("keeps a built-in's custom guidance when only its choices change", async () =
 	await waitFor(() => expect(patchMock).toHaveBeenCalledOnce());
 	expect(patchMock.mock.calls[0][1].body).toEqual({ action: "update", category: "general", expectedRevision: "sha256:a", choices: [], dryRun: true });
 	expect(patchMock.mock.calls[0][1].body).not.toHaveProperty("description");
+});
+
+it("shows the stored mode and saves a change into the whole project config", async () => {
+	renderPage();
+	const mode = await screen.findByRole("button", { name: "Mode" });
+	await waitFor(() => expect(mode).toHaveTextContent("On"));
+	expect(screen.getByText("New workers use the routed model and effort. Manual choices still win.")).toBeInTheDocument();
+	await userEvent.click(mode);
+	await userEvent.click(await screen.findByRole("menuitem", { name: "Preview" }));
+	await waitFor(() => expect(putMock).toHaveBeenCalledOnce());
+	expect(putMock.mock.calls[0][0]).toBe("/api/v1/projects/{id}/config");
+	expect(putMock.mock.calls[0][1].body).toEqual({ config: { defaultBranch: "main", smartRouting: { mode: "preview" } } });
 });

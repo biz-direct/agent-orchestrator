@@ -2693,7 +2693,6 @@
 	"settings.routing.mode.offDescription": "Les nouveaux workers utilisent les valeurs par défaut du projet.",
 	"settings.routing.mode.previewDescription": "Les nouveaux workers utilisent les valeurs par défaut du projet ; chaque tâche enregistre ce que le routage choisirait.",
 	"settings.routing.mode.onDescription": "Les nouveaux workers utilisent le modèle et l’effort routés. Les choix manuels restent prioritaires.",
-	"settings.routing.mode.pending": "Les nouveaux workers n’utilisent pas encore le routage. L’aperçu ci-dessous montre ce qu’il choisirait.",
 	"settings.routing.categories": "Catégories",
 	"settings.routing.fileExists": "Enregistré dans {{path}} dans le dossier du projet. Vérifiez et committez les changements vous-même.",
 	"settings.routing.fileMissing": "Pas encore de {{path}}. Fast et General utilisent les valeurs par défaut du worker jusqu’à leur configuration.",

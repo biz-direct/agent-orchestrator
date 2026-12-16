@@ -2623,7 +2623,6 @@
 	"settings.routing.mode.offDescription": "新的 worker 使用项目默认设置。",
 	"settings.routing.mode.previewDescription": "新的 worker 使用项目默认设置；每个任务会记录路由将选择的内容。",
 	"settings.routing.mode.onDescription": "新的 worker 使用路由选出的模型和推理强度。手动选择仍然优先。",
-	"settings.routing.mode.pending": "新的 worker 尚未使用路由。下方预览显示它会选择什么。",
 	"settings.routing.categories": "类别",
 	"settings.routing.fileExists": "保存在项目文件夹的 {{path}} 中。请自行审查并提交更改。",
 	"settings.routing.fileMissing": "尚无 {{path}}。在你配置之前，Fast 和 General 使用 worker 默认设置。",

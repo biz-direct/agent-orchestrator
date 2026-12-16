@@ -3108,7 +3108,6 @@
 	"settings.routing.mode.offDescription": "New workers use the project's defaults.",
 	"settings.routing.mode.previewDescription": "New workers use the project's defaults; each task records what routing would pick.",
 	"settings.routing.mode.onDescription": "New workers use the routed model and effort. Manual choices still win.",
-	"settings.routing.mode.pending": "New workers don't use routing yet. The preview below shows what it would pick.",
 	"settings.routing.categories": "Categories",
 	"settings.routing.fileExists": "Saved in {{path}} in the project folder. Review and commit changes yourself.",
 	"settings.routing.fileMissing": "No {{path}} yet. Fast and General use the worker defaults until you configure them.",
