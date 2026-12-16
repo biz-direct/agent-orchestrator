@@ -38,9 +38,11 @@ ao project route-preview my-project --category general --json
 ao call project.route-preview --input '{"id":"my-project","category":"visual-ui"}'
 ```
 
-Preview checks the registered project and selects the first configured choice supported by saved local model discovery and the model picker's installed-version check. If neither effort is configured, the model's own default applies. Preview can use a successful snapshot while a refresh runs. If no choice can be evaluated, it explains why instead of picking an unapproved model. Use the regular model picker to load or refresh missing catalogs; preview does not refresh them itself.
+Preview checks the registered project and normally keeps the first configured choice supported by saved local model discovery and the model picker's installed-version check. If neither effort is configured, the model's own default applies. Preview can use a successful snapshot while a refresh runs and skips unreadable catalogs with an explanation. Use the regular model picker to load or refresh missing catalogs; preview does not refresh them itself.
 
-A manual `--harness`, `--model`, `--effort`, or `--account` pin bypasses routing without validating or changing the pin. The equivalent API is `GET /api/v1/projects/{id}/routing/preview`, available with project read access. The result is a recommendation, not a launch or account-availability guarantee: preview does not classify tasks, check quotas, start a turn, or change project files or sessions.
+For the local default Claude and Codex subscriptions, preview can use readings already cached by the account service. If a relevant session, weekly, or model-specific window is at least 95% used, the first later approved choice with all applicable windows verified below that threshold takes precedence. Healthy choices and unknown readings keep their configured order; preview does not compare plan sizes or change accounts. Missing, incomplete, stale, and expired readings cannot verify room. Known per-token logins or custom endpoints are not automatic choices, and exhausted included quota with paid overage enabled is not an automatic fallback.
+
+A manual `--harness`, `--model`, `--effort`, or `--account` pin bypasses routing without validating or changing the pin. The equivalent API is `GET /api/v1/projects/{id}/routing/preview`, available with project read access. The result is a recommendation, not a launch or account-availability guarantee: preview does not classify tasks, refresh subscription readings, spend reset credits, start a turn, or change project files or sessions.
 
 ## Edit categories
 

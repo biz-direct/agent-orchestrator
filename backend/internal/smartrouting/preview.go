@@ -5,17 +5,24 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// ErrCatalogLookup distinguishes storage failures from missing or unusable catalogs.
-var ErrCatalogLookup = errors.New("read saved model catalog")
-
 // CatalogLookup reads a saved local model discovery result without refreshing it.
 type CatalogLookup func(context.Context, domain.AgentHarness) (ports.AgentModelCatalog, bool, error)
+
+// QuotaLookup returns saved subscription limits or a reason the harness is ineligible.
+type QuotaLookup func(context.Context, domain.AgentHarness) (limits *domain.AgentAccountLimits, unavailable string)
+
+// PreviewSources supplies read-only local observations and the time they are evaluated.
+type PreviewSources struct {
+	Catalog CatalogLookup
+	Quota   QuotaLookup
+	Now     time.Time
+}
 
 // PreviewInput separates manual pins from category and effort recommendations.
 type PreviewInput struct {
@@ -34,7 +41,7 @@ type PreviewResult struct {
 	CategoryReason  Reason            `json:"categoryReason,omitempty" enum:"category_selected,general_default,unknown_suggestion,unconfigured_fast,unknown_explicit_category"`
 	Candidate       *PreviewCandidate `json:"candidate,omitempty"`
 	EffectiveEffort string            `json:"effectiveEffort,omitempty"`
-	Reason          string            `json:"reason" enum:"manual_override,unknown_explicit_category,project_defaults,no_eligible_choice,approved_choice"`
+	Reason          string            `json:"reason" enum:"manual_override,unknown_explicit_category,project_defaults,no_eligible_choice,approved_choice,subscription_headroom"`
 	Detail          string            `json:"detail"`
 }
 
@@ -45,7 +52,7 @@ type PreviewCandidate struct {
 }
 
 // Preview evaluates a project policy against saved model discovery results.
-func Preview(ctx context.Context, projectRoot string, input PreviewInput, lookup CatalogLookup) (PreviewResult, error) {
+func Preview(ctx context.Context, projectRoot string, input PreviewInput, sources PreviewSources) (PreviewResult, error) {
 	if input.Harness != "" || input.Model != "" || input.Effort != "" || input.AccountID != "" {
 		return PreviewResult{Reason: "manual_override", Detail: "Manual pins take precedence; no routing candidate was selected."}, nil
 	}
@@ -63,7 +70,7 @@ func Preview(ctx context.Context, projectRoot string, input PreviewInput, lookup
 		out.Reason = "project_defaults"
 		out.Detail = "General has no approved choices; keep the existing worker defaults."
 	default:
-		return previewChoices(ctx, out, plan.Category.Choices, input.EffortHint == "higher", lookup)
+		return previewChoices(ctx, out, plan.Category.Choices, input.EffortHint == "higher", sources)
 	}
 	return out, nil
 }
@@ -73,16 +80,18 @@ type previewCatalog struct {
 	unavailable string
 }
 
-func previewChoices(ctx context.Context, out PreviewResult, choices []Choice, higher bool, lookup CatalogLookup) (PreviewResult, error) {
+func previewChoices(ctx context.Context, out PreviewResult, choices []Choice, higher bool, sources PreviewSources) (PreviewResult, error) {
 	catalogs := make(map[domain.AgentHarness]previewCatalog)
+	quotas := make(map[domain.AgentHarness]savedQuota)
 	rejected := make([]string, 0, len(choices))
+	var preferred quotaAssessment
 	for _, choice := range choices {
+		label := fmt.Sprintf("%s / %s", choice.Harness, choice.Model)
 		catalog, checked := catalogs[choice.Harness]
 		if !checked {
-			var err error
-			catalog, err = assessCatalog(ctx, choice.Harness, lookup)
-			if err != nil {
-				return PreviewResult{}, err
+			catalog = assessCatalog(ctx, choice.Harness, sources.Catalog)
+			if ctx.Err() != nil {
+				return PreviewResult{}, ctx.Err()
 			}
 			catalogs[choice.Harness] = catalog
 		}
@@ -91,33 +100,71 @@ func previewChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 			effort, reason = previewChoice(catalog.snapshot, choice, higher)
 		}
 		if reason != "" {
-			rejected = append(rejected, fmt.Sprintf("%s / %s: %s", choice.Harness, choice.Model, reason))
+			rejected = append(rejected, label+": "+reason)
 			continue
 		}
+		quota, checked := quotas[choice.Harness]
+		if !checked && sources.Quota != nil {
+			quota.limits, quota.unavailable = sources.Quota(ctx, choice.Harness)
+			if ctx.Err() != nil {
+				return PreviewResult{}, ctx.Err()
+			}
+			quotas[choice.Harness] = quota
+		}
+		if quota.unavailable != "" {
+			rejected = append(rejected, label+": "+quota.unavailable)
+			continue
+		}
+		pressure := assessQuota(quota.limits, choice, sources.Now)
+		if out.Candidate == nil {
+			out.Candidate = &PreviewCandidate{Harness: choice.Harness, Model: choice.Model}
+			out.EffectiveEffort = effort
+			preferred = pressure
+			if pressure.state != quotaConstrained {
+				break
+			}
+			continue
+		}
+		if pressure.state != quotaHealthy {
+			rejected = append(rejected, label+": "+pressure.detail())
+			continue
+		}
+		out.Detail = fmt.Sprintf("Preferred %s / %s: %s. Selected the first approved subscription choice with verified room.",
+			out.Candidate.Harness, out.Candidate.Model, preferred.detail())
 		out.Candidate = &PreviewCandidate{Harness: choice.Harness, Model: choice.Model}
 		out.EffectiveEffort = effort
-		out.Reason = "approved_choice"
-		out.Detail = "First approved choice supported by saved local discovery."
-		if len(rejected) > 0 {
-			out.Detail += " Skipped: " + strings.Join(rejected, "; ") + "."
-		}
-		return out, nil
+		out.Reason = "subscription_headroom"
+		break
 	}
-	out.Reason = "no_eligible_choice"
-	out.Detail = "No approved choice could be evaluated as available: " + strings.Join(rejected, "; ") + "."
+	switch {
+	case out.Reason == "subscription_headroom":
+	case out.Candidate == nil:
+		out.Reason = "no_eligible_choice"
+		out.Detail = "No approved choice could be evaluated as available."
+	case preferred.paidOverage:
+		out.Candidate, out.EffectiveEffort = nil, ""
+		out.Reason = "no_eligible_choice"
+		out.Detail = "Preferred choice may use paid overage: the " + preferred.window + " is exhausted and no approved alternative has verified room."
+	default:
+		out.Reason = "approved_choice"
+		out.Detail = "First approved choice supported by saved local discovery: " + preferred.detail() + "."
+		if preferred.state == quotaConstrained {
+			out.Detail += " No approved alternative has verified subscription headroom."
+		}
+	}
+	if len(rejected) > 0 {
+		out.Detail += " Skipped: " + strings.Join(rejected, "; ") + "."
+	}
 	return out, nil
 }
 
-func assessCatalog(ctx context.Context, harness domain.AgentHarness, lookup CatalogLookup) (previewCatalog, error) {
+func assessCatalog(ctx context.Context, harness domain.AgentHarness, lookup CatalogLookup) previewCatalog {
 	if lookup == nil {
-		return previewCatalog{unavailable: "no saved model catalog available"}, nil
+		return previewCatalog{unavailable: "no saved model catalog available"}
 	}
 	snapshot, found, err := lookup(ctx, harness)
-	if ctx.Err() != nil {
-		return previewCatalog{}, ctx.Err()
-	}
 	if err != nil {
-		return previewCatalog{}, errors.Errorf("%w for %s: %w", ErrCatalogLookup, harness, err)
+		return previewCatalog{unavailable: "saved model catalog could not be read"}
 	}
 	status := previewCatalog{snapshot: snapshot}
 	switch {
@@ -137,7 +184,7 @@ func assessCatalog(ctx context.Context, harness domain.AgentHarness, lookup Cata
 		(snapshot.LastSuccessAt == nil || snapshot.LastSuccessAt.IsZero()):
 		status.unavailable = "no successful saved model discovery yet"
 	}
-	return status, nil
+	return status
 }
 
 func previewChoice(catalog ports.AgentModelCatalog, choice Choice, higher bool) (effort, reason string) {

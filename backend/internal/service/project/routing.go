@@ -21,13 +21,16 @@ func (m *Service) PreviewRoute(ctx context.Context, id domain.ProjectID, input s
 	default:
 		return smartrouting.PreviewResult{}, apierr.Invalid("INVALID_ROUTING_EFFORT_HINT", "effortHint must be normal or higher", nil)
 	}
-	result, err := smartrouting.Preview(ctx, row.Path, input, m.routingCatalog)
+	sources := smartrouting.PreviewSources{Catalog: m.routingCatalog, Now: m.clock()}
+	if m.routingQuota != nil {
+		sources.Quota = func(ctx context.Context, harness domain.AgentHarness) (*domain.AgentAccountLimits, string) {
+			return m.routingQuota(ctx, harness, row.Config.Env)
+		}
+	}
+	result, err := smartrouting.Preview(ctx, row.Path, input, sources)
 	if err != nil {
 		if ctx.Err() != nil {
 			return smartrouting.PreviewResult{}, ctx.Err()
-		}
-		if errors.Is(err, smartrouting.ErrCatalogLookup) {
-			return smartrouting.PreviewResult{}, apierr.InternalCause("ROUTING_CATALOG_READ_FAILED", "Failed to read the saved model catalog", err)
 		}
 		return smartrouting.PreviewResult{}, apierr.Invalid("ROUTING_POLICY_UNREADABLE", err.Error(), nil)
 	}

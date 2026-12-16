@@ -38530,6 +38530,7 @@ components:
           - project_defaults
           - no_eligible_choice
           - approved_choice
+          - subscription_headroom
           type: string
       required:
       - reason

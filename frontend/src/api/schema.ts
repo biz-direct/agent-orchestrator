@@ -13334,7 +13334,7 @@ export interface components {
             detail: string;
             effectiveEffort?: string;
             /** @enum {string} */
-            reason: "manual_override" | "unknown_explicit_category" | "project_defaults" | "no_eligible_choice" | "approved_choice";
+            reason: "manual_override" | "unknown_explicit_category" | "project_defaults" | "no_eligible_choice" | "approved_choice" | "subscription_headroom";
         };
         RoutingCategory: {
             builtIn: boolean;
