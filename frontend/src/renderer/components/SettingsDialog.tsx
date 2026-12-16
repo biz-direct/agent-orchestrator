@@ -1,7 +1,7 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { settingsSurface, type UiSurface } from "../lib/ui-surfaces";
 import type { AppIcon } from "./icons";
-import { Bot, Box, FolderGit2, KeyRound, Loader2, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
+import { Bot, Box, FolderGit2, KeyRound, Loader2, MonitorCog, Route, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../lib/bridge";
@@ -21,6 +21,7 @@ import type { ProjectPromptValues } from "./ProjectSettingsEditor";
 import { ProjectSettingsForm, type ProjectSettingsSaveState, type ProjectSettingsSection as ProjectFormSection } from "./ProjectSettingsForm";
 import { CloudProjectScriptsSettings, ProjectScriptsSettings } from "./ProjectScriptsSettings";
 import { ProjectInstructionsSettings } from "./ProjectInstructionsSettings";
+import { ProjectRoutingSettings } from "./ProjectRoutingSettings";
 import { CloudProjectInstructionsSettings, CloudProjectRepositoriesSettings } from "./CloudProjectLayoutSettings";
 import { CloudProjectSharingSettings } from "./CloudProjectSharingSettings";
 import { cloudProjectSettingsQueryKey } from "./CloudProjectSettingsForm";
@@ -210,6 +211,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	}
 	if (!remoteHostId) projectSections.push({ id: "scripts", label: t("settings.project.scripts"), icon: Wrench });
 	if (!remoteHostId) projectSections.push({ id: "environment", label: t("settings.project.environment"), icon: KeyRound });
+	if (!remoteHostId && !isCloudProjectSettings) projectSections.push({ id: "routing", label: t("settings.routing.title"), icon: Route });
 	// Sharing the whole project, as a session's Share does: only the project's
 	// own organization shares it, and only once WorkOS enables sharing for it.
 	const canShareProject = isCloudProjectSettings && cloudOrgId === offering.org?.id && offering.features?.includes(SHARE_FEATURE) === true;
@@ -459,6 +461,9 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 				return isCloudProjectSettings && cloudOrgId !== undefined
 					? <CloudProjectScriptsSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />
 					: <ProjectScriptsSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} />;
+			}
+			if (displaySettings?.scope === "project" && !remoteHostId && !isCloudProjectSettings && activeProjectSection === "routing") {
+				return <ProjectRoutingSettings projectId={displaySettings.projectId} />;
 			}
 			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "environment") {
 				return isCloudProjectSettings && cloudOrgId !== undefined

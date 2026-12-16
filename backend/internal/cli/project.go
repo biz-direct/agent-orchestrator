@@ -277,6 +277,7 @@ type projectRoutingEditResult struct {
 	Revision         string   `json:"revision"`
 	Changes          []string `json:"changes"`
 	Diff             string   `json:"diff"`
+	Warning          string   `json:"warning,omitempty"`
 }
 
 func routingPath(id string) (string, error) {
@@ -431,6 +432,9 @@ func newProjectRoutingEditCommand(ctx *commandContext) *cobra.Command {
 				fmt.Fprintf(&b, "Dry run; %s not written.\n", result.Path)
 			default:
 				fmt.Fprintf(&b, "Updated %s (revision %s). Review and commit it yourself; nothing was committed or pushed.\n", result.Path, result.Revision)
+			}
+			if result.Warning != "" {
+				fmt.Fprintf(&b, "Warning: %s\n", result.Warning)
 			}
 			for _, change := range result.Changes {
 				fmt.Fprintf(&b, "- %s\n", change)

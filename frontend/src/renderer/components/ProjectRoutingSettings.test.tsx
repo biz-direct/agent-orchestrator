@@ -1,0 +1,104 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, expect, it, vi } from "vitest";
+import { ProjectRoutingSettings } from "./ProjectRoutingSettings";
+import { TooltipProvider } from "./ui/tooltip";
+
+const { getMock, patchMock, putMock } = vi.hoisted(() => ({ getMock: vi.fn(), patchMock: vi.fn(), putMock: vi.fn() }));
+vi.mock("../lib/api-client", () => ({
+	apiClient: { GET: getMock, PATCH: patchMock, PUT: putMock },
+	apiErrorCode: (error: { code?: string }) => error?.code,
+	apiErrorMessage: (error: { message?: string }) => error?.message ?? "request failed",
+}));
+vi.mock("../hooks/useAgentReadinessQuery", () => ({
+	useAgentReadinessQuery: () => ({ data: { agents: [{ id: "codex", label: "Codex", installation: { state: "installed" }, authentication: { state: "authorized" } }] } }),
+}));
+
+const policy = (revision: string) => ({
+	path: ".ao/routing.yaml", exists: true, revision,
+	categories: [
+		{ id: "fast", builtIn: true, description: "Bounded, low-risk work with an obvious check.", choices: [] },
+		{ id: "general", builtIn: true, description: "The default for work without a clear specialist category.", choices: [{ harness: "codex", model: "gpt-6.2-sol" }] },
+	],
+});
+
+const project = { id: "p", name: "Project", config: { defaultBranch: "main", smartRouting: { mode: "on" } } };
+
+beforeEach(() => {
+	putMock.mockReset().mockResolvedValue({ data: { status: "ok", project } });
+	getMock.mockReset().mockImplementation(async (path: string) => {
+		if (path === "/api/v1/projects/{id}") return { data: { status: "ok", project } };
+		if (path === "/api/v1/projects/{id}/routing") return { data: policy("sha256:a") };
+		if (path === "/api/v1/projects/{id}/routing/preview") return { data: { category: "general", categoryReason: "general_default", reason: "approved_choice", candidate: { harness: "codex", model: "gpt-6.2-sol" }, detail: "" } };
+		return { data: { models: [] } };
+	});
+	patchMock.mockReset();
+});
+
+function renderPage() {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return render(<QueryClientProvider client={client}><TooltipProvider><ProjectRoutingSettings projectId="p" /></TooltipProvider></QueryClientProvider>);
+}
+
+it("applies exactly the reviewed dry run", async () => {
+	patchMock.mockImplementation(async (_path: string, { body }: { body: { dryRun?: boolean } }) => ({
+		data: { path: ".ao/routing.yaml", applied: !body.dryRun, previousRevision: "sha256:a", revision: body.dryRun ? "sha256:a" : "sha256:b", changes: ["Changed \"general\" guidance."], diff: "+  description: Tests first\n" },
+	}));
+	renderPage();
+	await userEvent.click(await screen.findByRole("button", { name: "Edit General" }));
+	fireEvent.change(screen.getByLabelText("When to use it"), { target: { value: "Tests first" } });
+	await userEvent.click(screen.getByRole("button", { name: "Review changes" }));
+	expect(await screen.findByText("Changed \"general\" guidance.")).toBeInTheDocument();
+	const reviewed = patchMock.mock.calls[0][1].body;
+	expect(reviewed).toEqual({ action: "update", category: "general", expectedRevision: "sha256:a", description: "Tests first", choices: [{ harness: "codex", model: "gpt-6.2-sol" }], dryRun: true });
+	await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+	await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(2));
+	expect(patchMock.mock.calls[1][1].body).toEqual({ ...reviewed, dryRun: undefined });
+	expect(await screen.findByRole("status")).toHaveTextContent("Updated .ao/routing.yaml");
+});
+
+it("refuses a stale edit in place and rereads the policy", async () => {
+	patchMock.mockResolvedValue({ error: { code: "ROUTING_POLICY_STALE", message: "routing policy changed since it was read" } });
+	renderPage();
+	await userEvent.click(await screen.findByRole("button", { name: "Edit General" }));
+	fireEvent.change(screen.getByLabelText("When to use it"), { target: { value: "Tests first" } });
+	const reads = getMock.mock.calls.filter(([path]) => path === "/api/v1/projects/{id}/routing").length;
+	await userEvent.click(screen.getByRole("button", { name: "Review changes" }));
+	expect(await screen.findByRole("alert")).toHaveTextContent("routing policy changed since it was read");
+	await waitFor(() => expect(getMock.mock.calls.filter(([path]) => path === "/api/v1/projects/{id}/routing").length).toBeGreaterThan(reads));
+});
+
+it("keeps a built-in's custom guidance when only its choices change", async () => {
+	getMock.mockImplementation(async (path: string) => {
+		if (path === "/api/v1/projects/{id}") return { data: { status: "ok", project } };
+		if (path === "/api/v1/projects/{id}/routing") {
+			const state = policy("sha256:a");
+			state.categories[1] = { ...state.categories[1], description: "Tests first" };
+			return { data: state };
+		}
+		if (path === "/api/v1/projects/{id}/routing/preview") return { data: { reason: "project_defaults", detail: "" } };
+		return { data: { models: [] } };
+	});
+	patchMock.mockResolvedValue({ data: { path: ".ao/routing.yaml", applied: false, previousRevision: "sha256:a", revision: "sha256:a", changes: ["Changed \"general\" choices."], diff: "" } });
+	renderPage();
+	await userEvent.click(await screen.findByRole("button", { name: "Edit General" }));
+	expect(screen.getByLabelText("When to use it")).toHaveValue("Tests first");
+	await userEvent.click(screen.getByRole("button", { name: "Remove choice (choice 1)" }));
+	await userEvent.click(screen.getByRole("button", { name: "Review changes" }));
+	await waitFor(() => expect(patchMock).toHaveBeenCalledOnce());
+	expect(patchMock.mock.calls[0][1].body).toEqual({ action: "update", category: "general", expectedRevision: "sha256:a", choices: [], dryRun: true });
+	expect(patchMock.mock.calls[0][1].body).not.toHaveProperty("description");
+});
+
+it("shows the stored mode and saves a change into the whole project config", async () => {
+	renderPage();
+	const mode = await screen.findByRole("button", { name: "Mode" });
+	await waitFor(() => expect(mode).toHaveTextContent("On"));
+	expect(screen.getByText("New workers use the routed model and effort. Manual choices still win.")).toBeInTheDocument();
+	await userEvent.click(mode);
+	await userEvent.click(await screen.findByRole("menuitem", { name: "Preview" }));
+	await waitFor(() => expect(putMock).toHaveBeenCalledOnce());
+	expect(putMock.mock.calls[0][0]).toBe("/api/v1/projects/{id}/config");
+	expect(putMock.mock.calls[0][1].body).toEqual({ config: { defaultBranch: "main", smartRouting: { mode: "preview" } } });
+});

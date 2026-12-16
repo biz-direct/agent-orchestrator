@@ -121,7 +121,7 @@ ao project routing <id> [flags]
 
 ### ao project routing-edit
 
-Add, update, or remove one Smart Routing category. Run it only when the user directs the change; an orchestrator may suggest a category but must not create one on its own. Worker sessions are refused: only the user, or the project's orchestrator session at the user's direction, can edit, and an agent token needs a `manage` grant. The whole result is validated, a file changed since `ao project routing` is refused, and nothing is committed or pushed. Fast and General cannot be removed.
+Add, update, or remove one Smart Routing category. Run it only when the user directs the change; an orchestrator may suggest a category but must not create one on its own. Calls that identify as a worker session are refused: only the user, or the project's orchestrator session at the user's direction, can edit. That is a guard against agents acting alone, not a security boundary; an agent token needs a `manage` grant. The whole result is validated, a file changed since `ao project routing` is refused, and nothing is committed or pushed. Fast and General cannot be removed.
 
 **Syntax:**
 ```
