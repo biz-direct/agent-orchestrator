@@ -212,6 +212,8 @@ export type WorkspaceSession = {
 	 * sessions from before the daemon recorded it.
 	 */
 	roleAgent?: AgentProvider;
+	/** Smart Routing's decision for this worker's launch, when its project routes new workers. */
+	routingDecision?: components["schemas"]["RoutePreviewResult"];
 	/** Reviewer selected for this session; absent means use the project default. */
 	reviewerHarness?: ReviewerHarnessId;
 	/** Per-session reviewer override, including hidden fields preserved across saves. */

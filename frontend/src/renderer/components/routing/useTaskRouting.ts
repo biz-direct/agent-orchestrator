@@ -1,0 +1,71 @@
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import type { components } from "../../../api/schema";
+import { apiClient } from "../../lib/api-client";
+import { apiErrorException } from "../../lib/api-error-exception";
+import type { RouteDecision } from "./RouteExplanation";
+
+type PolicyState = components["schemas"]["RoutingPolicyState"];
+export type SmartRoutingMode = components["schemas"]["SmartRoutingConfig"]["mode"];
+
+/** What New Task knows about Smart Routing for the task being written. */
+export type TaskRouting = {
+	mode: "preview" | "on";
+	/** The category asked for; "" lets the daemon use General. */
+	category: string;
+	chooseCategory: (category: string) => void;
+	categories: string[];
+	/** True once the person picks an agent, model, effort or account: routing is skipped. */
+	manual: boolean;
+	/** The decision a launch with no manual choice would get, once read. */
+	decision?: RouteDecision;
+	/** Why the policy or its preview could not be read. */
+	error?: string;
+};
+
+/**
+ * Smart Routing for a new task. It applies to a local project task on this
+ * computer when the project's mode is Preview or On, and to nothing else: a
+ * Cloud, standalone, remote-host or server-placed task gets undefined.
+ */
+export function useTaskRouting({ projectId, mode, applies, manual }: {
+	projectId?: string;
+	mode?: SmartRoutingMode;
+	applies: boolean;
+	manual: boolean;
+}): TaskRouting | undefined {
+	const [category, setCategory] = useState("");
+	useEffect(() => setCategory(""), [projectId]);
+	const active = applies && Boolean(projectId) && (mode === "preview" || mode === "on");
+	const policy = useQuery({
+		queryKey: ["project-routing", projectId ?? ""],
+		enabled: active,
+		queryFn: async () => {
+			const { data, error } = await apiClient.GET("/api/v1/projects/{id}/routing", { params: { path: { id: projectId ?? "" } } });
+			if (error) throw apiErrorException(error);
+			return data as PolicyState;
+		},
+	});
+	const preview = useQuery({
+		queryKey: ["project-routing-preview", projectId ?? "", "task", policy.data?.revision, category],
+		enabled: active && !manual && policy.isSuccess,
+		queryFn: async () => {
+			const { data, error } = await apiClient.GET("/api/v1/projects/{id}/routing/preview", {
+				params: { path: { id: projectId ?? "" }, query: category ? { category } : {} },
+			});
+			if (error) throw apiErrorException(error);
+			return data as RouteDecision;
+		},
+	});
+	if (!active || (mode !== "preview" && mode !== "on")) return undefined;
+	const failure = policy.error ?? preview.error;
+	return {
+		mode,
+		category,
+		chooseCategory: setCategory,
+		categories: policy.data?.categories.map((item) => item.id) ?? [],
+		manual,
+		decision: manual ? undefined : preview.data,
+		error: failure ? failure.message : undefined,
+	};
+}

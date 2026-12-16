@@ -56,6 +56,8 @@ Use `--category` to request a category explicitly. Unknown suggestions use Gener
 
 Explicit Chat Fast mode or an auto-compaction window also keeps the usual launch. If configured General choices are unavailable, Smart Routing can keep the project default when its subscription has verified room. An unreadable policy still asks for a manual choice in On and reports the policy error.
 
+In the desktop app, **New Task** shows a **Category** picker (General unless you choose another) and one line on what routing will do. In On, the agent, model, and effort pickers show the routed choice, and the line says why. In Preview, the task starts with the project's defaults and the line shows what routing would pick. Choosing an agent, model, effort, or account yourself pins the launch, and routing is skipped. If the policy can't be read, the line shows the error; in On, pick an agent, model, or effort to start the task. A routed worker's **Smart routing** section in its details shows the decision recorded at launch and the reason for it.
+
 ## Edit categories
 
 In the desktop app, open **Project settings → Smart routing** to see the categories, edit one (guidance, ordered agent/model choices, and normal and higher effort from the saved model catalog), and preview a route. Every edit shows the change summary and diff from a dry run before you apply it. The **Mode** row switches the project between Off, Preview and On. You can also ask your orchestrator to add, update, or remove a category, or run the same commands yourself. The orchestrator can suggest a category but changes the policy only when you ask it to.
