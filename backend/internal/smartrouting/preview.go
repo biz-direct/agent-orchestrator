@@ -22,20 +22,21 @@ type PreviewSources struct {
 	Catalog       CatalogLookup
 	Quota         QuotaLookup
 	Now           time.Time
-	WorkerDefault Choice
+	WorkerDefault func(context.Context) Choice
 }
 
 // PreviewInput separates manual pins from category and effort recommendations.
 type PreviewInput struct {
-	Category            string
-	SuggestedCategory   string
-	EffortHint          string
-	Harness             string
-	Model               string
-	Effort              string
-	EffortPinned        bool
-	StartSettingsPinned bool
-	AccountID           string
+	Category             string
+	SuggestedCategory    string
+	EffortHint           string
+	Harness              string
+	Model                string
+	Effort               string
+	EffortPinned         bool
+	StartSettingsPinned  bool
+	AccountID            string
+	WorkerDefaultHarness func(context.Context) domain.AgentHarness
 }
 
 // PreviewResult is the read-only selector's decision.
@@ -67,12 +68,19 @@ func Preview(ctx context.Context, projectRoot string, input PreviewInput, source
 		if err != nil {
 			return PreviewResult{}, err
 		}
-		if out.Category == General && out.Reason == "no_eligible_choice" && sources.Quota != nil && sources.WorkerDefault.Harness != "" {
-			limits, unavailable := sources.Quota(ctx, sources.WorkerDefault.Harness)
+		if out.Category == General && out.Reason == "no_eligible_choice" && sources.Quota != nil && sources.WorkerDefault != nil {
+			worker := sources.WorkerDefault(ctx)
 			if ctx.Err() != nil {
 				return PreviewResult{}, ctx.Err()
 			}
-			if unavailable == "" && assessQuota(limits, sources.WorkerDefault, sources.Now).state == quotaHealthy {
+			if worker.Harness == "" {
+				return out, nil
+			}
+			limits, unavailable := sources.Quota(ctx, worker.Harness)
+			if ctx.Err() != nil {
+				return PreviewResult{}, ctx.Err()
+			}
+			if unavailable == "" && assessQuota(limits, worker, sources.Now).state == quotaHealthy {
 				out.Reason = "project_defaults"
 				out.Detail += " Keep the existing worker defaults; the default subscription has verified room."
 			}

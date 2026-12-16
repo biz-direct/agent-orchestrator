@@ -24,9 +24,37 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
+
+func TestGeneralRoutingFallbackWithUnsetWorkerHarness(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".ao"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	policy := "version: 1\ncategories: [{id: general, choices: [{harness: claude-code, model: opus}]}]\n"
+	if err := os.WriteFile(filepath.Join(root, ".ao", "routing.yaml"), []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	reset := now.Add(time.Hour)
+	svc := project.NewWithDeps(project.Deps{
+		Clock:          func() time.Time { return now },
+		PreferredAgent: func(context.Context) domain.AgentHarness { return domain.HarnessCodex },
+		RoutingQuota: func(_ context.Context, harness domain.AgentHarness, _ map[string]string) (*domain.AgentAccountLimits, string) {
+			if harness != domain.HarnessCodex {
+				t.Fatalf("quota checked for %q, want the preferred worker harness", harness)
+			}
+			return &domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{{UsedPercent: 15, ResetsAt: &reset}}}, ""
+		},
+	})
+	decision, err := svc.PreviewProjectRoute(t.Context(), domain.ProjectRecord{Path: root}, smartrouting.PreviewInput{})
+	if err != nil || decision.Reason != "project_defaults" || decision.Candidate != nil {
+		t.Fatalf("General fallback = %+v, %v", decision, err)
+	}
+}
 
 // newManager builds a Manager over a real, isolated sqlite store cloned from a
 // current migrated template — no in-memory store.

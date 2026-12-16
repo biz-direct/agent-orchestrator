@@ -107,7 +107,7 @@ func TestPreviewGeneralFallsBackOnlyToAHealthyDefault(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := Preview(t.Context(), root, PreviewInput{Category: tc.category}, PreviewSources{
-				Now: now, WorkerDefault: Choice{Harness: domain.HarnessClaudeCode, Model: "opus"},
+				Now: now, WorkerDefault: func(context.Context) Choice { return Choice{Harness: domain.HarnessClaudeCode, Model: "opus"} },
 				Quota: func(context.Context, domain.AgentHarness) (*domain.AgentAccountLimits, string) {
 					if tc.unknown {
 						return nil, ""
