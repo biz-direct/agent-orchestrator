@@ -40,6 +40,8 @@ export function useTaskRouting({ projectId, mode, applies, manual }: {
 	const policy = useQuery({
 		queryKey: ["project-routing", projectId ?? ""],
 		enabled: active,
+		// A refusal from the local daemon (an unreadable policy) is final: say so now.
+		retry: false,
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/projects/{id}/routing", { params: { path: { id: projectId ?? "" } } });
 			if (error) throw apiErrorException(error);
@@ -49,6 +51,8 @@ export function useTaskRouting({ projectId, mode, applies, manual }: {
 	const preview = useQuery({
 		queryKey: ["project-routing-preview", projectId ?? "", "task", policy.data?.revision, category],
 		enabled: active && !manual && policy.isSuccess,
+		// A refusal from the local daemon (an unreadable policy) is final: say so now.
+		retry: false,
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/projects/{id}/routing/preview", {
 				params: { path: { id: projectId ?? "" }, query: category ? { category } : {} },
@@ -66,6 +70,7 @@ export function useTaskRouting({ projectId, mode, applies, manual }: {
 		categories: policy.data?.categories.map((item) => item.id) ?? [],
 		manual,
 		decision: manual ? undefined : preview.data,
-		error: failure ? failure.message : undefined,
+		// The note goes on after the error, so it ends as a sentence.
+		error: failure ? failure.message.trim().replace(/([^.!?])$/, "$1.") : undefined,
 	};
 }
