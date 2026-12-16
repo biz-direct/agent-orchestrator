@@ -33,8 +33,15 @@ type quotaAssessment struct {
 func assessQuota(limits *domain.AgentAccountLimits, choice Choice, now time.Time) quotaAssessment {
 	provider, _ := domain.AgentAccountProviderFor(choice.Harness)
 	if (provider != domain.AgentAccountProviderClaude && provider != domain.AgentAccountProviderCodex) ||
-		limits == nil || limits.Incomplete || limits.FetchedAt.IsZero() ||
+		limits == nil || limits.FetchedAt.IsZero() ||
 		limits.FetchedAt.After(now) || now.Sub(limits.FetchedAt) > domain.AgentAccountReadingTTL {
+		return quotaAssessment{}
+	}
+	overageEnabled := limits.ExtraUsage != nil && limits.ExtraUsage.Enabled
+	if window := reachedQuotaWindow(limits, provider, choice.Model, now); window != "" {
+		return quotaAssessment{state: quotaConstrained, window: window, paidOverage: overageEnabled}
+	}
+	if limits.Incomplete {
 		return quotaAssessment{}
 	}
 
@@ -57,19 +64,42 @@ func assessQuota(limits *domain.AgentAccountLimits, choice Choice, now time.Time
 	if !accountWide || fullest == nil {
 		return quotaAssessment{}
 	}
-	for _, scope := range limits.ReachedScopes {
-		if (domain.AgentAccountLimitWindow{Scope: scope}).AppliesToModel(provider, choice.Model) && fullest.UsedPercent < 100 {
-			return quotaAssessment{}
-		}
-	}
 	window := quotaWindowName(*fullest)
 	if fullest.UsedPercent >= constrainedPercent {
 		return quotaAssessment{
 			state: quotaConstrained, window: window,
-			paidOverage: fullest.UsedPercent == 100 && limits.ExtraUsage != nil && limits.ExtraUsage.Enabled,
+			paidOverage: fullest.UsedPercent == 100 && overageEnabled,
 		}
 	}
 	return quotaAssessment{state: quotaHealthy, window: window}
+}
+
+func reachedQuotaWindow(limits *domain.AgentAccountLimits, provider domain.AgentAccountProvider, model string, now time.Time) string {
+	for _, scope := range limits.ReachedScopes {
+		if !(domain.AgentAccountLimitWindow{Scope: scope}).AppliesToModel(provider, model) {
+			continue
+		}
+		scope = strings.TrimSpace(scope)
+		resetElapsed := false
+		for _, window := range limits.Windows {
+			if !strings.EqualFold(strings.TrimSpace(window.Scope), scope) || window.ResetsAt == nil {
+				continue
+			}
+			if !window.ResetsAt.After(now) {
+				resetElapsed = true
+			} else if window.UsedPercent == 100 {
+				return quotaWindowName(window)
+			}
+		}
+		if resetElapsed {
+			continue
+		}
+		if scope == "" {
+			return "account-wide subscription limit"
+		}
+		return "model-specific subscription limit"
+	}
+	return ""
 }
 
 func quotaWindowName(w domain.AgentAccountLimitWindow) string {

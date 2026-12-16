@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,12 +25,11 @@ func (s *Service) SavedRoutingQuota(ctx context.Context, harness domain.AgentHar
 		return nil, "custom endpoints and model providers are not subscription choices"
 	}
 	keys := routingCredentialKeys(p)
-	for _, key := range append(keys, routingProjectOverrides(p)...) {
-		for name, value := range projectEnv {
-			if (name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key)) && strings.TrimSpace(value) != "" {
-				return nil, "project configuration overrides the subscription login or endpoint"
-			}
-		}
+	projectKeys := slices.Concat(keys, routingProjectOverrides(p))
+	spec, _ := harnessendpoint.Lookup(string(harness))
+	postAccountEnv := spec.WithProjectEnv(nil, projectEnv, runtime.GOOS == "windows")
+	if routingEnvSet(postAccountEnv, projectKeys...) || p == domain.AgentAccountProviderCodex && routingEnvSet(projectEnv, "OPENAI_BASE_URL") {
+		return nil, "project configuration overrides the subscription login or endpoint"
 	}
 	id, err := s.defaultID(ctx, p)
 	if err != nil {
@@ -43,6 +43,9 @@ func (s *Service) SavedRoutingQuota(ctx context.Context, harness domain.AgentHar
 		return nil, "the configured default account bills per token"
 	}
 	if account.Device() {
+		if routingEnvSet(projectEnv, projectKeys...) {
+			return nil, "project configuration overrides the subscription login or endpoint"
+		}
 		override, known := routingDeviceOverride(dataDir, harness, keys)
 		if !known {
 			return nil, ""
@@ -67,6 +70,17 @@ func (s *Service) SavedRoutingQuota(ctx context.Context, harness domain.AgentHar
 		return nil, ""
 	}
 	return r.limits, ""
+}
+
+func routingEnvSet(env map[string]string, keys ...string) bool {
+	for _, key := range keys {
+		for name, value := range env {
+			if (name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key)) && strings.TrimSpace(value) != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func freshRoutingReading(at, now time.Time) bool {

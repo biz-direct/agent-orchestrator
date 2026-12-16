@@ -55,6 +55,35 @@ func TestAssessQuotaRequiresFreshApplicableWindows(t *testing.T) {
 	}
 }
 
+func TestAssessQuotaHonorsFreshCodexExhaustion(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(time.Hour)
+	choice := Choice{Harness: domain.HarnessCodex, Model: "gpt-5.3-codex"}
+	for _, tc := range []struct {
+		name, scope, window string
+		at, reset           time.Time
+		used                float64
+		want                quotaState
+	}{
+		{"reported overall exhaustion", "", "account-wide subscription limit", now, reset, 42, quotaConstrained},
+		{"reported active weekly exhaustion", "", "weekly window", now, reset, 100, quotaConstrained},
+		{"stale report", "", "", now.Add(-6 * time.Minute), reset, 100, quotaUnknown},
+		{"exhausted window reset", "", "", now, now, 100, quotaUnknown},
+		{"different model exhausted", "spark", "", now, reset, 100, quotaUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limits := domain.AgentAccountLimits{
+				FetchedAt: tc.at, Incomplete: true, ReachedScopes: []string{tc.scope},
+				Windows: []domain.AgentAccountLimitWindow{{Scope: tc.scope, UsedPercent: tc.used, ResetsAt: &tc.reset, DurationMinutes: 7 * 24 * 60}},
+			}
+			got := assessQuota(&limits, choice, now)
+			if got.state != tc.want || got.window != tc.window {
+				t.Fatalf("quota = %+v, want state %v and %q", got, tc.want, tc.window)
+			}
+		})
+	}
+}
+
 func TestPreviewUsesSubscriptionHeadroomWithoutRankingPlanSizes(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	reset := now.Add(time.Hour)
@@ -76,13 +105,13 @@ func TestPreviewUsesSubscriptionHeadroomWithoutRankingPlanSizes(t *testing.T) {
 		name, model, reason, detail string
 		codex                       float64
 		codexUnknown, claudeUnknown bool
-		overage, perToken           bool
+		codexReached, perToken      bool
 	}{
 		{"healthy preferred", "sol", "approved_choice", "verified headroom", 90, false, false, false, false},
 		{"configured alternate order", "opus", "subscription_headroom", "session (5h) window", 95, false, false, false, false},
 		{"unknown preferred", "sol", "approved_choice", "quota is unknown", 100, true, false, false, false},
 		{"unknown alternate", "sol", "approved_choice", "No approved alternative", 98, false, true, false, false},
-		{"no paid overage fallback", "", "no_eligible_choice", "paid overage", 100, false, true, true, false},
+		{"explicit Codex exhaustion", "opus", "subscription_headroom", "account-wide subscription limit", 42, false, false, true, false},
 		{"per-token default ineligible", "opus", "approved_choice", "bills per token", 0, false, false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -98,7 +127,10 @@ func TestPreviewUsesSubscriptionHeadroomWithoutRankingPlanSizes(t *testing.T) {
 					}
 					window.UsedPercent = tc.codex
 					limits.Windows = []domain.AgentAccountLimitWindow{window}
-					limits.ExtraUsage = &domain.AgentAccountExtraUsage{Enabled: tc.overage}
+					if tc.codexReached {
+						limits.Incomplete = true
+						limits.ReachedScopes = []string{""}
+					}
 				} else {
 					if tc.claudeUnknown {
 						return nil, ""
@@ -118,5 +150,40 @@ func TestPreviewUsesSubscriptionHeadroomWithoutRankingPlanSizes(t *testing.T) {
 				t.Fatalf("preview = %+v, candidate = %+v, error = %v", got, got.Candidate, err)
 			}
 		})
+	}
+}
+
+func TestPreviewDoesNotRecommendPaidClaudeOverage(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(time.Hour)
+	choices := []Choice{
+		{Harness: domain.HarnessClaudeCode, Model: "opus"},
+		{Harness: domain.HarnessCodex, Model: "sol"},
+	}
+	sources := PreviewSources{
+		Now: now,
+		Catalog: func(_ context.Context, h domain.AgentHarness) (ports.AgentModelCatalog, bool, error) {
+			catalog := ports.AgentModelCatalog{AgentID: string(h)}
+			for _, choice := range choices {
+				if choice.Harness == h {
+					catalog.Models = append(catalog.Models, ports.AgentModelInfo{ID: choice.Model})
+				}
+			}
+			return catalog, true, nil
+		},
+		Quota: func(_ context.Context, h domain.AgentHarness) (*domain.AgentAccountLimits, string) {
+			if h == domain.HarnessClaudeCode {
+				return &domain.AgentAccountLimits{
+					FetchedAt:  now,
+					ExtraUsage: &domain.AgentAccountExtraUsage{Enabled: true},
+					Windows:    []domain.AgentAccountLimitWindow{{UsedPercent: 100, ResetsAt: &reset, DurationMinutes: 300}},
+				}, ""
+			}
+			return nil, ""
+		},
+	}
+	got, err := previewChoices(t.Context(), PreviewResult{Category: General}, choices, false, sources)
+	if err != nil || got.Candidate != nil || got.Reason != "no_eligible_choice" || !strings.Contains(got.Detail, "paid overage") {
+		t.Fatalf("preview = %+v, candidate = %+v, error = %v", got, got.Candidate, err)
 	}
 }

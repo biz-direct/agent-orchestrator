@@ -50,6 +50,19 @@ func TestSavedRoutingQuotaReadsOnlyFreshDefaultSubscription(t *testing.T) {
 				t.Fatalf("no default reading used another account's quota: %+v, %q", limits, why)
 			}
 			svc.readings["default"] = observe(96)
+			homeKey := map[domain.AgentAccountProvider]string{
+				domain.AgentAccountProviderClaude: "CLAUDE_CONFIG_DIR",
+				domain.AgentAccountProviderCodex:  "CODEX_HOME",
+			}[p]
+			homeOverride := map[string]string{homeKey: root + "/project-home"}
+			if limits, why := svc.SavedRoutingQuota(t.Context(), harness, homeOverride, data); limits == nil || why != "" {
+				t.Errorf("saved account should replace the project's home override: %+v, %q", limits, why)
+			}
+			delete(store.defaults, p)
+			if limits, why := svc.SavedRoutingQuota(t.Context(), harness, homeOverride, data); limits != nil || !strings.Contains(why, "project configuration") {
+				t.Errorf("device account should respect the project's home override: %+v, %q", limits, why)
+			}
+			store.defaults[p] = "default"
 			key := map[domain.AgentAccountProvider]string{
 				domain.AgentAccountProviderClaude: "ANTHROPIC_API_KEY",
 				domain.AgentAccountProviderCodex:  "OPENAI_API_KEY",

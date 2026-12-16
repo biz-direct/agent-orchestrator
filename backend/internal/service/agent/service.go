@@ -385,8 +385,14 @@ func (s *Service) SavedModelCatalog(ctx context.Context, harness domain.AgentHar
 		return ports.AgentModelCatalog{}, false, nil
 	}
 	cached, found, err := s.cachedCatalog(ctx, agentID, "")
-	if err != nil || !found {
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.WarnContext(ctx, "failed to read saved model catalog", "harness", harness, "error", err)
+		}
 		return ports.AgentModelCatalog{}, false, err
+	}
+	if !found {
+		return ports.AgentModelCatalog{}, false, nil
 	}
 	return s.gateModels(ctx, agentID, cached.Catalog), true, nil
 }

@@ -110,7 +110,8 @@ categories:
 		}
 	}
 	agents := agentsvc.NewWithDeps(agentsvc.Deps{
-		Cache: store,
+		Cache:  store,
+		Logger: slog.New(slog.NewTextHandler(t.Output(), nil)),
 		ModelGate: func(_ context.Context, id string, catalog ports.AgentModelCatalog) ports.AgentModelCatalog {
 			if id == "claude-code" {
 				for i, model := range catalog.Models {
