@@ -434,7 +434,10 @@ func writeAtomically(ctx context.Context, root *os.Root, data []byte, expected s
 	return flushErr, nil
 }
 
-func syncDir(root *os.Root, name string) error {
+// syncDir is a variable so a test can make a flush fail after the rename.
+var syncDir = syncDirOnDisk
+
+func syncDirOnDisk(root *os.Root, name string) error {
 	if runtime.GOOS == "windows" {
 		return nil
 	}

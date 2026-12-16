@@ -296,3 +296,27 @@ func writePolicy(t *testing.T, root, contents string) {
 		t.Fatal(err)
 	}
 }
+
+func TestEditReportsAnAppliedChangeWhoseFlushFailed(t *testing.T) {
+	var flushed []string
+	syncDir = func(_ *os.Root, name string) error {
+		flushed = append(flushed, name)
+		if name == "." {
+			return errors.New("policy replaced, but flushing . to disk failed: disk gone")
+		}
+		return nil
+	}
+	t.Cleanup(func() { syncDir = syncDirOnDisk })
+	root := t.TempDir()
+	guidance, choices := "Match mockups.", []Choice{{Harness: "codex", Model: "astra"}}
+	result, err := Edit(t.Context(), root, EditInput{Action: EditAdd, Category: "visual-ui", Description: &guidance, Choices: &choices, ExpectedRevision: NoPolicyRevision})
+	if err != nil || !result.Applied || result.Revision == NoPolicyRevision || !strings.Contains(result.Warning, "disk gone") {
+		t.Fatalf("result = %+v %v, want applied with the new revision and a warning", result, err)
+	}
+	if strings.Join(flushed, ",") != ".ao,." {
+		t.Fatalf("flushed %v, want .ao and then the project root it was created in", flushed)
+	}
+	if state, err := ReadState(t.Context(), root); err != nil || state.Revision != result.Revision {
+		t.Fatalf("state = %+v %v, want the reported revision on disk", state, err)
+	}
+}

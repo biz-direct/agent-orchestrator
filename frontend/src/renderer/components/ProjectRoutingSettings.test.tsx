@@ -102,3 +102,17 @@ it("shows the stored mode and saves a change into the whole project config", asy
 	expect(putMock.mock.calls[0][0]).toBe("/api/v1/projects/{id}/config");
 	expect(putMock.mock.calls[0][1].body).toEqual({ config: { defaultBranch: "main", smartRouting: { mode: "preview" } } });
 });
+
+it("returns to editing when Apply finds the policy changed, so the next review uses the new revision", async () => {
+	patchMock.mockImplementation(async (_path: string, { body }: { body: { dryRun?: boolean } }) => body.dryRun
+		? { data: { path: ".ao/routing.yaml", applied: false, previousRevision: "sha256:a", revision: "sha256:a", changes: ["Changed \"general\" guidance."], diff: "" } }
+		: { error: { code: "ROUTING_POLICY_STALE", message: "routing policy changed since it was read" } });
+	renderPage();
+	await userEvent.click(await screen.findByRole("button", { name: "Edit General" }));
+	fireEvent.change(screen.getByLabelText("When to use it"), { target: { value: "Tests first" } });
+	await userEvent.click(screen.getByRole("button", { name: "Review changes" }));
+	await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
+	expect(await screen.findByRole("alert")).toHaveTextContent("routing policy changed since it was read");
+	expect(screen.getByRole("button", { name: "Review changes" })).toBeInTheDocument();
+	expect(screen.getByLabelText("When to use it")).toHaveValue("Tests first");
+});

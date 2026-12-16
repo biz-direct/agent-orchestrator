@@ -54,6 +54,7 @@ import { cn } from "../lib/utils";
 import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { TryCloudNudge } from "./nudges/Nudges";
+import { TaskRoutingCategoryPicker, TaskRoutingNote } from "./routing/TaskRoutingControls";
 
 /**
  * New task as a chat that has no session yet. The first send creates the
@@ -614,6 +615,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 								triggerClassName={TRIGGER_CLASS}
 							/>
 						) : null}
+						{task.routing ? <TaskRoutingCategoryPicker routing={task.routing} disabled={frozen || report} triggerClassName={TRIGGER_CLASS} /> : null}
 						{hostId ? null : <MobileConnected />}
 					</>
 				}
@@ -653,7 +655,13 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 						/>
 					</>
 				))}
-				draftNotice={notice}
+				// A routed task says what routing will do, above any other notice.
+				draftNotice={task.routing && !pending ? (
+					<div className="flex min-w-0 flex-col gap-1">
+						<TaskRoutingNote routing={task.routing} className="px-1" />
+						{notice}
+					</div>
+				) : notice}
 			/>
 			{/* Try Cloud for someone who only works locally: one quiet line at the bottom
 			    that never moves the composer, gone once a task is on its way. */}

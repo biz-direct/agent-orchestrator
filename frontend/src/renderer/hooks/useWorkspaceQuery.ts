@@ -170,6 +170,7 @@ export function toWorkspaceSession(
 		issueId: session.issueId,
 		provider: toAgentProvider(session.harness),
 		roleAgent: session.roleAgent ? toAgentProvider(session.roleAgent) : undefined,
+		...(session.routingDecision ? { routingDecision: session.routingDecision } : {}),
 		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),
 		reviewerConfig: session.reviewerConfig
 			? {
@@ -303,6 +304,7 @@ function toLocalWorkspaceSession(
 		issueId: session.issueId,
 		provider: toAgentProvider(session.harness),
 		roleAgent: session.roleAgent ? toAgentProvider(session.roleAgent) : undefined,
+		...(session.routingDecision ? { routingDecision: session.routingDecision } : {}),
 		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),
 		reviewerConfig: session.reviewerConfig
 			? {

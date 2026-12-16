@@ -30,24 +30,38 @@ export function routingCategoryName(id: string, t: TFunction): string {
 	return id;
 }
 
-export function RouteExplanation({ decision, agentLabel = (id) => id }: { decision: RouteDecision; agentLabel?: (harness: string) => string }) {
-	const { t } = useTranslation();
-	const { candidate, effectiveEffort, categoryReason, category } = decision;
-	const pick = candidate
+/** The routed agent, model and effort, or that none was picked. */
+export function routePickText(decision: RouteDecision, t: TFunction, agentLabel: (harness: string) => string = (id) => id): string {
+	const { candidate, effectiveEffort } = decision;
+	return candidate
 		? t("settings.routing.decision.pick", {
 				agent: agentLabel(candidate.harness),
 				model: candidate.model,
 				effort: effectiveEffort ? formatEffortLabel(effectiveEffort, t) : t("settings.routing.modelDefaultEffort"),
 			})
 		: t("settings.routing.decision.noPick");
+}
+
+/** Why the decision went the way it did, in one or two sentences. */
+export function routeReasonText(decision: RouteDecision, t: TFunction): string {
+	const { categoryReason, category } = decision;
+	const categoryText = categoryReason ? `${t(CATEGORY_REASON_KEYS[categoryReason], { category: routingCategoryName(category ?? "general", t) })} ` : "";
+	return `${categoryText}${t(REASON_KEYS[decision.reason])}`;
+}
+
+/** The daemon's detail, for the reasons where it adds something. */
+export function routeDetailText(decision: RouteDecision): string | undefined {
+	return decision.detail && DETAIL_REASONS.has(decision.reason) ? decision.detail : undefined;
+}
+
+export function RouteExplanation({ decision, agentLabel = (id) => id }: { decision: RouteDecision; agentLabel?: (harness: string) => string }) {
+	const { t } = useTranslation();
+	const detail = routeDetailText(decision);
 	return (
 		<div className="flex min-w-0 flex-col gap-1" data-testid="route-explanation" data-reason={decision.reason}>
-			<p className="text-sm text-foreground">{pick}</p>
-			<p className="text-control text-muted-foreground">
-				{categoryReason ? `${t(CATEGORY_REASON_KEYS[categoryReason], { category: routingCategoryName(category ?? "general", t) })} ` : null}
-				{t(REASON_KEYS[decision.reason])}
-			</p>
-			{decision.detail && DETAIL_REASONS.has(decision.reason) ? <p className="text-pretty text-xs text-passive">{decision.detail}</p> : null}
+			<p className="text-sm text-foreground">{routePickText(decision, t, agentLabel)}</p>
+			<p className="text-control text-muted-foreground">{routeReasonText(decision, t)}</p>
+			{detail ? <p className="text-pretty text-xs text-passive">{detail}</p> : null}
 		</div>
 	);
 }

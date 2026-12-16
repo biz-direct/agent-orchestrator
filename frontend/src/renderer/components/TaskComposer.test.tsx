@@ -157,6 +157,7 @@ vi.mock("../lib/cloud-attachments", async (importOriginal) => ({
 }));
 
 import { resetKeptTaskPreparationsForTests, TaskComposer, useTaskLaunch } from "./TaskComposer";
+import { PIPELINE_CHOICE_NORMAL } from "./chat/PipelinePicker";
 import { CloudCpError } from "../lib/cloud-cp";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
@@ -5589,5 +5590,170 @@ describe("useTaskLaunch compute refusals", () => {
 		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch(() => undefined); });
 		await waitFor(() => expect(task.error).toBe("Your plan's usage limit is reached, and your credits don't cover running past it. Top up to continue."));
 		expect(task.errorAction?.label).toBe("Top up");
+	});
+});
+
+describe("TaskComposer Smart Routing", () => {
+	const previewQueries: Array<Record<string, unknown> | undefined> = [];
+	function routedProject(mode: "on" | "preview", policy: () => Promise<unknown> = async () => ({ data: {
+		path: ".ao/routing.yaml", exists: true, revision: "sha256:a",
+		categories: [{ id: "fast", builtIn: true, description: "", choices: [] }, { id: "general", builtIn: true, description: "", choices: [] }, { id: "visual-ui", builtIn: false, description: "UI", choices: [] }],
+	} })) {
+		previewQueries.length = 0;
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string>; query?: Record<string, unknown> } }) => {
+			if (path.includes("/models")) return { data: { agent: init?.params?.path?.agent ?? "codex", selectionMode: "text", allowCustom: true, refreshRecommended: false, models: [] } };
+			if (path === "/api/v1/projects/{id}/routing") return policy();
+			if (path === "/api/v1/projects/{id}/routing/preview") {
+				const query = init?.params?.query ?? {};
+				previewQueries.push(query);
+				return { data: { category: query.category ?? "general", categoryReason: query.category ? "category_selected" : "general_default", reason: "approved_choice", candidate: { harness: "claude-code", model: "opus-x" }, effectiveEffort: "high" } };
+			}
+			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "codex", agentConfig: { model: "gpt-x" } }, smartRouting: { mode } } } } };
+		});
+		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
+			? { data: { workerId: "worker-1" } }
+			: { data: { taskPreparation: "" } });
+	}
+
+	it("leaves unpinned choices to routing in On, shows the routed pick, and sends the chosen category", async () => {
+		routedProject("on");
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		expect(await screen.findByText(/Smart routing picks Claude Code · opus-x · High\./)).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "claude-code"));
+		await userEvent.click(screen.getByRole("button", { name: "Category: General" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "visual-ui" }));
+		await waitFor(() => expect(previewQueries.at(-1)).toEqual({ category: "visual-ui" }));
+		await userEvent.type(task(), "Tighten onboarding");
+		await waitForTaskReady();
+		await userEvent.click(startTask());
+		await waitFor(() => expect(delegated()).toHaveLength(1));
+		const body = delegated()[0];
+		expect(body.category).toBe("visual-ui");
+		for (const pin of ["agent", "model", "effort", "accountId"]) expect(body).not.toHaveProperty(pin);
+	});
+
+	it("sends the full selection once the person picks an agent, and says routing is skipped", async () => {
+		routedProject("on");
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		await screen.findByText(/Smart routing picks/);
+		await userEvent.click(screen.getByTestId("agent-field"));
+		expect(await screen.findByText("Your agent, model, effort or account choice is used, so Smart routing is skipped.")).toBeInTheDocument();
+		await userEvent.type(task(), "Tighten onboarding");
+		await waitForTaskReady();
+		await userEvent.click(startTask());
+		await waitFor(() => expect(delegated()).toHaveLength(1));
+		expect(delegated()[0].agent).toBeTruthy();
+	});
+
+	it("says a manual choice is needed in On when the routing policy cannot be read, with the reason", async () => {
+		routedProject("on", async () => ({ error: { code: "ROUTING_POLICY_UNREADABLE", message: "routing policy is invalid: version must be 1" } }));
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		const alert = await screen.findByTestId("task-routing-note");
+		await waitFor(() => expect(alert).toHaveTextContent("routing policy is invalid: version must be 1"));
+		expect(alert).toHaveAttribute("role", "alert");
+		expect(alert).toHaveTextContent("Choose an agent, model or effort to start this task.");
+	});
+
+	it("takes Fast mode as a manual choice in On and sends the routed agent, model and effort it showed", async () => {
+		routedProject("on");
+		const routedGet = h.get.getMockImplementation();
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["claude-code", "codex"] } };
+			if (path.includes("/models") && init?.params?.path?.agent === "claude-code") {
+				return { data: { agent: "claude-code", selectionMode: "catalog", allowCustom: true, models: [
+					{ id: "opus-x", label: "Opus X", isDefault: true, supportsFast: true, efforts: ["medium", "high"] },
+				] } };
+			}
+			return routedGet?.(path, init);
+		});
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "proj-1" }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		await waitFor(() => expect(task.agent.value).toBe("claude-code"));
+		await waitFor(() => expect(task.chatModels.find((model) => model.id === "opus-x")?.supportsFast).toBe(true));
+		act(() => task.chooseTurnSettings({ ...task.turnSettings, fastMode: true }));
+		await waitFor(() => expect(task.routing?.manual).toBe(true));
+		expect(task.agent.value).toBe("claude-code");
+		await act(async () => { await task.launch("fast please"); });
+		expect(delegated().at(-1)).toEqual(expect.objectContaining({ agent: "claude-code", model: "opus-x", effort: "high", fastMode: true }));
+	});
+
+	it("keeps the project's defaults on screen in Preview when Fast mode makes the launch manual", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			"proj-1": { lastAgent: "claude-code", agents: { "claude-code": { model: "opus-remembered", mode: "" } } },
+		}));
+		routedProject("preview");
+		const routedGet = h.get.getMockImplementation();
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["claude-code", "codex"] } };
+			if (path.includes("/models") && (init?.params?.path?.agent ?? "codex") === "codex") {
+				return { data: { agent: "codex", selectionMode: "catalog", allowCustom: true, models: [{ id: "gpt-x", label: "GPT X", isDefault: true, supportsFast: true }] } };
+			}
+			return routedGet?.(path, init);
+		});
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "proj-1" }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		await waitFor(() => expect(task.agent.value).toBe("codex"));
+		await waitFor(() => expect(task.chatModels.find((model) => model.id === "gpt-x")?.supportsFast).toBe(true));
+		act(() => task.chooseTurnSettings({ ...task.turnSettings, fastMode: true }));
+		await waitFor(() => expect(task.routing?.manual).toBe(true));
+		expect(task.agent.value).toBe("codex");
+		await act(async () => { await task.launch("fast please"); });
+		expect(delegated().at(-1)).toEqual(expect.objectContaining({ agent: "codex", fastMode: true }));
+	});
+
+	it("does not route a task that runs the project's default workflow, and sends the agent shown", async () => {
+		routedProject("on");
+		const routedGet = h.get.getMockImplementation();
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => path === "/api/v1/projects/{id}/pipelines"
+			? { data: { workflows: [{ id: "ship", valid: true, executable: true }], default: { selection: { mode: "workflow", workflowId: "ship" } } } }
+			: routedGet?.(path, init));
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "proj-1" }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.pipeline.projectDefaultWorkflow).toBe("ship"));
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		expect(task.routing).toBeUndefined();
+		expect(task.agent.value).toBe("codex");
+		await act(async () => { await task.launch("ship it"); });
+		expect(delegated().at(-1)).toEqual(expect.objectContaining({ agent: "codex" }));
+		expect(delegated().at(-1)).not.toHaveProperty("category");
+		// An explicit normal worker is routed again.
+		act(() => task.pipeline.setChoice(PIPELINE_CHOICE_NORMAL));
+		await waitFor(() => expect(task.routing?.mode).toBe("on"));
+	});
+
+	it("counts only a compaction window the launch sends as a manual choice", async () => {
+		routedProject("on");
+		const routedGet = h.get.getMockImplementation();
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["claude-code", "codex"] } };
+			if (path.includes("/models") && init?.params?.path?.agent === "claude-code") {
+				return { data: { agent: "claude-code", selectionMode: "catalog", allowCustom: true, models: [{ id: "opus-x", label: "Opus X", isDefault: true }] } };
+			}
+			return routedGet?.(path, init);
+		});
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "proj-1" }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.agent.value).toBe("claude-code"));
+		await waitFor(() => expect(task.autoCompact).toBeDefined());
+		act(() => task.autoCompact?.onChange("1m"));
+		await waitFor(() => expect(task.routing?.manual).toBe(true));
+		act(() => task.autoCompact?.onChange("off"));
+		await waitFor(() => expect(task.routing?.manual).toBe(false));
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		await act(async () => { await task.launch("routed"); });
+		expect(delegated().at(-1)).not.toHaveProperty("agent");
+	});
+
+	it("shows Preview's recommendation while the launch keeps the project's defaults", async () => {
+		routedProject("preview");
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		expect(await screen.findByText("Starts with the project's defaults. Smart routing would pick Claude Code · opus-x · High.")).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "codex"));
 	});
 });

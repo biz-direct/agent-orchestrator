@@ -78,6 +78,7 @@ import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { SessionPipelineSection } from "./SessionPipelineSection";
 import { SessionUsageSection } from "./SessionUsageSection";
+import { SessionRoutingSection } from "./routing/SessionRoutingSection";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
 import { activatePRTab, closePRTab, deactivatePRTab, openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
@@ -1200,6 +1201,7 @@ const SummaryView = memo(function SummaryView({
 			context={(
 				<>
 					<SessionPipelineSection hostId={hostId} session={session} />
+					<SessionRoutingSection session={session} />
 					<SessionUsageSection hostId={hostId} session={session} />
 				</>
 			)}

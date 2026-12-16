@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "@/components/app-icons";
 import type { components } from "../../../api/schema";
@@ -17,6 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { routingCategoryName } from "./RouteExplanation";
 
 type RoutingChoice = components["schemas"]["RoutingChoice"];
+type KeyedChoice = RoutingChoice & { key: number };
 type RoutingCategory = components["schemas"]["RoutingCategory"];
 type EditRequest = components["schemas"]["RoutingPolicyEditRequest"];
 export type RoutingEditResult = components["schemas"]["RoutingPolicyEditResult"];
@@ -40,7 +41,10 @@ export function RoutingCategoryDialog({ projectId, revision, category, agents, o
 	const [id, setID] = useState(category?.id ?? "");
 	const savedDescription = category?.description ?? "";
 	const [description, setDescription] = useState(savedDescription);
-	const [choices, setChoices] = useState<RoutingChoice[]>(category?.choices ?? []);
+	// Each row keeps a stable key so moving or removing one never hands another its picker state.
+	const nextKey = useRef(0);
+	const keyed = (choice: RoutingChoice): KeyedChoice => ({ ...choice, key: nextKey.current++ });
+	const [choices, setChoices] = useState<KeyedChoice[]>(() => (category?.choices ?? []).map(keyed));
 	const [review, setReview] = useState<{ request: EditRequest; result: RoutingEditResult } | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -59,7 +63,11 @@ export function RoutingCategoryDialog({ projectId, revision, category, agents, o
 		try {
 			const { data, error: apiError } = await apiClient.PATCH("/api/v1/projects/{id}/routing", { params: { path: { id: projectId } }, body: request });
 			if (apiError) {
-				if (apiErrorCode(apiError) === "ROUTING_POLICY_STALE") onStale();
+				if (apiErrorCode(apiError) === "ROUTING_POLICY_STALE") {
+					// Back to the edit step: the next review reads the new revision.
+					setReview(null);
+					onStale();
+				}
 				throw apiErrorException(apiError);
 			}
 			return data as RoutingEditResult;
@@ -135,13 +143,13 @@ export function RoutingCategoryDialog({ projectId, revision, category, agents, o
 								{category?.builtIn ? t("settings.routing.editor.noChoicesBuiltIn") : t("settings.routing.editor.noChoices")}
 							</p> : <ol className="settings-grouped-rows flex flex-col">
 								{choices.map((choice, index) => (
-									<ChoiceRow key={index} index={index} count={choices.length} choice={choice} projectId={projectId} agents={agents}
+									<ChoiceRow key={choice.key} index={index} count={choices.length} choice={choice} projectId={projectId} agents={agents}
 										onChange={(next) => update(index, next)} onMove={(by) => move(index, by)}
 										onRemove={() => setChoices((current) => current.filter((_, i) => i !== index))} />
 								))}
 							</ol>}
 							<div>
-								<Button type="button" variant="ghost" size="sm" onClick={() => setChoices((current) => [...current, { harness: agents[0]?.id ?? "", model: "" }])}>
+								<Button type="button" variant="ghost" size="sm" onClick={() => setChoices((current) => [...current, keyed({ harness: agents[0]?.id ?? "", model: "" })])}>
 									<Plus aria-hidden="true" className="size-icon-sm" />{t("settings.routing.editor.addChoice")}
 								</Button>
 							</div>

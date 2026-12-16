@@ -51,6 +51,8 @@ import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelV
 import { autoCompactKind, ToggleRow } from "./chat/AgentSwitchPicker";
 import { PIPELINE_CHOICE_DEFAULT, PIPELINE_CHOICE_NORMAL } from "./chat/PipelinePicker";
 import { fallbackEffort } from "../lib/effort";
+import { useTaskRouting } from "./routing/useTaskRouting";
+import { TaskRoutingCategoryPicker, TaskRoutingNote } from "./routing/TaskRoutingControls";
 import {
 	buildRankedAgentOptions,
 	DEFAULT_AGENT_PRIORITY_RANK,
@@ -114,6 +116,8 @@ type CreateTaskInput = {
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
 	/** Fork: where the task runs ("local" or a server name); omitted, placement decides. */
 	workerHost?: string;
+	/** Smart Routing category asked for; omitted, the daemon uses General. */
+	category?: string;
 };
 
 const CHAT_PREFLIGHT_CODES = new Set([
@@ -249,6 +253,8 @@ export type LaunchReplay = {
 	pipeline?: components["schemas"]["PipelineSelection"] | null;
 	/** Fork: the "Runs on" pick saved with the send; absent lets placement decide. */
 	workerHost?: string;
+	/** The Smart Routing category saved with the send. */
+	category?: string;
 };
 
 /**
@@ -500,7 +506,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 						projectId: input.projectId,
 						brief: input.brief,
 						...(input.branch ? { branch: input.branch } : {}),
-						agent: input.agent,
+						// Left out, the daemon routes the task or uses the project's agent.
+						...(input.agent ? { agent: input.agent } : {}),
 						...(input.model ? { model: input.model } : {}),
 						...(input.effort !== undefined ? { effort: input.effort } : {}),
 						...(input.mode ? { mode: input.mode } : {}),
@@ -512,6 +519,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 						...(input.fastMode ? { fastMode: true } : {}),
 						...(input.autoCompactWindow ? { autoCompactWindow: input.autoCompactWindow } : {}),
 						...(input.workerHost ? { workerHost: input.workerHost } : {}),
+						...(input.category ? { category: input.category } : {}),
 					},
 				});
 				if (error) {
@@ -695,6 +703,42 @@ export function useTaskLaunch({ projectId, hostId }: {
 			: effectivePipelineChoice === PIPELINE_CHOICE_NORMAL
 				? { mode: "normal_worker" }
 				: { mode: "workflow", workflowId: effectivePipelineChoice };
+	const runsWorkflow = pipelineSelection ? pipelineSelection.mode === "workflow" : projectDefaultWorkflow !== undefined;
+	// Whether the launch sends Fast mode or a compaction window. Those values
+	// depend on the model shown, which routing sets, so this follows them a
+	// render later rather than feeding back into routing in the same one.
+	const [startSettingsSent, setStartSettingsSent] = useState(false);
+	// Smart Routing (#208): a local project task on this computer whose project
+	// routes new workers. Until the person picks an agent, model, effort or
+	// account, the launch leaves all four out so the daemon can route it.
+	const routing = useTaskRouting({
+		projectId,
+		mode: projectQuery.data?.config?.smartRouting?.mode,
+		// The daemon does not route a workflow pipeline, picked or the project default.
+		applies: !hostId && !isCloudProject && !isStandalone && (workerHostPick === undefined || workerHostPick === "local") &&
+			!runsWorkflow,
+		// The daemon also takes a Fast mode or compaction window the launch sends as a manual pin.
+		manual: agentTouched || modelTouched || effortTouched || Object.values(accountPicks).some(Boolean) || startSettingsSent,
+	});
+	const routingOmitsPins = Boolean(routing && !routing.manual);
+	// In On, the pickers show what routing picked, since that is what launches.
+	const liveRoutedPick = routing?.mode === "on" && routingOmitsPins && routing.decision?.candidate
+		? { ...routing.decision.candidate, effort: routing.decision.effectiveEffort ?? "" }
+		: undefined;
+	// A manual choice that leaves agent, model and effort alone (an account,
+	// Fast mode, a compaction window) keeps the routed pick on screen and sends
+	// it, rather than swapping in a remembered one the person never saw.
+	const heldRoutedPick = useRef<typeof liveRoutedPick>(undefined);
+	if (routing?.mode !== "on" || agentTouched || modelTouched || effortTouched) heldRoutedPick.current = undefined;
+	else if (liveRoutedPick) heldRoutedPick.current = liveRoutedPick;
+	const routedPick = liveRoutedPick ?? (routing?.manual ? heldRoutedPick.current : undefined);
+	// While routing applies, defaults come from routing or the project, never a
+	// remembered pick, until the person picks an agent, model or effort. Fast
+	// mode, a compaction window or an account keeps what is on screen.
+	const routingDefaults = routing !== undefined && !agentTouched && !modelTouched && !effortTouched;
+	// A project task waits for its project read; a routed one also waits for
+	// the route it will take, so the launch matches what the pickers show.
+	const routingSettled = !routing || routing.manual || routing.error !== undefined || routing.decision !== undefined;
 	const { settings, error: settingsError } = useSettings(hostId);
 	// The composer preselects the agent and model a spawn would actually use
 	// instead of parking the controls on a "default" label the user has to
@@ -737,7 +781,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const rememberedAgentIsAvailable = Boolean(
 		availableAgents?.some((candidate) => candidate.id === rememberedAgent && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
 	);
-	const defaultWorkerAgent = rememberedAgentIsAvailable ? rememberedAgent : configuredDefaultAgent;
+	// Routing launches what it picks, or the project's own default, never a remembered pick.
+	const defaultWorkerAgent = routedPick ? routedPick.harness
+		: !routingDefaults && rememberedAgentIsAvailable ? rememberedAgent : configuredDefaultAgent;
 	const selectedAgent = agent || defaultWorkerAgent;
 	const accountProvider = agentAccountProviderFor(selectedAgent);
 	const accountId = accountProvider && !isCloudProject ? accountPicks[accountProvider] : undefined;
@@ -1051,7 +1097,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const catalogPick = isCloudProject ? "" : catalogDefaultOption || selectableModels[0]?.id || "";
 	// The user's pick for this project and agent, else the project's worker
 	// model, else the model its Cloud orchestrator runs now.
-	const defaultModelForSelectedAgent =
+	const routedHere = routedPick && routedPick.harness === selectedAgent ? routedPick : undefined;
+	const defaultModelForSelectedAgent = routingDefaults
+		? (routedHere && !catalogUsesModes ? routedHere.model : "") ||
+			(projectModelIsValid ? projectModelForSelectedAgent : "") ||
+			(catalogUsesModes ? "" : catalogDefaultOption || catalogPick)
+		:
 		(rememberedModelIsValid ? rememberedModel : "") ||
 		(projectModelIsValid ? projectModelForSelectedAgent : "") ||
 		(orchestratorModelIsValid ? orchestratorModelForSelectedAgent : "") ||
@@ -1059,7 +1110,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(catalogUsesModes ? "" : catalogDefaultOption) ||
 		claudeFallbackOption ||
 		(catalogUsesModes ? "" : catalogPick);
-	const defaultModeForSelectedAgent =
+	const defaultModeForSelectedAgent = routingDefaults
+		? (routedHere && catalogUsesModes ? routedHere.model : "") ||
+			(isConcreteModelID(projectModeForSelectedAgent) ? projectModeForSelectedAgent : "") ||
+			(catalogUsesModes ? catalogPick : "")
+		:
 		(rememberedModeIsValid ? rememberedMode : "") ||
 		(isConcreteModelID(projectModeForSelectedAgent) && !isCloudProject ? projectModeForSelectedAgent : "") ||
 		(catalogUsesModes && isConcreteModelID(lastUsedOption) ? lastUsedOption : "") ||
@@ -1095,6 +1150,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const requestedAutoCompact = compactKind && (compactKind === "window" ? autoCompactWindow !== "off" : autoCompactWindow === "off")
 		? autoCompactWindow
 		: undefined;
+	const sendsStartSettings = Boolean(requestedFast || requestedAutoCompact);
+	useEffect(() => setStartSettingsSent(sendsStartSettings), [sendsStartSettings]);
 	// An effort the user chose for this project and agent. A Cloud project's
 	// saved before choices were marked may never have been chosen (a launch
 	// saved the level shown), so it applies only where nothing else names one.
@@ -1120,11 +1177,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const effortWithSelectedModel = projectModelIsValid && selectedModel === projectModelForSelectedAgent
 		? projectEffortForSelectedAgent || orchestratorEffort
 		: orchestratorEffort || projectEffortForSelectedAgent;
-	const defaultEffortForSelectedAgent = rememberedEffortIsExplicit
+	const defaultEffortForSelectedAgent = routingDefaults
+		? routedHere?.effort || projectEffortForSelectedAgent || ""
+		: rememberedEffortIsExplicit
 		? (rememberedConfigForSelectedAgent?.effort ?? "")
 		: effortWithSelectedModel || unmarkedRememberedEffort;
 	// The effort shown comes from what this project remembers, so a launch sends it as a choice.
-	const effortFromPreference = rememberedEffortIsExplicit || (!effortWithSelectedModel && unmarkedRememberedEffort !== "");
+	// A held routed effort is sent as shown, like a remembered choice.
+	const effortFromPreference = routedPick !== undefined && routing?.manual ? Boolean(routedPick.effort) : !routingDefaults && (rememberedEffortIsExplicit || (!effortWithSelectedModel && unmarkedRememberedEffort !== ""));
 	// A model Cloud's catalog lists takes only the levels it reports: Claude
 	// refuses a turn whose effort its model does not offer (Haiku offers none).
 	// Any other model that reports no levels, such as one the catalog does not
@@ -1205,6 +1265,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 		: effortTouched || effortFromPreference
 			? !effectiveEffort || effectiveEffort === implicitEffort ? undefined : effectiveEffort
 			: aoDefaultEffort;
+	// What the launch sends: everything shown, unless Smart Routing chooses.
+	const sentAgent = routingOmitsPins ? undefined : selectedAgent || undefined;
+	const sentModel = routingOmitsPins ? undefined : requestedModel;
+	const sentEffort = routingOmitsPins ? undefined : requestedEffort;
+	const sentAccountId = routingOmitsPins ? undefined : accountId;
 	const effortAvailability: EffortAvailability = requiresTuiFallback
 		? "launch-unavailable"
 		: !effortModel || effortModel.efforts === undefined
@@ -1264,6 +1329,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		selectedAgent !== "" &&
 		(!hostId || Boolean(agentCatalog?.agents.some((candidate) => candidate.id === selectedAgent && isLaunchableAgent(candidate)))) &&
 		(isCloudProject || isStandalone || projectQuery.data !== undefined) &&
+		routingSettled &&
 		(!hostId || (agentsQuery.isSuccess && settings !== undefined)) &&
 		// Cloud refuses a model the account's own list lacks (MODEL_UNAVAILABLE),
 		// so the picker's warning asks for another before a send.
@@ -1428,15 +1494,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 					fastMode: replay.fastMode,
 					autoCompactWindow: replay.autoCompactWindow,
 				} : {
-					agent: selectedAgent ? (selectedAgent as CreateTaskInput["agent"]) : undefined,
-					model: requestedModel,
+					agent: sentAgent as CreateTaskInput["agent"],
+					model: sentModel,
 					// Only explicit Codex picks set this; agent changes reset it, and TUI retries preserve it.
-					effort: requestedEffort,
+					effort: sentEffort,
 					// The local daemon applies the default session mode itself; the control
 					// plane has none, so a cloud task carries it.
 					mode: interfaceMode ?? (isCloudProject ? settings?.defaultSessionMode : undefined),
 					approvalMode: requestedApproval ?? launchApproval,
-					accountId,
+					accountId: sentAccountId,
 					fastMode: requestedFast,
 					autoCompactWindow: requestedAutoCompact,
 				}),
@@ -1448,6 +1514,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					? replay.pipeline ?? undefined
 					: startableWorkflows.length > 0 ? pipelineSelection : undefined,
 				workerHost: replay ? replay.workerHost : workerHost,
+				category: replay ? replay.category : routing?.category || undefined,
 			};
 			const { taskPreparation: _, attachments: _attachments, ...requestPayload } = request;
 			const payload = JSON.stringify({ ...requestPayload, attachmentIds: attachments.map((attachment) => attachment.id) });
@@ -1715,12 +1782,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 		launchFallback,
 		// What a plain send would request right now, to save alongside a send.
 		launchSnapshot: (): LaunchReplay => ({
-			agent: selectedAgent || undefined,
-			model: requestedModel,
-			effort: requestedEffort,
+			agent: sentAgent,
+			model: sentModel,
+			effort: sentEffort,
 			approvalMode: launchApproval,
 			mode: submitMode,
-			accountId,
+			accountId: sentAccountId,
+			...(routing?.category ? { category: routing.category } : {}),
 			fastMode: requestedFast,
 			autoCompactWindow: requestedAutoCompact,
 			pipeline: startableWorkflows.length > 0 ? pipelineSelection ?? null : null,
@@ -1753,6 +1821,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 			pipeline: startableWorkflows.length > 0 && pipelineSelection !== undefined,
 		} : undefined,
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
+		/** Smart Routing for this task; undefined where it does not apply. */
+		routing: routing ? { ...routing, bypassesApprovals: launchApproval === "bypass-permissions" } : undefined,
 		error,
 		status,
 		errorAction: errorAction === "install-agent" ? {
@@ -1948,8 +2018,17 @@ export function TaskComposer({
 		<TaskComposerView
 			autoFocusPrompt={autoFocusTitle}
 			canSubmit={task.canSubmit}
-			context={
-				task.pipeline.startableWorkflows.length > 0 ? (
+			context={task.routing || task.pipeline.startableWorkflows.length > 0 ? (<>
+				{task.routing ? (
+					<div className="flex flex-col gap-1 px-4 pt-3">
+						<div className="flex items-center justify-between gap-2 text-xs text-settings-muted">
+							<span>{t("newTask.routing.category")}</span>
+							<TaskRoutingCategoryPicker routing={task.routing} disabled={task.isSubmitting} />
+						</div>
+						<TaskRoutingNote routing={task.routing} />
+					</div>
+				) : null}
+				{task.pipeline.startableWorkflows.length > 0 ? (
 					<div className="flex items-center justify-between gap-2 px-4 pt-3 text-xs text-settings-muted">
 						<span>{t("newTask.pipeline.label")}</span>
 						<SettingsOptionMenu
@@ -1970,8 +2049,8 @@ export function TaskComposer({
 							menuAlign="end"
 						/>
 					</div>
-				) : undefined
-			}
+				) : null}
+			</>) : undefined}
 			onPromptChange={handlePromptChange}
 			labels={{
 				addFile: t("newTask.addFile"),
