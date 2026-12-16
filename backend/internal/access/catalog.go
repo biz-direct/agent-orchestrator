@@ -107,11 +107,13 @@ var catalog = []Action{
 	everyProject("project.list", LevelRead, http.MethodGet, "/api/v1/projects"),
 	onProject("project.get", LevelRead, http.MethodGet, ""),
 	onProject("project.route-preview", LevelRead, http.MethodGet, "/routing/preview"),
+	onProject("project.routing", LevelRead, http.MethodGet, "/routing"),
 
 	everyProject("project.add", LevelOperate, http.MethodPost, "/api/v1/projects"),
 	onProject("project.update", LevelManage, http.MethodPut, ""),
 	onProject("project.configure", LevelManage, http.MethodPut, "/config"),
 	onProject("project.instructions", LevelManage, http.MethodPatch, "/instructions"),
+	onProject("project.routing-edit", LevelManage, http.MethodPatch, "/routing"),
 	onProject("project.remove", LevelManage, http.MethodDelete, ""),
 
 	everyProject("pr.merge", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/merge"),

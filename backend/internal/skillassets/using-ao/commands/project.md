@@ -102,6 +102,54 @@ ao project get agent-orchestrator
 
 ---
 
+### ao project routing
+
+Show a project's Smart Routing categories (`.ao/routing.yaml` in the registered project root) and the revision an edit needs.
+
+**Syntax:**
+```
+ao project routing <id> [flags]
+```
+
+**Flags:**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--json` | Output the policy as JSON | - |
+
+---
+
+### ao project routing-edit
+
+Add, update, or remove one Smart Routing category. Run it only when the user directs the change; an orchestrator may suggest a category but must not create one on its own. Worker sessions are refused: only the user, or the project's orchestrator session at the user's direction, can edit, and an agent token needs a `manage` grant. The whole result is validated, a file changed since `ao project routing` is refused, and nothing is committed or pushed. Fast and General cannot be removed.
+
+**Syntax:**
+```
+ao project routing-edit <id> <add|update|remove> <category> --revision <rev> [flags]
+```
+
+**Flags:**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--revision string` | Policy revision from `ao project routing <id>` | Required |
+| `--description string` | Guidance for when to use the category; empty restores a built-in default | - |
+| `--choice stringArray` | Approved choice `harness=<id>,model=<id>[,effort=<id>][,higherEffort=<id>]`, repeatable in order; replaces all choices | - |
+| `--clear-choices` | Remove a built-in category's choices so it uses the defaults | - |
+| `--dry-run` | Validate and show the change without writing it | - |
+| `--json` | Output the result as JSON | - |
+
+**Examples:**
+
+```bash
+# Show the change, then apply it after the user agrees
+ao project routing-edit agent-orchestrator add visual-ui --revision sha256:... \
+  --description "Match a mockup or improve layout and interaction." \
+  --choice harness=codex,model=gpt-6.3-astra,effort=low,higherEffort=medium --dry-run
+```
+
+---
+
 ### ao project rm
 
 Remove a registered project. Aliases: `rm`, `remove`, `delete`.

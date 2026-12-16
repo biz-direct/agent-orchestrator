@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -31,4 +32,73 @@ func (m *Service) PreviewRoute(ctx context.Context, id domain.ProjectID, input s
 		return smartrouting.PreviewResult{}, apierr.Invalid("ROUTING_POLICY_UNREADABLE", err.Error(), nil)
 	}
 	return result, nil
+}
+
+// RoutingPolicy reads the registered project's policy with the revision an edit must name.
+func (m *Service) RoutingPolicy(ctx context.Context, id domain.ProjectID) (smartrouting.PolicyState, error) {
+	row, err := m.activeProject(ctx, id)
+	if err != nil {
+		return smartrouting.PolicyState{}, err
+	}
+	state, err := smartrouting.ReadState(ctx, row.Path)
+	if err != nil {
+		return smartrouting.PolicyState{}, routingPolicyError(ctx, err)
+	}
+	return state, nil
+}
+
+// EditRoutingPolicy applies one user-directed category change to the registered project's policy.
+func (m *Service) EditRoutingPolicy(ctx context.Context, id domain.ProjectID, in smartrouting.EditInput) (smartrouting.EditResult, error) {
+	row, err := m.activeProject(ctx, id)
+	if err != nil {
+		return smartrouting.EditResult{}, err
+	}
+	if err := m.authorizeRoutingEdit(ctx, id); err != nil {
+		return smartrouting.EditResult{}, err
+	}
+	result, err := smartrouting.Edit(ctx, row.Path, in)
+	if err != nil {
+		return smartrouting.EditResult{}, routingPolicyError(ctx, err)
+	}
+	return result, nil
+}
+
+type sessionGetter interface {
+	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+}
+
+func (m *Service) authorizeRoutingEdit(ctx context.Context, project domain.ProjectID) error {
+	who := access.CallerFrom(ctx)
+	if who.Kind != access.CallerSession {
+		return nil
+	}
+	refused := apierr.Forbidden("ROUTING_EDIT_REQUIRES_USER",
+		"Only the user, or this project's orchestrator at the user's direction, can change Smart Routing categories")
+	getter, ok := m.store.(sessionGetter)
+	if !ok {
+		return refused
+	}
+	session, found, err := getter.GetSession(ctx, domain.SessionID(who.ID))
+	if err != nil {
+		return apierr.InternalCause("SESSION_LOAD_FAILED", "Failed to load the calling session", err)
+	}
+	if !found || session.Kind != domain.KindOrchestrator || session.ProjectID != project {
+		return refused
+	}
+	return nil
+}
+
+func routingPolicyError(ctx context.Context, err error) error {
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, smartrouting.ErrStaleRevision):
+		return apierr.Conflict("ROUTING_POLICY_STALE", err.Error(), nil)
+	case errors.Is(err, smartrouting.ErrInvalidEdit):
+		return apierr.Invalid("ROUTING_POLICY_EDIT_INVALID", err.Error(), nil)
+	case errors.Is(err, smartrouting.ErrUnreadablePolicy):
+		return apierr.Invalid("ROUTING_POLICY_UNREADABLE", err.Error(), nil)
+	default:
+		return apierr.InternalCause("ROUTING_POLICY_WRITE_FAILED", "Failed to update the routing policy", err)
+	}
 }

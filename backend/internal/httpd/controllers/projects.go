@@ -38,6 +38,8 @@ func (c *ProjectsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Post("/projects/initialize", c.initialize)
 	r.Get("/projects/{id}", c.get)
 	r.Get("/projects/{id}/routing/preview", c.previewRoute)
+	r.Get("/projects/{id}/routing", c.routingPolicy)
+	r.Patch("/projects/{id}/routing", c.editRoutingPolicy)
 	r.Put("/projects/{id}", c.updateSettings)
 	r.Put("/projects/{id}/config", c.setConfig)
 	r.Get("/projects/{id}/orchestrator-rules-file", c.previewOrchestratorRulesFile)
@@ -46,6 +48,37 @@ func (c *ProjectsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Delete("/projects/{id}/permissions", c.forgetPermissions)
 	r.Patch("/projects/{id}/instructions", c.setInstructions)
 	r.Delete("/projects/{id}", c.remove)
+}
+
+func (c *ProjectsController) routingPolicy(w http.ResponseWriter, r *http.Request) {
+	if c.Mgr == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/projects/{id}/routing")
+		return
+	}
+	state, err := c.Mgr.RoutingPolicy(r.Context(), projectID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, state)
+}
+
+func (c *ProjectsController) editRoutingPolicy(w http.ResponseWriter, r *http.Request) {
+	if c.Mgr == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/projects/{id}/routing")
+		return
+	}
+	var in smartrouting.EditInput
+	if err := decodeJSONStrict(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	result, err := c.Mgr.EditRoutingPolicy(r.Context(), projectID(r), in)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
 }
 
 func (c *ProjectsController) previewRoute(w http.ResponseWriter, r *http.Request) {

@@ -202,6 +202,8 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao project add":                            {},
 	"ao project rm":                             {},
 	"ao project route-preview":                  {},
+	"ao project routing":                        {},
+	"ao project routing-edit":                   {},
 	"ao project set-config":                     {},
 	"ao hosts":                                  {},
 	"ao login":                                  {},

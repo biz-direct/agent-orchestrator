@@ -340,6 +340,14 @@ func (f *fakeProjectManager) PreviewAgentRulesFile(context.Context, domain.Proje
 	return projectsvc.OrchestratorRulesFilePreview{}, nil
 }
 
+func (f *fakeProjectManager) RoutingPolicy(context.Context, domain.ProjectID) (smartrouting.PolicyState, error) {
+	return smartrouting.PolicyState{}, nil
+}
+
+func (f *fakeProjectManager) EditRoutingPolicy(context.Context, domain.ProjectID, smartrouting.EditInput) (smartrouting.EditResult, error) {
+	return smartrouting.EditResult{}, nil
+}
+
 func (f *fakeProjectManager) PreviewRoute(context.Context, domain.ProjectID, smartrouting.PreviewInput) (smartrouting.PreviewResult, error) {
 	return smartrouting.PreviewResult{}, nil
 }

@@ -3388,6 +3388,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/routing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the project's Smart Routing categories and the revision an edit must name */
+        get: operations["getProjectRoutingPolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Add, update, or remove one Smart Routing category at the user's direction; refuses stale or invalid results and never commits */
+        patch: operations["editProjectRoutingPolicy"];
+        trace?: never;
+    };
     "/api/v1/projects/{id}/routing/preview": {
         parameters: {
             query?: never;
@@ -13317,6 +13335,49 @@ export interface components {
             effectiveEffort?: string;
             /** @enum {string} */
             reason: "manual_override" | "unknown_explicit_category" | "project_defaults" | "no_eligible_choice" | "approved_choice";
+        };
+        RoutingCategory: {
+            builtIn: boolean;
+            choices: components["schemas"]["RoutingChoice"][];
+            description: string;
+            id: string;
+        };
+        RoutingChoice: {
+            effort?: string;
+            harness: string;
+            higherEffort?: string;
+            model: string;
+        };
+        RoutingPolicyEditRequest: {
+            /**
+             * @description add a project category, update a category's description or choices, or remove a project category.
+             * @enum {string}
+             */
+            action: "add" | "update" | "remove";
+            /** @description Category ID. */
+            category: string;
+            /** @description Replacement ordered choices. Empty clears a built-in's choices. */
+            choices?: null | components["schemas"]["RoutingChoice"][];
+            /** @description New guidance for when to use the category. Empty restores a built-in default. */
+            description?: null | string;
+            /** @description Validate and return the change without writing it. */
+            dryRun?: boolean;
+            /** @description Revision from the policy read; a changed file refuses the edit. */
+            expectedRevision: string;
+        };
+        RoutingPolicyEditResult: {
+            applied: boolean;
+            changes: string[];
+            diff: string;
+            path: string;
+            previousRevision: string;
+            revision: string;
+        };
+        RoutingPolicyState: {
+            categories: components["schemas"]["RoutingCategory"][];
+            exists: boolean;
+            path: string;
+            revision: string;
         };
         SaveMediaArtifactRequest: {
             /** @description Name for the file. Characters a file system refuses are replaced. */
@@ -27811,6 +27872,137 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getProjectRoutingPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingPolicyState"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    editProjectRoutingPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoutingPolicyEditRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingPolicyEditResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

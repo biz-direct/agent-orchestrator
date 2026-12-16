@@ -1,6 +1,6 @@
 # Smart Routing policy
 
-Smart Routing is in development. You can preview a project's routing decision. Worker and reviewer launches do not use the policy yet.
+Smart Routing is in development. You can preview a project's routing decision and edit its categories. Worker and reviewer launches do not use the policy yet.
 
 ## Project file
 
@@ -28,7 +28,7 @@ categories:
 - **General** is the default. Without choices it leaves the project's worker defaults in place.
 - All other categories are project-defined. Give each a unique ID of 1–63 lowercase letters, digits, and hyphens, a description, and at least one choice. Choices retain their listed order. Use IDs offered by the named harness, not display names. Use `effort` and `higherEffort` only for effort IDs you want to allow on that model. A choice with `higherEffort` also needs a normal `effort`.
 
-A named category on the request takes precedence over an orchestrator's suggestion. An unknown explicit category is refused; an unknown suggestion resolves to General. The reader refuses malformed files, links, and files over 64 KiB. It never writes the policy or launches anything.
+A named category on the request takes precedence over an orchestrator's suggestion. An unknown explicit category is refused; an unknown suggestion resolves to General. The reader refuses malformed files, links, and files over 64 KiB. Reading and preview never write the policy or launch anything; only the edit below writes it.
 
 ## Preview a route
 
@@ -41,3 +41,26 @@ ao call project.route-preview --input '{"id":"my-project","category":"visual-ui"
 Preview checks the registered project and selects the first configured choice supported by saved local model discovery and the model picker's installed-version check. If neither effort is configured, the model's own default applies. Preview can use a successful snapshot while a refresh runs. If no choice can be evaluated, it explains why instead of picking an unapproved model. Use the regular model picker to load or refresh missing catalogs; preview does not refresh them itself.
 
 A manual `--harness`, `--model`, `--effort`, or `--account` pin bypasses routing without validating or changing the pin. The equivalent API is `GET /api/v1/projects/{id}/routing/preview`, available with project read access. The result is a recommendation, not a launch or account-availability guarantee: preview does not classify tasks, check quotas, start a turn, or change project files or sessions.
+
+## Edit categories
+
+Ask your orchestrator to add, update, or remove a category, or run the same commands yourself. The orchestrator can suggest a category but changes the policy only when you ask it to.
+
+```sh
+ao project routing my-project
+ao project routing-edit my-project add visual-ui --revision <rev> \
+  --description "Match a mockup or improve layout and interaction." \
+  --choice harness=codex,model=gpt-6.3-astra,effort=low,higherEffort=medium \
+  --choice harness=claude-code,model=opus
+ao project routing-edit my-project update general --revision <rev> --choice harness=codex,model=gpt-6.2-sol
+ao project routing-edit my-project update fast --revision <rev> --clear-choices
+ao project routing-edit my-project remove visual-ui --revision <rev> --dry-run
+```
+
+- `ao project routing` lists the categories as they apply and prints the file's revision (`none` before the file exists). Every edit must name that revision. If the file changed since you read it, the edit is refused; read it again and retry.
+- `add` creates a project category with a description and at least one choice. `update` replaces a category's description, its choices, or both. Each `--choice` is one approved choice, listed in order. `remove` deletes a project category. Category IDs stay fixed; to rename one, add the new ID and remove the old one.
+- **Fast** and **General** cannot be removed or added. Update them to configure their choices; `--clear-choices` returns them to their defaults, and an empty `--description ""` restores the built-in guidance.
+- The daemon validates the whole resulting policy before writing it. An invalid result, unreadable current file, or link at `.ao` or `.ao/routing.yaml` is refused and the file stays as it was. The write is atomic (the new file and the `.ao` directory are flushed to disk) and stays inside the registered project root; a worker's checkout cannot replace it. Comments and other categories are kept. The revision is checked again just before the file is replaced, but a hand edit saved in that brief moment can still be overwritten, so avoid editing the file by hand while an edit runs.
+- The result lists each change and a unified diff. `--dry-run` shows them without writing. Nothing is committed or pushed; review and commit `.ao/routing.yaml` yourself.
+
+The API is `GET` and `PATCH /api/v1/projects/{id}/routing` (`project.routing` and `project.routing-edit`). Editing needs a `manage` grant for the project, separate from the `operate` grant that launches workers, so an agent token that can start workers cannot change routing. A call from an agent session without a token is accepted only from the project's own orchestrator session; worker and other sessions are refused (`ROUTING_EDIT_REQUIRES_USER`). Edits do not change global settings, accounts, review gates, or permissions.

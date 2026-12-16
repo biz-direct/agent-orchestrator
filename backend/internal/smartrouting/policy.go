@@ -31,10 +31,10 @@ var categoryID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // Choice is an approved model and its optional native effort IDs.
 type Choice struct {
-	Harness      domain.AgentHarness `yaml:"harness"`
-	Model        string              `yaml:"model"`
-	Effort       string              `yaml:"effort,omitempty"`
-	HigherEffort string              `yaml:"higherEffort,omitempty"`
+	Harness      domain.AgentHarness `yaml:"harness" json:"harness"`
+	Model        string              `yaml:"model" json:"model"`
+	Effort       string              `yaml:"effort,omitempty" json:"effort,omitempty"`
+	HigherEffort string              `yaml:"higherEffort,omitempty" json:"higherEffort,omitempty"`
 }
 
 // Category pairs selection guidance with an ordered list of choices.

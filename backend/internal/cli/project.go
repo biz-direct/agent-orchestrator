@@ -231,9 +231,220 @@ func newProjectCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newProjectListCommand(ctx))
 	cmd.AddCommand(newProjectGetCommand(ctx))
 	cmd.AddCommand(newProjectRoutePreviewCommand(ctx))
+	cmd.AddCommand(newProjectRoutingCommand(ctx))
+	cmd.AddCommand(newProjectRoutingEditCommand(ctx))
 	cmd.AddCommand(newProjectAddCommand(ctx))
 	cmd.AddCommand(newProjectSetConfigCommand(ctx))
 	cmd.AddCommand(newProjectRemoveCommand(ctx))
+	return cmd
+}
+
+type routingChoice struct {
+	Harness      string `json:"harness"`
+	Model        string `json:"model"`
+	Effort       string `json:"effort,omitempty"`
+	HigherEffort string `json:"higherEffort,omitempty"`
+}
+
+type projectRoutingState struct {
+	Path       string `json:"path"`
+	Exists     bool   `json:"exists"`
+	Revision   string `json:"revision"`
+	Categories []struct {
+		ID          string          `json:"id"`
+		Description string          `json:"description"`
+		BuiltIn     bool            `json:"builtIn"`
+		Choices     []routingChoice `json:"choices"`
+	} `json:"categories"`
+}
+
+type projectRoutingEditRequest struct {
+	Action           string           `json:"action"`
+	Category         string           `json:"category"`
+	Description      *string          `json:"description,omitempty"`
+	Choices          *[]routingChoice `json:"choices,omitempty"`
+	ExpectedRevision string           `json:"expectedRevision"`
+	DryRun           bool             `json:"dryRun,omitempty"`
+}
+
+type projectRoutingEditResult struct {
+	Path             string   `json:"path"`
+	Applied          bool     `json:"applied"`
+	PreviousRevision string   `json:"previousRevision"`
+	Revision         string   `json:"revision"`
+	Changes          []string `json:"changes"`
+	Diff             string   `json:"diff"`
+}
+
+func routingPath(id string) (string, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return "", usageError{errors.New("project id is required")}
+	}
+	return "projects/" + url.PathEscape(id) + "/routing", nil
+}
+
+func describeRoutingChoice(c routingChoice) string {
+	out := c.Harness + " / " + c.Model
+	if c.Effort != "" {
+		out += " (effort " + c.Effort
+		if c.HigherEffort != "" {
+			out += ", higher " + c.HigherEffort
+		}
+		out += ")"
+	}
+	return out
+}
+
+func newProjectRoutingCommand(ctx *commandContext) *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "routing <id>",
+		Short: "Show a project's Smart Routing categories and the revision an edit needs",
+		Args:  usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			path, err := routingPath(args[0])
+			if err != nil {
+				return err
+			}
+			var state projectRoutingState
+			if err := ctx.getJSON(cmd.Context(), path, &state); err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), state)
+			}
+			var b strings.Builder
+			if state.Exists {
+				fmt.Fprintf(&b, "Policy: %s (revision %s)\n", state.Path, state.Revision)
+			} else {
+				fmt.Fprintf(&b, "Policy: %s not created; built-ins only (revision %s)\n", state.Path, state.Revision)
+			}
+			for _, c := range state.Categories {
+				label := c.ID
+				if c.BuiltIn {
+					label += " (built-in)"
+				}
+				fmt.Fprintf(&b, "\n%s: %s\n", label, c.Description)
+				if len(c.Choices) == 0 {
+					b.WriteString("  no choices; uses the project's worker defaults\n")
+				}
+				for i, choice := range c.Choices {
+					fmt.Fprintf(&b, "  %d. %s\n", i+1, describeRoutingChoice(choice))
+				}
+			}
+			_, err = fmt.Fprint(cmd.OutOrStdout(), b.String())
+			return err
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output the policy as JSON")
+	return cmd
+}
+
+func parseRoutingChoice(value string) (routingChoice, error) {
+	var choice routingChoice
+	for _, part := range strings.Split(value, ",") {
+		key, val, ok := strings.Cut(strings.TrimSpace(part), "=")
+		val = strings.TrimSpace(val)
+		if !ok || val == "" {
+			return routingChoice{}, usageError{fmt.Errorf("--choice %q: use harness=<id>,model=<id>[,effort=<id>][,higherEffort=<id>]", value)}
+		}
+		switch strings.TrimSpace(key) {
+		case "harness":
+			choice.Harness = val
+		case "model":
+			choice.Model = val
+		case "effort":
+			choice.Effort = val
+		case "higherEffort", "higher-effort":
+			choice.HigherEffort = val
+		default:
+			return routingChoice{}, usageError{fmt.Errorf("--choice %q: unknown key %q", value, key)}
+		}
+	}
+	if choice.Harness == "" || choice.Model == "" {
+		return routingChoice{}, usageError{fmt.Errorf("--choice %q: harness and model are required", value)}
+	}
+	return choice, nil
+}
+
+func newProjectRoutingEditCommand(ctx *commandContext) *cobra.Command {
+	var (
+		description, revision string
+		choiceFlags           []string
+		clearChoices, dryRun  bool
+		asJSON                bool
+	)
+	cmd := &cobra.Command{
+		Use:   "routing-edit <id> <add|update|remove> <category>",
+		Short: "Add, update, or remove one Smart Routing category in the project's .ao/routing.yaml",
+		Long: "Changes one category in the registered project's .ao/routing.yaml at the user's direction. " +
+			"Read the revision with `ao project routing <id>` first; a file changed since then is refused. " +
+			"The whole result is validated before it is written, and nothing is committed or pushed.",
+		Args: usageArgs(cobra.ExactArgs(3)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			path, err := routingPath(args[0])
+			if err != nil {
+				return err
+			}
+			req := projectRoutingEditRequest{Action: args[1], Category: strings.TrimSpace(args[2]), ExpectedRevision: strings.TrimSpace(revision), DryRun: dryRun}
+			switch req.Action {
+			case "add", "update", "remove":
+			default:
+				return usageError{errors.New("action must be add, update, or remove")}
+			}
+			if req.ExpectedRevision == "" {
+				return usageError{errors.New("--revision is required; read it with `ao project routing <id>`")}
+			}
+			if cmd.Flags().Changed("description") {
+				req.Description = &description
+			}
+			if clearChoices && len(choiceFlags) > 0 {
+				return usageError{errors.New("use --choice or --clear-choices, not both")}
+			}
+			if clearChoices || len(choiceFlags) > 0 {
+				choices := make([]routingChoice, 0, len(choiceFlags))
+				for _, value := range choiceFlags {
+					choice, err := parseRoutingChoice(value)
+					if err != nil {
+						return err
+					}
+					choices = append(choices, choice)
+				}
+				req.Choices = &choices
+			}
+			var result projectRoutingEditResult
+			if err := ctx.patchJSON(cmd.Context(), path, req, &result); err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), result)
+			}
+			var b strings.Builder
+			switch {
+			case len(result.Changes) == 0:
+				fmt.Fprintf(&b, "No change; %s left as it was.\n", result.Path)
+			case !result.Applied:
+				fmt.Fprintf(&b, "Dry run; %s not written.\n", result.Path)
+			default:
+				fmt.Fprintf(&b, "Updated %s (revision %s). Review and commit it yourself; nothing was committed or pushed.\n", result.Path, result.Revision)
+			}
+			for _, change := range result.Changes {
+				fmt.Fprintf(&b, "- %s\n", change)
+			}
+			if result.Diff != "" {
+				b.WriteString("\n" + result.Diff)
+			}
+			_, err = fmt.Fprint(cmd.OutOrStdout(), b.String())
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&revision, "revision", "", "Policy revision from `ao project routing <id>` (required)")
+	cmd.Flags().StringVar(&description, "description", "", "Guidance for when to use the category; empty restores a built-in default")
+	cmd.Flags().StringArrayVar(&choiceFlags, "choice", nil, "Approved choice harness=<id>,model=<id>[,effort=<id>][,higherEffort=<id>] (repeatable, in order; replaces all choices)")
+	cmd.Flags().BoolVar(&clearChoices, "clear-choices", false, "Remove a built-in category's choices so it uses the defaults")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Validate and show the change without writing it")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output the result as JSON")
 	return cmd
 }
 

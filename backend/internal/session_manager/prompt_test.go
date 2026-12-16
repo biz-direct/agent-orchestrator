@@ -141,6 +141,7 @@ func TestBuildSystemPrompt_OrchestratorRequiresConfirmationAndAOOnlyDelegation(t
 		"project_instructions_get",
 		"project_instructions_update",
 		`ao project set-config mer --orchestrator-rules "<text>" --agent-rules "<text>"`,
+		"change one only when the human directly asks: read the revision with `ao project routing mer`",
 		"`ao://settings/{section}`",
 		"`ao://projects/{project-id}/settings`",
 		"`#{section-name}`",
