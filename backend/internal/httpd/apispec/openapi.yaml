@@ -42782,6 +42782,13 @@ components:
       type: object
     WorkerHostCapacity:
       properties:
+        admittedLimit:
+          description: 'Observed auto worker limit: live workers plus estimated room
+            for new workers, before transient reservations. Absent without a usable
+            auto capacity reading.'
+          type:
+          - "null"
+          - integer
         footprintGB:
           format: double
           type: number

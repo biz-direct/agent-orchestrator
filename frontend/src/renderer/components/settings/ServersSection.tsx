@@ -231,7 +231,13 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 			<GlobalWorkerPlacementSection hosts={hosts} />
 			{hosts.length > 0 ? <ServerUpdatesSection /> : null}
 			{adding ? <AddServerDialog hosts={hosts} onClose={() => setAdding(false)} /> : null}
-			{editing ? <EditServerDialog host={editing} onClose={() => setEditing(null)} /> : null}
+			{editing ? (
+				<EditServerDialog
+					host={editing}
+					usage={serverUsageText(servers.isError ? undefined : hosts.find((host) => host.name === editing.name), t)}
+					onClose={() => setEditing(null)}
+				/>
+			) : null}
 			{removing ? <RemoveServerDialog host={removing} onClose={() => setRemoving(null)} /> : null}
 			{forgetting ? <ForgetServerDialog host={forgetting} onClose={() => setForgetting(null)} /> : null}
 			{updating ? <UpdateServerDialog host={updating} onClose={() => setUpdating(null)} /> : null}
@@ -253,6 +259,16 @@ export function serverStateLabel(state: WorkerHostState, t: TFunction): string {
 		default:
 			return t("settings.servers.state.checking");
 	}
+}
+
+function serverUsageText(host: WorkerHost | undefined, t: TFunction): string {
+	if (!host) return t("settings.servers.usageUnavailable");
+	if (host.state === "unreachable") return t("settings.servers.usageUnreachable");
+	if (host.state === "unknown" && !host.checkedAt) return t("settings.servers.usageChecking");
+	const limit = host.limitMode === "auto" ? host.capacity?.admittedLimit : host.workerLimit;
+	return limit == null
+		? t("settings.servers.capacity.workers", { count: host.liveWorkers })
+		: t("settings.servers.slots", { used: host.liveWorkers, limit });
 }
 
 /** One fixed status slot; the shape differs per state so colour is never the only signal. */
@@ -522,9 +538,7 @@ function ServerRow({
 					<span data-testid="server-state">{serverStateLabel(host.state, t)}</span>
 					{" · "}
 					<span className="tabular-nums" data-testid="server-slots">
-						{host.limitMode === "auto"
-							? t("settings.servers.capacity.workers", { count: host.liveWorkers })
-							: t("settings.servers.slots", { used: host.liveWorkers, limit: host.workerLimit })}
+						{serverUsageText(host, t)}
 					</span>
 					{host.version ? (
 						<>
@@ -737,7 +751,7 @@ const AUTO_FIELDS = {
 } as const;
 type AutoField = keyof typeof AUTO_FIELDS;
 
-function EditServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => void }) {
+function EditServerDialog({ host, usage, onClose }: { host: WorkerHost; usage: string; onClose: () => void }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const formId = useId();
@@ -868,6 +882,7 @@ function EditServerDialog({ host, onClose }: { host: WorkerHost; onClose: () => 
 			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
 				<div className={settingsDialogHeaderClass}>
 					<DialogTitle className="settings-dialog-title">{t("settings.servers.editTitle", { name: host.name })}</DialogTitle>
+					<DialogDescription className="text-control tabular-nums text-muted-foreground">{usage}</DialogDescription>
 				</div>
 				<form className={settingsDialogBodyClass} id={formId} noValidate onSubmit={submit}>
 					<Field label={t("settings.servers.capacity.mode")} hint={supportsAuto ? undefined : t("settings.servers.capacity.updateRequired")}>

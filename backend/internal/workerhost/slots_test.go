@@ -314,6 +314,51 @@ func assertCapacityRefusal(t *testing.T, err error, reason string) {
 	}
 }
 
+func TestAutoLimitReportsObservedAdmissionInList(t *testing.T) {
+	ctx := t.Context()
+	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app")
+	host.set(func(h *fakeHost) { h.capacity = capacityFixture(9.5, 4) })
+	pairWithLimit(t, svc, url, 2)
+	floor, load, maxWorkers := 5.0, 1.5, 6
+	setAutoLimit(t, svc, "vm", &AutoLimitChange{MinFreeGB: &floor, LoadPerCore: &load, MaxWorkers: &maxWorkers})
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		reading *CapacityReading
+		limit   int
+	}{
+		{"memory headroom", capacityFixture(8, 4), 5},
+		{"hard cap", capacityFixture(20, 4), 6},
+		{"load gate", capacityFixture(20, 6), 3},
+		{"unusable sample", &CapacityReading{}, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host.set(func(h *fakeHost) { h.capacity = tc.reading })
+			if _, err := svc.Check(ctx, "vm"); err != nil {
+				t.Fatal(err)
+			}
+			views, err := svc.List(ctx)
+			if err != nil || len(views) != 1 {
+				t.Fatalf("List: %+v, %v", views, err)
+			}
+			view := views[0]
+			if view.LiveWorkers != 3 || view.WorkerLimit != 2 || view.LimitMode != "auto" {
+				t.Fatalf("unexpected worker counts or mode: %+v", view)
+			}
+			got := -1
+			if view.Capacity != nil && view.Capacity.AdmittedLimit != nil {
+				got = *view.Capacity.AdmittedLimit
+			}
+			if got != tc.limit {
+				t.Fatalf("admitted limit = %d, want %d", got, tc.limit)
+			}
+		})
+	}
+}
+
 func TestAutoLimitGatesSpawnAndRestore(t *testing.T) {
 	ctx := t.Context()
 	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app")
