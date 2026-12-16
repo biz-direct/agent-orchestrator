@@ -5653,6 +5653,31 @@ describe("TaskComposer Smart Routing", () => {
 		expect(alert).toHaveTextContent("Choose an agent, model or effort to start this task.");
 	});
 
+	it("takes Fast mode as a manual choice in On and sends the routed agent, model and effort it showed", async () => {
+		routedProject("on");
+		const routedGet = h.get.getMockImplementation();
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["claude-code", "codex"] } };
+			if (path.includes("/models") && init?.params?.path?.agent === "claude-code") {
+				return { data: { agent: "claude-code", selectionMode: "catalog", allowCustom: true, models: [
+					{ id: "opus-x", label: "Opus X", isDefault: true, supportsFast: true, efforts: ["medium", "high"] },
+				] } };
+			}
+			return routedGet?.(path, init);
+		});
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "proj-1" }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		await waitFor(() => expect(task.agent.value).toBe("claude-code"));
+		await waitFor(() => expect(task.chatModels.find((model) => model.id === "opus-x")?.supportsFast).toBe(true));
+		act(() => task.chooseTurnSettings({ ...task.turnSettings, fastMode: true }));
+		await waitFor(() => expect(task.routing?.manual).toBe(true));
+		expect(task.agent.value).toBe("claude-code");
+		await act(async () => { await task.launch("fast please"); });
+		expect(delegated().at(-1)).toEqual(expect.objectContaining({ agent: "claude-code", model: "opus-x", effort: "high", fastMode: true }));
+	});
+
 	it("shows Preview's recommendation while the launch keeps the project's defaults", async () => {
 		routedProject("preview");
 		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);

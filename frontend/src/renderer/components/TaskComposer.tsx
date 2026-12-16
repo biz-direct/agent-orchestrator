@@ -617,13 +617,24 @@ export function useTaskLaunch({ projectId, hostId }: {
 		projectId,
 		mode: projectQuery.data?.config?.smartRouting?.mode,
 		applies: !hostId && !isCloudProject && !isStandalone && (workerHostPick === undefined || workerHostPick === "local"),
-		manual: agentTouched || modelTouched || effortTouched || Object.values(accountPicks).some(Boolean),
+		// The daemon also takes explicit Fast mode or a compaction window as a manual pin.
+		manual: agentTouched || modelTouched || effortTouched || Object.values(accountPicks).some(Boolean) ||
+			fastMode || autoCompactWindow !== undefined,
 	});
 	const routingOmitsPins = Boolean(routing && !routing.manual);
 	// In On, the pickers show what routing picked, since that is what launches.
-	const routedPick = routing?.mode === "on" && routingOmitsPins && routing.decision?.candidate
+	const liveRoutedPick = routing?.mode === "on" && routingOmitsPins && routing.decision?.candidate
 		? { ...routing.decision.candidate, effort: routing.decision.effectiveEffort ?? "" }
 		: undefined;
+	// A manual choice that leaves agent, model and effort alone (an account,
+	// Fast mode, a compaction window) keeps the routed pick on screen and sends
+	// it, rather than swapping in a remembered one the person never saw.
+	const heldRoutedPick = useRef<typeof liveRoutedPick>(undefined);
+	if (routing?.mode !== "on" || agentTouched || modelTouched || effortTouched) heldRoutedPick.current = undefined;
+	else if (liveRoutedPick) heldRoutedPick.current = liveRoutedPick;
+	const routedPick = liveRoutedPick ?? (routing?.manual ? heldRoutedPick.current : undefined);
+	// Defaults come from routing or the project, never a remembered pick.
+	const routingDefaults = routingOmitsPins || routedPick !== undefined;
 	// A project task waits for its project read; a routed one also waits for
 	// the route it will take, so the launch matches what the pickers show.
 	const routingSettled = !routing || routing.manual || routing.error !== undefined || routing.decision !== undefined;
@@ -764,7 +775,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	);
 	// Routing launches what it picks, or the project's own default, never a remembered pick.
 	const defaultWorkerAgent = routedPick ? routedPick.harness
-		: !routingOmitsPins && rememberedAgentIsAvailable ? rememberedAgent : configuredDefaultAgent;
+		: !routingDefaults && rememberedAgentIsAvailable ? rememberedAgent : configuredDefaultAgent;
 	const selectedAgent = agent || defaultWorkerAgent;
 	const accountProvider = agentAccountProviderFor(selectedAgent);
 	const accountId = accountProvider && !isCloudProject ? accountPicks[accountProvider] : undefined;
@@ -1079,7 +1090,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// The user's pick for this project and agent, else the project's worker
 	// model, else the model its Cloud orchestrator runs now.
 	const routedHere = routedPick && routedPick.harness === selectedAgent ? routedPick : undefined;
-	const defaultModelForSelectedAgent = routingOmitsPins
+	const defaultModelForSelectedAgent = routingDefaults
 		? (routedHere && !catalogUsesModes ? routedHere.model : "") ||
 			(projectModelIsValid ? projectModelForSelectedAgent : "") ||
 			(catalogUsesModes ? "" : catalogDefaultOption || catalogPick)
@@ -1091,7 +1102,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(catalogUsesModes ? "" : catalogDefaultOption) ||
 		claudeFallbackOption ||
 		(catalogUsesModes ? "" : catalogPick);
-	const defaultModeForSelectedAgent = routingOmitsPins
+	const defaultModeForSelectedAgent = routingDefaults
 		? (routedHere && catalogUsesModes ? routedHere.model : "") ||
 			(isConcreteModelID(projectModeForSelectedAgent) ? projectModeForSelectedAgent : "") ||
 			(catalogUsesModes ? catalogPick : "")
@@ -1156,13 +1167,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const effortWithSelectedModel = projectModelIsValid && selectedModel === projectModelForSelectedAgent
 		? projectEffortForSelectedAgent || orchestratorEffort
 		: orchestratorEffort || projectEffortForSelectedAgent;
-	const defaultEffortForSelectedAgent = routingOmitsPins
+	const defaultEffortForSelectedAgent = routingDefaults
 		? routedHere?.effort || projectEffortForSelectedAgent || ""
 		: rememberedEffortIsExplicit
 		? (rememberedConfigForSelectedAgent?.effort ?? "")
 		: effortWithSelectedModel || unmarkedRememberedEffort;
 	// The effort shown comes from what this project remembers, so a launch sends it as a choice.
-	const effortFromPreference = !routingOmitsPins && (rememberedEffortIsExplicit || (!effortWithSelectedModel && unmarkedRememberedEffort !== ""));
+	// A held routed effort is sent as shown, like a remembered choice.
+	const effortFromPreference = routedPick !== undefined && routing?.manual ? Boolean(routedPick.effort) : !routingDefaults && (rememberedEffortIsExplicit || (!effortWithSelectedModel && unmarkedRememberedEffort !== ""));
 	// A model Cloud's catalog lists takes only the levels it reports: Claude
 	// refuses a turn whose effort its model does not offer (Haiku offers none).
 	// Any other model that reports no levels, such as one the catalog does not
