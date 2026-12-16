@@ -54,6 +54,8 @@ ao spawn --project my-project --name "Tighten onboarding" --suggested-category v
 
 Use `--category` to request a category explicitly. Unknown suggestions use General. In On mode, an explicit specialty that cannot be honored asks for a manual choice instead; a harness, model, effort, or account pin takes precedence. Routing applies to ordinary local workers, including orchestrator delegation, not to pipelines, crews, scheduled tasks, reviewer launches, standalone sessions, transfers, imports, restores, forks, or workers placed on another host. It does not change the agent mid-task.
 
+Explicit Chat Fast mode or an auto-compaction window also keeps the usual launch. If configured General choices are unavailable, Smart Routing can keep the project default when its subscription has verified room. An unreadable policy still asks for a manual choice in On and reports the policy error.
+
 ## Edit categories
 
 Ask your orchestrator to add, update, or remove a category, or run the same commands yourself. The orchestrator can suggest a category but changes the policy only when you ask it to.

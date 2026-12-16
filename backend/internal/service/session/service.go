@@ -642,7 +642,7 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 			return newestSession(existing), 0, 0, nil
 		}
 	}
-	return s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
+	return s.spawnUnlessAutoPaused(ctx, cfg, s.spawnForProject)
 }
 
 func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
@@ -653,9 +653,12 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		if err != nil {
 			return domain.Session{}, 0, 0, err
 		}
-		if err := s.routeNewWorker(ctx, project, &cfg); err != nil {
-			return domain.Session{}, 0, 0, err
-		}
+	}
+	return s.spawnForProject(ctx, cfg, project)
+}
+
+func (s *Service) spawnForProject(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord) (domain.Session, int, int, error) {
+	if cfg.ProjectID != "" {
 		configuredHarness := roleHarness(project, cfg.Kind)
 		needsHarness := cfg.Harness == "" && (configuredHarness == "" ||
 			(cfg.WorkerRouting != nil && cfg.WorkerRouting.DefaultHarness == configuredHarness))

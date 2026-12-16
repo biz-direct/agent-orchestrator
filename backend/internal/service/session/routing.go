@@ -6,6 +6,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
@@ -20,7 +21,7 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 	request, setting := cfg.WorkerRouting, project.Config.SmartRouting
 	if request == nil || setting == nil || s.routePreview == nil ||
 		(setting.Mode != domain.SmartRoutingPreview && setting.Mode != domain.SmartRoutingOn) ||
-		cfg.Kind != domain.KindWorker || cfg.ProjectID == "" || cfg.ControllerPlaced ||
+		cfg.Kind != domain.KindWorker || cfg.ProjectID == "" || !project.ArchivedAt.IsZero() || cfg.ControllerPlaced ||
 		cfg.AutomationRunID != nil || cfg.AutomationID != "" || cfg.BotID != "" || cfg.CreatedBy.Valid() ||
 		cfg.Fork != nil || cfg.Transfer != nil {
 		return nil
@@ -49,25 +50,39 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 		return apierr.Invalid("INVALID_ROUTING_EFFORT_HINT", "effortHint must be normal or higher", nil)
 	}
 	input := smartrouting.PreviewInput{
-		Category:          strings.TrimSpace(request.Category),
-		SuggestedCategory: strings.TrimSpace(request.SuggestedCategory),
-		EffortHint:        request.EffortHint,
-		Harness:           string(cfg.Harness),
-		Model:             strings.TrimSpace(cfg.AgentConfig.Model),
-		Effort:            strings.TrimSpace(cfg.AgentConfig.Effort),
-		EffortPinned:      cfg.EffortOverride,
-		AccountID:         cfg.AgentAccountID,
+		Category:            strings.TrimSpace(request.Category),
+		SuggestedCategory:   strings.TrimSpace(request.SuggestedCategory),
+		EffortHint:          request.EffortHint,
+		Harness:             string(cfg.Harness),
+		Model:               strings.TrimSpace(cfg.AgentConfig.Model),
+		Effort:              strings.TrimSpace(cfg.AgentConfig.Effort),
+		EffortPinned:        cfg.EffortOverride,
+		StartSettingsPinned: cfg.FastMode || cfg.AutoCompactWindow != "",
+		AccountID:           cfg.AgentAccountID,
 	}
 	decision, err := s.routePreview(ctx, project, input)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		decision = domain.RoutePreviewResult{Reason: "no_eligible_choice", Detail: "The registered project routing policy could not be evaluated. Use route preview to inspect the policy error."}
+		if s.logger != nil {
+			s.logger.WarnContext(ctx, "failed to evaluate project routing policy", "project", project.ID, "error", err)
+		}
+		detail := "The registered project routing policy could not be evaluated."
+		var policyErr *apierr.Error
+		if errors.As(err, &policyErr) && policyErr.Code == "ROUTING_POLICY_UNREADABLE" {
+			detail += " " + policyErr.Message
+		}
+		decision = domain.RoutePreviewResult{Reason: "no_eligible_choice", Detail: detail}
 	}
 	cfg.RoutingDecision = &decision
 	if setting.Mode != domain.SmartRoutingOn || decision.Reason == "manual_override" {
 		return nil
+	}
+	if err != nil {
+		refusal := routingManualChoice(decision)
+		refusal.Message = decision.Detail + " " + refusal.Message
+		return refusal
 	}
 	explicitSpecialty := input.Category != "" && input.Category != smartrouting.General
 	if (explicitSpecialty && (decision.Candidate == nil || decision.CategoryReason == smartrouting.UnconfiguredFast)) ||
@@ -86,6 +101,6 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 	return nil
 }
 
-func routingManualChoice(decision domain.RoutePreviewResult) error {
+func routingManualChoice(decision domain.RoutePreviewResult) *apierr.Error {
 	return apierr.Conflict("ROUTING_MANUAL_CHOICE_REQUIRED", "Smart Routing cannot start this task automatically. Choose a harness, model, effort, or account to continue.", map[string]any{"routingDecision": decision})
 }

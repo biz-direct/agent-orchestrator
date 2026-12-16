@@ -89,6 +89,41 @@ func TestAssessQuotaHonorsFreshCodexExhaustion(t *testing.T) {
 	}
 }
 
+func TestPreviewGeneralFallsBackOnlyToAHealthyDefault(t *testing.T) {
+	root := t.TempDir()
+	writePolicy(t, root, samplePolicy)
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(time.Hour)
+	for _, tc := range []struct {
+		name, category, unavailable, want string
+		used                              float64
+		unknown                           bool
+	}{
+		{"missing catalog with healthy default", "", "", "project_defaults", 20, false},
+		{"specialty cannot use the default", "visual-ui", "", "no_eligible_choice", 20, false},
+		{"per-token default", "", "bills per token", "no_eligible_choice", 20, false},
+		{"constrained default", "", "", "no_eligible_choice", 96, false},
+		{"unknown default quota", "", "", "no_eligible_choice", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Preview(t.Context(), root, PreviewInput{Category: tc.category}, PreviewSources{
+				Now: now, WorkerDefault: Choice{Harness: domain.HarnessClaudeCode, Model: "opus"},
+				Quota: func(context.Context, domain.AgentHarness) (*domain.AgentAccountLimits, string) {
+					if tc.unknown {
+						return nil, ""
+					}
+					return &domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{
+						{UsedPercent: tc.used, ResetsAt: &reset, DurationMinutes: 300},
+					}}, tc.unavailable
+				},
+			})
+			if err != nil || got.Reason != tc.want || got.Candidate != nil {
+				t.Fatalf("decision = %+v, err = %v; want %s and no override", got, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestPreviewUsesSubscriptionHeadroomWithoutRankingPlanSizes(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	reset := now.Add(time.Hour)

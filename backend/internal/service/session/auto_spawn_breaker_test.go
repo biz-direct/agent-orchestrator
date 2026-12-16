@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 )
 
 func newBreakerService(t *testing.T) (*Service, *fakeStore, *fakeCommander, *int) {
@@ -120,7 +121,7 @@ func TestAutoSpawnResumesWhenProjectAgentSettingsChange(t *testing.T) {
 func openBreakerAttempt(t *testing.T, svc *Service, cfg ports.SpawnConfig) *autoSpawnAttempt {
 	t.Helper()
 	var attempt *autoSpawnAttempt
-	_, _, _, err := svc.spawnUnlessAutoPaused(t.Context(), cfg, func(ctx context.Context) (domain.Session, int, int, error) {
+	_, _, _, err := svc.spawnUnlessAutoPaused(t.Context(), cfg, func(ctx context.Context, _ ports.SpawnConfig, _ domain.ProjectRecord) (domain.Session, int, int, error) {
 		attempt = autoSpawnAttemptFrom(ctx)
 		return domain.Session{SessionRecord: domain.SessionRecord{ProvisionState: domain.SessionProvisionProvisioning}}, 0, 0, nil
 	})
@@ -294,6 +295,44 @@ func TestAutoSpawnManualSuccessEndsAutomationPause(t *testing.T) {
 	}
 	if _, _, _, err := svc.Spawn(t.Context(), other); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
 		t.Fatalf("other configuration = %v, want it still paused", err)
+	}
+}
+
+func TestAutoSpawnRoutedSuccessClearsOnlyTheConfigurationThatLaunched(t *testing.T) {
+	svc, st, fc, _ := newBreakerService(t)
+	project := st.projects["mer"]
+	project.Config.Worker.Harness = domain.HarnessCodex
+	project.Config.SmartRouting = &domain.SmartRoutingConfig{Mode: domain.SmartRoutingOn}
+	st.projects[project.ID] = project
+	claudeStart := intakeStart
+	claudeStart.Harness = domain.HarnessClaudeCode
+	claudeStart.AgentConfig.Model = "opus"
+	claudeStart.AgentConfig.Effort = "medium"
+	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrUnsupportedModel)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
+		_, _, _, _ = svc.Spawn(t.Context(), claudeStart)
+	}
+	if pauses := svc.AutoSpawnPauses(t.Context(), project); len(pauses) != 2 {
+		t.Fatalf("expected two paused configurations, got %+v", pauses)
+	}
+	svc.SetRoutePreview(func(context.Context, domain.ProjectRecord, smartrouting.PreviewInput) (domain.RoutePreviewResult, error) {
+		return domain.RoutePreviewResult{
+			Reason: "approved_choice", EffectiveEffort: "medium",
+			Candidate: &domain.RoutePreviewCandidate{Harness: domain.HarnessClaudeCode, Model: "opus"},
+		}, nil
+	})
+	fc.spawnErr = nil
+	routed := manualStart
+	routed.WorkerRouting = &ports.WorkerRoutingInput{}
+	if _, _, _, err := svc.Spawn(t.Context(), routed); err != nil || fc.spawnedCfg.Harness != domain.HarnessClaudeCode {
+		t.Fatalf("manual routed spawn = %v, harness %q", err, fc.spawnedCfg.Harness)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("routed Claude success cleared the default Codex pause: %v", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), claudeStart); err != nil {
+		t.Fatalf("routed Claude success failed to clear the matching Claude pause: %v", err)
 	}
 }
 
