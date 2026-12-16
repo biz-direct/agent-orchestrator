@@ -3951,11 +3951,12 @@ func TestReviewerRoutingKeepsOneSlotPerHead(t *testing.T) {
 	launcher := &fakeLauncher{handle: "review-mer-1", alive: true}
 	prs := prAt("sha1")
 	primary := float64(96)
-	engine := newRoutedReviewEngine(store, worker, &prs, launcher, true, func(harness domain.AgentHarness, used float64) float64 {
+	alternative := float64(25)
+	engine := newRoutedReviewEngine(store, worker, &prs, launcher, true, func(harness domain.AgentHarness, _ float64) float64 {
 		if harness == domain.HarnessCodex {
 			return primary
 		}
-		return used
+		return alternative
 	}, 0, 25, "")
 	auto := TriggerOptions{Source: domain.ReviewTriggerAuto}
 
@@ -3993,9 +3994,19 @@ func TestReviewerRoutingKeepsOneSlotPerHead(t *testing.T) {
 		t.Fatalf("fail first run: changed=%t err=%v", changed, err)
 	}
 	engine.clock = func() time.Time { return first.CreatedAt.Add(time.Second) }
+	for _, used := range []float64{-1, 96} {
+		alternative = used
+		result, err := engine.TriggerWithOptions(t.Context(), worker.ID, auto)
+		if !errors.Is(err, ErrReviewerRoutingUnavailable) || result.Created || launcher.spawnCount != 1 {
+			t.Fatalf("automatic retry with alternate quota %v: result=%+v spawns=%d err=%v", used, result, launcher.spawnCount, err)
+		}
+	}
+	alternative = 25
 	retry, err := engine.TriggerWithOptions(t.Context(), worker.ID, auto)
-	if err != nil || !retry.Created || retry.Run.Harness != first.Harness || retry.Run.ReviewerModel != first.ReviewerModel {
-		t.Fatalf("automatic retry switched reviewers: result=%+v err=%v", retry, err)
+	if err != nil || !retry.Created || retry.Run.Harness != first.Harness || retry.Run.ReviewerModel != first.ReviewerModel ||
+		retry.Run.RoutingDecision == nil || retry.Run.RoutingDecision.Reason != "subscription_headroom" ||
+		!strings.Contains(retry.Run.RoutingDecision.Detail, "approved alternative") {
+		t.Fatalf("automatic retry after the alternative recovered: result=%+v err=%v", retry, err)
 	}
 	changed, err = store.TransitionReviewRun(t.Context(), retry.Run.ID, []domain.ReviewRunStatus{domain.ReviewRunRunning}, domain.ReviewRunCompleted,
 		domain.ReviewRunPatch{Verdict: domain.VerdictApproved})

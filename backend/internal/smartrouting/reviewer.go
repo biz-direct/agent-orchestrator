@@ -10,10 +10,11 @@ import (
 )
 
 // SelectReviewer chooses one eligible native reviewer using saved subscription headroom.
-func SelectReviewer(ctx context.Context, choices []domain.ReviewerRoutingChoice, catalog CatalogLookup, quota QuotaLookup, now time.Time, preflight func(domain.ReviewerHarness) string) PreviewResult {
+func SelectReviewer(ctx context.Context, choices []domain.ReviewerRoutingChoice, firstPosition int, catalog CatalogLookup, quota QuotaLookup, now time.Time, preflight func(domain.ReviewerHarness) string) PreviewResult {
 	rejected := make([]string, 0, len(choices))
 	var primary PreviewResult
 	for i, reviewer := range choices {
+		alternative := firstPosition+i > 0
 		choice := Choice{Harness: domain.AgentHarness(reviewer.Harness), Model: reviewer.Model, Effort: reviewer.Effort}
 		label := fmt.Sprintf("%s / %s", reviewer.Harness, reviewer.Model)
 		snapshot := assessCatalog(ctx, choice.Harness, catalog)
@@ -34,7 +35,7 @@ func SelectReviewer(ctx context.Context, choices []domain.ReviewerRoutingChoice,
 				why = "its " + pressure.window + " is exhausted"
 			case pressure.state == quotaUnknown && limits != nil && limits.ExtraUsage != nil && limits.ExtraUsage.Enabled:
 				why = "included quota is unknown and paid overage is enabled"
-			case i > 0 && pressure.state != quotaHealthy:
+			case alternative && pressure.state != quotaHealthy:
 				why = pressure.detail()
 			}
 		}
@@ -49,9 +50,12 @@ func SelectReviewer(ctx context.Context, choices []domain.ReviewerRoutingChoice,
 			Candidate: &PreviewCandidate{Harness: choice.Harness, Model: choice.Model}, EffectiveEffort: effort,
 			Reason: "approved_choice", Detail: "Selected the primary reviewer: " + pressure.detail() + ".",
 		}
-		if i > 0 {
+		if alternative {
 			out.Reason = "subscription_headroom"
-			out.Detail = "Selected the approved alternative with verified subscription headroom. Primary: " + strings.Join(rejected, "; ") + "."
+			out.Detail = "Selected the approved alternative with verified subscription headroom."
+			if len(rejected) > 0 {
+				out.Detail += " Primary: " + strings.Join(rejected, "; ") + "."
+			}
 		} else if pressure.state == quotaConstrained {
 			primary = out
 			rejected = append(rejected, label+": "+pressure.detail())
