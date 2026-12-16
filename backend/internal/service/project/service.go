@@ -28,6 +28,7 @@ import (
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	"github.com/aoagents/agent-orchestrator/backend/internal/rulesfile"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 )
 
 // Manager is the controller-facing contract for the /api/v1/projects surface.
@@ -70,6 +71,7 @@ type Manager interface {
 	// symlink-safe reader the prompt builder uses. It never writes.
 	PreviewOrchestratorRulesFile(ctx context.Context, id domain.ProjectID, candidate string) (OrchestratorRulesFilePreview, error)
 	PreviewAgentRulesFile(ctx context.Context, id domain.ProjectID, candidate string) (OrchestratorRulesFilePreview, error)
+	PreviewRoute(ctx context.Context, id domain.ProjectID, input smartrouting.PreviewInput) (smartrouting.PreviewResult, error)
 
 	// SetConfig replaces a project's per-project config, returning the updated
 	// read-model.
@@ -103,6 +105,7 @@ type Service struct {
 	preferredAgent func(context.Context) domain.AgentHarness
 	logger         *slog.Logger
 	githubRepos    ports.GitHubRepositoryResolver
+	routingCatalog smartrouting.CatalogLookup
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
@@ -138,7 +141,8 @@ type Deps struct {
 	Logger *slog.Logger
 	// GitHubRepos resolves a github.com origin to its current owner/name so
 	// Get can report CanonicalRepo after a rename. Left nil, it is omitted.
-	GitHubRepos ports.GitHubRepositoryResolver
+	GitHubRepos    ports.GitHubRepositoryResolver
+	RoutingCatalog smartrouting.CatalogLookup
 }
 
 // New returns a project service backed by the given durable store.
@@ -162,6 +166,7 @@ func NewWithDeps(d Deps) *Service {
 		preferredAgent: d.PreferredAgent,
 		logger:         d.Logger,
 		githubRepos:    d.GitHubRepos,
+		routingCatalog: d.RoutingCatalog,
 	}
 	if s.clock == nil {
 		s.clock = time.Now
@@ -205,15 +210,9 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 
 // Get returns one active project by id.
 func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, error) {
-	if err := validateProjectID(id); err != nil {
-		return GetResult{}, err
-	}
-	row, ok, err := m.store.GetProject(ctx, string(id))
+	row, err := m.activeProject(ctx, id)
 	if err != nil {
-		return GetResult{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
-	}
-	if !ok || !row.ArchivedAt.IsZero() {
-		return GetResult{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+		return GetResult{}, err
 	}
 	p := m.projectFromRow(ctx, row)
 	if row.Kind.WithDefault() == domain.ProjectKindWorkspace {
@@ -226,6 +225,20 @@ func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, erro
 	canonical := m.canonicalGitHubRepo(ctx, p.Repo)
 	p.CanonicalRepo, p.CanonicalRepoID, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.ID, canonical.OwnerAvatarURL
 	return GetResult{Status: "ok", Project: &p}, nil
+}
+
+func (m *Service) activeProject(ctx context.Context, id domain.ProjectID) (domain.ProjectRecord, error) {
+	if err := validateProjectID(id); err != nil {
+		return domain.ProjectRecord{}, err
+	}
+	row, ok, err := m.store.GetProject(ctx, string(id))
+	if err != nil {
+		return domain.ProjectRecord{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	if !ok || !row.ArchivedAt.IsZero() {
+		return domain.ProjectRecord{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
+	return row, nil
 }
 
 // WarmCanonicalRepos resolves every github.com project origin so the first

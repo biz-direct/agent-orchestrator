@@ -66,6 +66,15 @@ func TestLoadAndPlanRespectCategoryPrecedence(t *testing.T) {
 	if len(choices) != 2 || choices[0] != want || choices[1].Harness != domain.HarnessClaudeCode || choices[1].Effort != "" {
 		t.Fatalf("ordered choices = %+v", choices)
 	}
+	writePolicy(t, root, samplePolicy+"  - id: fast\n    choices: [{harness: codex, model: quick}]\n")
+	p, err = Load(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan := p.Plan(Fast, "visual-ui"); plan.Category.ID != Fast || plan.Reason != CategorySelected ||
+		len(plan.Category.Choices) != 1 || plan.Category.Choices[0].Model != "quick" {
+		t.Fatalf("configured Fast = %+v", plan)
+	}
 }
 
 func TestLoadRefusesInvalidPolicyRatherThanKeepingPartialChoices(t *testing.T) {
@@ -73,13 +82,22 @@ func TestLoadRefusesInvalidPolicyRatherThanKeepingPartialChoices(t *testing.T) {
 		{"future version", strings.Replace(samplePolicy, "version: 1", "version: 2", 1), "version"},
 		{"unknown field", strings.Replace(samplePolicy, "effort: low", "permissions: auto", 1), "field permissions"},
 		{"unknown harness", strings.Replace(samplePolicy, "harness: codex", "harness: nonexistent", 1), "unknown harness"},
+		{"invalid category ID", strings.Replace(samplePolicy, "visual-ui", "Visual_UI", 1), "invalid category ID"},
+		{"invalid model ID", strings.Replace(samplePolicy, "model: gpt-6.3-astra", "model: My Model", 1), "model must be a nonempty model ID"},
+		{"invalid effort ID", strings.Replace(samplePolicy, "effort: low", "effort: -low", 1), "effort must be an effort ID"},
+		{"higher effort without normal", strings.Replace(samplePolicy, "        effort: low\n", "", 1), "higherEffort requires effort"},
 		{"duplicate key", "version: 1\nversion: 1\n", "already defined"},
 		{"duplicate category", samplePolicy + "  - id: general\n", "duplicate category"},
+		{"duplicate choice", samplePolicy + "      - harness: codex\n        model: gpt-6.2-sol\n        effort: high\n", "duplicate choice"},
 		{"specialty cannot be empty", "version: 1\ncategories:\n  - id: architecture\n", "at least one choice"},
 		{"anchor", "version: 1\ncategories: &categories []\n", "anchors"},
 		{"merge", "version: 1\n<<: {categories: []}\n", "merge"},
 		{"multiple documents", samplePolicy + "---\nversion: 1\n", "one YAML document"},
 		{"oversized", strings.Repeat(" ", maxPolicyBytes+1), "exceeds"},
+		{"non-UTF-8", samplePolicy + "\xff", "must be UTF-8"},
+		{"empty", "", "policy is empty"},
+		{"comment only", "# placeholder\n", "policy is empty"},
+		{"empty document", "---\n", "policy is empty"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,7 +21,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
+	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 func accessDaemon(t *testing.T) {
@@ -41,6 +48,122 @@ func runAccess(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
 	return out, err
+}
+
+func TestRoutePreviewUsesRegisteredPolicyAndProjectReadGrant(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	t.Setenv(agentTokenEnv, "")
+	ctx := t.Context()
+	store, err := sqlitetest.Open(cfg.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	projectRoot, workerRoot := t.TempDir(), t.TempDir()
+	const policy = `version: 1
+categories:
+  - id: general
+    choices:
+      - {harness: codex, model: sol, effort: unsupported}
+      - {harness: codex, model: general}
+  - id: visual-ui
+    description: Match a mockup.
+    choices:
+      - {harness: codex, model: sol, effort: low, higherEffort: medium}
+  - id: planning
+    description: Plan the work.
+    choices:
+      - {harness: claude-code, model: opus}
+`
+	for dir, content := range map[string]string{projectRoot: policy, workerRoot: "version: 55\n"} {
+		if err := os.Mkdir(filepath.Join(dir, ".ao"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".ao", "routing.yaml"), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, project := range []domain.ProjectRecord{{ID: "api", Path: projectRoot}, {ID: "web", Path: t.TempDir()}} {
+		if err := store.UpsertProject(ctx, project); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const catalog = `{"agentId":"codex","models":[{"id":"sol","efforts":["low","medium"]},{"id":"general","defaultEffort":"low","efforts":["low"]}]}`
+	if err := store.UpsertAgentModelCatalog(ctx, ports.CachedAgentModelCatalog{
+		AgentID: "codex", CatalogJSON: catalog, FetchedAt: time.Now(), RefreshState: "idle",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	agents := agentsvc.NewWithDeps(agentsvc.Deps{Cache: store})
+	projects := projectsvc.NewWithDeps(projectsvc.Deps{Store: store, RoutingCatalog: agents.SavedModelCatalog})
+	registry, err := access.LoadRegistry(access.TokensPath(cfg.dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := access.NewGrant(access.LevelRead, []string{"api"}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, secret, err := registry.Create("preview-reader", grant, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(agentTokenEnv, secret)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{DataDir: cfg.dataDir}, logger, nil, httpd.APIDeps{
+		Access: registry, Projects: projects,
+	}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	t.Chdir(workerRoot)
+
+	for _, tc := range []struct {
+		name                    string
+		args                    []string
+		category, model, effort string
+		reason, categoryReason  string
+	}{
+		{"default", nil, "general", "general", "low", "approved_choice", "general_default"},
+		{"suggestion", []string{"--suggested-category", "visual-ui"}, "visual-ui", "sol", "low", "approved_choice", "category_selected"},
+		{"explicit wins", []string{"--category", "visual-ui", "--suggested-category", "general", "--effort-hint", "higher"}, "visual-ui", "sol", "medium", "approved_choice", "category_selected"},
+		{"unknown suggestion", []string{"--suggested-category", "unknown"}, "general", "general", "low", "approved_choice", "unknown_suggestion"},
+		{"unknown explicit", []string{"--category", "unknown", "--suggested-category", "visual-ui"}, "", "", "", "unknown_explicit_category", "unknown_explicit_category"},
+		{"no catalog", []string{"--category", "planning"}, "planning", "", "", "no_eligible_choice", "category_selected"},
+		{"manual account", []string{"--account", "manual", "--category", "unknown"}, "", "", "", "manual_override", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := runAccess(t, append([]string{"project", "route-preview", "api", "--json"}, tc.args...)...)
+			var got projectRoutePreviewResult
+			if err != nil || json.Unmarshal([]byte(out), &got) != nil {
+				t.Fatalf("preview: %q %v", out, err)
+			}
+			var model string
+			if got.Candidate != nil {
+				model = got.Candidate.Model
+				if got.Candidate.Harness != "codex" {
+					t.Fatalf("unexpected harness: %s", out)
+				}
+			}
+			if got.Category != tc.category || model != tc.model || got.EffectiveEffort != tc.effort ||
+				got.Reason != tc.reason || got.CategoryReason != tc.categoryReason || got.Detail == "" {
+				t.Fatalf("unexpected preview: %s", out)
+			}
+		})
+	}
+	if out, err := runAccess(t, "call", "project.route-preview", "--input", `{"id":"api","suggestedCategory":"visual-ui","effortHint":"higher"}`); err != nil || !strings.Contains(out, `"medium"`) {
+		t.Fatalf("catalog preview: %q %v", out, err)
+	}
+	var denied apiResponseError
+	if out, err := runAccess(t, "project", "route-preview", "web", "--account", "manual"); !errors.As(err, &denied) || denied.ErrorBody.Code != "GRANT_REFUSED" {
+		t.Fatalf("out-of-project preview: %q %v", out, err)
+	}
+	if contents, err := os.ReadFile(filepath.Join(projectRoot, ".ao", "routing.yaml")); err != nil || string(contents) != policy {
+		t.Fatalf("project policy changed: %s %v", contents, err)
+	}
+	if sessions, err := store.ListAllSessions(ctx); err != nil || len(sessions) != 0 {
+		t.Fatalf("preview changed sessions: %v %v", sessions, err)
+	}
 }
 
 func TestTokenLifecycleAndGrantThroughTheRealDaemon(t *testing.T) {

@@ -122,6 +122,17 @@ type ProjectIDParam struct {
 	ID string `path:"id" description:"Project identifier (registry key)."`
 }
 
+// RoutePreviewQuery supplies optional Smart Routing inputs.
+type RoutePreviewQuery struct {
+	Category          string `query:"category,omitempty" description:"Explicit category ID; takes precedence over the suggestion."`
+	SuggestedCategory string `query:"suggestedCategory,omitempty" description:"Category ID suggested by the caller; an unknown suggestion falls back to General."`
+	EffortHint        string `query:"effortHint,omitempty" enum:"normal,higher" description:"Use the approved higher effort when requested and configured; otherwise use the normal effort."`
+	Harness           string `query:"harness,omitempty" description:"Manual harness pin; bypasses routing."`
+	Model             string `query:"model,omitempty" description:"Manual model pin; bypasses routing."`
+	Effort            string `query:"effort,omitempty" description:"Manual effort pin; bypasses routing."`
+	AccountID         string `query:"accountId,omitempty" description:"Manual account ID pin; bypasses routing."`
+}
+
 // TaskPreparationTokenParam identifies an unclaimed speculative task workspace.
 type TaskPreparationTokenParam struct {
 	Token string `path:"token" description:"Opaque speculative task-worktree token."`
