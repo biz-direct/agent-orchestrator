@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "@/components/app-icons";
 import type { components } from "../../../api/schema";
 import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
+import { splitClaudeModels } from "../../lib/agent-model-choices";
 import { apiClient, apiErrorCode } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { AgentModelCombobox } from "../settings/AgentModelCombobox";
@@ -191,6 +192,17 @@ function ReviewBody({ result }: { result: RoutingEditResult }) {
 	</>;
 }
 
+/**
+ * The catalog model a choice names. Claude Code's catalog lists the newest
+ * model of a family in place of its alias, such as "opus", which takes that
+ * model's efforts.
+ */
+export function routingChoiceModel<T extends { id: string; label: string }>(harness: string, model: string, models: T[]): T | undefined {
+	if (!model) return undefined;
+	return models.find((entry) => entry.id === model) ??
+		(harness === "claude-code" && !model.includes("-") ? splitClaudeModels(models).current.find((entry) => entry.id.includes(`-${model}-`)) : undefined);
+}
+
 function ChoiceRow({ index, count, choice, projectId, agents, onChange, onMove, onRemove }: {
 	index: number;
 	count: number;
@@ -204,7 +216,7 @@ function ChoiceRow({ index, count, choice, projectId, agents, onChange, onMove, 
 	const { t } = useTranslation();
 	const catalog = useQuery({ ...agentModelsQueryOptions(choice.harness, projectId, undefined, true), enabled: choice.harness !== "" });
 	const models = catalog.data?.models ?? [];
-	const efforts = (models.find((model) => model.id === choice.model)?.efforts ?? []).filter((value) => value && value.toLowerCase() !== "default");
+	const efforts = (routingChoiceModel(choice.harness, choice.model, models)?.efforts ?? []).filter((value) => value && value.toLowerCase() !== "default");
 	const known = new Set(efforts);
 	for (const saved of [choice.effort, choice.higherEffort]) if (saved && !known.has(saved)) efforts.push(saved);
 	const effortOptions = [{ value: "", label: t("settings.routing.modelDefaultEffort") }, ...efforts.map((value) => ({ value, label: formatEffortLabel(value, t) }))];
@@ -223,6 +235,8 @@ function ChoiceRow({ index, count, choice, projectId, agents, onChange, onMove, 
 				onChange={(harness) => onChange({ harness, model: "", effort: undefined, higherEffort: undefined })} />
 			<AgentModelCombobox aria-label={`${t("settings.routing.editor.model")} (${position})`} value={choice.model} models={models}
 				agentId={choice.harness} allowCustom customModelEntry="direct" compact refreshing={catalog.isFetching}
+				// A policy choice names its model: picking the catalog's default keeps that model's ID, not "".
+				preserveDefaultSelection
 				emptyLabel={t("settings.routing.editor.pickModel")}
 				onChange={(model) => onChange({ model, effort: undefined, higherEffort: undefined })} onCustom={(model) => onChange({ model })} />
 			<SettingsOptionMenu aria-label={`${t("settings.routing.editor.effort")} (${position})`} value={choice.effort ?? ""} options={effortOptions}
