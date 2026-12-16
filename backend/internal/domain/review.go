@@ -102,7 +102,8 @@ type ReviewRun struct {
 	AutoInjectReview bool `json:"autoInjectReview"`
 	// ReviewerModel is the model the reviewer ran with for this pass; empty
 	// means the harness default.
-	ReviewerModel string `json:"-"`
+	ReviewerModel   string              `json:"-"`
+	RoutingDecision *RoutePreviewResult `json:"routingDecision,omitempty"`
 	// WorkerNotice tracks the one "review done" message owed to the requesting session
 	// once this pass is final. The store marks it pending on the final status
 	// write when the session receives review feedback.

@@ -461,6 +461,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainRoutePreviewResult":                            "RoutePreviewResult",
 	"DomainRoutePreviewCandidate":                         "RoutePreviewCandidate",
 	"DomainSmartRoutingConfig":                            "SmartRoutingConfig",
+	"DomainReviewerRoutingChoice":                         "ReviewerRoutingChoice",
 	"SmartroutingPolicyState":                             "RoutingPolicyState",
 	"SmartroutingCategoryView":                            "RoutingCategory",
 	"SmartroutingChoice":                                  "RoutingChoice",
@@ -4580,6 +4581,7 @@ func reviewOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, controllers.TriggerReviewResponse{}},
 				{http.StatusCreated, controllers.TriggerReviewResponse{}},
+				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusUnprocessableEntity, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},

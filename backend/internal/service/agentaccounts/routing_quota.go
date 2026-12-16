@@ -72,6 +72,40 @@ func (s *Service) SavedRoutingQuota(ctx context.Context, harness domain.AgentHar
 	return r.limits, ""
 }
 
+// SavedReviewerRoutingQuota reads the subscription used by the native review adapters.
+func (s *Service) SavedReviewerRoutingQuota(ctx context.Context, harness domain.AgentHarness, projectEnv map[string]string, dataDir string) (*domain.AgentAccountLimits, string) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err().Error()
+	}
+	p, _ := domain.AgentAccountProviderFor(harness)
+	if (p != domain.AgentAccountProviderClaude && p != domain.AgentAccountProviderCodex) || s.providers[p] == nil {
+		return nil, "subscription accounting is unavailable for this reviewer"
+	}
+	if s.usesCustomEndpoint(p) || p == domain.AgentAccountProviderCodex && codexagent.UsesCustomModelProvider() {
+		return nil, "custom endpoints and model providers are not subscription choices"
+	}
+	keys := slices.Concat(routingCredentialKeys(p), routingProjectOverrides(p), []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME"})
+	if routingEnvSet(projectEnv, keys...) {
+		return nil, "project configuration overrides the reviewer's subscription login or endpoint"
+	}
+	override, known := routingDeviceOverride(dataDir, harness, routingCredentialKeys(p))
+	if !known || override {
+		return nil, "the reviewer's device credentials could not be verified as a subscription"
+	}
+	r := s.cachedReading(domain.DeviceAgentAccountID(p))
+	now := s.now()
+	if r == nil || !freshRoutingReading(r.at, now) || r.identityErr != "" || !r.identity.SignedIn || r.knownUnusable() {
+		return nil, "the reviewer's device subscription login is unavailable or unverified"
+	}
+	if r.limitsErr != "" || r.limits == nil || !freshRoutingReading(r.limits.FetchedAt, now) {
+		if r.limits != nil && r.limits.ExtraUsage != nil && r.limits.ExtraUsage.Enabled {
+			return nil, "included quota is unknown and paid overage is enabled"
+		}
+		return nil, ""
+	}
+	return r.limits, ""
+}
+
 func routingEnvSet(env map[string]string, keys ...string) bool {
 	for _, key := range keys {
 		for name, value := range env {

@@ -28,6 +28,7 @@ type quotaAssessment struct {
 	state       quotaState
 	window      string
 	paidOverage bool
+	exhausted   bool
 }
 
 func assessQuota(limits *domain.AgentAccountLimits, choice Choice, now time.Time) quotaAssessment {
@@ -39,7 +40,7 @@ func assessQuota(limits *domain.AgentAccountLimits, choice Choice, now time.Time
 	}
 	overageEnabled := limits.ExtraUsage != nil && limits.ExtraUsage.Enabled
 	if window := reachedQuotaWindow(limits, provider, choice.Model, now); window != "" {
-		return quotaAssessment{state: quotaConstrained, window: window, paidOverage: overageEnabled}
+		return quotaAssessment{state: quotaConstrained, window: window, paidOverage: overageEnabled, exhausted: true}
 	}
 	if limits.Incomplete {
 		return quotaAssessment{}
@@ -70,6 +71,7 @@ func assessQuota(limits *domain.AgentAccountLimits, choice Choice, now time.Time
 		return quotaAssessment{
 			state: quotaConstrained, window: window,
 			paidOverage: fullest.UsedPercent == 100 && overageEnabled,
+			exhausted:   fullest.UsedPercent == 100,
 		}
 	}
 	return quotaAssessment{state: quotaHealthy, window: window}

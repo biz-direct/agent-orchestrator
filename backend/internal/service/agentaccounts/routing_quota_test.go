@@ -88,3 +88,37 @@ func TestSavedRoutingQuotaReadsOnlyFreshDefaultSubscription(t *testing.T) {
 		})
 	}
 }
+
+func TestSavedReviewerRoutingQuotaUsesTheDeviceLogin(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("CODEX_HOME", t.TempDir())
+	now := time.Now()
+	reset := now.Add(time.Hour)
+	p := domain.AgentAccountProviderCodex
+	svc := New(&memStore{
+		accounts: []domain.AgentAccount{{ID: "saved", Provider: p, Home: t.TempDir(), Kind: domain.AgentAccountKindSubscription}},
+		defaults: map[domain.AgentAccountProvider]string{p: "saved"},
+	}, []ports.AgentAccountProviderCLI{&fakeCodex{}}, dataDir, nil, nil)
+	svc.now = func() time.Time { return now }
+	observe := func(used float64, subscription bool) *reading {
+		return &reading{
+			at: now, identity: domain.AgentAccountIdentityCheck{LoggedIn: true, SignedIn: subscription},
+			limits: &domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{{UsedPercent: used, ResetsAt: &reset}}},
+		}
+	}
+	svc.readings["saved"] = observe(1, true)
+	deviceID := domain.DeviceAgentAccountID(p)
+	svc.readings[deviceID] = observe(96, true)
+	limits, why := svc.SavedReviewerRoutingQuota(t.Context(), domain.HarnessCodex, nil, dataDir)
+	if limits == nil || limits.Windows[0].UsedPercent != 96 || why != "" {
+		t.Fatalf("reviewer quota = %+v, %q", limits, why)
+	}
+	svc.readings[deviceID] = observe(1, false)
+	if limits, why := svc.SavedReviewerRoutingQuota(t.Context(), domain.HarnessCodex, nil, dataDir); limits != nil || why == "" {
+		t.Fatalf("metered device login accepted: %+v, %q", limits, why)
+	}
+	svc.readings[deviceID] = observe(1, true)
+	if limits, why := svc.SavedReviewerRoutingQuota(t.Context(), domain.HarnessCodex, map[string]string{"OPENAI_API_KEY": "test-key"}, dataDir); limits != nil || why == "" || strings.Contains(why, "test-key") {
+		t.Fatalf("project credential override accepted or disclosed: %+v, %q", limits, why)
+	}
+}

@@ -3899,3 +3899,159 @@ func TestFailedReviewLaunchKeepsArchivedReviewerHidden(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewerRoutingSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		primary, alternative   float64
+		alternativeUnavailable string
+		disabled               bool
+		override               TriggerOptions
+		want                   domain.ReviewerHarness
+		model, effort, reason  string
+	}{
+		{name: "healthy primary", primary: 25, alternative: 1, want: domain.ReviewerCodex, model: "primary-model", effort: "medium", reason: "approved_choice"},
+		{name: "constrained primary", primary: 96, alternative: 25, want: domain.ReviewerClaudeCode, model: "alternative-model", effort: "high", reason: "subscription_headroom"},
+		{name: "unknown primary keeps order", primary: -1, alternative: 25, want: domain.ReviewerCodex, model: "primary-model", effort: "medium", reason: "approved_choice"},
+		{name: "unknown alternative cannot displace primary", primary: 96, alternative: -1, want: domain.ReviewerCodex, model: "primary-model", effort: "medium", reason: "approved_choice"},
+		{name: "exhausted and unknown", primary: 100, alternative: -1},
+		{name: "exhausted and metered", primary: 100, alternative: 25, alternativeUnavailable: "the account bills per token"},
+		{name: "manual config wins", primary: 100, alternative: 100, override: TriggerOptions{Config: domain.AgentConfig{Model: "manual-model", Effort: "low"}}, want: domain.ReviewerClaudeCode, model: "manual-model", effort: "low"},
+		{name: "manual harness wins", primary: 100, alternative: 100, override: TriggerOptions{Harness: domain.ReviewerCodex}, want: domain.ReviewerCodex},
+		{name: "fixed reviewer project", primary: 100, alternative: 100, disabled: true, want: domain.ReviewerClaudeCode, model: "fixed-model"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{}
+			worker := liveWorker()
+			launcher := &fakeLauncher{handle: "review-mer-1", alive: true}
+			engine := newRoutedReviewEngine(store, worker, prAt("sha1"), launcher, !tc.disabled, func(_ domain.AgentHarness, used float64) float64 { return used }, tc.primary, tc.alternative, tc.alternativeUnavailable)
+			result, err := engine.TriggerWithOptions(t.Context(), worker.ID, tc.override)
+			if tc.want == "" {
+				if !errors.Is(err, ErrReviewerRoutingUnavailable) || len(store.runs) != 0 || launcher.spawnCount != 0 {
+					t.Fatalf("exhausted routing started work: result=%+v err=%v runs=%+v", result, err, store.runs)
+				}
+				return
+			}
+			if err != nil || !result.Created || result.Run.Harness != tc.want ||
+				launcher.gotSpec.AgentConfig.Model != tc.model || launcher.gotSpec.AgentConfig.Effort != tc.effort {
+				t.Fatalf("unexpected routed launch: result=%+v config=%+v err=%v", result, launcher.gotSpec.AgentConfig, err)
+			}
+			if decision := result.Run.RoutingDecision; tc.reason == "" && decision != nil ||
+				tc.reason != "" && (decision == nil || decision.Reason != tc.reason) {
+				t.Fatalf("decision=%+v, want reason %q", decision, tc.reason)
+			}
+		})
+	}
+}
+
+func TestReviewerRoutingKeepsOneSlotPerHead(t *testing.T) {
+	store := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	seedReviewWorker(t, store, worker)
+	launcher := &fakeLauncher{handle: "review-mer-1", alive: true}
+	prs := prAt("sha1")
+	primary := float64(96)
+	engine := newRoutedReviewEngine(store, worker, &prs, launcher, true, func(harness domain.AgentHarness, used float64) float64 {
+		if harness == domain.HarnessCodex {
+			return primary
+		}
+		return used
+	}, 0, 25, "")
+	auto := TriggerOptions{Source: domain.ReviewTriggerAuto}
+
+	const triggers = 6
+	var wg sync.WaitGroup
+	wg.Add(triggers)
+	for range triggers {
+		go func() {
+			defer wg.Done()
+			if _, err := engine.TriggerWithOptions(t.Context(), worker.ID, auto); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	runs, err := store.ListReviewRunsBySession(t.Context(), worker.ID)
+	if err != nil || len(runs) != 1 || launcher.spawnCount != 1 || runs[0].Harness != domain.ReviewerClaudeCode ||
+		runs[0].RoutingDecision == nil || runs[0].RoutingDecision.Reason != "subscription_headroom" {
+		t.Fatalf("stored runs=%+v spawns=%d err=%v", runs, launcher.spawnCount, err)
+	}
+	first := runs[0]
+	primary = 5
+	if res, err := engine.TriggerWithOptions(t.Context(), worker.ID, auto); err != nil || res.Created || res.Run.ID != first.ID {
+		t.Fatalf("new headroom replaced an active pass: result=%+v err=%v", res, err)
+	}
+	secondPR := domain.PullRequest{URL: "https://github.com/o/r/pull/2", Number: 2, HeadSHA: "sha2"}
+	prs.prs = append(prs.prs, secondPR)
+	if _, err := engine.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{PRURL: secondPR.URL, RejectReviewedHead: true}); !errors.Is(err, ErrReviewAlreadyRunning) || launcher.spawnCount != 1 {
+		t.Fatalf("routed review replaced the active terminal to review another PR: spawns=%d err=%v", launcher.spawnCount, err)
+	}
+	prs.prs = prs.prs[:1]
+	changed, err := store.TransitionReviewRun(t.Context(), first.ID, []domain.ReviewRunStatus{domain.ReviewRunRunning}, domain.ReviewRunFailed,
+		domain.ReviewRunPatch{FailureReason: domain.ReviewFailureProcessExited})
+	if err != nil || !changed {
+		t.Fatalf("fail first run: changed=%t err=%v", changed, err)
+	}
+	engine.clock = func() time.Time { return first.CreatedAt.Add(time.Second) }
+	retry, err := engine.TriggerWithOptions(t.Context(), worker.ID, auto)
+	if err != nil || !retry.Created || retry.Run.Harness != first.Harness || retry.Run.ReviewerModel != first.ReviewerModel {
+		t.Fatalf("automatic retry switched reviewers: result=%+v err=%v", retry, err)
+	}
+	changed, err = store.TransitionReviewRun(t.Context(), retry.Run.ID, []domain.ReviewRunStatus{domain.ReviewRunRunning}, domain.ReviewRunCompleted,
+		domain.ReviewRunPatch{Verdict: domain.VerdictApproved})
+	if err != nil || !changed {
+		t.Fatalf("complete retry: changed=%t err=%v", changed, err)
+	}
+	engine = newRoutedReviewEngine(store, worker, prs, launcher, true, nil, primary, 25, "")
+	engine.clock = func() time.Time { return retry.Run.CreatedAt.Add(time.Second) }
+	if res, err := engine.TriggerWithOptions(t.Context(), worker.ID, auto); err != nil || res.Created || res.Run.ID != retry.Run.ID {
+		t.Fatalf("completed head lost its slot after engine restart: result=%+v err=%v", res, err)
+	}
+	rerun, err := engine.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Rerun: true})
+	if err != nil || !rerun.Created || rerun.Run.Harness != domain.ReviewerCodex {
+		t.Fatalf("explicit rerun did not start: result=%+v err=%v", rerun, err)
+	}
+}
+
+func newRoutedReviewEngine(store Store, worker domain.SessionRecord, prs PRs, launcher Launcher, enabled bool, adjust func(domain.AgentHarness, float64) float64, primary, alternative float64, unavailable string) *Engine {
+	now := time.Unix(0, 0).UTC()
+	reset := now.Add(time.Hour)
+	project := domain.ProjectConfig{
+		Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Model: "fixed-model"}}},
+	}
+	choices := []domain.ReviewerRoutingChoice{
+		{Harness: domain.ReviewerCodex, Model: "primary-model", Effort: "medium"},
+		{Harness: domain.ReviewerClaudeCode, Model: "alternative-model", Effort: "high"},
+	}
+	if enabled {
+		project.ReviewerRouting = choices
+	}
+	return New(Deps{
+		Store: store, Sessions: fakeSessions{rec: worker, ok: true}, PRs: prs, Projects: fakeProjects{cfg: project}, Launcher: launcher,
+		Clock: func() time.Time { return now },
+		RoutingCatalog: func(_ context.Context, harness domain.AgentHarness) (ports.AgentModelCatalog, bool, error) {
+			for _, choice := range choices {
+				if string(choice.Harness) == string(harness) {
+					return ports.AgentModelCatalog{AgentID: string(harness), Models: []ports.AgentModelInfo{{ID: choice.Model, Efforts: []string{choice.Effort}}}}, true, nil
+				}
+			}
+			return ports.AgentModelCatalog{}, false, nil
+		},
+		RoutingQuota: func(_ context.Context, harness domain.AgentHarness, _ map[string]string) (*domain.AgentAccountLimits, string) {
+			used := primary
+			if harness == domain.HarnessClaudeCode {
+				used = alternative
+				if unavailable != "" {
+					return nil, unavailable
+				}
+			}
+			if adjust != nil {
+				used = adjust(harness, used)
+			}
+			if used < 0 {
+				return nil, ""
+			}
+			return &domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{{UsedPercent: used, ResetsAt: &reset}}}, ""
+		},
+	})
+}

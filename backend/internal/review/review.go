@@ -22,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 )
 
 // ErrInvalid and ErrNotFound let the transport layer map failures to 422/404.
@@ -40,6 +41,8 @@ var (
 	// ErrHarnessInstallActive means the reviewer's harness is being installed,
 	// updated or removed, so a reviewer cannot start on it now.
 	ErrHarnessInstallActive = errors.Errorf("%w: reviewer harness is being updated", ErrConflict)
+	// ErrReviewerRoutingUnavailable means no approved reviewer can start the pass.
+	ErrReviewerRoutingUnavailable = errors.Errorf("%w: reviewer routing unavailable", ErrConflict)
 )
 
 // HarnessUseGate keeps reviewer launches from racing a harness update. The
@@ -110,12 +113,15 @@ type botGetter interface {
 // Deps wires the engine.
 type Deps struct {
 	// HarnessUse, when set, is held across each reviewer launch.
-	HarnessUse HarnessUseGate
-	Store      Store
-	Sessions   Sessions
-	PRs        PRs
-	Projects   Projects
-	Launcher   Launcher
+	HarnessUse         HarnessUseGate
+	Store              Store
+	Sessions           Sessions
+	PRs                PRs
+	Projects           Projects
+	Launcher           Launcher
+	RoutingCatalog     smartrouting.CatalogLookup
+	RoutingQuota       func(stdctx.Context, domain.AgentHarness, map[string]string) (*domain.AgentAccountLimits, string)
+	CodexOperationGate ports.CodexOperationGate
 	// Pipelines keeps automatic review from starting while a pipeline run owns
 	// the worker. Nil leaves ordinary review behavior unchanged.
 	Pipelines ports.PipelineGuard
@@ -137,15 +143,18 @@ type Deps struct {
 
 // Engine is the core code-review engine.
 type Engine struct {
-	harnessUse HarnessUseGate
-	store      Store
-	sessions   Sessions
-	prs        PRs
-	projects   Projects
-	launcher   Launcher
-	pipelines  ports.PipelineGuard
-	clock      func() time.Time
-	newID      func() string
+	harnessUse         HarnessUseGate
+	store              Store
+	sessions           Sessions
+	prs                PRs
+	projects           Projects
+	launcher           Launcher
+	routingCatalog     smartrouting.CatalogLookup
+	routingQuota       func(stdctx.Context, domain.AgentHarness, map[string]string) (*domain.AgentAccountLimits, string)
+	codexOperationGate ports.CodexOperationGate
+	pipelines          ports.PipelineGuard
+	clock              func() time.Time
+	newID              func() string
 
 	chatRecoveryDone <-chan struct{}
 
@@ -171,16 +180,19 @@ func New(d Deps) *Engine {
 		newID = uuid.NewString
 	}
 	e := &Engine{
-		store:        d.Store,
-		harnessUse:   d.HarnessUse,
-		sessions:     d.Sessions,
-		prs:          d.PRs,
-		projects:     d.Projects,
-		launcher:     d.Launcher,
-		pipelines:    d.Pipelines,
-		clock:        clock,
-		newID:        newID,
-		triggerLocks: make(map[domain.SessionID]*sync.Mutex),
+		store:              d.Store,
+		harnessUse:         d.HarnessUse,
+		sessions:           d.Sessions,
+		prs:                d.PRs,
+		projects:           d.Projects,
+		launcher:           d.Launcher,
+		routingCatalog:     d.RoutingCatalog,
+		routingQuota:       d.RoutingQuota,
+		codexOperationGate: d.CodexOperationGate,
+		pipelines:          d.Pipelines,
+		clock:              clock,
+		newID:              newID,
+		triggerLocks:       make(map[domain.SessionID]*sync.Mutex),
 
 		chatRecoveryDone: d.ChatRecoveryDone,
 		runs:             newRunLifecycleState(d.RunLifecycle, clock(), d.AwaitBootPass),
@@ -320,6 +332,7 @@ type TriggerOptions struct {
 	// the worker's branch just before this trigger and found none, so a
 	// no-PR error may say so.
 	BranchPRLookupFoundNone bool
+	CodexAdmitted           bool
 }
 
 // TriggerWithOptions starts reviews for every PR on the worker session that needs review.
@@ -473,6 +486,32 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		config = mergeReviewerAgentConfig(config, overrideConfig)
 		hasConfigOverride = config != resolvedConfig
 	}
+	routed, err := e.planRoutedReview(ctx, worker, opts, source, prs, &runs)
+	if err != nil {
+		return TriggerResult{}, err
+	}
+	if routed != nil {
+		defer routed.release()
+		if routed.decision.Candidate == nil {
+			if routed.decision.Reason != "" {
+				return TriggerResult{}, errors.Errorf("%w: %s", ErrReviewerRoutingUnavailable, routed.decision.Detail)
+			}
+			if routed.busy != "" && (opts.RejectReviewedHead || (opts.Rerun && source == domain.ReviewTriggerAgent)) {
+				return TriggerResult{}, errors.Errorf("%w: cannot start %s until the current review finishes", ErrReviewAlreadyRunning, routed.busy)
+			}
+			if opts.RejectReviewedHead || (opts.Rerun && source == domain.ReviewTriggerAgent) {
+				return TriggerResult{}, nothingToReviewError(routed.reviews, runs, harness, opts.Rerun, noOpenPR)
+			}
+			run := firstReusableRun(routed.reviews)
+			row, _, err := e.store.GetReviewBySessionAndHarness(ctx, workerID, run.Harness)
+			if err != nil {
+				return TriggerResult{}, err
+			}
+			return TriggerResult{Run: run, Runs: runs, Reviews: routed.reviews, ReviewerSurface: reviewerSurface(row), ReviewerHandleID: legacyReviewerHandle(row)}, nil
+		}
+		harness = domain.ReviewerHarness(routed.decision.Candidate.Harness)
+		config = domain.AgentConfig{Model: routed.decision.Candidate.Model, Effort: routed.decision.EffectiveEffort}
+	}
 	// Kiro only warns about an unknown level and runs at the model default, so
 	// a per-pass level for a Kiro reviewer is checked here, where it can still
 	// fail the trigger: an unknown level, or any level on a CLI without --effort,
@@ -498,19 +537,10 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return TriggerResult{}, err
 	}
 	previousReview := reviewRow
-	selectedMode := mode
-	if selectedMode == "" && hasReview {
-		selectedMode = reviewRow.InterfaceMode
+	if mode == domain.ReviewerInterfaceChat && e.launcher.InterfaceMode(harness) != domain.ReviewerInterfaceChat {
+		return TriggerResult{}, errors.Errorf("%w: reviewer %q does not support Chat", ErrInvalid, harness)
 	}
-	if selectedMode == "" {
-		selectedMode = e.launcher.InterfaceMode(harness)
-	}
-	if selectedMode == domain.ReviewerInterfaceChat && e.launcher.InterfaceMode(harness) != domain.ReviewerInterfaceChat {
-		if mode != "" {
-			return TriggerResult{}, errors.Errorf("%w: reviewer %q does not support Chat", ErrInvalid, harness)
-		}
-		selectedMode = domain.ReviewerInterfaceTUI
-	}
+	selectedMode := e.reviewerLaunchMode(harness, reviewRow, mode)
 	// Another reviewer that is still working keeps running: a worker may ask
 	// several reviewers for opinions on the same commit at once. Only idle
 	// panes of other reviewers are released.
@@ -524,15 +554,19 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	}
 	// Settle any run the next reaper pass would end, so this
 	// trigger never plans over a reviewer that is already gone.
-	if settled, err := e.evaluateSessionLocked(ctx, workerID); err != nil {
-		return TriggerResult{}, err
-	} else if settled {
-		runs, err = e.store.ListReviewRunsBySession(ctx, workerID)
+	if routed == nil {
+		settled, err := e.evaluateSessionLocked(ctx, workerID)
 		if err != nil {
 			return TriggerResult{}, err
 		}
-		if reviewRow, hasReview, err = e.store.GetReviewBySessionAndHarness(ctx, workerID, harness); err != nil {
-			return TriggerResult{}, err
+		if settled {
+			runs, err = e.store.ListReviewRunsBySession(ctx, workerID)
+			if err != nil {
+				return TriggerResult{}, err
+			}
+			if reviewRow, hasReview, err = e.store.GetReviewBySessionAndHarness(ctx, workerID, harness); err != nil {
+				return TriggerResult{}, err
+			}
 		}
 	}
 	if reviewRunsCancellingForHarness(runs, harness) {
@@ -545,7 +579,10 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	}
 	hadRunningReviewer := HasRunningRun(runs, harness)
 	reviews := Plan(prs, runs)
-	if source == domain.ReviewTriggerAuto || opts.Rerun {
+	if routed != nil {
+		reviews = routed.reviews
+		hasConfigOverride = true
+	} else if source == domain.ReviewTriggerAuto || opts.Rerun {
 		planner := Plan
 		if source == domain.ReviewTriggerAuto {
 			planner = PlanAuto
@@ -602,6 +639,14 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	var restarted []domain.ReviewRun
 	batchID := ""
 	for _, reviewState := range reviews {
+		var decision *domain.RoutePreviewResult
+		if routed != nil {
+			pick, due := routed.due[reviewState.PRURL]
+			if !due {
+				continue
+			}
+			decision = &pick
+		}
 		// A PR that is already up to date has nothing due — unless the caller asked
 		// for a different reviewer than the one that produced that verdict. Picking
 		// another agent is precisely a request for a second opinion on this commit,
@@ -658,6 +703,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			// trigger-time value also makes a running pass truthful in the API.
 			AutoInjectReview: worker.AutoInjectReview,
 			ReviewerModel:    runModel,
+			RoutingDecision:  decision,
 		}
 		if err := e.store.InsertReviewRun(ctx, run); err != nil {
 			if errors.Is(err, domain.ErrDuplicateReviewRun) {
@@ -785,8 +831,10 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			return TriggerResult{}, failRuns(domain.ReviewFailurePreflightFailed, err)
 		}
 		defer releaseHarness()
-		if err := e.launcher.Preflight(ctx, harness, worker.Metadata.WorkspacePath, selectedMode); err != nil {
-			return TriggerResult{}, failRuns(domain.ReviewFailurePreflightFailed, errors.Errorf("reviewer preflight: %w", err))
+		if routed == nil {
+			if err := e.launcher.Preflight(ctx, harness, worker.Metadata.WorkspacePath, selectedMode); err != nil {
+				return TriggerResult{}, failRuns(domain.ReviewFailurePreflightFailed, errors.Errorf("reviewer preflight: %w", err))
+			}
 		}
 		// A review owns one Chat controller. Stop it while its durable fence
 		// still belongs to it before a config replacement claims a new epoch.
@@ -817,9 +865,14 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if err := e.setReviewerInterfaceMode(ctx, reviewRow.ID, selectedMode, now); err != nil {
 			return TriggerResult{}, rollbackReplacement(err)
 		}
-		projectEnv, err := e.projectEnv(ctx, worker.ProjectID)
-		if err != nil {
-			return TriggerResult{}, rollbackReplacement(err)
+		var projectEnv map[string]string
+		if routed != nil {
+			projectEnv = routed.projectEnv
+		} else {
+			projectEnv, err = e.projectEnv(ctx, worker.ProjectID)
+			if err != nil {
+				return TriggerResult{}, rollbackReplacement(err)
+			}
 		}
 		launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, 0, launchAgentSessionID, launchID)
 		launchSpec.ProjectEnv = projectEnv
@@ -1543,7 +1596,7 @@ func (e *Engine) TeardownReviewerTerminal(ctx stdctx.Context, workerID domain.Se
 func autoReviewHeadBlocked(runs []domain.ReviewRun, prURL, targetSHA string, harness domain.ReviewerHarness) bool {
 	failedAutoRuns := 0
 	for _, run := range runs {
-		if run.PRURL != prURL || run.TargetSHA != targetSHA || (run.Harness != harness && run.Harness != "") {
+		if run.PRURL != prURL || run.TargetSHA != targetSHA || (harness != "" && run.Harness != harness && run.Harness != "") {
 			continue
 		}
 		if run.Status.IsActive() || run.Status == domain.ReviewRunCancelled || run.Verdict == domain.VerdictApproved || run.Verdict == domain.VerdictChangesRequested {
@@ -2142,8 +2195,9 @@ func (e *Engine) reviewerSelection(
 var kiroEffortProbe = kiroagent.ProbeEffortFlag
 
 func mergeReviewerAgentConfig(base, override domain.AgentConfig) domain.AgentConfig {
-	if override.Model != "" {
+	if override.Model != "" || override.DefaultModel {
 		base.Model = override.Model
+		base.DefaultModel = override.DefaultModel
 	}
 	if override.Effort != "" {
 		base.Effort = override.Effort

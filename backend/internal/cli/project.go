@@ -156,6 +156,11 @@ type projectConfig struct {
 	// BrowserTemporary must round-trip through set-config like the other toggles.
 	BrowserTemporary bool             `json:"browserTemporary,omitempty"`
 	Reviewers        []reviewerConfig `json:"reviewers,omitempty"`
+	ReviewerRouting  []struct {
+		Harness string `json:"harness"`
+		Model   string `json:"model"`
+		Effort  string `json:"effort,omitempty"`
+	} `json:"reviewerRouting,omitempty"`
 	// Attribution must round-trip too, so a CLI edit keeps a project's opt-out.
 	Attribution                 *attributionConfig `json:"attribution,omitempty"`
 	SkipGlobalOrchestratorRules bool               `json:"skipGlobalOrchestratorRules,omitempty"`

@@ -12798,6 +12798,7 @@ export interface components {
             orchestratorRulesFile?: string;
             postCreate?: string[];
             preRemove?: string[];
+            reviewerRouting?: components["schemas"]["ReviewerRoutingChoice"][];
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
             sessionPrefix?: string;
             skipGlobalOrchestratorRules?: boolean;
@@ -13278,6 +13279,7 @@ export interface components {
             launchingAt?: null | string;
             prUrl: string;
             reviewId: string;
+            routingDecision?: components["schemas"]["RoutePreviewResult"];
             sessionId: string;
             /** Format: date-time */
             startedAt?: null | string;
@@ -13298,6 +13300,12 @@ export interface components {
             review: components["schemas"]["ReviewRun"];
             reviewerHandleId: string;
             reviews: components["schemas"]["ReviewRun"][];
+        };
+        ReviewerRoutingChoice: {
+            effort?: string;
+            /** @enum {string} */
+            harness: "codex" | "claude-code";
+            model: string;
         };
         RoleOverride: {
             agent?: string;
@@ -41512,6 +41520,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
