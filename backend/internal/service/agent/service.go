@@ -378,14 +378,17 @@ func (s *Service) ModelCatalog(ctx context.Context, agentID, projectID string, r
 	return s.gateModels(ctx, agentID, catalog), nil
 }
 
-// SavedModelCatalog reads local discovery results without starting any probe or refresh.
+// SavedModelCatalog applies the model gate to local discovery results without refreshing them.
 func (s *Service) SavedModelCatalog(ctx context.Context, harness domain.AgentHarness) (ports.AgentModelCatalog, bool, error) {
 	agentID := string(harness)
 	if _, ok := s.agent(agentID); !ok || !s.readyForModelUpdate(agentID) {
 		return ports.AgentModelCatalog{}, false, nil
 	}
 	cached, found, err := s.cachedCatalog(ctx, agentID, "")
-	return cached.Catalog, found, err
+	if err != nil || !found {
+		return ports.AgentModelCatalog{}, false, err
+	}
+	return s.gateModels(ctx, agentID, cached.Catalog), true, nil
 }
 
 // RefreshModels serves the HTTP refresh operation. OpenCode 2 may still be

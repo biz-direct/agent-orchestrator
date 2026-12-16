@@ -38,6 +38,6 @@ ao project route-preview my-project --category general --json
 ao call project.route-preview --input '{"id":"my-project","category":"visual-ui"}'
 ```
 
-Preview checks the registered project and selects the first configured choice whose model and requested effort are supported by saved local model discovery. If neither effort is configured, the model's own default applies. If no choice can be evaluated, the preview explains why instead of picking an unapproved model. Use the normal model picker to load or refresh missing catalogs; preview does not refresh them itself.
+Preview checks the registered project and selects the first configured choice supported by saved local model discovery and the model picker's installed-version check. If neither effort is configured, the model's own default applies. Preview can use a successful snapshot while a refresh runs. If no choice can be evaluated, it explains why instead of picking an unapproved model. Use the regular model picker to load or refresh missing catalogs; preview does not refresh them itself.
 
 A manual `--harness`, `--model`, `--effort`, or `--account` pin bypasses routing without validating or changing the pin. The equivalent API is `GET /api/v1/projects/{id}/routing/preview`, available with project read access. The result is a recommendation, not a launch or account-availability guarantee: preview does not classify tasks, check quotas, start a turn, or change project files or sessions.

@@ -70,11 +70,12 @@ categories:
   - id: visual-ui
     description: Match a mockup.
     choices:
+      - {harness: claude-code, model: needs-newer}
       - {harness: codex, model: sol, effort: low, higherEffort: medium}
   - id: planning
     description: Plan the work.
     choices:
-      - {harness: claude-code, model: opus}
+      - {harness: gemini, model: planning}
 `
 	for dir, content := range map[string]string{projectRoot: policy, workerRoot: "version: 55\n"} {
 		if err := os.Mkdir(filepath.Join(dir, ".ao"), 0o700); err != nil {
@@ -90,12 +91,30 @@ categories:
 		}
 	}
 	const catalog = `{"agentId":"codex","models":[{"id":"sol","efforts":["low","medium"]},{"id":"general","defaultEffort":"low","efforts":["low"]}]}`
-	if err := store.UpsertAgentModelCatalog(ctx, ports.CachedAgentModelCatalog{
-		AgentID: "codex", CatalogJSON: catalog, FetchedAt: time.Now(), RefreshState: "idle",
-	}); err != nil {
-		t.Fatal(err)
+	now := time.Now()
+	codexRecord := ports.CachedAgentModelCatalog{
+		AgentID: "codex", CatalogJSON: catalog, FetchedAt: now, LastSuccessAt: now, RefreshState: "refreshing",
 	}
-	agents := agentsvc.NewWithDeps(agentsvc.Deps{Cache: store})
+	claudeRecord := ports.CachedAgentModelCatalog{
+		AgentID: "claude-code", CatalogJSON: `{"agentId":"claude-code","models":[{"id":"needs-newer"}]}`,
+		FetchedAt: now, LastSuccessAt: now, RefreshState: "idle",
+	}
+	for _, record := range []ports.CachedAgentModelCatalog{codexRecord, claudeRecord} {
+		if err := store.UpsertAgentModelCatalog(ctx, record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agents := agentsvc.NewWithDeps(agentsvc.Deps{
+		Cache: store,
+		ModelGate: func(_ context.Context, id string, catalog ports.AgentModelCatalog) ports.AgentModelCatalog {
+			if id == "claude-code" {
+				for i := range catalog.Models {
+					catalog.Models[i].RequiresVersion = "99.0.0"
+				}
+			}
+			return catalog
+		},
+	})
 	projects := projectsvc.NewWithDeps(projectsvc.Deps{Store: store, RoutingCatalog: agents.SavedModelCatalog})
 	registry, err := access.LoadRegistry(access.TokensPath(cfg.dataDir))
 	if err != nil {
@@ -124,8 +143,8 @@ categories:
 		category, model, effort string
 		reason, categoryReason  string
 	}{
-		{"default", nil, "general", "general", "low", "approved_choice", "general_default"},
-		{"suggestion", []string{"--suggested-category", "visual-ui"}, "visual-ui", "sol", "low", "approved_choice", "category_selected"},
+		{"default while catalog is refreshing", nil, "general", "general", "low", "approved_choice", "general_default"},
+		{"suggestion skips version-gated choice", []string{"--suggested-category", "visual-ui"}, "visual-ui", "sol", "low", "approved_choice", "category_selected"},
 		{"explicit wins", []string{"--category", "visual-ui", "--suggested-category", "general", "--effort-hint", "higher"}, "visual-ui", "sol", "medium", "approved_choice", "category_selected"},
 		{"unknown suggestion", []string{"--suggested-category", "unknown"}, "general", "general", "low", "approved_choice", "unknown_suggestion"},
 		{"unknown explicit", []string{"--category", "unknown", "--suggested-category", "visual-ui"}, "", "", "", "unknown_explicit_category", "unknown_explicit_category"},
@@ -163,6 +182,31 @@ categories:
 	}
 	if sessions, err := store.ListAllSessions(ctx); err != nil || len(sessions) != 0 {
 		t.Fatalf("preview changed sessions: %v %v", sessions, err)
+	}
+	for _, tc := range []struct {
+		state  string
+		last   time.Time
+		detail string
+	}{
+		{"refreshing", time.Time{}, "no successful saved model discovery yet"},
+		{"error", now, "saved model catalog failed its last refresh"},
+	} {
+		codexRecord.RefreshState, codexRecord.LastSuccessAt = tc.state, tc.last
+		if err := store.UpsertAgentModelCatalog(ctx, codexRecord); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := runAccess(t, "project", "route-preview", "api"); err != nil || !strings.Contains(out, tc.detail) {
+			t.Errorf("preview with catalog %s: %q %v; want %q", tc.state, out, err, tc.detail)
+		}
+	}
+	codexRecord.CatalogJSON = "not a catalog"
+	if err := store.UpsertAgentModelCatalog(ctx, codexRecord); err != nil {
+		t.Fatal(err)
+	}
+	var cacheErr apiResponseError
+	if out, err := runAccess(t, "project", "route-preview", "api"); !errors.As(err, &cacheErr) ||
+		cacheErr.StatusCode != http.StatusInternalServerError || cacheErr.ErrorBody.Code != "ROUTING_CATALOG_READ_FAILED" {
+		t.Fatalf("preview with unreadable catalog: %q %v", out, err)
 	}
 }
 

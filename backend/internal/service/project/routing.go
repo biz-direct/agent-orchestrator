@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 )
@@ -23,6 +24,9 @@ func (m *Service) PreviewRoute(ctx context.Context, id domain.ProjectID, input s
 	if err != nil {
 		if ctx.Err() != nil {
 			return smartrouting.PreviewResult{}, ctx.Err()
+		}
+		if errors.Is(err, smartrouting.ErrCatalogLookup) {
+			return smartrouting.PreviewResult{}, apierr.InternalCause("ROUTING_CATALOG_READ_FAILED", "Failed to read the saved model catalog", err)
 		}
 		return smartrouting.PreviewResult{}, apierr.Invalid("ROUTING_POLICY_UNREADABLE", err.Error(), nil)
 	}
