@@ -1852,6 +1852,7 @@
 	"newTask.routing.unreadablePreview": "이 프로젝트의 라우팅 정책을 읽을 수 없습니다: {{error}} 작업은 프로젝트 기본값으로 시작합니다.",
 	"newTask.routing.manualRequired": "스마트 라우팅으로 이 작업을 시작할 수 없습니다: {{reason}} 계속하려면 에이전트, 모델 또는 노력 수준을 선택하세요.",
 	"newTask.routing.reading": "경로를 읽는 중…",
+	"newTask.routing.unrealNeedsBypass": "라우팅된 Unreal 에이전트는 승인을 우회한 경우에만 시작됩니다.",
 	"newTask.autoModel": "자동",
 	"newTask.emptyHint": "지금 시작하고 세부 정보는 나중에 추가하세요.",
 	"newTask.newlineHint": "Shift+Enter로 줄 바꿈",

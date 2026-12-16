@@ -1886,6 +1886,7 @@
 	"newTask.routing.unreadablePreview": "Smart routing ne peut pas lire la politique de routage de ce projet : {{error}} La tâche démarre avec les valeurs par défaut du projet.",
 	"newTask.routing.manualRequired": "Smart routing ne peut pas démarrer cette tâche : {{reason}} Choisissez un agent, un modèle ou un effort pour continuer.",
 	"newTask.routing.reading": "Lecture de l'itinéraire…",
+	"newTask.routing.unrealNeedsBypass": "Un agent Unreal routé ne démarre qu'avec les approbations contournées.",
 	"newTask.autoModel": "Automatique",
 	"newTask.emptyHint": "Démarrez maintenant — ajoutez les détails plus tard.",
 	"newTask.newlineHint": "Shift+Entrée pour une nouvelle ligne",

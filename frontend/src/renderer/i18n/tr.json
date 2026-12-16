@@ -1848,6 +1848,7 @@
 	"newTask.routing.unreadablePreview": "Akıllı yönlendirme bu projenin yönlendirme politikasını okuyamıyor: {{error}} Görev projenin varsayılanlarıyla başlar.",
 	"newTask.routing.manualRequired": "Akıllı yönlendirme bu görevi başlatamıyor: {{reason}} Devam etmek için bir ajan, model veya efor seçin.",
 	"newTask.routing.reading": "Rota okunuyor…",
+	"newTask.routing.unrealNeedsBypass": "Yönlendirilen Unreal ajanı yalnızca onaylar atlandığında başlar.",
 	"newTask.autoModel": "Otomatik",
 	"newTask.emptyHint": "Hemen başlayın — ayrıntılar sonra gelebilir.",
 	"newTask.newlineHint": "Yeni satır için Shift+Enter",

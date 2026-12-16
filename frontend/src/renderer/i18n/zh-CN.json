@@ -1852,6 +1852,7 @@
 	"newTask.routing.unreadablePreview": "智能路由无法读取此项目的路由策略：{{error}} 任务将以项目默认设置启动。",
 	"newTask.routing.manualRequired": "智能路由无法启动此任务：{{reason}} 请选择代理、模型或推理强度以继续。",
 	"newTask.routing.reading": "正在读取路由…",
+	"newTask.routing.unrealNeedsBypass": "路由选中的 Unreal 代理只能在绕过审批时启动。",
 	"newTask.autoModel": "自动",
 	"newTask.emptyHint": "现在即可开始，详细信息之后再补充。",
 	"newTask.newlineHint": "Shift+Enter 换行",

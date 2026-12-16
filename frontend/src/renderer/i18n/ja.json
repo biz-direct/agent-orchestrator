@@ -1852,6 +1852,7 @@
 	"newTask.routing.unreadablePreview": "このプロジェクトのルーティングポリシーを読み取れません: {{error}} タスクはプロジェクトの既定で開始します。",
 	"newTask.routing.manualRequired": "スマートルーティングではこのタスクを開始できません: {{reason}} 続けるには、エージェント、モデル、エフォートを選んでください。",
 	"newTask.routing.reading": "ルートを読み込み中…",
+	"newTask.routing.unrealNeedsBypass": "ルーティングされた Unreal エージェントは、承認をバイパスした場合にのみ起動します。",
 	"newTask.autoModel": "自動",
 	"newTask.emptyHint": "今すぐ開始して、詳細は後から追加できます。",
 	"newTask.newlineHint": "Shift+Enter で改行",

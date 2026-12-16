@@ -1886,6 +1886,7 @@
 	"newTask.routing.unreadablePreview": "Smart routing no puede leer la política de enrutamiento de este proyecto: {{error}} La tarea empieza con los valores predeterminados del proyecto.",
 	"newTask.routing.manualRequired": "Smart routing no puede iniciar esta tarea: {{reason}} Elige un agente, modelo o esfuerzo para continuar.",
 	"newTask.routing.reading": "Leyendo la ruta…",
+	"newTask.routing.unrealNeedsBypass": "Un agente Unreal enrutado solo se inicia con las aprobaciones omitidas.",
 	"newTask.autoModel": "Automático",
 	"newTask.emptyHint": "Empieza ahora; añade los detalles después.",
 	"newTask.newlineHint": "Shift+Enter para una nueva línea",

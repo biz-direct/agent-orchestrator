@@ -1859,6 +1859,7 @@
 	"newTask.routing.unreadablePreview": "Умная маршрутизация не может прочитать политику маршрутизации проекта: {{error}} Задача запустится с настройками проекта по умолчанию.",
 	"newTask.routing.manualRequired": "Умная маршрутизация не может запустить эту задачу: {{reason}} Выберите агента, модель или усилие, чтобы продолжить.",
 	"newTask.routing.reading": "Чтение маршрута…",
+	"newTask.routing.unrealNeedsBypass": "Маршрутизированный агент Unreal запускается только с обходом подтверждений.",
 	"newTask.autoModel": "Авто",
 	"newTask.emptyHint": "Можно начать сейчас — подробности добавить позже.",
 	"newTask.newlineHint": "Shift+Enter — новая строка",

@@ -1886,6 +1886,7 @@
 	"newTask.routing.unreadablePreview": "O Smart routing não consegue ler a política de roteamento deste projeto: {{error}} A tarefa começa com os padrões do projeto.",
 	"newTask.routing.manualRequired": "O Smart routing não consegue iniciar esta tarefa: {{reason}} Escolha um agente, modelo ou esforço para continuar.",
 	"newTask.routing.reading": "Lendo a rota…",
+	"newTask.routing.unrealNeedsBypass": "Um agente Unreal roteado só inicia com as aprovações ignoradas.",
 	"newTask.autoModel": "Automático",
 	"newTask.emptyHint": "Comece agora — adicione os detalhes depois.",
 	"newTask.newlineHint": "Shift+Enter para uma nova linha",

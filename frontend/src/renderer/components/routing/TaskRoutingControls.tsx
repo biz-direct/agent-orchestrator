@@ -60,11 +60,15 @@ export function TaskRoutingNote({ routing, className }: { routing: TaskRouting; 
 		const decision = routing.decision;
 		const detail = routeDetailText(decision);
 		const reason = `${routeReasonText(decision, t)}${detail ? ` ${detail}` : ""}`;
+		// The daemon's refusals in On: nothing eligible, a specialty it cannot
+		// honor, or a routed Unreal agent without bypassed approvals.
 		const refused = routing.mode === "on" && (decision.reason === "no_eligible_choice" ||
-			(Boolean(routing.category) && routing.category !== "general" && (!decision.candidate || decision.categoryReason === "unconfigured_fast")));
+			(Boolean(routing.category) && routing.category !== "general" && (!decision.candidate || decision.categoryReason === "unconfigured_fast")) ||
+			(decision.candidate?.harness === "unreal-agent" && !routing.bypassesApprovals));
 		alert = refused;
 		text = refused
-			? t("newTask.routing.manualRequired", { reason })
+			? t("newTask.routing.manualRequired", { reason: decision.candidate?.harness === "unreal-agent" && decision.reason !== "no_eligible_choice"
+				? t("newTask.routing.unrealNeedsBypass") : reason })
 			: decision.candidate
 				? t(routing.mode === "on" ? "newTask.routing.on" : "newTask.routing.preview", { pick: routePickText(decision, t, agentLabel), reason })
 				: t(routing.mode === "on" ? "newTask.routing.onDefaults" : "newTask.routing.previewDefaults", { reason });

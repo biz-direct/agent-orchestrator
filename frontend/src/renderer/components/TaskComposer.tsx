@@ -610,36 +610,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 			return data.project as Project;
 		},
 	});
-	// Smart Routing (#208): a local project task on this computer whose project
-	// routes new workers. Until the person picks an agent, model, effort or
-	// account, the launch leaves all four out so the daemon can route it.
-	const routing = useTaskRouting({
-		projectId,
-		mode: projectQuery.data?.config?.smartRouting?.mode,
-		applies: !hostId && !isCloudProject && !isStandalone && (workerHostPick === undefined || workerHostPick === "local"),
-		// The daemon also takes explicit Fast mode or a compaction window as a manual pin.
-		manual: agentTouched || modelTouched || effortTouched || Object.values(accountPicks).some(Boolean) ||
-			fastMode || autoCompactWindow !== undefined,
-	});
-	const routingOmitsPins = Boolean(routing && !routing.manual);
-	// In On, the pickers show what routing picked, since that is what launches.
-	const liveRoutedPick = routing?.mode === "on" && routingOmitsPins && routing.decision?.candidate
-		? { ...routing.decision.candidate, effort: routing.decision.effectiveEffort ?? "" }
-		: undefined;
-	// A manual choice that leaves agent, model and effort alone (an account,
-	// Fast mode, a compaction window) keeps the routed pick on screen and sends
-	// it, rather than swapping in a remembered one the person never saw.
-	const heldRoutedPick = useRef<typeof liveRoutedPick>(undefined);
-	if (routing?.mode !== "on" || agentTouched || modelTouched || effortTouched) heldRoutedPick.current = undefined;
-	else if (liveRoutedPick) heldRoutedPick.current = liveRoutedPick;
-	const routedPick = liveRoutedPick ?? (routing?.manual ? heldRoutedPick.current : undefined);
-	// While routing applies, defaults come from routing or the project, never a
-	// remembered pick, until the person picks an agent, model or effort. Fast
-	// mode, a compaction window or an account keeps what is on screen.
-	const routingDefaults = routing !== undefined && !agentTouched && !modelTouched && !effortTouched;
-	// A project task waits for its project read; a routed one also waits for
-	// the route it will take, so the launch matches what the pickers show.
-	const routingSettled = !routing || routing.manual || routing.error !== undefined || routing.decision !== undefined;
 	// A project the host's loaded project list already has is prepared at once,
 	// without waiting for the project read above: that read can wait on GitHub
 	// for the repo's canonical name, and the preparation's git work is the long
@@ -733,6 +703,42 @@ export function useTaskLaunch({ projectId, hostId }: {
 			: effectivePipelineChoice === PIPELINE_CHOICE_NORMAL
 				? { mode: "normal_worker" }
 				: { mode: "workflow", workflowId: effectivePipelineChoice };
+	const runsWorkflow = pipelineSelection ? pipelineSelection.mode === "workflow" : projectDefaultWorkflow !== undefined;
+	// Whether the launch sends Fast mode or a compaction window. Those values
+	// depend on the model shown, which routing sets, so this follows them a
+	// render later rather than feeding back into routing in the same one.
+	const [startSettingsSent, setStartSettingsSent] = useState(false);
+	// Smart Routing (#208): a local project task on this computer whose project
+	// routes new workers. Until the person picks an agent, model, effort or
+	// account, the launch leaves all four out so the daemon can route it.
+	const routing = useTaskRouting({
+		projectId,
+		mode: projectQuery.data?.config?.smartRouting?.mode,
+		// The daemon does not route a workflow pipeline, picked or the project default.
+		applies: !hostId && !isCloudProject && !isStandalone && (workerHostPick === undefined || workerHostPick === "local") &&
+			!runsWorkflow,
+		// The daemon also takes a Fast mode or compaction window the launch sends as a manual pin.
+		manual: agentTouched || modelTouched || effortTouched || Object.values(accountPicks).some(Boolean) || startSettingsSent,
+	});
+	const routingOmitsPins = Boolean(routing && !routing.manual);
+	// In On, the pickers show what routing picked, since that is what launches.
+	const liveRoutedPick = routing?.mode === "on" && routingOmitsPins && routing.decision?.candidate
+		? { ...routing.decision.candidate, effort: routing.decision.effectiveEffort ?? "" }
+		: undefined;
+	// A manual choice that leaves agent, model and effort alone (an account,
+	// Fast mode, a compaction window) keeps the routed pick on screen and sends
+	// it, rather than swapping in a remembered one the person never saw.
+	const heldRoutedPick = useRef<typeof liveRoutedPick>(undefined);
+	if (routing?.mode !== "on" || agentTouched || modelTouched || effortTouched) heldRoutedPick.current = undefined;
+	else if (liveRoutedPick) heldRoutedPick.current = liveRoutedPick;
+	const routedPick = liveRoutedPick ?? (routing?.manual ? heldRoutedPick.current : undefined);
+	// While routing applies, defaults come from routing or the project, never a
+	// remembered pick, until the person picks an agent, model or effort. Fast
+	// mode, a compaction window or an account keeps what is on screen.
+	const routingDefaults = routing !== undefined && !agentTouched && !modelTouched && !effortTouched;
+	// A project task waits for its project read; a routed one also waits for
+	// the route it will take, so the launch matches what the pickers show.
+	const routingSettled = !routing || routing.manual || routing.error !== undefined || routing.decision !== undefined;
 	const { settings, error: settingsError } = useSettings(hostId);
 	// The composer preselects the agent and model a spawn would actually use
 	// instead of parking the controls on a "default" label the user has to
@@ -1144,6 +1150,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const requestedAutoCompact = compactKind && (compactKind === "window" ? autoCompactWindow !== "off" : autoCompactWindow === "off")
 		? autoCompactWindow
 		: undefined;
+	const sendsStartSettings = Boolean(requestedFast || requestedAutoCompact);
+	useEffect(() => setStartSettingsSent(sendsStartSettings), [sendsStartSettings]);
 	// An effort the user chose for this project and agent. A Cloud project's
 	// saved before choices were marked may never have been chosen (a launch
 	// saved the level shown), so it applies only where nothing else names one.
@@ -1814,7 +1822,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		} : undefined,
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
 		/** Smart Routing for this task; undefined where it does not apply. */
-		routing,
+		routing: routing ? { ...routing, bypassesApprovals: launchApproval === "bypass-permissions" } : undefined,
 		error,
 		status,
 		errorAction: errorAction === "install-agent" ? {

@@ -21,6 +21,8 @@ export type TaskRouting = {
 	decision?: RouteDecision;
 	/** Why the policy or its preview could not be read. */
 	error?: string;
+	/** Whether the launch bypasses approvals; a routed Unreal agent needs it. */
+	bypassesApprovals?: boolean;
 };
 
 /**

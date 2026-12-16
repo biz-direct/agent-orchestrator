@@ -157,6 +157,7 @@ vi.mock("../lib/cloud-attachments", async (importOriginal) => ({
 }));
 
 import { resetKeptTaskPreparationsForTests, TaskComposer, useTaskLaunch } from "./TaskComposer";
+import { PIPELINE_CHOICE_NORMAL } from "./chat/PipelinePicker";
 import { CloudCpError } from "../lib/cloud-cp";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
@@ -5702,6 +5703,51 @@ describe("TaskComposer Smart Routing", () => {
 		expect(task.agent.value).toBe("codex");
 		await act(async () => { await task.launch("fast please"); });
 		expect(delegated().at(-1)).toEqual(expect.objectContaining({ agent: "codex", fastMode: true }));
+	});
+
+	it("does not route a task that runs the project's default workflow, and sends the agent shown", async () => {
+		routedProject("on");
+		const routedGet = h.get.getMockImplementation();
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => path === "/api/v1/projects/{id}/pipelines"
+			? { data: { workflows: [{ id: "ship", valid: true, executable: true }], default: { selection: { mode: "workflow", workflowId: "ship" } } } }
+			: routedGet?.(path, init));
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "proj-1" }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.pipeline.projectDefaultWorkflow).toBe("ship"));
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		expect(task.routing).toBeUndefined();
+		expect(task.agent.value).toBe("codex");
+		await act(async () => { await task.launch("ship it"); });
+		expect(delegated().at(-1)).toEqual(expect.objectContaining({ agent: "codex" }));
+		expect(delegated().at(-1)).not.toHaveProperty("category");
+		// An explicit normal worker is routed again.
+		act(() => task.pipeline.setChoice(PIPELINE_CHOICE_NORMAL));
+		await waitFor(() => expect(task.routing?.mode).toBe("on"));
+	});
+
+	it("counts only a compaction window the launch sends as a manual choice", async () => {
+		routedProject("on");
+		const routedGet = h.get.getMockImplementation();
+		h.get.mockImplementation(async (path: string, init?: { params?: { path?: Record<string, string> } }) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["claude-code", "codex"] } };
+			if (path.includes("/models") && init?.params?.path?.agent === "claude-code") {
+				return { data: { agent: "claude-code", selectionMode: "catalog", allowCustom: true, models: [{ id: "opus-x", label: "Opus X", isDefault: true }] } };
+			}
+			return routedGet?.(path, init);
+		});
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "proj-1" }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.agent.value).toBe("claude-code"));
+		await waitFor(() => expect(task.autoCompact).toBeDefined());
+		act(() => task.autoCompact?.onChange("1m"));
+		await waitFor(() => expect(task.routing?.manual).toBe(true));
+		act(() => task.autoCompact?.onChange("off"));
+		await waitFor(() => expect(task.routing?.manual).toBe(false));
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		await act(async () => { await task.launch("routed"); });
+		expect(delegated().at(-1)).not.toHaveProperty("agent");
 	});
 
 	it("shows Preview's recommendation while the launch keeps the project's defaults", async () => {
