@@ -71,6 +71,7 @@ type EditResult struct {
 	Revision         string   `json:"revision"`
 	Changes          []string `json:"changes"`
 	Diff             string   `json:"diff"`
+	Warning          string   `json:"warning,omitempty" description:"Set when the policy was replaced but could not be confirmed as flushed to disk."`
 }
 
 var editMu sync.Mutex
@@ -152,11 +153,15 @@ func Edit(ctx context.Context, projectRoot string, in EditInput) (EditResult, er
 	if err := ctx.Err(); err != nil {
 		return EditResult{}, err
 	}
-	if err := writeAtomically(ctx, root, after, previous); err != nil {
+	flushErr, err := writeAtomically(ctx, root, after, previous)
+	if err != nil {
 		return EditResult{}, err
 	}
 	result.Applied = true
 	result.Revision = revisionOf(after, true)
+	if flushErr != nil {
+		result.Warning = flushErr.Error()
+	}
 	return result, nil
 }
 
@@ -375,18 +380,20 @@ func unifiedDiff(before, after []byte, exists bool) string {
 	return diff
 }
 
-func writeAtomically(ctx context.Context, root *os.Root, data []byte, expected string) (err error) {
+func writeAtomically(ctx context.Context, root *os.Root, data []byte, expected string) (flushErr, err error) {
 	mode := fs.FileMode(0o644)
+	createdDir := false
 	dir, statErr := root.Lstat(".ao")
 	switch {
 	case errors.Is(statErr, fs.ErrNotExist):
 		if err := root.Mkdir(".ao", 0o755); err != nil {
-			return errors.Errorf("create .ao: %w", err)
+			return nil, errors.Errorf("create .ao: %w", err)
 		}
+		createdDir = true
 	case statErr != nil:
-		return errors.Errorf("inspect .ao: %w", statErr)
+		return nil, errors.Errorf("inspect .ao: %w", statErr)
 	case !dir.IsDir():
-		return errors.Errorf("%w: .ao must be a directory, not a symlink", ErrUnreadablePolicy)
+		return nil, errors.Errorf("%w: .ao must be a directory, not a symlink", ErrUnreadablePolicy)
 	}
 	if info, err := root.Lstat(PolicyPath); err == nil {
 		mode = info.Mode().Perm()
@@ -394,7 +401,7 @@ func writeAtomically(ctx context.Context, root *os.Root, data []byte, expected s
 	temp := ".ao/.routing.yaml." + strings.ToLower(rand.Text()) + ".tmp"
 	f, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
-		return errors.Errorf("create temporary policy: %w", err)
+		return nil, errors.Errorf("create temporary policy: %w", err)
 	}
 	defer func() {
 		if err != nil {
@@ -408,19 +415,23 @@ func writeAtomically(ctx context.Context, root *os.Root, data []byte, expected s
 		err = closeErr
 	}
 	if err != nil {
-		return errors.Errorf("write temporary policy: %w", err)
+		return nil, errors.Errorf("write temporary policy: %w", err)
 	}
 	current, exists, err := readCurrent(ctx, root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if revisionOf(current, exists) != expected {
-		return ErrStaleRevision
+		return nil, ErrStaleRevision
 	}
 	if err = root.Rename(temp, PolicyPath); err != nil {
-		return errors.Errorf("replace policy: %w", err)
+		return nil, errors.Errorf("replace policy: %w", err)
 	}
-	return syncDir(root, ".ao")
+	flushErr = syncDir(root, ".ao")
+	if flushErr == nil && createdDir {
+		flushErr = syncDir(root, ".")
+	}
+	return flushErr, nil
 }
 
 func syncDir(root *os.Root, name string) error {
@@ -429,14 +440,14 @@ func syncDir(root *os.Root, name string) error {
 	}
 	dir, err := root.Open(name)
 	if err != nil {
-		return errors.Errorf("policy replaced; open .ao to flush it: %w", err)
+		return errors.Errorf("policy replaced, but %s could not be opened to flush it to disk: %w", name, err)
 	}
 	err = dir.Sync()
 	if closeErr := dir.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
-		return errors.Errorf("policy replaced; flush .ao: %w", err)
+		return errors.Errorf("policy replaced, but flushing %s to disk failed: %w", name, err)
 	}
 	return nil
 }

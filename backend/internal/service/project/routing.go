@@ -80,6 +80,7 @@ type sessionGetter interface {
 	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
 }
 
+// authorizeRoutingEdit is a guard against agents acting alone, not authentication: the session header is self-asserted.
 func (m *Service) authorizeRoutingEdit(ctx context.Context, project domain.ProjectID) error {
 	who := access.CallerFrom(ctx)
 	if who.Kind != access.CallerSession {
