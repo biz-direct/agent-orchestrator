@@ -65,3 +65,24 @@ it("refuses a stale edit in place and rereads the policy", async () => {
 	expect(await screen.findByRole("alert")).toHaveTextContent("routing policy changed since it was read");
 	await waitFor(() => expect(getMock.mock.calls.filter(([path]) => path === "/api/v1/projects/{id}/routing").length).toBeGreaterThan(reads));
 });
+
+it("keeps a built-in's custom guidance when only its choices change", async () => {
+	getMock.mockImplementation(async (path: string) => {
+		if (path === "/api/v1/projects/{id}/routing") {
+			const state = policy("sha256:a");
+			state.categories[1] = { ...state.categories[1], description: "Tests first" };
+			return { data: state };
+		}
+		if (path === "/api/v1/projects/{id}/routing/preview") return { data: { reason: "project_defaults", detail: "" } };
+		return { data: { models: [] } };
+	});
+	patchMock.mockResolvedValue({ data: { path: ".ao/routing.yaml", applied: false, previousRevision: "sha256:a", revision: "sha256:a", changes: ["Changed \"general\" choices."], diff: "" } });
+	renderPage();
+	await userEvent.click(await screen.findByRole("button", { name: "Edit General" }));
+	expect(screen.getByLabelText("When to use it")).toHaveValue("Tests first");
+	await userEvent.click(screen.getByRole("button", { name: "Remove choice (choice 1)" }));
+	await userEvent.click(screen.getByRole("button", { name: "Review changes" }));
+	await waitFor(() => expect(patchMock).toHaveBeenCalledOnce());
+	expect(patchMock.mock.calls[0][1].body).toEqual({ action: "update", category: "general", expectedRevision: "sha256:a", choices: [], dryRun: true });
+	expect(patchMock.mock.calls[0][1].body).not.toHaveProperty("description");
+});

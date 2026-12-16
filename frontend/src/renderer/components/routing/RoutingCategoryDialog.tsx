@@ -38,7 +38,8 @@ export function RoutingCategoryDialog({ projectId, revision, category, agents, o
 	const fieldId = useId();
 	const adding = category === null;
 	const [id, setID] = useState(category?.id ?? "");
-	const [description, setDescription] = useState(category?.builtIn ? "" : category?.description ?? "");
+	const savedDescription = category?.description ?? "";
+	const [description, setDescription] = useState(savedDescription);
 	const [choices, setChoices] = useState<RoutingChoice[]>(category?.choices ?? []);
 	const [review, setReview] = useState<{ request: EditRequest; result: RoutingEditResult } | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -79,7 +80,8 @@ export function RoutingCategoryDialog({ projectId, revision, category, agents, o
 			...(choice.effort ? { effort: choice.effort } : {}),
 			...(choice.effort && choice.higherEffort ? { higherEffort: choice.higherEffort } : {}),
 		}));
-		return { ...base, description: description.trim(), choices: trimmed };
+		const guidance = description.trim();
+		return adding || guidance !== savedDescription.trim() ? { ...base, description: guidance, choices: trimmed } : { ...base, choices: trimmed };
 	};
 
 	const startReview = async (action: EditRequest["action"]) => {
@@ -124,7 +126,7 @@ export function RoutingCategoryDialog({ projectId, revision, category, agents, o
 						<div className="flex flex-col gap-1.5">
 							<label htmlFor={`${fieldId}-guidance`} className="text-xs text-muted-foreground">{t("settings.routing.editor.guidance")}</label>
 							<Textarea id={`${fieldId}-guidance`} rows={2} value={description}
-								placeholder={category?.builtIn ? category.description : t("settings.routing.editor.guidancePlaceholder")}
+								placeholder={t("settings.routing.editor.guidancePlaceholder")}
 								onChange={(event) => setDescription(event.target.value)} />
 						</div>
 						<div className="flex flex-col gap-1.5">
