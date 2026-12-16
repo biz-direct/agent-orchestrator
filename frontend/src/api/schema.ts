@@ -13379,6 +13379,8 @@ export interface components {
             path: string;
             previousRevision: string;
             revision: string;
+            /** @description Set when the policy was replaced but could not be confirmed as flushed to disk. */
+            warning?: string;
         };
         RoutingPolicyState: {
             categories: components["schemas"]["RoutingCategory"][];

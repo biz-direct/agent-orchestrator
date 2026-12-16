@@ -58,7 +58,7 @@ Explicit Chat Fast mode or an auto-compaction window also keeps the usual launch
 
 ## Edit categories
 
-Ask your orchestrator to add, update, or remove a category, or run the same commands yourself. The orchestrator can suggest a category but changes the policy only when you ask it to.
+In the desktop app, open **Project settings → Smart routing** to see the categories, edit one (guidance, ordered agent/model choices, and normal and higher effort from the saved model catalog), and preview a route. Every edit shows the change summary and diff from a dry run before you apply it. The **Mode** row reads Off until new workers can use routing. You can also ask your orchestrator to add, update, or remove a category, or run the same commands yourself. The orchestrator can suggest a category but changes the policy only when you ask it to.
 
 ```sh
 ao project routing my-project

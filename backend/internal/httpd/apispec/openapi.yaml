@@ -38638,6 +38638,10 @@ components:
           type: string
         revision:
           type: string
+        warning:
+          description: Set when the policy was replaced but could not be confirmed
+            as flushed to disk.
+          type: string
       required:
       - path
       - applied
