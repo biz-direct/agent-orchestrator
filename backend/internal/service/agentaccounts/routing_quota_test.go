@@ -1,12 +1,14 @@
 package agentaccounts
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 )
 
 func TestSavedRoutingQuotaReadsOnlyFreshDefaultSubscription(t *testing.T) {
@@ -113,7 +115,23 @@ func TestSavedReviewerRoutingQuotaUsesTheDeviceLogin(t *testing.T) {
 	if limits == nil || limits.Windows[0].UsedPercent != 96 || why != "" {
 		t.Fatalf("reviewer quota = %+v, %q", limits, why)
 	}
+	stale := observe(100, true)
+	stale.at = now.Add(-6 * time.Minute)
+	stale.limits.FetchedAt = stale.at
+	stale.limits.ExtraUsage = &domain.AgentAccountExtraUsage{Enabled: true}
+	svc.readings[deviceID] = stale
+	decision := smartrouting.SelectReviewer(t.Context(), []domain.ReviewerRoutingChoice{
+		{Harness: domain.ReviewerCodex, Model: "fixture-model"},
+	}, 0, func(context.Context, domain.AgentHarness) (ports.AgentModelCatalog, bool, error) {
+		return ports.AgentModelCatalog{AgentID: "codex", Models: []ports.AgentModelInfo{{ID: "fixture-model"}}}, true, nil
+	}, func(ctx context.Context, harness domain.AgentHarness) (*domain.AgentAccountLimits, string) {
+		return svc.SavedReviewerRoutingQuota(ctx, harness, nil, dataDir)
+	}, now, func(domain.ReviewerHarness) string { return "" })
+	if decision.Candidate == nil || decision.Candidate.Harness != domain.HarnessCodex || !strings.Contains(decision.Detail, "subscription quota is unknown") {
+		t.Fatalf("primary reviewer with a stale subscription reading = %+v", decision)
+	}
 	svc.readings[deviceID] = observe(1, false)
+	svc.readings[deviceID].at = stale.at
 	if limits, why := svc.SavedReviewerRoutingQuota(t.Context(), domain.HarnessCodex, nil, dataDir); limits != nil || why == "" {
 		t.Fatalf("metered device login accepted: %+v, %q", limits, why)
 	}

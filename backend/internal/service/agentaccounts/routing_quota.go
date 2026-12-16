@@ -93,14 +93,19 @@ func (s *Service) SavedReviewerRoutingQuota(ctx context.Context, harness domain.
 		return nil, "the reviewer's device credentials could not be verified as a subscription"
 	}
 	r := s.cachedReading(domain.DeviceAgentAccountID(p))
-	now := s.now()
-	if r == nil || !freshRoutingReading(r.at, now) || r.identityErr != "" || !r.identity.SignedIn || r.knownUnusable() {
-		return nil, "the reviewer's device subscription login is unavailable or unverified"
+	if r == nil {
+		return nil, ""
 	}
-	if r.limitsErr != "" || r.limits == nil || !freshRoutingReading(r.limits.FetchedAt, now) {
-		if r.limits != nil && r.limits.ExtraUsage != nil && r.limits.ExtraUsage.Enabled {
-			return nil, "included quota is unknown and paid overage is enabled"
-		}
+	identity := r.confirmed
+	if r.identityErr == "" {
+		identity = &r.identity
+	}
+	if r.mismatch || (identity != nil && !identity.SignedIn) {
+		return nil, "the reviewer's device login is unavailable or is not a subscription"
+	}
+	now := s.now()
+	if !freshRoutingReading(r.at, now) || r.identityErr != "" || r.limitsErr != "" ||
+		r.limits == nil || !freshRoutingReading(r.limits.FetchedAt, now) {
 		return nil, ""
 	}
 	return r.limits, ""

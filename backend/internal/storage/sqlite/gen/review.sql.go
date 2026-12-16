@@ -1387,15 +1387,16 @@ UPDATE review_run SET
     github_review_id = COALESCE(CAST(?4 AS TEXT), github_review_id),
     auto_inject_review = COALESCE(CAST(?5 AS BOOLEAN), auto_inject_review),
     reviewer_model = COALESCE(CAST(?6 AS TEXT), reviewer_model),
-    failure_reason = COALESCE(NULLIF(CAST(?7 AS TEXT), ''), failure_reason),
-    cancelled_by = COALESCE(NULLIF(CAST(?8 AS TEXT), ''), cancelled_by),
-    launch_id = COALESCE(NULLIF(CAST(?9 AS TEXT), ''), launch_id),
-    launching_at = COALESCE(?10, launching_at),
-    started_at = COALESCE(?11, started_at),
-    first_activity_at = CASE WHEN CAST(?12 AS BOOLEAN) THEN NULL ELSE COALESCE(?13, first_activity_at) END,
-    cancel_requested_at = COALESCE(?14, cancel_requested_at),
-    ended_at = COALESCE(?15, ended_at)
-WHERE id = ?16 AND status IN (SELECT CAST(value AS TEXT) FROM json_each(CAST(?17 AS TEXT)))
+    routing_decision = COALESCE(CAST(?7 AS TEXT), routing_decision),
+    failure_reason = COALESCE(NULLIF(CAST(?8 AS TEXT), ''), failure_reason),
+    cancelled_by = COALESCE(NULLIF(CAST(?9 AS TEXT), ''), cancelled_by),
+    launch_id = COALESCE(NULLIF(CAST(?10 AS TEXT), ''), launch_id),
+    launching_at = COALESCE(?11, launching_at),
+    started_at = COALESCE(?12, started_at),
+    first_activity_at = CASE WHEN CAST(?13 AS BOOLEAN) THEN NULL ELSE COALESCE(?14, first_activity_at) END,
+    cancel_requested_at = COALESCE(?15, cancel_requested_at),
+    ended_at = COALESCE(?16, ended_at)
+WHERE id = ?17 AND status IN (SELECT CAST(value AS TEXT) FROM json_each(CAST(?18 AS TEXT)))
 `
 
 type TransitionReviewRunParams struct {
@@ -1405,6 +1406,7 @@ type TransitionReviewRunParams struct {
 	GithubReviewID     sql.NullString
 	AutoInjectReview   sql.NullBool
 	ReviewerModel      sql.NullString
+	RoutingDecision    sql.NullString
 	FailureReason      string
 	CancelledBy        string
 	LaunchID           string
@@ -1429,6 +1431,7 @@ func (q *Queries) TransitionReviewRun(ctx context.Context, arg TransitionReviewR
 		arg.GithubReviewID,
 		arg.AutoInjectReview,
 		arg.ReviewerModel,
+		arg.RoutingDecision,
 		arg.FailureReason,
 		arg.CancelledBy,
 		arg.LaunchID,

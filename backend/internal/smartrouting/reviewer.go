@@ -33,8 +33,6 @@ func SelectReviewer(ctx context.Context, choices []domain.ReviewerRoutingChoice,
 			switch {
 			case pressure.exhausted:
 				why = "its " + pressure.window + " is exhausted"
-			case pressure.state == quotaUnknown && limits != nil && limits.ExtraUsage != nil && limits.ExtraUsage.Enabled:
-				why = "included quota is unknown and paid overage is enabled"
 			case alternative && pressure.state != quotaHealthy:
 				why = pressure.detail()
 			}

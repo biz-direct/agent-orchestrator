@@ -280,6 +280,7 @@ func (s *Store) TransitionReviewRun(ctx context.Context, id string, from []domai
 		GithubReviewID:     p.githubReviewID,
 		AutoInjectReview:   p.autoInjectReview,
 		ReviewerModel:      p.reviewerModel,
+		RoutingDecision:    p.routingDecision,
 		FailureReason:      p.failureReason,
 		CancelledBy:        p.cancelledBy,
 		LaunchID:           p.launchID,
@@ -392,6 +393,7 @@ type reviewRunPatchSQL struct {
 	githubReviewID     sql.NullString
 	autoInjectReview   sql.NullBool
 	reviewerModel      sql.NullString
+	routingDecision    sql.NullString
 	failureReason      string
 	cancelledBy        string
 	launchID           string
@@ -421,6 +423,7 @@ func reviewRunPatchParams(p domain.ReviewRunPatch) reviewRunPatchSQL {
 	}
 	if p.ReviewerModel != nil {
 		out.reviewerModel = sql.NullString{String: *p.ReviewerModel, Valid: true}
+		out.routingDecision = sql.NullString{String: marshalRoutingDecision(p.RoutingDecision), Valid: true}
 	}
 	out.launchingAt = timePtrToNullTime(p.LaunchingAt)
 	out.startedAt = timePtrToNullTime(p.StartedAt)

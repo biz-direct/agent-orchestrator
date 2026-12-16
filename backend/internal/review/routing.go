@@ -97,24 +97,32 @@ func (e *Engine) planRoutedReview(ctx context.Context, worker domain.SessionReco
 		}
 		return e.routingQuota(ctx, harness, project.Config.Env)
 	}
+	pair := project.Config.ReviewerRouting
 	var defaultDecision domain.RoutePreviewResult
 	for _, state := range reviews {
 		if !routedHeadDue(state, *runs, opts, source) {
 			continue
 		}
-		decision := defaultDecision
+		var original *domain.ReviewRun
+		var position int
 		if source == domain.ReviewTriggerAuto && state.LatestRun != nil {
-			choice, position := routedRetryChoice(project.Config.ReviewerRouting, state, *runs)
-			if position < 0 {
-				decision = domain.RoutePreviewResult{Reason: "no_eligible_choice", Detail: "The original reviewer for this PR head is no longer in the approved pair. Request a rerun to choose a new reviewer."}
-			} else {
-				decision = smartrouting.SelectReviewer(ctx, []domain.ReviewerRoutingChoice{choice}, position, e.routingCatalog, quota, e.clock(), preflight)
-				if decision.Candidate != nil {
-					decision.Detail = "Retrying this PR head with its original reviewer. " + decision.Detail
-				}
+			original, position = routedRetryRun(pair, state, *runs)
+		}
+		decision := defaultDecision
+		switch {
+		case original != nil && position < 0:
+			decision = domain.RoutePreviewResult{Reason: "no_eligible_choice", Detail: "The original reviewer for this PR head is no longer in the approved pair. Request a rerun to choose a new reviewer."}
+		case original != nil:
+			choice := pair[position]
+			if original.RoutingDecision != nil && original.RoutingDecision.Reason == "subscription_headroom" {
+				position = max(position, 1)
 			}
-		} else if decision.Reason == "" {
-			decision = smartrouting.SelectReviewer(ctx, project.Config.ReviewerRouting, 0, e.routingCatalog, quota, e.clock(), preflight)
+			decision = smartrouting.SelectReviewer(ctx, []domain.ReviewerRoutingChoice{choice}, position, e.routingCatalog, quota, e.clock(), preflight)
+			if decision.Candidate != nil {
+				decision.Detail = "Retrying this PR head with its original reviewer. " + decision.Detail
+			}
+		case decision.Reason == "":
+			decision = smartrouting.SelectReviewer(ctx, pair, 0, e.routingCatalog, quota, e.clock(), preflight)
 			defaultDecision = decision
 		}
 		if err := ctx.Err(); err != nil {
@@ -161,22 +169,22 @@ func routedHeadDue(state PRReviewState, runs []domain.ReviewRun, opts TriggerOpt
 	return state.Status == ReviewStateNeedsReview || state.Status == ReviewStateChangesRequested
 }
 
-func routedRetryChoice(choices []domain.ReviewerRoutingChoice, state PRReviewState, runs []domain.ReviewRun) (domain.ReviewerRoutingChoice, int) {
-	original := state.LatestRun
-	for _, run := range runs {
-		if run.PRURL == state.PRURL && run.TargetSHA == state.TargetSHA && run.CreatedAt.Before(original.CreatedAt) {
-			original = &run
+func routedRetryRun(choices []domain.ReviewerRoutingChoice, state PRReviewState, runs []domain.ReviewRun) (*domain.ReviewRun, int) {
+	var original *domain.ReviewRun
+	position := -1
+	for i := range runs {
+		run := &runs[i]
+		if run.PRURL != state.PRURL || run.TargetSHA != state.TargetSHA || (original != nil && !run.CreatedAt.Before(original.CreatedAt)) {
+			continue
+		}
+		index := slices.IndexFunc(choices, func(choice domain.ReviewerRoutingChoice) bool {
+			return choice.Harness == run.Harness && choice.Model == run.ReviewerModel
+		})
+		if index >= 0 || run.RoutingDecision != nil {
+			original, position = run, index
 		}
 	}
-	for position, choice := range choices {
-		if choice.Harness == original.Harness && choice.Model == original.ReviewerModel {
-			if original.RoutingDecision != nil && original.RoutingDecision.Reason == "subscription_headroom" {
-				position = max(position, 1)
-			}
-			return choice, position
-		}
-	}
-	return domain.ReviewerRoutingChoice{}, -1
+	return original, position
 }
 
 func (e *Engine) routedReviewerPreflight(ctx context.Context, worker domain.SessionRecord, harness domain.ReviewerHarness, mode domain.ReviewerInterfaceMode) string {

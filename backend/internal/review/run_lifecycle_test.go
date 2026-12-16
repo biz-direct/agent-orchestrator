@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -41,7 +42,10 @@ func TestRelaunchPersistsReviewerModel(t *testing.T) {
 			ctx := context.Background()
 			launcher := &fakeLauncher{alive: true, handle: "reviewer"}
 			s := newLifecycleEngine(t, launcher)
-			res, err := s.TriggerWithOptions(ctx, s.worker.ID, TriggerOptions{Source: domain.ReviewTriggerAgent, RequesterSessionID: s.worker.ID, Config: domain.AgentConfig{Model: "gpt-5"}})
+			s.projects = fakeProjects{cfg: domain.ProjectConfig{
+				Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Model: "gpt-5"}}},
+			}}
+			res, err := s.TriggerWithOptions(ctx, s.worker.ID, TriggerOptions{Source: domain.ReviewTriggerAgent, RequesterSessionID: s.worker.ID})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -49,7 +53,8 @@ func TestRelaunchPersistsReviewerModel(t *testing.T) {
 			if tc.fail {
 				launcher.spawnErr = errors.New("replacement failed")
 			}
-			_, err = s.TriggerWithOptions(ctx, s.worker.ID, TriggerOptions{Config: domain.AgentConfig{Model: tc.model, Effort: "high"}})
+			override := domain.AgentConfig{Model: tc.model, DefaultModel: tc.model == ""}
+			_, err = s.TriggerWithOptions(ctx, s.worker.ID, TriggerOptions{Config: override})
 			if (err != nil) != tc.fail {
 				t.Fatalf("relaunch error = %v, want failure %v", err, tc.fail)
 			}
@@ -61,12 +66,55 @@ func TestRelaunchPersistsReviewerModel(t *testing.T) {
 			if run.Status != domain.ReviewRunRunning || run.ReviewerModel != want {
 				t.Fatalf("relaunch: status=%s model=%q, want running model=%q", run.Status, run.ReviewerModel, want)
 			}
+			if launcher.spawnCount != 2 || launcher.gotSpec.AgentConfig != override {
+				t.Fatalf("replacement launches=%d config=%+v, want two launches and %+v", launcher.spawnCount, launcher.gotSpec.AgentConfig, override)
+			}
 			if _, err := s.store.TransitionReviewRun(ctx, run.ID, []domain.ReviewRunStatus{domain.ReviewRunRunning}, domain.ReviewRunCompleted, domain.ReviewRunPatch{Verdict: domain.VerdictApproved}); err != nil {
 				t.Fatal(err)
 			}
 			notices, err := s.store.ListPendingReviewRunNotices(ctx, s.worker.ID)
 			if err != nil || len(notices) != 1 || notices[0].ReviewerModel != want {
 				t.Fatalf("completion notices = %+v, %v; want model %q", notices, err, want)
+			}
+		})
+	}
+}
+
+func TestRelaunchReplacesAndRestoresRoutingDecision(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure error
+	}{{name: "manual replacement"}, {name: "rollback", failure: errors.New("replacement failed")}} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newSQLiteReviewStore(t)
+			worker := liveWorker()
+			seedReviewWorker(t, store, worker)
+			launcher := &fakeLauncher{alive: true, handle: "reviewer"}
+			engine := newRoutedReviewEngine(store, worker, prAt("sha1"), launcher, true, nil, 96, 25, "")
+			first, err := engine.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{})
+			if err != nil || first.Run.RoutingDecision == nil {
+				t.Fatalf("initial routed pass: decision=%+v err=%v", first.Run.RoutingDecision, err)
+			}
+			const manualModel = "manual-model"
+			launcher.spawnErr = tc.failure
+			result, err := engine.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Config: domain.AgentConfig{Model: manualModel}})
+			if !errors.Is(err, tc.failure) {
+				t.Fatalf("replacement error = %v, want %v", err, tc.failure)
+			}
+			wantModel := manualModel
+			var wantDecision *domain.RoutePreviewResult
+			if tc.failure != nil {
+				wantModel, wantDecision = first.Run.ReviewerModel, first.Run.RoutingDecision
+			} else if result.Run.ID != first.Run.ID || result.Run.RoutingDecision != nil ||
+				len(result.Runs) != 1 || result.Runs[0].RoutingDecision != nil ||
+				len(result.Reviews) != 1 || result.Reviews[0].LatestRun == nil || result.Reviews[0].LatestRun.RoutingDecision != nil {
+				t.Fatalf("replacement returned stale routing state: %+v", result)
+			}
+			run, found, err := store.GetReviewRun(t.Context(), first.Run.ID)
+			if err != nil || !found || run.Status != domain.ReviewRunRunning || run.ReviewerModel != wantModel ||
+				!reflect.DeepEqual(run.RoutingDecision, wantDecision) {
+				t.Fatalf("stored replacement: model=%q decision=%+v status=%s err=%v, want model=%q decision=%+v",
+					run.ReviewerModel, run.RoutingDecision, run.Status, err, wantModel, wantDecision)
 			}
 		})
 	}

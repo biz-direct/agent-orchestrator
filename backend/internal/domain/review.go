@@ -291,13 +291,15 @@ type ReviewRunPatch struct {
 	Body             *string
 	GithubReviewID   *string
 	AutoInjectReview *bool
-	ReviewerModel    *string
-	FailureReason    ReviewFailureReason
-	CancelledBy      ReviewCancelledBy
-	LaunchID         string
-	LaunchingAt      *time.Time
-	StartedAt        *time.Time
-	FirstActivityAt  *time.Time
+	// A model replacement also replaces the routing decision.
+	ReviewerModel   *string
+	RoutingDecision *RoutePreviewResult
+	FailureReason   ReviewFailureReason
+	CancelledBy     ReviewCancelledBy
+	LaunchID        string
+	LaunchingAt     *time.Time
+	StartedAt       *time.Time
+	FirstActivityAt *time.Time
 	// ClearFirstActivity drops recorded first activity: a relaunch must earn
 	// its own. FirstActivityAt is ignored when set.
 	ClearFirstActivity bool

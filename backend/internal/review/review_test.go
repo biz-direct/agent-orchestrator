@@ -254,6 +254,7 @@ func applyReviewRunPatch(run *domain.ReviewRun, to domain.ReviewRunStatus, patch
 	}
 	if patch.ReviewerModel != nil {
 		run.ReviewerModel = *patch.ReviewerModel
+		run.RoutingDecision = patch.RoutingDecision
 	}
 	if patch.FailureReason != "" {
 		run.FailureReason = patch.FailureReason
@@ -3950,6 +3951,19 @@ func TestReviewerRoutingKeepsOneSlotPerHead(t *testing.T) {
 	seedReviewWorker(t, store, worker)
 	launcher := &fakeLauncher{handle: "review-mer-1", alive: true}
 	prs := prAt("sha1")
+	pr := prs.prs[0]
+	legacyAt := time.Unix(-1, 0).UTC()
+	legacy := domain.Review{ID: "legacy", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: domain.ReviewerOpenCode,
+		PRURL: pr.URL, CreatedAt: legacyAt, UpdatedAt: legacyAt}
+	if err := store.UpsertReview(t.Context(), legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertReviewRun(t.Context(), domain.ReviewRun{
+		ID: "legacy-pass", ReviewID: legacy.ID, SessionID: worker.ID, Harness: legacy.Harness,
+		PRURL: pr.URL, TargetSHA: pr.HeadSHA, Status: domain.ReviewRunFailed, CreatedAt: legacyAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	primary := float64(96)
 	alternative := float64(25)
 	engine := newRoutedReviewEngine(store, worker, &prs, launcher, true, func(harness domain.AgentHarness, _ float64) float64 {
@@ -3973,7 +3987,7 @@ func TestReviewerRoutingKeepsOneSlotPerHead(t *testing.T) {
 	}
 	wg.Wait()
 	runs, err := store.ListReviewRunsBySession(t.Context(), worker.ID)
-	if err != nil || len(runs) != 1 || launcher.spawnCount != 1 || runs[0].Harness != domain.ReviewerClaudeCode ||
+	if err != nil || len(runs) != 2 || launcher.spawnCount != 1 || runs[0].Harness != domain.ReviewerClaudeCode ||
 		runs[0].RoutingDecision == nil || runs[0].RoutingDecision.Reason != "subscription_headroom" {
 		t.Fatalf("stored runs=%+v spawns=%d err=%v", runs, launcher.spawnCount, err)
 	}
