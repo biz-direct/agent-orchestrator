@@ -996,6 +996,9 @@ func Run(buildVersion string) (retErr error) {
 		Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent),
 		PreferredAgent: preferredProjectAgent(agentSvc), Telemetry: telemetrySink, Milestones: installMilestones(cfg),
 		Logger: log, GitHubRepos: githubRepos, RoutingCatalog: agentSvc.SavedModelCatalog,
+		RoutingQuota: func(ctx context.Context, harness domain.AgentHarness, projectEnv map[string]string) (*domain.AgentAccountLimits, string) {
+			return agentAccountSvc.SavedRoutingQuota(ctx, harness, projectEnv, cfg.DataDir)
+		},
 	})
 	// Neither project creation nor session start saves an uninstalled fallback:
 	// when no launchable agent is found, empty roles stay empty so the next

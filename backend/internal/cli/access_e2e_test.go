@@ -76,6 +76,11 @@ categories:
     description: Plan the work.
     choices:
       - {harness: gemini, model: planning}
+  - id: quota-preview
+    description: Demonstrate subscription headroom.
+    choices:
+      - {harness: codex, model: sol}
+      - {harness: claude-code, model: opus}
 `
 	for dir, content := range map[string]string{projectRoot: policy, workerRoot: "version: 55\n"} {
 		if err := os.Mkdir(filepath.Join(dir, ".ao"), 0o700); err != nil {
@@ -96,7 +101,7 @@ categories:
 		AgentID: "codex", CatalogJSON: catalog, FetchedAt: now, LastSuccessAt: now, RefreshState: "refreshing",
 	}
 	claudeRecord := ports.CachedAgentModelCatalog{
-		AgentID: "claude-code", CatalogJSON: `{"agentId":"claude-code","models":[{"id":"needs-newer"}]}`,
+		AgentID: "claude-code", CatalogJSON: `{"agentId":"claude-code","models":[{"id":"needs-newer"},{"id":"opus"}]}`,
 		FetchedAt: now, LastSuccessAt: now, RefreshState: "idle",
 	}
 	for _, record := range []ports.CachedAgentModelCatalog{codexRecord, claudeRecord} {
@@ -105,17 +110,33 @@ categories:
 		}
 	}
 	agents := agentsvc.NewWithDeps(agentsvc.Deps{
-		Cache: store,
+		Cache:  store,
+		Logger: slog.New(slog.NewTextHandler(t.Output(), nil)),
 		ModelGate: func(_ context.Context, id string, catalog ports.AgentModelCatalog) ports.AgentModelCatalog {
 			if id == "claude-code" {
-				for i := range catalog.Models {
+				for i, model := range catalog.Models {
+					if model.ID != "needs-newer" {
+						continue
+					}
 					catalog.Models[i].RequiresVersion = "99.0.0"
 				}
 			}
 			return catalog
 		},
 	})
-	projects := projectsvc.NewWithDeps(projectsvc.Deps{Store: store, RoutingCatalog: agents.SavedModelCatalog})
+	reset := now.Add(time.Hour)
+	projects := projectsvc.NewWithDeps(projectsvc.Deps{
+		Store: store, RoutingCatalog: agents.SavedModelCatalog,
+		RoutingQuota: func(_ context.Context, harness domain.AgentHarness, _ map[string]string) (*domain.AgentAccountLimits, string) {
+			used := 40.0
+			if harness == domain.HarnessCodex {
+				used = 96
+			}
+			return &domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{
+				{UsedPercent: used, ResetsAt: &reset, DurationMinutes: 300},
+			}}, ""
+		},
+	})
 	registry, err := access.LoadRegistry(access.TokensPath(cfg.dataDir))
 	if err != nil {
 		t.Fatal(err)
@@ -173,6 +194,13 @@ categories:
 	if out, err := runAccess(t, "call", "project.route-preview", "--input", `{"id":"api","suggestedCategory":"visual-ui","effortHint":"higher"}`); err != nil || !strings.Contains(out, `"medium"`) {
 		t.Fatalf("catalog preview: %q %v", out, err)
 	}
+	out, err := runAccess(t, "project", "route-preview", "api", "--category", "quota-preview", "--json")
+	var quotaResult projectRoutePreviewResult
+	if err != nil || json.Unmarshal([]byte(out), &quotaResult) != nil || quotaResult.Reason != "subscription_headroom" ||
+		quotaResult.Candidate == nil || quotaResult.Candidate.Harness != "claude-code" || quotaResult.Candidate.Model != "opus" ||
+		!strings.Contains(quotaResult.Detail, "session (5h) window") {
+		t.Fatalf("subscription preview: %q %v", out, err)
+	}
 	var denied apiResponseError
 	if out, err := runAccess(t, "project", "route-preview", "web", "--account", "manual"); !errors.As(err, &denied) || denied.ErrorBody.Code != "GRANT_REFUSED" {
 		t.Fatalf("out-of-project preview: %q %v", out, err)
@@ -203,9 +231,8 @@ categories:
 	if err := store.UpsertAgentModelCatalog(ctx, codexRecord); err != nil {
 		t.Fatal(err)
 	}
-	var cacheErr apiResponseError
-	if out, err := runAccess(t, "project", "route-preview", "api"); !errors.As(err, &cacheErr) ||
-		cacheErr.StatusCode != http.StatusInternalServerError || cacheErr.ErrorBody.Code != "ROUTING_CATALOG_READ_FAILED" {
+	out, err = runAccess(t, "project", "route-preview", "api", "--category", "quota-preview")
+	if err != nil || !strings.Contains(out, "Candidate: claude-code / opus") || !strings.Contains(out, "saved model catalog could not be read") {
 		t.Fatalf("preview with unreadable catalog: %q %v", out, err)
 	}
 }

@@ -249,7 +249,6 @@ var safeErrorCodes = map[string]struct{}{
 	"REPORT_CREATE_FAILED":                      {},
 	"REPORT_LIST_FAILED":                        {},
 	"REVIEW_OPERATION_FAILED":                   {},
-	"ROUTING_CATALOG_READ_FAILED":               {},
 	"ROUTING_POLICY_WRITE_FAILED":               {},
 	"CHAT_DELIVERY_FAILED":                      {},
 	"CONVERSATION_READ_FAILED":                  {},

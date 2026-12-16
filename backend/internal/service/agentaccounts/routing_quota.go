@@ -1,0 +1,129 @@
+package agentaccounts
+
+import (
+	"context"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
+	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
+)
+
+// SavedRoutingQuota returns only the configured local subscription's cached
+// limits. A nonempty reason rules out a launch that cannot use that subscription.
+func (s *Service) SavedRoutingQuota(ctx context.Context, harness domain.AgentHarness, projectEnv map[string]string, dataDir string) (*domain.AgentAccountLimits, string) {
+	p, _ := domain.AgentAccountProviderFor(harness)
+	if (p != domain.AgentAccountProviderClaude && p != domain.AgentAccountProviderCodex) || s.providers[p] == nil {
+		return nil, ""
+	}
+	if s.usesCustomEndpoint(p) || p == domain.AgentAccountProviderCodex && codexagent.UsesCustomModelProvider() {
+		return nil, "custom endpoints and model providers are not subscription choices"
+	}
+	keys := routingCredentialKeys(p)
+	projectKeys := slices.Concat(keys, routingProjectOverrides(p))
+	spec, _ := harnessendpoint.Lookup(string(harness))
+	postAccountEnv := spec.WithProjectEnv(nil, projectEnv, runtime.GOOS == "windows")
+	if routingEnvSet(postAccountEnv, projectKeys...) || p == domain.AgentAccountProviderCodex && routingEnvSet(projectEnv, "OPENAI_BASE_URL") {
+		return nil, "project configuration overrides the subscription login or endpoint"
+	}
+	id, err := s.defaultID(ctx, p)
+	if err != nil {
+		return nil, ""
+	}
+	account, err := s.find(ctx, id)
+	if err != nil || account.Provider != p {
+		return nil, ""
+	}
+	if account.PerToken() {
+		return nil, "the configured default account bills per token"
+	}
+	if account.Device() {
+		if routingEnvSet(projectEnv, projectKeys...) {
+			return nil, "project configuration overrides the subscription login or endpoint"
+		}
+		override, known := routingDeviceOverride(dataDir, harness, keys)
+		if !known {
+			return nil, ""
+		}
+		if override {
+			return nil, "device credentials or endpoint override the subscription login"
+		}
+	}
+	r := s.cachedReading(id)
+	now := s.now()
+	if r == nil || !freshRoutingReading(r.at, now) {
+		return nil, ""
+	}
+	if r.identityErr == "" && r.identity.LoggedIn && !r.identity.SignedIn {
+		return nil, "the device login is not a subscription"
+	}
+	if r.knownUnusable() {
+		return nil, "the configured subscription login is unavailable"
+	}
+	if r.identityErr != "" || !r.identity.SignedIn || r.limitsErr != "" || r.limits == nil ||
+		!freshRoutingReading(r.limits.FetchedAt, now) {
+		return nil, ""
+	}
+	return r.limits, ""
+}
+
+func routingEnvSet(env map[string]string, keys ...string) bool {
+	for _, key := range keys {
+		for name, value := range env {
+			if (name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key)) && strings.TrimSpace(value) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func freshRoutingReading(at, now time.Time) bool {
+	age := now.Sub(at)
+	return !at.IsZero() && age >= 0 && age <= freshFor
+}
+
+func routingCredentialKeys(p domain.AgentAccountProvider) []string {
+	if p == domain.AgentAccountProviderCodex {
+		return []string{"OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", harnessendpoint.CodexBaseURLEnv, harnessendpoint.CodexAPIKeyEnv}
+	}
+	return []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+		"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"}
+}
+
+func routingProjectOverrides(p domain.AgentAccountProvider) []string {
+	if p == domain.AgentAccountProviderCodex {
+		return []string{"CODEX_HOME", "CODEX_ACCESS_TOKEN"}
+	}
+	return []string{"CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"}
+}
+
+func routingDeviceOverride(dataDir string, harness domain.AgentHarness, names []string) (present, known bool) {
+	var stored, withheld map[string]string
+	if dataDir != "" {
+		var err error
+		stored, _, err = providerkeys.ForSession(dataDir, string(harness))
+		if err != nil {
+			return false, false
+		}
+		withheld = providerkeys.Withheld(dataDir, string(harness))
+	}
+	for _, name := range names {
+		value, exists := withheld[name]
+		if !exists {
+			value, exists = stored[name]
+		}
+		if !exists {
+			value = os.Getenv(name)
+		}
+		if strings.TrimSpace(value) != "" {
+			return true, true
+		}
+	}
+	return false, true
+}

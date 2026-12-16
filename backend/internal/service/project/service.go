@@ -108,6 +108,7 @@ type Service struct {
 	logger         *slog.Logger
 	githubRepos    ports.GitHubRepositoryResolver
 	routingCatalog smartrouting.CatalogLookup
+	routingQuota   func(context.Context, domain.AgentHarness, map[string]string) (*domain.AgentAccountLimits, string)
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
@@ -145,6 +146,7 @@ type Deps struct {
 	// Get can report CanonicalRepo after a rename. Left nil, it is omitted.
 	GitHubRepos    ports.GitHubRepositoryResolver
 	RoutingCatalog smartrouting.CatalogLookup
+	RoutingQuota   func(context.Context, domain.AgentHarness, map[string]string) (*domain.AgentAccountLimits, string)
 }
 
 // New returns a project service backed by the given durable store.
@@ -169,6 +171,7 @@ func NewWithDeps(d Deps) *Service {
 		logger:         d.Logger,
 		githubRepos:    d.GitHubRepos,
 		routingCatalog: d.RoutingCatalog,
+		routingQuota:   d.RoutingQuota,
 	}
 	if s.clock == nil {
 		s.clock = time.Now

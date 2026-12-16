@@ -171,6 +171,9 @@ func (k AgentAccountProblemKind) Transient() bool {
 	return k == AgentAccountProblemSlow || k == AgentAccountProblemRateLimited || k == AgentAccountProblemUnavailable
 }
 
+// AgentAccountReadingTTL is the age limit for an account identity or quota reading.
+const AgentAccountReadingTTL = 5 * time.Minute
+
 // AgentAccountLimitWindow is one usage meter of an account, such as the
 // five-hour session or the weekly limit.
 type AgentAccountLimitWindow struct {
@@ -180,6 +183,13 @@ type AgentAccountLimitWindow struct {
 	ResetsAt        *time.Time `json:"resetsAt,omitempty"`
 	DurationMinutes int        `json:"durationMinutes,omitempty" minimum:"0"`
 	Scope           string     `json:"-"`
+}
+
+// AppliesToModel reports whether a request for model draws on this meter.
+func (w AgentAccountLimitWindow) AppliesToModel(p AgentAccountProvider, model string) bool {
+	scope, model := normalizeLimitScope(w.Scope), normalizeLimitScope(model)
+	return scope == "" || model == "" || strings.Contains(model, scope) ||
+		p == AgentAccountProviderClaude && strings.Contains(scope, model)
 }
 
 // AgentLimitReading is one limit window's value as read at one moment.
@@ -224,19 +234,13 @@ type AgentAccountLimits struct {
 
 // HandoffHeadroom reports the room left in the meters a request for model draws on.
 func (l AgentAccountLimits) HandoffHeadroom(p AgentAccountProvider, model string) (float64, bool) {
-	model = normalizeLimitScope(model)
 	fullest, relevant := 0.0, false
 	meters := append([]AgentAccountLimitWindow{}, l.Windows...)
 	for _, scope := range l.ReachedScopes {
 		meters = append(meters, AgentAccountLimitWindow{Scope: scope, UsedPercent: 100})
 	}
 	for _, w := range meters {
-		scope := normalizeLimitScope(w.Scope)
-		switch {
-		case scope == "":
-		case model == "":
-		case model != "" && (strings.Contains(model, scope) || p == AgentAccountProviderClaude && strings.Contains(scope, model)):
-		default:
+		if !w.AppliesToModel(p, model) {
 			continue
 		}
 		relevant = true

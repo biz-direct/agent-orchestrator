@@ -1,0 +1,90 @@
+package agentaccounts
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+func TestSavedRoutingQuotaReadsOnlyFreshDefaultSubscription(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(time.Hour)
+	t.Setenv("CODEX_HOME", t.TempDir())
+	for _, provider := range []ports.AgentAccountProviderCLI{&fakeClaude{}, &fakeCodex{}} {
+		p := provider.Provider()
+		t.Run(string(p), func(t *testing.T) {
+			harness, _ := domain.AgentHarnessFor(p)
+			root := t.TempDir()
+			store := &memStore{
+				accounts: []domain.AgentAccount{
+					{ID: "default", Provider: p, Home: root + "/default", Kind: domain.AgentAccountKindSubscription},
+					{ID: "alternate", Provider: p, Home: root + "/alternate", Kind: domain.AgentAccountKindSubscription},
+				},
+				defaults: map[domain.AgentAccountProvider]string{p: "default"},
+			}
+			svc := New(store, []ports.AgentAccountProviderCLI{provider}, root, nil, nil)
+			svc.now = func() time.Time { return now }
+			observe := func(used float64) *reading {
+				return &reading{
+					identity: domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true}, at: now,
+					limits: &domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{
+						{UsedPercent: used, ResetsAt: &reset, DurationMinutes: 300},
+					}},
+				}
+			}
+			svc.readings["default"], svc.readings["alternate"] = observe(96), observe(1)
+			data := t.TempDir()
+			if limits, why := svc.SavedRoutingQuota(t.Context(), harness, nil, data); limits == nil ||
+				limits.Windows[0].UsedPercent != 96 || why != "" {
+				t.Fatalf("default quota = %+v, %q", limits, why)
+			}
+			svc.readings["default"].limits.FetchedAt = now.Add(-freshFor - time.Second)
+			if limits, why := svc.SavedRoutingQuota(t.Context(), harness, nil, data); limits != nil || why != "" {
+				t.Fatalf("stale quota = %+v, %q", limits, why)
+			}
+			delete(svc.readings, "default")
+			if limits, why := svc.SavedRoutingQuota(t.Context(), harness, nil, data); limits != nil || why != "" {
+				t.Fatalf("no default reading used another account's quota: %+v, %q", limits, why)
+			}
+			svc.readings["default"] = observe(96)
+			homeKey := map[domain.AgentAccountProvider]string{
+				domain.AgentAccountProviderClaude: "CLAUDE_CONFIG_DIR",
+				domain.AgentAccountProviderCodex:  "CODEX_HOME",
+			}[p]
+			homeOverride := map[string]string{homeKey: root + "/project-home"}
+			if limits, why := svc.SavedRoutingQuota(t.Context(), harness, homeOverride, data); limits == nil || why != "" {
+				t.Errorf("saved account should replace the project's home override: %+v, %q", limits, why)
+			}
+			delete(store.defaults, p)
+			if limits, why := svc.SavedRoutingQuota(t.Context(), harness, homeOverride, data); limits != nil || !strings.Contains(why, "project configuration") {
+				t.Errorf("device account should respect the project's home override: %+v, %q", limits, why)
+			}
+			store.defaults[p] = "default"
+			key := map[domain.AgentAccountProvider]string{
+				domain.AgentAccountProviderClaude: "ANTHROPIC_API_KEY",
+				domain.AgentAccountProviderCodex:  "OPENAI_API_KEY",
+			}[p]
+			if limits, why := svc.SavedRoutingQuota(t.Context(), harness, map[string]string{key: "fixture-key"}, data); limits != nil ||
+				!strings.Contains(why, "project configuration") || strings.Contains(why, "fixture-key") {
+				t.Fatalf("project override quota = %+v, %q", limits, why)
+			}
+			store.accounts[0].Kind = domain.AgentAccountKindMetered
+			if limits, why := svc.SavedRoutingQuota(t.Context(), harness, nil, data); limits != nil || !strings.Contains(why, "per token") {
+				t.Fatalf("metered quota = %+v, %q", limits, why)
+			}
+			switch f := provider.(type) {
+			case *fakeClaude:
+				if len(f.checked) != 0 {
+					t.Fatal("routing probed Claude")
+				}
+			case *fakeCodex:
+				if len(f.checked) != 0 {
+					t.Fatal("routing probed Codex")
+				}
+			}
+		})
+	}
+}
