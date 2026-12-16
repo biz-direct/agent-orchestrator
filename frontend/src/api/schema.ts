@@ -15040,6 +15040,8 @@ export interface components {
             state: "current" | "waiting" | "retrying" | "newer" | "blocked";
         };
         WorkerHostCapacity: {
+            /** @description Observed auto worker limit: live workers plus estimated room for new workers, before transient reservations. Absent without a usable auto capacity reading. */
+            admittedLimit?: null | number;
             /** Format: double */
             footprintGB?: number;
             /** @enum {string} */

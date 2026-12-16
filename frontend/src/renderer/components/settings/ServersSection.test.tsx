@@ -4,17 +4,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiClient, setApiBaseUrl } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { TooltipProvider } from "../ui/tooltip";
-import { ServersSection, type WorkerHost } from "./ServersSection";
+import { ServersSection, serversQueryKey, type WorkerHost } from "./ServersSection";
 
 function renderSection() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	return render(
+	render(
 		<QueryClientProvider client={client}>
 			<TooltipProvider>
 				<ServersSection />
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
+	return client;
 }
 
 function host(overrides: Partial<WorkerHost> = {}): WorkerHost {
@@ -72,7 +73,7 @@ describe("ServersSection", () => {
 		expect(within(row).getByText("build-box")).toBeInTheDocument();
 		expect(within(row).getByText("http://192.168.68.90:3011")).toBeInTheDocument();
 		expect(within(row).getByTestId("server-state")).toHaveTextContent("Connected");
-		expect(within(row).getByTestId("server-slots")).toHaveTextContent("2 of 4 workers");
+		expect(within(row).getByTestId("server-slots")).toHaveTextContent("2 of 4 workers in use");
 		expect(within(row).queryByTestId("server-detail")).not.toBeInTheDocument();
 	});
 
@@ -97,9 +98,36 @@ describe("ServersSection", () => {
 	});
 
 	it("says why a server is unreachable", async () => {
-		listing([host({ state: "unreachable", stateReason: "Could not reach the server at http://192.168.68.90:3011" })]);
+		listing([host({ state: "unreachable", liveWorkers: 2, stateReason: "Could not reach the server at http://192.168.68.90:3011" })]);
 		renderSection();
 		expect(await screen.findByTestId("server-detail")).toHaveTextContent("Could not reach the server at http://192.168.68.90:3011");
+		expect(screen.getByTestId("server-slots")).toHaveTextContent("Worker usage unavailable (server unreachable)");
+		fireEvent.click(screen.getByRole("button", { name: "Edit build-box" }));
+		expect(await screen.findByRole("dialog")).toHaveAccessibleDescription("Worker usage unavailable (server unreachable)");
+	});
+
+	it("updates automatic usage in the list and open details without changing draft settings", async () => {
+		const capacity = {
+			resources: { totalBytes: 32e9, availableBytes: 12e9, load5: 0, cpuCount: 8 },
+			admittedLimit: 6,
+		};
+		const server = host({ limitMode: "auto", workerLimit: 12, liveWorkers: 3, capacity });
+		listing([server]);
+		const client = renderSection();
+		expect(await screen.findByTestId("server-slots")).toHaveTextContent("3 of 6 workers in use");
+		fireEvent.click(screen.getByRole("button", { name: "Edit build-box" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(dialog).toHaveAccessibleDescription("3 of 6 workers in use");
+		const retention = within(dialog).getByLabelText("Keep ended workers (days)");
+		fireEvent.change(retention, { target: { value: "14" } });
+
+		client.setQueryData(serversQueryKey, [{ ...server, liveWorkers: 0, capacity: { ...capacity, admittedLimit: 0 } }]);
+		await waitFor(() => expect(dialog).toHaveAccessibleDescription("0 of 0 workers in use"));
+		expect(screen.getByTestId("server-slots")).toHaveTextContent("0 of 0 workers in use");
+		expect(retention).toHaveValue(14);
+
+		client.setQueryData(serversQueryKey, [{ ...server, capacity: undefined }]);
+		await waitFor(() => expect(dialog).toHaveAccessibleDescription("Workers in use: 3 (automatic limit unavailable)"));
 	});
 
 	it("says why a server is still being checked", async () => {
@@ -208,6 +236,7 @@ describe("ServersSection", () => {
 		renderSection();
 		fireEvent.click(await screen.findByRole("button", { name: "Edit build-box" }));
 		const form = within(await screen.findByRole("dialog"));
+		expect(screen.getByRole("dialog")).toHaveAccessibleDescription("1 of 3 workers in use");
 		expect(form.getByLabelText("Worker limit")).toHaveValue(3);
 		fireEvent.change(form.getByLabelText("Worker limit"), { target: { value: "2" } });
 		fireEvent.change(form.getByLabelText("Keep ended workers (days)"), { target: { value: "14" } });

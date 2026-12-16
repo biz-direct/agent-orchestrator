@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"time"
@@ -100,6 +101,7 @@ type CapacityView struct {
 	Resources      domain.WorkerHostResources `json:"resources"`
 	FootprintGB    float64                    `json:"footprintGB,omitempty"`
 	PressureReason string                     `json:"pressureReason,omitempty" enum:"memory,floor,load"`
+	AdmittedLimit  *int                       `json:"admittedLimit,omitempty" description:"Observed auto worker limit: live workers plus estimated room for new workers, before transient reservations. Absent without a usable auto capacity reading."`
 }
 
 // CapacityReading is the host resource sample and optional worker RSS measurements.
@@ -157,6 +159,23 @@ func (l *liveCount) capacityView(limit domain.WorkerHostAutoLimit, now time.Time
 		view.FootprintGB = footprintGB(limit, l.footprints, now)
 	}
 	return l.supportsCapacity, view
+}
+
+func observedWorkerLimit(limit domain.WorkerHostAutoLimit, resources domain.WorkerHostResources, estimate float64, live int) int {
+	ceiling := math.MaxInt
+	if limit.MaxWorkers > 0 {
+		ceiling = limit.MaxWorkers
+	}
+	if live >= ceiling || limit.ResourceLimit(resources, estimate) != "" {
+		return min(live, ceiling)
+	}
+	freeFloor := max(limit.TargetFreeGB(resources), limit.MinFreeGB)
+	remainingGB := float64(resources.AvailableBytes)/domain.WorkerHostGB - estimate - freeFloor
+	additional := 1 + math.Floor(remainingGB/estimate)
+	if additional >= float64(ceiling-live) {
+		return ceiling
+	}
+	return live + int(additional)
 }
 
 func footprintGB(limit domain.WorkerHostAutoLimit, samples []footprintSample, now time.Time) float64 {

@@ -62,6 +62,7 @@ type workerHostCapacity struct {
 	} `json:"resources"`
 	FootprintGB    float64 `json:"footprintGB,omitempty"`
 	PressureReason string  `json:"pressureReason,omitempty"`
+	AdmittedLimit  *int    `json:"admittedLimit,omitempty"`
 }
 
 func (c *workerHostCapacity) describe() string {
@@ -256,7 +257,11 @@ func printWorkerHosts(out io.Writer, hosts []workerHostView) error {
 	for _, host := range hosts {
 		slots := fmt.Sprintf("%d/%d", host.LiveWorkers, host.WorkerLimit)
 		if host.LimitMode == "auto" {
-			slots = fmt.Sprintf("%d (auto)", host.LiveWorkers)
+			if host.Capacity != nil && host.Capacity.AdmittedLimit != nil && host.State != "unreachable" {
+				slots = fmt.Sprintf("%d/%d (auto)", host.LiveWorkers, *host.Capacity.AdmittedLimit)
+			} else {
+				slots = fmt.Sprintf("%d (auto)", host.LiveWorkers)
+			}
 		}
 		detail := host.StateReason
 		if host.Capacity != nil {

@@ -241,6 +241,10 @@ func (s *Service) view(ctx context.Context, h domain.WorkerHost) HostView {
 	}
 	if n, ok := s.counts.of(h.Name).total(); ok {
 		v.LiveWorkers = n
+		if v.LimitMode == domain.WorkerHostLimitAuto && v.Capacity != nil && v.SupportsAutoLimit && v.State != domain.WorkerHostStateUnreachable {
+			admitted := observedWorkerLimit(h.Settings.AutoLimit, v.Capacity.Resources, v.Capacity.FootprintGB, n)
+			v.Capacity.AdmittedLimit = &admitted
+		}
 	}
 	if v.State == domain.WorkerHostStateNeedsUpdate && hostIsBehind(v.ProtocolVersion) {
 		v.UpdateCommand = UpdateCommand(s.version)
