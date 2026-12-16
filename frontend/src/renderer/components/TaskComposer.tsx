@@ -633,8 +633,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 	if (routing?.mode !== "on" || agentTouched || modelTouched || effortTouched) heldRoutedPick.current = undefined;
 	else if (liveRoutedPick) heldRoutedPick.current = liveRoutedPick;
 	const routedPick = liveRoutedPick ?? (routing?.manual ? heldRoutedPick.current : undefined);
-	// Defaults come from routing or the project, never a remembered pick.
-	const routingDefaults = routingOmitsPins || routedPick !== undefined;
+	// While routing applies, defaults come from routing or the project, never a
+	// remembered pick, until the person picks an agent, model or effort. Fast
+	// mode, a compaction window or an account keeps what is on screen.
+	const routingDefaults = routing !== undefined && !agentTouched && !modelTouched && !effortTouched;
 	// A project task waits for its project read; a routed one also waits for
 	// the route it will take, so the launch matches what the pickers show.
 	const routingSettled = !routing || routing.manual || routing.error !== undefined || routing.decision !== undefined;
