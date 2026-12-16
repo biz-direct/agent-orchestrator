@@ -596,7 +596,7 @@ type editDriverState struct {
 func newEditHarness(t *testing.T, supportsPromptReplay bool, capabilities ...ports.ChatCapability) (*harness, *historyRecorder, *editDriverState) {
 	return newEditHarnessWithOptions(t, supportsPromptReplay,
 		func(st *store.Store) chatsvc.Store { return st },
-		func(reader chatsvc.SnapshotReader) chatsvc.SnapshotReader { return reader }, nil, capabilities...)
+		func(reader chatsvc.SnapshotReader) chatsvc.SnapshotReader { return reader }, nil, nil, capabilities...)
 }
 
 func newEditHarnessWithStore(
@@ -616,7 +616,7 @@ func newEditHarnessWithStoreAndReader(
 	wrapStore func(*store.Store) chatsvc.Store,
 	wrapReader func(chatsvc.SnapshotReader) chatsvc.SnapshotReader,
 ) (*harness, *historyRecorder, *editDriverState) {
-	return newEditHarnessWithOptions(t, supportsPromptReplay, wrapStore, wrapReader, nil)
+	return newEditHarnessWithOptions(t, supportsPromptReplay, wrapStore, wrapReader, nil, nil)
 }
 
 func newEditHarnessWithControllerEnv(
@@ -626,7 +626,7 @@ func newEditHarnessWithControllerEnv(
 ) (*harness, *historyRecorder, *editDriverState) {
 	return newEditHarnessWithOptions(t, supportsPromptReplay,
 		func(st *store.Store) chatsvc.Store { return st },
-		func(reader chatsvc.SnapshotReader) chatsvc.SnapshotReader { return reader }, prepare)
+		func(reader chatsvc.SnapshotReader) chatsvc.SnapshotReader { return reader }, prepare, nil)
 }
 
 func newEditHarnessWithOptions(
@@ -635,6 +635,7 @@ func newEditHarnessWithOptions(
 	wrapStore func(*store.Store) chatsvc.Store,
 	wrapReader func(chatsvc.SnapshotReader) chatsvc.SnapshotReader,
 	prepare func(context.Context, domain.SessionControllerOwner) (map[string]string, error),
+	configureStart func(*chatsvc.StartConfig),
 	capabilities ...ports.ChatCapability,
 ) (*harness, *historyRecorder, *editDriverState) {
 	t.Helper()
@@ -772,13 +773,17 @@ func newEditHarnessWithOptions(
 		Now: func() time.Time { return clock },
 	})
 	workspace := t.TempDir()
-	ctrl, err := svc.Start(context.Background(), chatsvc.StartConfig{
+	start := chatsvc.StartConfig{
 		SessionID: testSession, ProjectID: testProject, Kind: domain.KindWorker,
 		Harness: domain.HarnessCodex, WorkspacePath: workspace,
 		Env:          map[string]string{"AO_EDIT_TEST": "yes", "AO_BROWSER_CAPABILITY": "stale"},
 		SystemPrompt: "preserved prompt", PrepareControllerEnv: prepare,
 		MCPServers: []ports.ChatMCPServerConfig{{Name: "ao", Type: "stdio", Command: "/opt/ao/bin/ao", Args: []string{"mcp"}}},
-	})
+	}
+	if configureStart != nil {
+		configureStart(&start)
+	}
+	ctrl, err := svc.Start(context.Background(), start)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -786,6 +791,7 @@ func newEditHarnessWithOptions(
 	if err != nil || !found {
 		t.Fatalf("GetSession: found=%v err=%v", found, err)
 	}
+	record.Harness = start.Harness
 	record.Metadata.ProviderConversationID = "thread-1"
 	record.Metadata.ControllerGeneration = ctrl.Generation()
 	if err := st.UpdateSession(context.Background(), record); err != nil {

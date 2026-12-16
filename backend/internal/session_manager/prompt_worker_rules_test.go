@@ -343,7 +343,7 @@ func TestPromptSessions_Freshness(t *testing.T) {
 	// A reconnect to a live provider applies nothing, so it must not record the new rules.
 	project.Config.AgentRules = "Newer rule."
 	st.projects["mer"] = project
-	if _, err := m.buildSessionPrompt(ctx, domain.KindWorker, "mer", "mer-1", "", true, false); err != nil {
+	if _, err := m.buildSessionPrompt(ctx, domain.KindWorker, "mer", "mer-1", "", domain.HarnessCodex, true, false); err != nil {
 		t.Fatal(err)
 	}
 	m.commitAppliedRules("mer-1")

@@ -751,6 +751,13 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 
 	targetCfg := cloneStartConfig(startCfg)
 	targetCfg.Harness = request.TargetHarness
+	if render := targetCfg.SystemPromptForHarness; render != nil {
+		targetCfg.SystemPrompt = render(targetCfg.Harness)
+	}
+	if resolve := targetCfg.OrchestratorMCPServers; targetCfg.Harness == domain.HarnessCodex && resolve != nil &&
+		!slices.ContainsFunc(targetCfg.MCPServers, func(server ports.ChatMCPServerConfig) bool { return server.Name == "ao" }) {
+		targetCfg.MCPServers = append(targetCfg.MCPServers, resolve(operationCtx, targetCfg.Harness, targetCfg.Env)...)
+	}
 	targetCfg.ProviderConversationID = ""
 	// The source may have been rejoined after a daemon restart. The target is a
 	// new provider with no host to rejoin, so it must be allowed to start one.

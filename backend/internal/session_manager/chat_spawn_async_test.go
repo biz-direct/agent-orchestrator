@@ -1347,6 +1347,53 @@ func TestSpawnAsyncChat_PreparedWorktreeChecklistSkipsFetch(t *testing.T) {
 	}
 }
 
+func TestPreparedCodexChatSelectsCoordinationForTheLaunchHarness(t *testing.T) {
+	launcher := &recordingLauncher{}
+	m, st, _ := newChatManager(t, launcher)
+	m.browserCapabilities = browsersvc.NewAuthority()
+	m.workspace.(*fakeWorkspace).path = t.TempDir()
+	m.runBackground = func(work func()) { work() }
+	st.sessions["mer-orchestrator-1"] = domain.SessionRecord{
+		ID: "mer-orchestrator-1", ProjectID: chatTestProject, Kind: domain.KindOrchestrator,
+	}
+	project := st.projects[string(chatTestProject)]
+	project.Config.AgentRules = "Keep this project's original worker rule."
+	st.projects[string(chatTestProject)] = project
+	ctx := context.Background()
+	token, err := m.PrepareTaskWorkspace(ctx, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := st.sessions[domain.SessionID(token)]; !rec.IsTaskPreparation || rec.Harness != "" {
+		t.Fatalf("preparation = %+v, want a row without a harness", rec)
+	}
+	cfg := asyncChatSpawnConfig("do the thing")
+	cfg.TaskPreparation = token
+	if _, _, _, err := m.Spawn(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.started) != 1 {
+		t.Fatalf("launched %d controllers, want one", len(launcher.started))
+	}
+	start := launcher.started[0]
+	if start.Harness != domain.HarnessCodex || !strings.Contains(start.SystemPrompt, "`session_send` with `sessionId` set to `mer-orchestrator-1`") {
+		t.Fatalf("prepared Codex launch has no MCP coordination prompt: %s", start.SystemPrompt)
+	}
+	if start.SystemPromptForHarness == nil {
+		t.Fatal("launch has no prompt selector for provider switches")
+	}
+	project.Config.AgentRules = "A rule saved after the worker started."
+	st.projects[string(chatTestProject)] = project
+	claude := start.SystemPromptForHarness(domain.HarnessClaudeCode)
+	if strings.Contains(claude, codexWorkerToolsPrompt) || !strings.Contains(claude, "ao send --session mer-orchestrator-1") ||
+		!strings.Contains(claude, "Keep this project's original worker rule.") || strings.Contains(claude, project.Config.AgentRules) {
+		t.Fatalf("Claude coordination prompt = %q", claude)
+	}
+	if codex := start.SystemPromptForHarness(domain.HarnessCodex); codex != start.SystemPrompt {
+		t.Fatal("switching back to Codex changed its standing prompt")
+	}
+}
+
 func TestSpawnOrchestratorPrefersAsyncChat(t *testing.T) {
 	testAsyncChatAnswersBeforeWorkspaceAndController(t, domain.KindOrchestrator)
 }

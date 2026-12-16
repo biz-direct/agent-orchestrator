@@ -70,6 +70,18 @@ func TestDeliverWorkerMessageStaysInWorkersProject(t *testing.T) {
 	if recipient.id != ownTarget || recipient.text != "hello" || recipient.sender != "vm-app-1" {
 		t.Fatalf("same-project delivery = %+v", recipient)
 	}
+	worker, err := store.CreateSession(ctx, domain.SessionRecord{ProjectID: "app", Kind: domain.KindWorker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped := workerhost.RelayMessage{WorkerID: message.WorkerID, Text: "scoped", OrchestratorID: ownTarget}
+	if err := orchestrators.DeliverWorkerMessage(ctx, "app", scoped); err != nil || recipient.text != "scoped" {
+		t.Fatalf("orchestrator-only delivery = %+v, err = %v", recipient, err)
+	}
+	scoped.OrchestratorID = worker.ID
+	if err := orchestrators.DeliverWorkerMessage(ctx, "app", scoped); err == nil || recipient.id != ownTarget {
+		t.Fatalf("orchestrator-only send reached a worker: recipient = %+v, err = %v", recipient, err)
+	}
 	for _, target := range []domain.SessionID{otherTarget, "missing"} {
 		message.TargetID = target
 		err := orchestrators.DeliverWorkerMessage(ctx, "app", message)

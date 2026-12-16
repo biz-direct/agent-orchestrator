@@ -63,11 +63,14 @@ type ChatControllerStart struct {
 	// FastMode and AutoCompactWindow seed a brand-new conversation's settings.
 	// Resumes, restores and provider switches leave them unset and keep the
 	// saved ones.
-	FastMode              bool
-	AutoCompactWindow     string
-	SystemPrompt          string
-	AdditionalDirectories []string
-	MCPServers            []ChatMCPServerConfig
+	FastMode          bool
+	AutoCompactWindow string
+	SystemPrompt      string
+	// SystemPromptForHarness selects instructions for a switch using the launch's existing rules.
+	SystemPromptForHarness func(domain.AgentHarness) string
+	AdditionalDirectories  []string
+	MCPServers             []ChatMCPServerConfig
+	OrchestratorMCPServers func(context.Context, domain.AgentHarness, map[string]string) []ChatMCPServerConfig
 	// ExpectedControllerOwner is the durable controller identity observed before
 	// this launch. PrepareControllerEnv uses it as a compare-and-swap fence.
 	ExpectedControllerOwner domain.SessionControllerOwner

@@ -31,6 +31,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
@@ -5279,6 +5280,57 @@ func TestSessionsAPI_SendValidation(t *testing.T) {
 
 	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":""}`)
 	assertErrorCode(t, body, status, http.StatusBadRequest, "MESSAGE_REQUIRED")
+}
+
+func TestWorkerSendToOrchestratorIsScopedToItsProject(t *testing.T) {
+	svc := &fakeSessionService{sessions: map[domain.SessionID]domain.Session{
+		"app-worker": {SessionRecord: domain.SessionRecord{ID: "app-worker", ProjectID: "app", Kind: domain.KindWorker}},
+		"app-orch":   {SessionRecord: domain.SessionRecord{ID: "app-orch", ProjectID: "app", Kind: domain.KindOrchestrator}},
+		"app-peer":   {SessionRecord: domain.SessionRecord{ID: "app-peer", ProjectID: "app", Kind: domain.KindWorker}},
+		"other-orch": {SessionRecord: domain.SessionRecord{ID: "other-orch", ProjectID: "other", Kind: domain.KindOrchestrator}},
+	}}
+	srv := newSessionTestServer(t, svc)
+	const prefix = "[from app-worker] "
+	const message = "[from app-peer] coordination"
+	limit := strings.Repeat("x", 4096-len(prefix)-len("é")) + "é"
+	for _, test := range []struct {
+		target, sender, message string
+		wantText                string
+		status                  int
+	}{
+		{"app-orch", "", message, "", http.StatusForbidden},
+		{"app-orch", "other-orch", message, "", http.StatusForbidden},
+		{"other-orch", "app-worker", message, "", http.StatusForbidden},
+		{"app-peer", "app-worker", message, "", http.StatusForbidden},
+		{"app-orch", "app-worker", message, prefix + message, http.StatusOK},
+		{"app-orch", "app-worker", limit, prefix + limit, http.StatusOK},
+		{"app-orch", "app-worker", limit + "x", "", http.StatusBadRequest},
+	} {
+		svc.sent = ""
+		payload, err := json.Marshal(controllers.SendSessionMessageRequest{Message: test.message, SenderSessionID: "app-worker"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/v1/sessions/"+test.target+"/send-to-orchestrator",
+			bytes.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(caller.Header, test.sender)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != test.status || svc.sent != test.wantText {
+			t.Fatalf("send from %q to %q: status = %d, body = %s, delivered = %q", test.sender, test.target, resp.StatusCode, body, svc.sent)
+		}
+		if test.status == http.StatusBadRequest {
+			assertErrorCode(t, body, resp.StatusCode, http.StatusBadRequest, "MESSAGE_TOO_LONG")
+		}
+	}
 }
 
 // `ao send` into a chat whose next turn cannot apply its settings, such as a

@@ -133,11 +133,11 @@ func (m *Manager) trackLaunchFiles(l launchSource, prepare func() error) error {
 
 // launchSystemPrompt is rec's standing instructions: the bot's for a bot session,
 // the project's otherwise.
-func (m *Manager) launchSystemPrompt(ctx context.Context, rec domain.SessionRecord, l launchSource, chat bool) (string, error) {
+func (m *Manager) launchSystemPrompt(ctx context.Context, rec domain.SessionRecord, l launchSource, chat bool) (sessionPrompt, error) {
 	if l.bot != nil {
-		return m.botSystemPrompt(ctx, *l.bot, rec.ID, rec.RequestedOutput, chat), nil
+		return sessionPrompt{text: m.botSystemPrompt(ctx, *l.bot, rec.ID, rec.RequestedOutput, chat)}, nil
 	}
-	return m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, chat)
+	return m.buildSessionPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, rec.Harness, chat, true)
 }
 
 // SessionSource is everything a bot session needs to start, restore or end,

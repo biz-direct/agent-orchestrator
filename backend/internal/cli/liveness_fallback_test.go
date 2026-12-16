@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -176,6 +177,45 @@ func TestStatusReadyWhenDaemonPIDIsHidden(t *testing.T) {
 	}
 	if !strings.Contains(out, `"state": "ready"`) {
 		t.Fatalf("status with hidden PID did not report ready:\n%s", out)
+	}
+}
+
+func TestSandboxNetworkDenialKeepsDaemonRunFile(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		pidVisible  bool
+		networkFlag string
+		dialError   error
+	}{
+		{"hidden PID and forbidden socket", false, "", syscall.EPERM},
+		{"visible PID and forbidden connect", true, "", syscall.EACCES},
+		{"Codex network namespace refuses loopback", false, "1", syscall.ECONNREFUSED},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			t.Setenv("CODEX_SANDBOX_NETWORK_DISABLED", test.networkFlag)
+			if err := runfile.Write(cfg.runFile, runfile.Info{PID: hiddenDaemonPID, Port: 3001, StartedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			deps := hiddenPIDDeps()
+			deps.ProcessAlive = func(int) bool { return test.pidVisible }
+			deps.HTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				return nil, os.NewSyscallError("connect", test.dialError)
+			})
+			c := &commandContext{deps: deps}
+			for _, args := range [][]string{{"status"}, {"session", "ls"}, {"stop"}, {"serve"}} {
+				_, _, err := executeCLI(t, deps, args...)
+				if !errors.Is(err, test.dialError) || errors.Is(err, errDaemonNotRunning) || err.Error() != sandboxDaemonMessage {
+					t.Fatalf("ao %v = %v", args, err)
+				}
+			}
+			if err := c.postStream(t.Context(), "ping", strings.NewReader(""), "", nil); !errors.Is(err, test.dialError) || err.Error() != sandboxDaemonMessage {
+				t.Fatalf("stream: %v", err)
+			}
+			if info, err := runfile.Read(cfg.runFile); err != nil || info == nil || info.PID != hiddenDaemonPID {
+				t.Fatalf("run file = %+v, err = %v", info, err)
+			}
+		})
 	}
 }
 

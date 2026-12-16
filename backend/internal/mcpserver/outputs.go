@@ -84,6 +84,7 @@ var toolOutputs = map[string]map[string]any{
 	"automation_create": object(map[string]any{"automation": anyOut}),
 	"automation_update": object(map[string]any{"automation": anyOut}),
 	"report":            object(map[string]any{"id": textOut}),
+	"artifact_add":      object(map[string]any{"registered": listOut, "otherFiles": intOut, "otherRootFiles": listOut}),
 	"connector_list": object(map[string]any{
 		"connectors": listOf(object(map[string]any{
 			"key": textOut, "name": textOut, "transport": textOut, "status": textOut, "enabled": boolOut, "projectId": textOut, "inThisSession": boolOut,

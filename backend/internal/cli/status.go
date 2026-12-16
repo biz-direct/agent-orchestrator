@@ -123,6 +123,9 @@ func (c *commandContext) inspectDaemon(ctx context.Context) (daemonStatus, error
 	if st.pidVisible {
 		health, err = c.readProbe(ctx, info.Port, "healthz")
 		if err != nil {
+			if sandboxNetworkBlocked(err) {
+				return daemonStatus{}, daemonConnectionError(err)
+			}
 			st.State = stateUnhealthy
 			st.Error = err.Error()
 			return st, nil
@@ -136,6 +139,9 @@ func (c *commandContext) inspectDaemon(ctx context.Context) (daemonStatus, error
 		// The PID may only be hidden, not dead: see probeOwnedDaemon.
 		probe, err := c.probeOwnedDaemon(ctx, info)
 		if err != nil {
+			if sandboxNetworkBlocked(err) {
+				return daemonStatus{}, daemonConnectionError(err)
+			}
 			if c.pidMayBeHidden() && probeTimedOut(err) {
 				// A probe that times out proves neither a dead daemon nor a
 				// live one. Calling it stale would let `ao stop` delete the
@@ -161,6 +167,9 @@ func (c *commandContext) inspectDaemon(ctx context.Context) (daemonStatus, error
 
 	ready, err := c.readProbe(ctx, info.Port, "readyz")
 	if err != nil {
+		if sandboxNetworkBlocked(err) {
+			return daemonStatus{}, daemonConnectionError(err)
+		}
 		st.State = stateNotReady
 		st.Error = err.Error()
 		return st, nil
@@ -250,17 +259,6 @@ func (c *commandContext) pidMayBeHidden() bool {
 func probeTimedOut(err error) bool {
 	var netErr net.Error
 	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout())
-}
-
-// daemonAlive reports whether the daemon the run-file records is running: its
-// PID is visible and alive, or, when it is not, the daemon itself answers on
-// loopback (probeOwnedDaemon).
-func (c *commandContext) daemonAlive(ctx context.Context, info *runfile.Info) bool {
-	if c.deps.ProcessAlive(info.PID) {
-		return true
-	}
-	_, err := c.probeOwnedDaemon(ctx, info)
-	return err == nil
 }
 
 func verifyProbeOwner(probe probeResult, wantPID int, path string) error {

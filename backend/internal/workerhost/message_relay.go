@@ -25,7 +25,9 @@ type RelayMessage struct {
 	ID       string           `json:"id"`
 	WorkerID domain.SessionID `json:"workerId"`
 	TargetID domain.SessionID `json:"targetId"`
-	Text     string           `json:"text"`
+	// Scoped messages leave TargetID empty so older controllers cannot deliver them without the kind check.
+	OrchestratorID domain.SessionID `json:"orchestratorId,omitempty"`
+	Text           string           `json:"text"`
 }
 
 // RelayMessageResult carries the controller's acceptance or error.

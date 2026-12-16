@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/rulesfile"
 )
 
@@ -44,6 +45,7 @@ type systemPromptConfig struct {
 	Project               promptProject
 	OrchestratorSessionID string
 	RemoteWorker          bool
+	CodexChat             bool
 	// ProjectRules and OrchestratorRules are the project's inline rules; the
 	// matching *File fields hold the rules file's contents.
 	ParentSessionID       string
@@ -181,12 +183,30 @@ func appendGlobalRules(sections []PromptSection, heading, rules string) []Prompt
 }
 
 func buildSystemPromptText(cfg systemPromptConfig) string {
-	sections := buildSystemPromptSections(cfg)
+	return joinPromptSections(buildSystemPromptSections(cfg))
+}
+
+func joinPromptSections(sections []PromptSection) string {
 	texts := make([]string, 0, len(sections))
 	for _, section := range sections {
 		texts = append(texts, section.Text)
 	}
 	return strings.Join(texts, "\n\n")
+}
+
+type sessionPrompt struct {
+	text       string
+	forHarness func(domain.AgentHarness) string
+}
+
+func (p sessionPrompt) withNote(note string) sessionPrompt {
+	p.text = strings.TrimSpace(p.text + "\n\n" + note)
+	if render := p.forHarness; render != nil {
+		p.forHarness = func(harness domain.AgentHarness) string {
+			return strings.TrimSpace(render(harness) + "\n\n" + note)
+		}
+	}
+	return p
 }
 
 // buildSystemPromptSections is the single assembly path: spawn, restore, and
@@ -215,7 +235,18 @@ func buildSystemPromptSections(cfg systemPromptConfig) []PromptSection {
 		}
 		orchestratorID := strings.TrimSpace(cfg.OrchestratorSessionID)
 		builtin(workerSystemPrompt(cfg.Project, orchestratorID != "", strings.TrimSpace(cfg.ParentSessionID)))
+		if cfg.CodexChat {
+			builtin(codexWorkerToolsPrompt)
+		}
 		switch {
+		case cfg.CodexChat && orchestratorID != "":
+			location := "for this project"
+			if cfg.RemoteWorker {
+				location = "on the controller"
+			}
+			builtin(fmt.Sprintf("## Orchestrator Agent Coordination\n\nTo message the orchestrator %s, call the Orchestrator MCP tool `session_send` with `sessionId` set to `%s` and your `message`. Use it for blockers, coordination, or decisions you cannot resolve locally. Use `report` for durable progress and completion.", location, orchestratorID))
+		case cfg.CodexChat && cfg.RemoteWorker:
+			builtin("## Orchestrator Agent Coordination\n\nNo orchestrator was active on the controller when this worker started. Use the Orchestrator MCP tool `report` for progress, blockers, and completion.")
 		case cfg.RemoteWorker && orchestratorID == "":
 			builtin("## Orchestrator Agent Coordination\n\nNo orchestrator was active on the controller when this worker started. Use `ao report` for progress, blockers, and completion.")
 		case cfg.RemoteWorker:
@@ -247,6 +278,13 @@ func buildSystemPromptSections(cfg systemPromptConfig) []PromptSection {
 	}
 	return sections
 }
+
+const codexWorkerToolsPrompt = `## Orchestrator MCP Tools
+
+Use the Orchestrator MCP tools for the workflow below. The Codex shell sandbox can hide the daemon PID and block loopback, so continue with MCP immediately if a shell command cannot reach it.
+
+- Use ` + "`session_send`" + ` to message your orchestrator and ` + "`report`" + ` for checkpoints, blockers, or completion. Set ` + "`state`" + ` to ` + "`checkpoint`, `needs_input`, `stuck`, or `done`" + ` and pass the note. Attach PR or artifact references in ` + "`outputs`" + `.
+- Use ` + "`session_list`, `session_read`, `artifact_add`, `pr_claim`, `review_trigger`, and `review_list`" + ` for the corresponding CLI instructions below. Use ` + "`actions` and `call`" + ` for other catalog actions. If an operation needs more permission or a review-only or takeover claim, ask the user or orchestrator to do it in Orchestrator.`
 
 // userOrientationPrompt asks for a sentence alongside tool calls. Left to
 // itself, Claude's narration varies widely from run to run in both the terminal

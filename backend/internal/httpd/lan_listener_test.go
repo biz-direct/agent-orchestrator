@@ -66,10 +66,17 @@ func TestWorkerHostSendWaitsForAuthenticatedRelayResult(t *testing.T) {
 			return reply
 		}
 		const poll = `{"workerIds":["vm-app-1"]}`
-		for _, target := range []string{"app-1", "unknown"} {
+		for _, test := range []struct {
+			target, route, text, wantText string
+			wantTarget, wantOrchestrator  domain.SessionID
+		}{
+			{"app-1", "send", "[from vm-app-1] hello", "[from vm-app-1] hello", "app-1", ""},
+			{"unknown", "send", "[from vm-app-1] hello", "[from vm-app-1] hello", "unknown", ""},
+			{"app-1", "send-to-orchestrator", "[from other-worker] hello", "[from vm-app-1] [from other-worker] hello", "", "app-1"},
+		} {
 			reply := httptest.NewRecorder()
-			send := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+target+"/send",
-				strings.NewReader(`{"senderSessionId":"vm-app-1","message":"[from vm-app-1] hello"}`))
+			send := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+test.target+"/"+test.route,
+				strings.NewReader(fmt.Sprintf(`{"senderSessionId":"vm-app-1","message":%q}`, test.text)))
 			send.Header.Set(caller.Header, "vm-app-1")
 			go host.ServeHTTP(reply, send)
 			synctest.Wait()
@@ -85,22 +92,23 @@ func TestWorkerHostSendWaitsForAuthenticatedRelayResult(t *testing.T) {
 				t.Fatalf("claim: status=%d body=%s err=%v", claimed.Code, claimed.Body.String(), err)
 			}
 			message := messages.Messages[0]
-			if string(message.TargetID) != target || message.WorkerID != "vm-app-1" || message.Text != "[from vm-app-1] hello" || message.ID == "" {
-				t.Fatalf("relayed message: %+v", message)
+			if message.TargetID != test.wantTarget || message.OrchestratorID != test.wantOrchestrator ||
+				message.WorkerID != "vm-app-1" || message.Text != test.wantText || message.ID == "" {
+				t.Errorf("relayed message: %+v", message)
 			}
 			if again := postRelay(lan.handler, token, poll); again.Code != http.StatusOK || strings.TrimSpace(again.Body.String()) != `{"messages":[]}` {
 				t.Fatalf("second claim: status=%d body=%s", again.Code, again.Body.String())
 			}
 
 			result := fmt.Sprintf(`{"result":{"id":%q,"projectId":"app","hostId":"h_controller"}}`, message.ID)
-			if target == "unknown" {
+			if test.target == "unknown" {
 				result = fmt.Sprintf(`{"result":{"id":%q,"kind":%d,"code":"SESSION_NOT_FOUND","message":"Unknown session on the worker's controller"}}`, message.ID, apierr.KindNotFound)
 			}
 			if ack := postRelay(lan.handler, token, result); ack.Code != http.StatusNoContent {
 				t.Fatalf("acknowledgement: status=%d body=%s", ack.Code, ack.Body.String())
 			}
 			synctest.Wait()
-			if target == "unknown" {
+			if test.target == "unknown" {
 				if reply.Code != http.StatusNotFound || !strings.Contains(reply.Body.String(), "Unknown session on the worker's controller") {
 					t.Fatalf("unknown session result: status=%d body=%s", reply.Code, reply.Body.String())
 				}

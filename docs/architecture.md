@@ -18,6 +18,17 @@ Chat, but both controllers are never live at once. The daemon coordinates both
 modes through the same session, lifecycle, workspace, storage, and observation
 boundaries.
 
+Codex Chat workers use the daemon's stdio MCP server for coordination. Codex
+starts that server outside its shell sandbox, which can hide the daemon PID on
+Linux and block loopback on Linux and macOS. Orchestrator keeps workspace-write
+network access disabled. The supported Codex launch policy exposes a general
+network toggle, while the daemon serves HTTP on loopback and has no Unix socket
+to allowlist. A socket exposing the whole daemon API would also let sandboxed
+shell commands bypass the tool permission checks. MCP lets a sandboxed
+Codex worker send to its project's orchestrator. On a paired worker host, the
+host queues that send on the controller's existing authenticated message relay
+and waits for the controller's delivery result.
+
 ## Table of contents
 
 - [Mental model](#mental-model)
