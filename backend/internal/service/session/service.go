@@ -26,6 +26,7 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
@@ -233,6 +234,7 @@ type terminalTitleSource interface {
 type Service struct {
 	// preferredAgent picks the agent for a project role that names none.
 	preferredAgent func(context.Context) domain.AgentHarness
+	routePreview   func(context.Context, domain.ProjectRecord, smartrouting.PreviewInput) (domain.RoutePreviewResult, error)
 	// prMoved tells a live session that another session took its PR.
 	prMoved             PRMovedNotifier
 	remotePROwner       RemotePROwner
@@ -651,7 +653,12 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		if err != nil {
 			return domain.Session{}, 0, 0, err
 		}
-		needsHarness := cfg.Harness == "" && roleHarness(project, cfg.Kind) == ""
+		if err := s.routeNewWorker(ctx, project, &cfg); err != nil {
+			return domain.Session{}, 0, 0, err
+		}
+		configuredHarness := roleHarness(project, cfg.Kind)
+		needsHarness := cfg.Harness == "" && (configuredHarness == "" ||
+			(cfg.WorkerRouting != nil && cfg.WorkerRouting.DefaultHarness == configuredHarness))
 		project = s.fillMissingRoleAgents(ctx, project)
 		if needsHarness {
 			// A daemon-selected agent goes through the same launch checks as

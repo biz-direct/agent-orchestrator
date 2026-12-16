@@ -352,6 +352,7 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		Model:               rec.Metadata.Model,
 		Effort:              rec.Metadata.Effort,
 		SessionPermissions:  string(rec.Metadata.Permissions),
+		RoutingDecision:     marshalRoutingDecision(rec.Metadata.RoutingDecision),
 		RequestedOutput:     string(rec.RequestedOutput),
 		CreatedAt:           rec.CreatedAt,
 		UpdatedAt:           rec.UpdatedAt,
@@ -1430,6 +1431,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		OutputType:             normalizeSessionOutputType(domain.SessionOutputType(row.SessionOutputType)),
 		Metadata: domain.SessionMetadata{
 			ImportSource:                     unmarshalImportSource(row.ImportSource),
+			RoutingDecision:                  unmarshalRoutingDecision(row.RoutingDecision),
 			Branch:                           row.Branch,
 			WorkspacePath:                    row.WorkspacePath,
 			WorkspaceRepoPath:                row.WorkspaceRepoPath,
@@ -1544,6 +1546,7 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 	activity := normalActivity(rec.Activity, rec.CreatedAt)
 	return gen.InsertSessionParams{
 		ImportSource:                     marshalImportSource(rec.Metadata.ImportSource),
+		RoutingDecision:                  marshalRoutingDecision(rec.Metadata.RoutingDecision),
 		ID:                               rec.ID,
 		ProjectID:                        optionalProjectID(rec.ProjectID),
 		Num:                              num,
@@ -1788,4 +1791,23 @@ func unmarshalImportSource(raw string) *domain.SessionImportSource {
 		return nil
 	}
 	return &source
+}
+
+func marshalRoutingDecision(decision *domain.RoutePreviewResult) string {
+	if decision == nil {
+		return ""
+	}
+	b, _ := json.Marshal(decision)
+	return string(b)
+}
+
+func unmarshalRoutingDecision(raw string) *domain.RoutePreviewResult {
+	if raw == "" {
+		return nil
+	}
+	var decision *domain.RoutePreviewResult
+	if json.Unmarshal([]byte(raw), &decision) != nil {
+		return nil
+	}
+	return decision
 }

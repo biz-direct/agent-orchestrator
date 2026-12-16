@@ -19,6 +19,8 @@ var ErrActivityProjectionContention = errors.New("activity projection contention
 // SpawnConfig is the request to start a new session: which project/issue, which
 // agent harness, and the branch/prompt the agent launches with.
 type SpawnConfig struct {
+	WorkerRouting                *WorkerRoutingInput
+	RoutingDecision              *domain.RoutePreviewResult
 	DelegatedAutoParkIdleMinutes *int
 	DelegatedControllerAccount   string
 	ProjectID                    domain.ProjectID
@@ -141,6 +143,15 @@ type SpawnConfig struct {
 	// is refused when the agent it launches cannot take them.
 	FastMode          bool
 	AutoCompactWindow string
+}
+
+// WorkerRoutingInput is supplied only by interactive local task creation.
+type WorkerRoutingInput struct {
+	Category          string
+	SuggestedCategory string
+	EffortHint        string
+	Pipeline          *domain.PipelineSelection
+	DefaultHarness    domain.AgentHarness
 }
 
 // SpawnFork describes a fork of an existing session. The source's worktree and

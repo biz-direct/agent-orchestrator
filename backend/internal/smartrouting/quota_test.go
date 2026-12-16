@@ -64,17 +64,22 @@ func TestAssessQuotaHonorsFreshCodexExhaustion(t *testing.T) {
 		at, reset           time.Time
 		used                float64
 		want                quotaState
+		oldSessionWindow    bool
 	}{
-		{"reported overall exhaustion", "", "account-wide subscription limit", now, reset, 42, quotaConstrained},
-		{"reported active weekly exhaustion", "", "weekly window", now, reset, 100, quotaConstrained},
-		{"stale report", "", "", now.Add(-6 * time.Minute), reset, 100, quotaUnknown},
-		{"exhausted window reset", "", "", now, now, 100, quotaUnknown},
-		{"different model exhausted", "spark", "", now, reset, 100, quotaUnknown},
+		{"reported overall exhaustion", "", "account-wide subscription limit", now, reset, 42, quotaConstrained, false},
+		{"reported active weekly exhaustion", "", "weekly window", now, reset, 100, quotaConstrained, false},
+		{"expired window does not clear a current same-scope limit", "", "account-wide subscription limit", now, reset, 42, quotaConstrained, true},
+		{"stale report", "", "", now.Add(-6 * time.Minute), reset, 100, quotaUnknown, false},
+		{"exhausted window reset", "", "", now, now, 100, quotaUnknown, false},
+		{"different model exhausted", "spark", "", now, reset, 100, quotaUnknown, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			limits := domain.AgentAccountLimits{
 				FetchedAt: tc.at, Incomplete: true, ReachedScopes: []string{tc.scope},
 				Windows: []domain.AgentAccountLimitWindow{{Scope: tc.scope, UsedPercent: tc.used, ResetsAt: &tc.reset, DurationMinutes: 7 * 24 * 60}},
+			}
+			if tc.oldSessionWindow {
+				limits.Windows = append(limits.Windows, domain.AgentAccountLimitWindow{UsedPercent: 100, ResetsAt: &now, DurationMinutes: 300})
 			}
 			got := assessQuota(&limits, choice, now)
 			if got.state != tc.want || got.window != tc.window {

@@ -32,28 +32,19 @@ type PreviewInput struct {
 	Harness           string
 	Model             string
 	Effort            string
+	EffortPinned      bool
 	AccountID         string
 }
 
-// PreviewResult explains a recommendation or why no candidate was selected.
-type PreviewResult struct {
-	Category        string            `json:"category,omitempty"`
-	CategoryReason  Reason            `json:"categoryReason,omitempty" enum:"category_selected,general_default,unknown_suggestion,unconfigured_fast,unknown_explicit_category"`
-	Candidate       *PreviewCandidate `json:"candidate,omitempty"`
-	EffectiveEffort string            `json:"effectiveEffort,omitempty"`
-	Reason          string            `json:"reason" enum:"manual_override,unknown_explicit_category,project_defaults,no_eligible_choice,approved_choice,subscription_headroom"`
-	Detail          string            `json:"detail"`
-}
+// PreviewResult is the read-only selector's decision.
+type PreviewResult = domain.RoutePreviewResult
 
-// PreviewCandidate identifies an approved harness and model.
-type PreviewCandidate struct {
-	Harness domain.AgentHarness `json:"harness"`
-	Model   string              `json:"model"`
-}
+// PreviewCandidate identifies the chosen harness and model.
+type PreviewCandidate = domain.RoutePreviewCandidate
 
 // Preview evaluates a project policy against saved model discovery results.
 func Preview(ctx context.Context, projectRoot string, input PreviewInput, sources PreviewSources) (PreviewResult, error) {
-	if input.Harness != "" || input.Model != "" || input.Effort != "" || input.AccountID != "" {
+	if input.Harness != "" || input.Model != "" || input.Effort != "" || input.EffortPinned || input.AccountID != "" {
 		return PreviewResult{Reason: "manual_override", Detail: "Manual pins take precedence; no routing candidate was selected."}, nil
 	}
 	policy, err := Load(ctx, projectRoot)

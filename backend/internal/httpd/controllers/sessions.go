@@ -505,7 +505,12 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	// Parking stops an agent and then records it as parked: a client that
 	// hangs up must not cancel it between the two.
 	pressure := c.relieveSpawnPressure(context.WithoutCancel(r.Context()))
+	routing := in.localWorkerRouting(in.Pipeline, r)
+	if routing != nil {
+		routing.DefaultHarness = in.DefaultHarness
+	}
 	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(workerPlacementContext(r), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, ControllerPlaced: controllerPlaced(r), TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
+		WorkerRouting:                routing,
 		DelegatedAutoParkIdleMinutes: delegatedAutoParkIdleMinutes(r),
 		DelegatedControllerAccount:   c.delegatedControllerAccount(r),
 	})
@@ -527,6 +532,13 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		resp.Pipeline = intent
 	}
 	envelope.WriteJSON(w, http.StatusCreated, resp)
+}
+
+func (in WorkerRoutingRequest) localWorkerRouting(pipeline *domain.PipelineSelection, r *http.Request) *ports.WorkerRoutingInput {
+	if controllerPlaced(r) {
+		return nil
+	}
+	return &ports.WorkerRoutingInput{Category: in.Category, SuggestedCategory: in.SuggestedCategory, EffortHint: in.EffortHint, Pipeline: pipeline}
 }
 
 // withoutPipelines drops an explicit normal-worker selection in a build that
@@ -3051,6 +3063,7 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 	}
 
 	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{
+		WorkerRouting:     in.localWorkerRouting(in.Pipeline, r),
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: requestHash,
 		ProjectID:         in.ProjectID,
@@ -3072,7 +3085,7 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		envelope.WriteError(w, r, err)
 		return
 	}
-	resp := DelegateTaskResponse{OK: true, WorkerID: out.WorkerID, OrchestratorID: out.OrchestratorID, Placement: placement}
+	resp := DelegateTaskResponse{OK: true, WorkerID: out.WorkerID, OrchestratorID: out.OrchestratorID, Placement: placement, RoutingDecision: out.RoutingDecision}
 	if c.Pipelines != nil && out.WorkerID != "" {
 		intent, ierr := c.Pipelines.RecordIntent(r.Context(), pipelineruns.IntentInput{SessionID: out.WorkerID, ProjectID: in.ProjectID, Explicit: in.Pipeline, RequestedBy: domain.PipelineRequestedByUser})
 		if ierr != nil {
@@ -3804,6 +3817,7 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 		Model:              s.Metadata.Model,
 		RoleAgent:          s.Metadata.RoleAgent,
 		Effort:             s.Metadata.Effort,
+		RoutingDecision:    s.Metadata.RoutingDecision,
 		ModelPending: s.Harness == domain.HarnessMemcode && s.Mode == domain.SessionModeTUI && s.Metadata.ImportSource == nil &&
 			s.Metadata.RuntimeLaunchID == "" && s.Metadata.Model == "" && !s.IsTerminated &&
 			s.Activity.State != domain.ActivityExited && s.ProvisionState != domain.SessionProvisionFailed,

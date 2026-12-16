@@ -64,8 +64,9 @@ type ProjectConfig struct {
 	// AgentConfig is the default agent config for the project.
 	AgentConfig AgentConfig `json:"agentConfig,omitempty"`
 	// Worker and Orchestrator are role-specific harness/agent-config overrides.
-	Worker       RoleOverride `json:"worker,omitempty"`
-	Orchestrator RoleOverride `json:"orchestrator,omitempty"`
+	Worker       RoleOverride        `json:"worker,omitempty"`
+	Orchestrator RoleOverride        `json:"orchestrator,omitempty"`
+	SmartRouting *SmartRoutingConfig `json:"smartRouting,omitempty"`
 
 	// Reviewers names the agent(s) that review a worker's PR when a review is
 	// triggered. It is configured independently of the Worker override; an empty
@@ -450,6 +451,13 @@ func (c ProjectConfig) Validate() error {
 	}
 	if err := c.TrackerIntake.Validate(); err != nil {
 		return err
+	}
+	if c.SmartRouting != nil {
+		switch c.SmartRouting.Mode {
+		case SmartRoutingOff, SmartRoutingPreview, SmartRoutingOn:
+		default:
+			return errors.New("smartRouting.mode: must be off, preview, or on")
+		}
 	}
 	if c.DefaultPipeline != nil {
 		if err := c.DefaultPipeline.Validate(); err != nil {

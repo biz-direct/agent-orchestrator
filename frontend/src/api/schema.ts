@@ -10629,6 +10629,7 @@ export interface components {
             /** @enum {string} */
             reviewerHarness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
             roleAgent?: string;
+            routingDecision?: components["schemas"]["RoutePreviewResult"];
             /** @enum {string} */
             scmStatus?: "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged";
             staleBinary?: components["schemas"]["SessionStaleBinary"];
@@ -11343,14 +11344,18 @@ export interface components {
             baseBranch?: string;
             branch?: string;
             brief: string;
+            category?: string;
             clientRequestId?: string;
             effort?: null | string;
+            /** @enum {string} */
+            effortHint?: "normal" | "higher";
             fastMode?: boolean;
             /** @enum {string} */
             mode?: "tui" | "chat";
             model?: string;
             pipeline?: components["schemas"]["PipelineSelection"];
             projectId: string;
+            suggestedCategory?: string;
             taskPreparation?: string;
             workerHost?: string;
         };
@@ -11359,6 +11364,7 @@ export interface components {
             orchestratorId?: string;
             pipeline?: components["schemas"]["PipelineIntentView"];
             placement?: components["schemas"]["SpawnPlacement"];
+            routingDecision?: components["schemas"]["RoutePreviewResult"];
             workerId: string;
         };
         DeleteCanvasFramesRequest: {
@@ -12796,6 +12802,7 @@ export interface components {
             sessionPrefix?: string;
             skipGlobalOrchestratorRules?: boolean;
             skipGlobalWorkerRules?: boolean;
+            smartRouting?: components["schemas"]["SmartRoutingConfig"];
             symlinks?: string[];
             terminateOnPrMerge?: null | boolean;
             trackerIntake?: components["schemas"]["TrackerIntakeConfig"];
@@ -14406,6 +14413,10 @@ export interface components {
             state: string;
             text: string;
         };
+        SmartRoutingConfig: {
+            /** @enum {string} */
+            mode: "off" | "preview" | "on";
+        };
         SpawnOrchestratorRequest: {
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
@@ -14448,10 +14459,15 @@ export interface components {
             autoCompactWindow?: "200k" | "500k" | "1m" | "off";
             baseBranch?: string;
             branch?: string;
+            category?: string;
             clientRequestId?: string;
+            /** @description Project default carried by the CLI to preserve server placement behavior. Not a local harness pin. */
+            defaultHarness?: string;
             displayName?: string;
             displayNameExplicit?: boolean;
             effort?: string;
+            /** @enum {string} */
+            effortHint?: "normal" | "higher";
             fastMode?: boolean;
             /** @enum {string} */
             harness?: "claude-code" | "codex" | "aider" | "opencode" | "opencode-v2" | "grok" | "droid" | "amp" | "agy" | "crush" | "cursor" | "qwen" | "gemini" | "copilot" | "goose" | "auggie" | "continue" | "devin" | "cline" | "kimi" | "muse" | "kiro" | "kilocode" | "vibe" | "pi" | "kimchi" | "omp" | "fx" | "prime-agent" | "autohand" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "mastra-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "open-interpreter" | "tau";
@@ -14467,6 +14483,7 @@ export interface components {
             prompt?: string;
             /** @enum {string} */
             requestedOutput?: "artifact" | "onboarding";
+            suggestedCategory?: string;
             terminateOnPrMerge?: null | boolean;
             /** @enum {string} */
             trackerProvider?: "github" | "gitlab";

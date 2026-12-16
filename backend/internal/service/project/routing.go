@@ -16,6 +16,11 @@ func (m *Service) PreviewRoute(ctx context.Context, id domain.ProjectID, input s
 	if err != nil {
 		return smartrouting.PreviewResult{}, err
 	}
+	return m.PreviewProjectRoute(ctx, row, input)
+}
+
+// PreviewProjectRoute evaluates the registered project snapshot supplied by the caller.
+func (m *Service) PreviewProjectRoute(ctx context.Context, row domain.ProjectRecord, input smartrouting.PreviewInput) (smartrouting.PreviewResult, error) {
 	switch input.EffortHint {
 	case "", "normal", "higher":
 	default:

@@ -621,8 +621,9 @@ type WorkspaceTreeEntry struct {
 // fields are json:"-"; these curated fields are what serialize.
 type SessionView struct {
 	domain.Session
-	URL    string `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
-	Branch string `json:"branch,omitempty"`
+	URL             string                     `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
+	Branch          string                     `json:"branch,omitempty"`
+	RoutingDecision *domain.RoutePreviewResult `json:"routingDecision,omitempty"`
 	// TerminalGeneration is an opaque renderer fence. A restarted controller
 	// may deliberately reuse its terminal handle; clients must still discard the
 	// old attachment when this value changes.
@@ -744,6 +745,7 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
+	WorkerRoutingRequest
 	ClientRequestID string `json:"clientRequestId,omitempty" maxLength:"128"`
 	// ProjectID is omitted for a standalone worker session.
 	ProjectID domain.ProjectID `json:"projectId,omitempty"`
@@ -754,6 +756,7 @@ type SpawnSessionRequest struct {
 	TrackerProvider domain.TrackerProvider `json:"trackerProvider,omitempty" enum:"github,gitlab"`
 	Kind            domain.SessionKind     `json:"kind,omitempty" enum:"worker,orchestrator"`
 	Harness         domain.AgentHarness    `json:"harness,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau"`
+	DefaultHarness  domain.AgentHarness    `json:"defaultHarness,omitempty" description:"Project default carried by the CLI to preserve server placement behavior. Not a local harness pin."`
 	Branch          string                 `json:"branch,omitempty"`
 	// BaseBranch starts the session's branch from this branch instead of the
 	// project's default, to stack its work on another pull request.
@@ -819,6 +822,13 @@ type SpawnSessionRequest struct {
 	// to learn whether the start succeeded. Ignored for standalone and TUI
 	// sessions, which always start before the response.
 	Async bool `json:"async,omitempty"`
+}
+
+// WorkerRoutingRequest carries category and effort hints for local worker creation.
+type WorkerRoutingRequest struct {
+	Category          string `json:"category,omitempty" maxLength:"63"`
+	SuggestedCategory string `json:"suggestedCategory,omitempty" maxLength:"63"`
+	EffortHint        string `json:"effortHint,omitempty" enum:"normal,higher"`
 }
 
 // AttachmentInput is one file attached to a spawn, delegate, stage, or send
@@ -1702,6 +1712,7 @@ type SendSessionMessageResponse struct {
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.
 type DelegateTaskRequest struct {
+	WorkerRoutingRequest
 	ClientRequestID string           `json:"clientRequestId,omitempty" maxLength:"128"`
 	ProjectID       domain.ProjectID `json:"projectId"`
 	Brief           string           `json:"brief" maxLength:"102400"`
@@ -1755,9 +1766,10 @@ type PrepareTaskResponse struct {
 // DelegateTaskResponse confirms which worker was spawned and, when available,
 // which orchestrator received the follow-up title request.
 type DelegateTaskResponse struct {
-	OK             bool             `json:"ok"`
-	WorkerID       domain.SessionID `json:"workerId"`
-	OrchestratorID domain.SessionID `json:"orchestratorId,omitempty"`
+	OK              bool                       `json:"ok"`
+	WorkerID        domain.SessionID           `json:"workerId"`
+	OrchestratorID  domain.SessionID           `json:"orchestratorId,omitempty"`
+	RoutingDecision *domain.RoutePreviewResult `json:"routingDecision,omitempty"`
 	// Pipeline is the workflow that will start on the new task once it is ready,
 	// or the reason it will not. Absent for an ordinary worker.
 	Pipeline *pipelineruns.IntentView `json:"pipeline,omitempty"`
