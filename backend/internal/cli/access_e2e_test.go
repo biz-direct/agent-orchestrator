@@ -977,6 +977,47 @@ func TestRoutingEditNeedsManageGrantAndWritesOnlyTheRegisteredPolicy(t *testing.
 	if err != nil || json.Unmarshal([]byte(out), &state) != nil || !state.Exists || len(state.Categories) != 3 {
 		t.Fatalf("read edited policy: %q %v", out, err)
 	}
+	edited, err := os.ReadFile(filepath.Join(projectRoot, ".ao", "routing.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "web", Path: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	sessions := map[string]domain.SessionID{}
+	for name, rec := range map[string]domain.SessionRecord{
+		"worker":             {ProjectID: "api", Kind: domain.KindWorker},
+		"other-orchestrator": {ProjectID: "web", Kind: domain.KindOrchestrator},
+		"orchestrator":       {ProjectID: "api", Kind: domain.KindOrchestrator},
+	} {
+		now := time.Now()
+		rec.Harness, rec.CreatedAt, rec.UpdatedAt = domain.HarnessClaudeCode, now, now
+		rec.Activity = domain.Activity{State: domain.ActivityActive, LastActivityAt: now}
+		created, err := store.CreateSession(ctx, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessions[name] = created.ID
+	}
+	t.Setenv(agentTokenEnv, "")
+	update := []string{"project", "routing-edit", "api", "update", "visual-ui", "--revision", state.Revision, "--description", "Self-edited."}
+	for _, name := range []string{"worker", "other-orchestrator"} {
+		t.Setenv("AO_SESSION_ID", string(sessions[name]))
+		var sessionRefused apiResponseError
+		if out, err := runAccess(t, update...); !errors.As(err, &sessionRefused) || sessionRefused.StatusCode != http.StatusForbidden ||
+			sessionRefused.ErrorBody.Code != "ROUTING_EDIT_REQUIRES_USER" {
+			t.Fatalf("%s session edited policy: %q %v", name, out, err)
+		}
+		if data, err := os.ReadFile(filepath.Join(projectRoot, ".ao", "routing.yaml")); err != nil || string(data) != string(edited) {
+			t.Fatalf("%s session changed the policy: %q %v", name, data, err)
+		}
+	}
+	t.Setenv("AO_SESSION_ID", string(sessions["orchestrator"]))
+	if out, err := runAccess(t, append(update, "--dry-run")...); err != nil || !strings.Contains(out, "Dry run") {
+		t.Fatalf("project orchestrator dry run: %q %v", out, err)
+	}
+	t.Setenv("AO_SESSION_ID", "")
+	t.Setenv(agentTokenEnv, secrets[access.LevelManage])
 	var builtIn apiResponseError
 	if out, err := runAccess(t, "call", "project.routing-edit", "--input",
 		`{"id":"api","action":"remove","category":"general","expectedRevision":"`+state.Revision+`"}`); !errors.As(err, &builtIn) || builtIn.ErrorBody.Code != "ROUTING_POLICY_EDIT_INVALID" {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -418,6 +419,24 @@ func writeAtomically(ctx context.Context, root *os.Root, data []byte, expected s
 	}
 	if err = root.Rename(temp, PolicyPath); err != nil {
 		return errors.Errorf("replace policy: %w", err)
+	}
+	return syncDir(root, ".ao")
+}
+
+func syncDir(root *os.Root, name string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	dir, err := root.Open(name)
+	if err != nil {
+		return errors.Errorf("policy replaced; open .ao to flush it: %w", err)
+	}
+	err = dir.Sync()
+	if closeErr := dir.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return errors.Errorf("policy replaced; flush .ao: %w", err)
 	}
 	return nil
 }
