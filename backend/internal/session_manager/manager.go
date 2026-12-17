@@ -38,6 +38,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
 	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
 )
@@ -7846,6 +7847,14 @@ func (m *Manager) resolveSystemPromptConfig(ctx context.Context, kind domain.Ses
 
 	switch kind {
 	case domain.KindOrchestrator:
+		if setting := project.Config.SmartRouting; setting != nil {
+			cfg.Project.RoutingMode = setting.Mode
+			if setting.Mode == domain.SmartRoutingOn || setting.Mode == domain.SmartRoutingPreview {
+				if policy, err := smartrouting.Load(ctx, project.Path); err == nil {
+					cfg.Project.RoutingCategories = policy.Categories()
+				}
+			}
+		}
 		inline, file, err := buildProjectRuleParts(projectRulesConfig{
 			ProjectPath:  project.Path,
 			Field:        rulesfile.FieldOrchestratorRulesFile,

@@ -502,9 +502,11 @@ type projectRoutePreviewResult struct {
 		LiveWorkers      int        `json:"liveWorkers"`
 		Weight           float64    `json:"weight"`
 	} `json:"candidates,omitempty"`
-	EffectiveEffort string `json:"effectiveEffort,omitempty"`
-	Reason          string `json:"reason"`
-	Detail          string `json:"detail"`
+	EffectiveEffort string   `json:"effectiveEffort,omitempty"`
+	Applied         bool     `json:"applied,omitempty"`
+	Pins            []string `json:"pins,omitempty"`
+	Reason          string   `json:"reason"`
+	Detail          string   `json:"detail"`
 }
 
 func newProjectRoutePreviewCommand(ctx *commandContext) *cobra.Command {

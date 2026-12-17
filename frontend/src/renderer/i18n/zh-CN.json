@@ -2653,6 +2653,7 @@
 	"settings.routing.log.empty": "尚未记录路由决策。",
 	"settings.routing.log.noChoice": "未选择路由方案",
 	"settings.routing.log.untitled": "未命名任务",
+	"settings.routing.log.mostlyPinned": "最近启动的大多数本地工作会话都因固定了启动设置而跳过路由。不指定智能体、模型、推理强度和账号，即可让智能路由评估候选项。",
 	"settings.routing.log.wouldChoose": "预览：将选择 {{choice}}",
 	"settings.routing.log.used": "已用 {{value}}",
 	"settings.routing.log.source.cli": "CLI",

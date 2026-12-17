@@ -18,7 +18,11 @@ import { routingCategoryName } from "./RouteExplanation";
 type Record = components["schemas"]["RoutingLogRecord"];
 type Choice = components["schemas"]["RoutingLogChoice"];
 
-export function ProjectRoutingLog({ projectId, agentLabel }: { projectId: string; agentLabel: (id: string) => string }) {
+export function ProjectRoutingLog({ projectId, agentLabel, routingEnabled }: {
+	projectId: string;
+	agentLabel: (id: string) => string;
+	routingEnabled: boolean;
+}) {
 	const { t, i18n } = useTranslation();
 	const [open, setOpen] = useState("");
 	const log = useQuery({
@@ -37,8 +41,16 @@ export function ProjectRoutingLog({ projectId, agentLabel }: { projectId: string
 		? [agentLabel(choice.harness), choice.model, formatEffortLabel(choice.effort ?? "", t)].filter(Boolean).join(" · ")
 		: t("settings.routing.log.noChoice");
 
+	const recentWorkers = (log.data?.records ?? [])
+		.filter((row) => row.source !== "reviewer" && !row.workerHost && row.mode !== "off")
+		.slice(0, 10);
+	const mostlyPinned = recentWorkers.filter((row) => row.reason === "manual_override" && row.pins?.length).length > recentWorkers.length / 2;
+
 	return (
 		<SettingsSection title={t("settings.routing.log.title")} description={t("settings.routing.log.description")} grouped>
+			{routingEnabled && !log.error && mostlyPinned ? (
+				<p className="settings-content-row text-control text-muted-foreground">{t("settings.routing.log.mostlyPinned")}</p>
+			) : null}
 			{log.error ? <p role="alert" className="settings-content-row text-control text-error">{log.error.message}</p>
 				: log.isPending ? <p className="settings-content-row text-control text-muted-foreground">{t("settings.routing.loading")}</p>
 				: !log.data?.records?.length ? <p className="settings-content-row text-control text-muted-foreground">{t("settings.routing.log.empty")}</p>

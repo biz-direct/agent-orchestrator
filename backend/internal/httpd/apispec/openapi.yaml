@@ -38902,6 +38902,10 @@ components:
           type: string
         effectiveEffort:
           type: string
+        pins:
+          items:
+            type: string
+          type: array
         reason:
           enum:
           - manual_override

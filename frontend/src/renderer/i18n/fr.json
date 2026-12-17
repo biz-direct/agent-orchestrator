@@ -2723,6 +2723,7 @@
 	"settings.routing.log.empty": "Aucune décision de routage enregistrée pour le moment.",
 	"settings.routing.log.noChoice": "Aucun choix de routage",
 	"settings.routing.log.untitled": "Tâche sans titre",
+	"settings.routing.log.mostlyPinned": "La plupart des workers locaux récents ont ignoré le routage, car leurs paramètres de lancement étaient imposés. Laissez l’agent, le modèle, l’effort et le compte non définis pour que le routage intelligent puisse évaluer une option.",
 	"settings.routing.log.wouldChoose": "Aperçu : choisirait {{choice}}",
 	"settings.routing.log.used": "{{value}} utilisés",
 	"settings.routing.log.source.cli": "CLI",

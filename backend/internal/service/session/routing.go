@@ -99,6 +99,31 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 			return fallback
 		}
 	}
+	pins := smartrouting.LogPins(cfg.Harness != "" && cfg.Harness != request.DefaultHarness,
+		input.Model != "", input.Effort != "" || input.EffortPinned, input.AccountID != "", cfg.FastMode, cfg.AutoCompactWindow != "")
+	if len(pins) != 0 {
+		decision := domain.RoutePreviewResult{Reason: "manual_override", Detail: "Routing skipped (manual pin).", Pins: pins}
+		cfg.RoutingDecision = &decision
+		if s.routingLog != nil {
+			snapshot := decision
+			if setting.Mode == domain.SmartRoutingPreview {
+				preview, err := s.routePreview(ctx, project, smartrouting.PreviewInput{
+					CaptureLog: true, Category: input.Category, SuggestedCategory: input.SuggestedCategory,
+					EffortHint: input.EffortHint, WorkerDefaultHarness: input.WorkerDefaultHarness,
+				})
+				if err == nil {
+					snapshot = preview
+					snapshot.Reason = decision.Reason
+					snapshot.Detail = decision.Detail + " Without pins: " + preview.Detail
+					snapshot.Pins = pins
+				} else {
+					snapshot.Detail += " Could not evaluate the unpinned preview."
+				}
+			}
+			s.setRoutingPromptHook(cfg, setting.Mode, parent, input, snapshot)
+		}
+		return nil
+	}
 	decision, err := s.routePreview(ctx, project, input)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -174,10 +199,7 @@ func (s *Service) setRoutingPromptHook(cfg *ports.SpawnConfig, mode domain.Smart
 			record.Chosen.AccountID = decision.LogAccountID
 		}
 	}
-	record.Pins = smartrouting.LogPins(
-		input.Harness != "" && input.Harness != string(cfg.WorkerRouting.DefaultHarness), input.Model != "", input.Effort != "" || input.EffortPinned,
-		input.AccountID != "", cfg.FastMode, cfg.AutoCompactWindow != "",
-	)
+	record.Pins = decision.Pins
 	cfg.OnRoutingPrompt = func(rec domain.SessionRecord, launch domain.RoutingLogChoice, prompt string) {
 		row := record
 		row.SessionID = rec.ID

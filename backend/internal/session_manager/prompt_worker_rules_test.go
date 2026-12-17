@@ -456,3 +456,46 @@ func TestPromptFreshness_SpawnRecordsAppliedRules(t *testing.T) {
 		t.Fatalf("after rules edit = %q, want stale", got)
 	}
 }
+
+func TestEffectiveOrchestratorPromptUsesRoutingPolicy(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".ao"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".ao", "routing.yaml"),
+		[]byte("version: 1\ncategories: [{id: visual-ui, description: Mockups and interactions, choices: [{harness: codex, model: sol}]}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []domain.SmartRoutingMode{domain.SmartRoutingOff, domain.SmartRoutingPreview, domain.SmartRoutingOn} {
+		t.Run(string(mode), func(t *testing.T) {
+			cfg := testRoleAgents()
+			cfg.SmartRouting = &domain.SmartRoutingConfig{Mode: mode}
+			m, _ := workerPromptManager(t, root, cfg, fakeGlobalWorkerRules{})
+			sections, _, err := m.EffectivePrompt(t.Context(), "mer", PromptRoleOrchestrator, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt := joinPromptSections(sections)
+			legacy := strings.Contains(prompt, "Add `--agent <name>`") && strings.Contains(prompt, "Add `--model <id>`")
+			if mode == domain.SmartRoutingOff {
+				if !legacy || strings.Contains(prompt, "`--category <name>`") {
+					t.Fatal("Off mode did not retain legacy spawn advice")
+				}
+				return
+			}
+			for _, want := range []string{
+				"Smart Routing is set to " + string(mode),
+				"Do not pass `--harness`, `--agent`, `--model`, `--effort`, or `--account`",
+				"Pin only the fields the human explicitly asks for",
+				"`--category <name>`", "`--effort-hint higher`", "`fast`:", "`general`:", "`visual-ui`: \"Mockups and interactions\"",
+			} {
+				if !strings.Contains(prompt, want) {
+					t.Errorf("missing %q from the %s prompt", want, mode)
+				}
+			}
+			if strings.Contains(prompt, "Add `--agent <name>`") || strings.Contains(prompt, "Add `--model <id>`") {
+				t.Error("routing guidance conflicts with legacy pin advice")
+			}
+		})
+	}
+}

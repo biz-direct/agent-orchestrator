@@ -2671,6 +2671,7 @@
 	"settings.routing.log.empty": "기록된 라우팅 결정이 아직 없습니다.",
 	"settings.routing.log.noChoice": "라우팅 선택 없음",
 	"settings.routing.log.untitled": "제목 없는 작업",
+	"settings.routing.log.mostlyPinned": "최근 로컬 워커 대부분이 시작 설정이 고정되어 라우팅을 건너뛰었습니다. 스마트 라우팅이 선택지를 평가할 수 있도록 에이전트, 모델, 추론 수준, 계정을 지정하지 마세요.",
 	"settings.routing.log.wouldChoose": "미리보기: {{choice}} 선택 예정",
 	"settings.routing.log.used": "{{value}} 사용",
 	"settings.routing.log.source.cli": "CLI",

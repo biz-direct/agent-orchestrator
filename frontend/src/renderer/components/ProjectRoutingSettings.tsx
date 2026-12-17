@@ -119,7 +119,7 @@ export function ProjectRoutingSettings({ projectId }: { projectId: string }) {
 
 			{policy.data ? <RoutePreview projectId={projectId} categories={policy.data.categories} revision={policy.data.revision} agentLabel={agentLabel} /> : null}
 
-			<ProjectRoutingLog key={projectId} projectId={projectId} agentLabel={agentLabel} />
+			<ProjectRoutingLog key={projectId} projectId={projectId} agentLabel={agentLabel} routingEnabled={mode !== "off"} />
 
 			{editing !== undefined && policy.data ? <RoutingCategoryDialog projectId={projectId} revision={policy.data.revision} category={editing} agents={agents}
 				onClose={() => setEditing(undefined)} onStale={refresh}

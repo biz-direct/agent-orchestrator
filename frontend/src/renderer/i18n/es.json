@@ -2723,6 +2723,7 @@
 	"settings.routing.log.empty": "Aún no se ha registrado ninguna decisión de enrutamiento.",
 	"settings.routing.log.noChoice": "Sin selección de enrutamiento",
 	"settings.routing.log.untitled": "Tarea sin título",
+	"settings.routing.log.mostlyPinned": "La mayoría de los workers locales recientes omitieron el enrutamiento porque tenían ajustes de inicio fijos. No selecciones agente, modelo, esfuerzo ni cuenta para que el enrutamiento inteligente pueda evaluar una opción.",
 	"settings.routing.log.wouldChoose": "Vista previa: elegiría {{choice}}",
 	"settings.routing.log.used": "{{value}} utilizado",
 	"settings.routing.log.source.cli": "CLI",
