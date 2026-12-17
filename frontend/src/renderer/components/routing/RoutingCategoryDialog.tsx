@@ -194,14 +194,15 @@ function ReviewBody({ result }: { result: RoutingEditResult }) {
 
 /**
  * The catalog model a choice should name, so the router can match it by ID.
- * Claude Code's family aliases ("opus", "sonnet[1m]", "fable") name no model
- * the router can match, so they become the newest effort-capable model of
- * that family. An empty model takes the catalog's default.
+ * Claude Code's bare family aliases ("opus", "fable") name no model the
+ * router can match, so they become the newest effort-capable model of that
+ * family. A variant such as "opus[1m]" is its own choice and stays as saved.
+ * An empty model takes the catalog's default.
  */
 export function routableChoiceModel<T extends { id: string; label: string; isDefault?: boolean; efforts?: string[] }>(harness: string, model: string, models: T[]): T | undefined {
 	const named = model || models.find((entry) => entry.isDefault && isConcreteModelID(entry.id))?.id || "";
 	if (!named) return undefined;
-	return (harness === "claude-code" ? newestClaudeFamilyModel(models, named) : undefined) ?? models.find((entry) => entry.id === named);
+	return (harness === "claude-code" && !named.includes("[") ? newestClaudeFamilyModel(models, named) : undefined) ?? models.find((entry) => entry.id === named);
 }
 
 function ChoiceRow({ index, count, choice, projectId, agents, onChange, onMove, onRemove }: {

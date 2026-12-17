@@ -215,3 +215,13 @@ it("names the agent's default model in an added choice", async () => {
 	await waitFor(() => expect(screen.getByRole("button", { name: "Model (choice 2)" })).toHaveTextContent("GPT 6.2 Sol"));
 	expect(await reviewedChoices()).toEqual([{ harness: "codex", model: "gpt-6.2-sol" }, { harness: "codex", model: "gpt-6.2-sol" }]);
 });
+
+it("keeps a saved Claude context variant such as opus[1m] when only the guidance changes", async () => {
+	withClaudePolicy("opus[1m]");
+	patchMock.mockResolvedValue(dryRun);
+	renderPage();
+	await userEvent.click(await screen.findByRole("button", { name: "Edit General" }));
+	await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/agents/{agent}/models", expect.objectContaining({ params: expect.objectContaining({ path: { agent: "claude-code" } }) })));
+	fireEvent.change(screen.getByLabelText("When to use it"), { target: { value: "Tests first" } });
+	expect(await reviewedChoices()).toEqual([{ harness: "claude-code", model: "opus[1m]" }]);
+});
