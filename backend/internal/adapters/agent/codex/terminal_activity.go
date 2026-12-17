@@ -124,7 +124,7 @@ func (p *Plugin) InspectTerminalSurface(output string) ports.TerminalSurfaceObse
 	}
 	if prompt >= 0 {
 		observation.NativeConversationNotStarted = codexInitialComposer(lines, prompt)
-		if prompt > start && codexActiveStatusLine(lines[prompt-1]) {
+		if codexWorkingAboveComposer(lines[start:prompt]) {
 			observation.Work = ports.TerminalSurfaceWorkActive
 			observation.NativeConversationNotStarted = false
 			return observation
@@ -133,6 +133,19 @@ func (p *Plugin) InspectTerminalSurface(output string) ports.TerminalSurfaceObse
 		return observation
 	}
 	return observation
+}
+
+func codexWorkingAboveComposer(rows []string) bool {
+	for i := len(rows) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(rows[i])
+		switch {
+		case line == "", len([]rune(line)) >= 16 && strings.Trim(line, "─") == "":
+		case line == "• Queued follow-up inputs", strings.HasPrefix(line, "↳ "), strings.HasSuffix(line, " edit last queued message"):
+		default:
+			return codexActiveStatusLine(line)
+		}
+	}
+	return false
 }
 
 func codexInitialComposer(lines []string, currentPrompt int) bool {
@@ -297,4 +310,31 @@ func codexPickerOptionRow(line string) bool {
 	line = strings.TrimSpace(line)
 	marker, ok := codexPromptMarker(line)
 	return ok && codexNumberedOption(strings.TrimSpace(strings.TrimPrefix(line, marker)))
+}
+
+// InspectTerminalDelivery distinguishes a draft from a Codex queued follow-up.
+func (p *Plugin) InspectTerminalDelivery(output, message string) ports.TerminalDeliveryObservation {
+	surface := p.InspectTerminalSurface(output)
+	result := ports.TerminalDeliveryObservation{Work: surface.Work}
+	if surface.Work != ports.TerminalSurfaceWorkActive && surface.Work != ports.TerminalSurfaceWorkIdle {
+		return result
+	}
+	firstLine := terminalui.DeliveryPreviewLine(message)
+	frame := codexComposerFrame(output)
+	marker := codexLastPromptMarker(frame)
+	result.Draft = surface.Composer == ports.TerminalComposerDraft && terminalui.DeliveryDraftMatches(frame, marker, message)
+	lines := terminalui.PlainTerminalLines(output)
+	inQueue := false
+	for _, row := range lines {
+		line := strings.TrimSpace(row)
+		switch {
+		case line == "• Queued follow-up inputs" || line == "Queued follow-up inputs":
+			inQueue = true
+		case line == "" || codexPromptLine(line):
+			inQueue = false
+		case inQueue && terminalui.DeliveryPromptMatches(line, "↳", firstLine):
+			result.Queued = true
+		}
+	}
+	return result
 }

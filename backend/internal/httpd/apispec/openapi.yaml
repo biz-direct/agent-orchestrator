@@ -37833,6 +37833,8 @@ components:
       type: object
     RelayMessage:
       properties:
+        clientMessageId:
+          type: string
         id:
           type: string
         orchestratorId:
@@ -39122,6 +39124,9 @@ components:
       properties:
         attachment:
           $ref: '#/components/schemas/AttachmentInput'
+        clientMessageId:
+          maxLength: 128
+          type: string
         message:
           maxLength: 4096
           minLength: 1
@@ -39141,6 +39146,10 @@ components:
         message:
           type: string
         ok:
+          type: boolean
+        queued:
+          description: The terminal confirmed the message is on its native follow-up
+            queue.
           type: boolean
         sessionId:
           type: string

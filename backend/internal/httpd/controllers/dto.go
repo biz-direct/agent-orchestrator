@@ -1703,6 +1703,7 @@ type ExpireDelegatedSessionsResponse struct {
 
 // SendSessionMessageRequest is the body of POST /api/v1/sessions/{sessionId}/send.
 type SendSessionMessageRequest struct {
+	ClientMessageID string `json:"clientMessageId,omitempty" maxLength:"128"`
 	// SenderSessionID is cooperative loopback attribution, not authentication.
 	SenderSessionID string `json:"senderSessionId,omitempty"`
 	SenderName      string `json:"senderName,omitempty" maxLength:"60"`
@@ -1718,6 +1719,7 @@ type SendSessionMessageRequest struct {
 
 // SendSessionMessageResponse is the body of POST /api/v1/sessions/{sessionId}/send.
 type SendSessionMessageResponse struct {
+	Queued            bool             `json:"queued,omitempty" description:"The terminal confirmed the message is on its native follow-up queue."`
 	OK                bool             `json:"ok"`
 	SessionID         domain.SessionID `json:"sessionId"`
 	URL               string           `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`

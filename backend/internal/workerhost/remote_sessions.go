@@ -239,9 +239,11 @@ func (s *Service) LiveRemoteWorkers(ctx context.Context, host string) ([]domain.
 
 // SendInput is a message for a remote worker.
 type SendInput struct {
-	Message      string
-	SenderName   string
-	UserAuthored bool
+	ClientMessageID string
+	Queued          *bool `json:"-"`
+	Message         string
+	SenderName      string
+	UserAuthored    bool
 	// Attachment is the send route's attachment object, forwarded unchanged.
 	Attachment json.RawMessage
 	// SubmissionPending is set when the remote host reports a write without a submission acknowledgement.
@@ -293,6 +295,9 @@ func (s *Service) SendRemoteSession(ctx context.Context, sessionID string, in Se
 		return err
 	}
 	body := map[string]any{"message": in.Message}
+	if in.ClientMessageID != "" {
+		body["clientMessageId"] = in.ClientMessageID
+	}
 	if in.SenderName != "" {
 		body["senderName"] = in.SenderName
 	}
@@ -306,12 +311,16 @@ func (s *Service) SendRemoteSession(ctx context.Context, sessionID string, in Se
 	if err := c.do(ctx, http.MethodPost, sessionPath(sessionID, "send"), nil, body, &raw); err != nil {
 		return forwardFailure(err)
 	}
-	if in.SubmissionPending != nil {
-		var receipt struct {
-			SubmissionPending bool `json:"submissionPending"`
+	var receipt struct {
+		SubmissionPending bool `json:"submissionPending"`
+		Queued            bool `json:"queued"`
+	}
+	if json.Unmarshal(raw, &receipt) == nil {
+		if in.SubmissionPending != nil {
+			*in.SubmissionPending = receipt.SubmissionPending
 		}
-		if json.Unmarshal(raw, &receipt) == nil && receipt.SubmissionPending {
-			*in.SubmissionPending = true
+		if in.Queued != nil {
+			*in.Queued = receipt.Queued
 		}
 	}
 	s.requestSync(host.Name, sessionID)

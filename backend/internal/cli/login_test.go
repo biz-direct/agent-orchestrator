@@ -810,16 +810,16 @@ func TestHostFlagSendNamesWhoSentIt(t *testing.T) {
 	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok"}, accountHost{HostID: "h_vm", Label: "laptop"})
 	clearCallerEnv(t)
 	for _, tc := range []struct{ env, value, want string }{
-		{"AO_SESSION_ID", "agent-1", `{"userAuthored":true,"senderName":"agent-1 on laptop","message":"[via agent-1 on laptop] hi"}`},
-		{"CLAUDECODE", "1", `{"userAuthored":true,"senderName":"claude-code on laptop","message":"[via claude-code on laptop] hi"}`},
-		{"", "", `{"userAuthored":true,"senderName":"ao send on laptop","message":"[via ao send on laptop] hi"}`},
+		{"AO_SESSION_ID", "agent-1", `{"clientMessageId":"delivery-1","userAuthored":true,"senderName":"agent-1 on laptop","message":"[via agent-1 on laptop] hi"}`},
+		{"CLAUDECODE", "1", `{"clientMessageId":"delivery-1","userAuthored":true,"senderName":"claude-code on laptop","message":"[via claude-code on laptop] hi"}`},
+		{"", "", `{"clientMessageId":"delivery-1","userAuthored":true,"senderName":"ao send on laptop","message":"[via ao send on laptop] hi"}`},
 	} {
 		t.Setenv("AO_SESSION_ID", "")
 		t.Setenv("CLAUDECODE", "")
 		if tc.env != "" {
 			t.Setenv(tc.env, tc.value)
 		}
-		if _, err := f.exec(t, "send", "--session", "rd-1", "--message", "hi", "--host", "box"); err != nil {
+		if _, err := f.exec(t, "send", "--session", "rd-1", "--message", "hi", "--host", "box", "--client-message-id", "delivery-1"); err != nil {
 			t.Fatal(err)
 		}
 		if body := strings.TrimSpace(calls[len(calls)-1].body); body != tc.want {

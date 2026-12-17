@@ -406,3 +406,35 @@ func styledString(line []styledRune) string {
 	}
 	return b.String()
 }
+
+// DeliveryPreviewLine is the first message line shown in a queue preview.
+func DeliveryPreviewLine(message string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(message), "\n")
+	return strings.TrimSpace(line)
+}
+
+// DeliveryPromptMatches compares a native preview row with the message’s first line.
+func DeliveryPromptMatches(row, marker, firstLine string) bool {
+	text, ok := strings.CutPrefix(strings.TrimSpace(row), marker)
+	return ok && firstLine != "" && strings.TrimSpace(text) == firstLine
+}
+
+// DeliveryDraftMatches requires the entire visible composer to match the message.
+func DeliveryDraftMatches(output, marker, message string) bool {
+	lines := styledTerminalLines(output)
+	for i := len(lines) - 1; i >= max(0, len(lines)-composerLookbackLines); i-- {
+		head, ok := strings.CutPrefix(strings.TrimSpace(styledString(lines[i])), marker)
+		if !ok {
+			continue
+		}
+		rows := []string{head}
+		for _, row := range lines[i+1:] {
+			if horizontalRuleWidth(row) > 0 {
+				break
+			}
+			rows = append(rows, styledString(row))
+		}
+		return strings.Join(strings.Fields(strings.Join(rows, "\n")), " ") == strings.Join(strings.Fields(message), " ")
+	}
+	return false
+}

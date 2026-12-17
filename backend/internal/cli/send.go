@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type sendOptions struct {
@@ -31,6 +32,7 @@ type sendOptions struct {
 
 // sendResult is what `ao send --json` prints.
 type sendResult struct {
+	Queued            bool                    `json:"queued,omitempty"`
 	SubmissionPending bool                    `json:"submissionPending,omitempty"`
 	SessionID         string                  `json:"sessionId"`
 	URL               string                  `json:"url,omitempty"`
@@ -44,6 +46,7 @@ type sendResult struct {
 // POST /api/v1/sessions/{id}/send. The CLI keeps its own copy so it need not
 // import httpd.
 type sendAPIRequest struct {
+	ClientMessageID string `json:"clientMessageId,omitempty"`
 	UserAuthored    bool   `json:"userAuthored,omitempty"`
 	SenderSessionID string `json:"senderSessionId,omitempty"`
 	SenderName      string `json:"senderName,omitempty"`
@@ -106,7 +109,7 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&opts.session, "session", "", "Session id (required)")
 	cmd.Flags().StringVar(&opts.message, "message", "", "Message body (required unless --recover-only)")
 	cmd.Flags().BoolVar(&opts.steer, "steer", false, "Steer an active Chat turn, or start the next turn when idle")
-	cmd.Flags().StringVar(&opts.clientMessageID, "client-message-id", "", "Stable steering delivery handle")
+	cmd.Flags().StringVar(&opts.clientMessageID, "client-message-id", "", "Stable delivery handle")
 	cmd.Flags().BoolVar(&opts.recoverOnly, "recover-only", false, "Recover a steering result without contacting the provider")
 	cmd.Flags().BoolVar(&opts.wait, "wait", false, "After sending, wait until the session finishes a turn or asks for an answer")
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", 10*time.Minute, "With --wait, give up after this long and exit 4")
@@ -180,9 +183,7 @@ func (opts sendOptions) usage() error {
 	if opts.recoverOnly && !opts.steer {
 		return usageError{errors.New("usage: --recover-only requires --steer")}
 	}
-	if strings.TrimSpace(opts.clientMessageID) != "" && !opts.steer {
-		return usageError{errors.New("usage: --client-message-id requires --steer")}
-	}
+
 	if opts.recoverOnly && strings.TrimSpace(opts.clientMessageID) == "" {
 		return usageError{errors.New("usage: --recover-only requires --client-message-id")}
 	}
@@ -220,21 +221,37 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	// from sanitized issue refs; keep the URL well-formed regardless.
 	path := "sessions/" + url.PathEscape(session)
 	if !opts.steer {
+		clientID := strings.TrimSpace(opts.clientMessageID)
+		if clientID == "" {
+			clientID = uuid.NewString()
+		}
+		if _, ok := domain.CoordinationDeliveryID(domain.WrapSessionDelivery(clientID, "")); !ok {
+			return usageError{errors.New("usage: --client-message-id must be 1-128 letters, digits, colons, underscores, or hyphens")}
+		}
 		var raw rawResponse
 		err := c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, &raw)
+			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == "", ClientMessageID: clientID}, &raw)
 		})
 		if err != nil {
+			var responseErr apiResponseError
+			if errors.As(err, &responseErr) && responseErr.ErrorBody.Code == "SESSION_DELIVERY_UNCONFIRMED" {
+				return fmt.Errorf("%w (delivery ID: %s)", err, clientID)
+			}
 			return err
 		}
 		var receipt struct {
+			Queued            bool   `json:"queued"`
 			URL               string `json:"url"`
 			SubmissionPending bool   `json:"submissionPending"`
 		}
 		_ = json.Unmarshal(raw.body, &receipt)
 		if opts.result != nil {
 			opts.result.URL = receipt.URL
+			opts.result.ClientMessageID = clientID
 			opts.result.SubmissionPending = receipt.SubmissionPending
+			opts.result.Queued = receipt.Queued
+		} else if receipt.Queued {
+			_, _ = fmt.Fprintln(c.deps.Out, "Message queued in the receiving terminal.")
 		} else if receipt.SubmissionPending {
 			_, _ = fmt.Fprintln(c.deps.Err, "Warning: the message was written to the terminal, but submission is not yet confirmed. Do not resend; check the receiving session.")
 		}

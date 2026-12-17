@@ -5,9 +5,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
@@ -308,5 +311,129 @@ func TestSend_CoordinationAcceptanceMarker_RealStore(t *testing.T) {
 	}
 	if final.Activity.State == domain.ActivityActive {
 		t.Fatalf("Activity.State = active, want it to have stayed idle (evidence path, not the active path)")
+	}
+}
+
+type deliveryScreenRuntime struct {
+	fakeRuntime
+	screen string
+}
+
+func (r *deliveryScreenRuntime) GetStyledOutput(context.Context, ports.RuntimeHandle, int) (string, error) {
+	return r.screen, nil
+}
+
+func TestSendConfirmedTerminalDelivery(t *testing.T) {
+	for _, harness := range []struct {
+		id     domain.AgentHarness
+		agent  ports.Agent
+		marker string
+	}{
+		{domain.HarnessCodex, codex.New(), "›"},
+		{domain.HarnessClaudeCode, claudecode.New(), "❯"},
+	} {
+		t.Run(string(harness.id), func(t *testing.T) {
+			for _, tc := range []struct {
+				name  string
+				state domain.ActivityState
+				frame string
+				nudge bool
+				hook  bool
+				queue bool
+			}{
+				{name: "fast hook", state: domain.ActivityIdle, hook: true},
+				{name: "exact stuck draft retried", state: domain.ActivityIdle, frame: "draft", nudge: true},
+				{name: "different draft not submitted", state: domain.ActivityIdle, frame: "different draft"},
+				{name: "approval not answered", state: domain.ActivityIdle, frame: "approval"},
+				{name: "existing turn is not confirmation", state: domain.ActivityActive},
+				{name: "native queue", state: domain.ActivityActive, frame: "queue", queue: true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					ctx := t.Context()
+					st := sqlitetest.MustOpen(t)
+					at := time.Now().UTC().Add(-time.Minute)
+					const launch, delivery = "send-launch", "delivery-1"
+					rec, err := st.CreateSession(ctx, domain.SessionRecord{
+						Kind: domain.KindWorker, Harness: harness.id, Mode: domain.SessionModeTUI,
+						CreatedAt: at, UpdatedAt: at, FirstSignalAt: at, Activity: domain.Activity{State: tc.state, LastActivityAt: at},
+						Metadata: domain.SessionMetadata{RuntimeHandleID: "terminal", RuntimeLaunchID: launch},
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					lcm := lifecycle.New(st, nil)
+					accept := func() {
+						t.Helper()
+						for i, event := range []string{"user-prompt-submit", "stop"} {
+							state := domain.ActivityActive
+							if event == "stop" {
+								state = domain.ActivityIdle
+							}
+							if err := lcm.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
+								Valid: true, Event: event, State: state, LaunchID: launch, Timestamp: at.Add(time.Duration(i+1) * time.Second),
+								ConversationCheckpointOrigin: domain.ConversationCheckpointOriginCoordination, CoordinationID: delivery,
+							}); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+					runtime := &deliveryScreenRuntime{}
+					const border = "────────────────────────────"
+					composer := func(text string) string {
+						return border + "\n" + harness.marker + " " + text + "\n" + border + "\nmodel · project\n"
+					}
+					runtime.screen = composer("")
+					messenger := &fakeMessenger{onSend: func(_ domain.SessionID, msg string) {
+						if msg == "" || tc.hook {
+							accept()
+							runtime.screen = composer("")
+							return
+						}
+						switch tc.frame {
+						case "draft":
+							runtime.screen = composer(msg)
+						case "different draft":
+							runtime.screen = composer(msg + " edited")
+						case "approval":
+							runtime.screen = "Allow this action?\n" + harness.marker + " 1. Yes\n  2. No\n  Press enter to confirm\n"
+						case "queue":
+							first, _, _ := strings.Cut(msg, "\n")
+							if harness.id == domain.HarnessCodex {
+								runtime.screen = "• Working (3s • esc to interrupt)\n• Queued follow-up inputs\n  ↳ " + first + "\n  ⇧← edit last queued message\n" + composer("")
+							} else {
+								runtime.screen = "❯ " + msg + "\n  ⎿  Queued · ctrl+x ctrl+s to send now\n\n✶ Computing… (esc to interrupt)\n" + composer("")
+							}
+						}
+					}}
+					m := New(Deps{Store: st, Lifecycle: lcm, Agents: singleAgent{agent: harness.agent}, Runtime: runtime,
+						Workspace: &fakeWorkspace{}, Messenger: messenger, Logger: slog.New(slog.DiscardHandler)})
+					m.interfaceTransition = fastComposerProbe
+					m.sendConfirm = sendConfirmConfig{pollInterval: time.Millisecond, attemptDeadline: 30 * time.Millisecond, maxAttempts: 3}
+					var queued bool
+					opts := ports.MessageDeliveryOptions{ClientMessageID: delivery, Queued: &queued}
+					err = m.SendWithOptions(ctx, rec.ID, "read the update", nil, opts)
+					wantError := !tc.hook && !tc.nudge && !tc.queue
+					if wantError && !errors.Is(err, ErrDeliveryUnconfirmed) || !wantError && err != nil || queued != tc.queue {
+						t.Fatalf("Send = %v, queued=%v; want unconfirmed=%v, queued=%v", err, queued, wantError, tc.queue)
+					}
+					wantWrites := 1
+					if tc.nudge {
+						wantWrites++
+					}
+					if len(messenger.msgs) != wantWrites || tc.nudge && messenger.msgs[1] != "" {
+						t.Fatalf("unexpected terminal writes: %q", messenger.msgs)
+					}
+					if wantError {
+						if err := m.SendWithOptions(ctx, rec.ID, "read the update", nil, opts); !errors.Is(err, ErrDeliveryUnconfirmed) {
+							t.Fatalf("same-ID retry = %v, want unconfirmed without another write", err)
+						}
+					}
+					accept()
+					if err := m.SendWithOptions(ctx, rec.ID, "read the update", nil, opts); err != nil || len(messenger.msgs) != wantWrites {
+						t.Fatalf("retry after late receipt = %v, terminal writes = %q", err, messenger.msgs)
+					}
+				})
+			}
+		})
 	}
 }

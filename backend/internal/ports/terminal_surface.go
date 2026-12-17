@@ -58,3 +58,15 @@ type TerminalSurfaceInspector interface {
 type TurnAnimatingTerminal interface {
 	AnimatesTerminalDuringTurns() bool
 }
+
+// TerminalDeliveryObservation reports visible evidence for one injected message.
+type TerminalDeliveryObservation struct {
+	Work   TerminalSurfaceWorkState
+	Draft  bool
+	Queued bool
+}
+
+// TerminalDeliveryInspector recognizes native queue entries and unsubmitted drafts.
+type TerminalDeliveryInspector interface {
+	InspectTerminalDelivery(output, message string) TerminalDeliveryObservation
+}

@@ -546,6 +546,9 @@ func (r *Runtime) SendMessage(ctx context.Context, handle ports.RuntimeHandle, m
 	if sess == nil {
 		return errors.Errorf("conpty: session %q not found", handle.ID)
 	}
+	if ports.TerminalSubmitTab(ctx) {
+		return clientSendMessageWithKey(sess.addr, message, "\t")
+	}
 	return clientSendMessage(sess.addr, message)
 }
 

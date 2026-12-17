@@ -20,10 +20,23 @@ ao send [flags]
 | `--message string` | Message body | Required unless `--recover-only` |
 | `--session string` | Session id | Required |
 | `--steer` | Add guidance to the active Chat turn, or start a normal turn when idle | Optional |
-| `--client-message-id string` | Stable delivery handle for steering and safe retries | Generated automatically with `--steer` |
+| `--client-message-id string` | Stable delivery handle for steering or a plain send | Generated automatically |
 | `--recover-only` | Recover the outcome for an existing delivery handle without resending | Requires `--steer` and `--client-message-id` |
 | `--wait` | After sending, block until the session next finishes a turn or asks for an answer | Optional; not with `--recover-only` |
 | `--timeout duration` | With `--wait`, give up after this long and exit 4 | `10m` |
+
+## Codex and Claude Code terminal sessions
+
+A plain send waits for the harness to acknowledge the message. If the terminal
+confirms it is queued, the command prints that result (or returns
+`"queued": true` with `--json`). A queued message has not necessarily started a
+new turn yet.
+
+If the command reports `SESSION_DELIVERY_UNCONFIRMED`, inspect the receiving
+terminal before resending. The text may still be a draft, or the harness may
+accept the original message late. Do not retry with a new delivery ID. Reusing
+the printed ID on the same running daemon and terminal launch avoids retyping a
+recent uncertain delivery. A daemon or terminal restart can lose that protection.
 
 ## Waiting for the reply
 

@@ -285,3 +285,29 @@ func terminalSurfaceTail(output string, lines int) string {
 func terminalSurfaceLines(output string) []string {
 	return strings.Split(strings.ReplaceAll(output, "\r", "\n"), "\n")
 }
+
+// InspectTerminalDelivery distinguishes a draft from Claude Code’s queued message row.
+func (p *Plugin) InspectTerminalDelivery(output, message string) ports.TerminalDeliveryObservation {
+	surface := p.InspectTerminalSurface(output)
+	result := ports.TerminalDeliveryObservation{Work: surface.Work}
+	if surface.Work != ports.TerminalSurfaceWorkActive && surface.Work != ports.TerminalSurfaceWorkIdle {
+		return result
+	}
+	firstLine := terminalui.DeliveryPreviewLine(message)
+	result.Draft = surface.Composer == ports.TerminalComposerDraft && terminalui.DeliveryDraftMatches(output, "❯", message)
+	lines := terminalui.PlainTerminalLines(output)
+	matching := false
+	for _, row := range lines {
+		line := strings.TrimSpace(row)
+		switch {
+		case strings.HasPrefix(line, "❯"):
+			matching = terminalui.DeliveryPromptMatches(line, "❯", firstLine)
+		case strings.HasPrefix(line, "⎿"):
+			if matching && (line == "⎿  Queued" || strings.HasPrefix(line, "⎿  Queued · ")) {
+				result.Queued = true
+			}
+			matching = false
+		}
+	}
+	return result
+}

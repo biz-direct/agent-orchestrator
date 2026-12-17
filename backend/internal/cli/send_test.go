@@ -671,6 +671,10 @@ func TestSendNamesWhoSentIt(t *testing.T) {
 			if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
 				t.Fatal(err)
 			}
+			if req.ClientMessageID == "" {
+				t.Fatal("missing generated delivery ID")
+			}
+			req.ClientMessageID = ""
 			if req != tc.want {
 				t.Fatalf("request = %+v, want %+v", req, tc.want)
 			}
@@ -691,6 +695,7 @@ func TestSendLeavesAnOutsideSlashCommandBare(t *testing.T) {
 	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
 		t.Fatal(err)
 	}
+	req.ClientMessageID = ""
 	if want := (sendAPIRequest{Message: "/compact", SenderName: "ao send", UserAuthored: true}); req != want {
 		t.Fatalf("request = %+v, want %+v", req, want)
 	}

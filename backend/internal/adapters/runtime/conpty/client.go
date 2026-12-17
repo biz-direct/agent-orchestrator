@@ -76,6 +76,10 @@ func writeInputFrame(conn net.Conn, frame []byte, timeout time.Duration) error {
 // MsgTerminalInput frame with 15ms gaps, then pauses 300ms and sends "\r".
 // Mirrors ptyHostSendMessage from pty-client.ts.
 func clientSendMessage(addr, message string) error {
+	return clientSendMessageWithKey(addr, message, "\r")
+}
+
+func clientSendMessageWithKey(addr, message, submit string) error {
 	conn, err := dialHost(addr, dialTimeout)
 	if err != nil {
 		return err
@@ -112,7 +116,7 @@ func clientSendMessage(addr, message string) error {
 	if delay := inputdelay.ForMessage(message, ptyInputEnterDelay); delay > 0 {
 		time.Sleep(delay)
 	}
-	frame, err := EncodeMessage(MsgTerminalInput, []byte("\r"))
+	frame, err := EncodeMessage(MsgTerminalInput, []byte(submit))
 	if err != nil {
 		return err
 	}

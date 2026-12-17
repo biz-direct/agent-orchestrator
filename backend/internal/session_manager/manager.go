@@ -608,7 +608,9 @@ type Manager struct {
 	// sendConfirm bounds the best-effort post-send confirmation that the session
 	// actually became active (the agent accepted the prompt). New fills in the
 	// sendConfirm* defaults; tests in this package shrink the timings directly.
-	sendConfirm sendConfirmConfig
+	terminalDeliveryMu sync.Mutex
+	terminalDeliveries map[terminalDeliveryKey]time.Time
+	sendConfirm        sendConfirmConfig
 	// interfaceTransition bounds only contradictory stale-idle proof. Turns and
 	// user-paced waits reported through the activity boundary remain unbounded.
 	interfaceTransition       interfaceTransitionConfig
@@ -6447,7 +6449,7 @@ func (m *Manager) SendWithOptions(ctx context.Context, id domain.SessionID, mess
 		message = appendAttachmentReferences(message, refs)
 	}
 	options.InteractionAt = m.clock()
-	return m.send(ctx, id, message, "", options)
+	return m.send(ctx, id, message, options.ClientMessageID, options)
 }
 
 // SendWithClientMessageID delivers an automated message under a caller-chosen
@@ -6776,7 +6778,7 @@ func (m *Manager) sendWithConfirmationStop(
 		}
 		message = domain.WrapSessionDelivery(deliveryID, message)
 	}
-	message, err := m.prepareOutboundMessage(ctx, id, message)
+	message, rec, err := m.prepareOutboundMessage(ctx, id, message)
 	if err != nil {
 		return err
 	}
@@ -6785,6 +6787,9 @@ func (m *Manager) sendWithConfirmationStop(
 	}
 	var afterWrite func(context.Context) error
 	coordinationID, internalReportDelivery := domain.CoordinationDeliveryID(message)
+	if m.terminalDeliveryInspector(rec.Harness) != nil && strings.TrimSpace(message) != "" && !terminalCommand(message) {
+		return m.deliverConfirmedTerminal(ctx, rec, message, coordinationID, clientMessageID, options, stop != nil)
+	}
 	if strings.TrimSpace(message) != "" && !internalReportDelivery && options.AuthoredByUser {
 		if recorder, ok := m.store.(latestUserPromptRecorder); ok {
 			afterWrite = func(writeCtx context.Context) error {
@@ -6869,25 +6874,12 @@ func (m *Manager) sendWithConfirmationStop(
 	if err != nil {
 		return errors.Errorf("send %s: %w", id, err)
 	}
-	switch outcome {
-	case sessionguard.SuppressedComposerBusy:
-		return errors.Errorf("send %s: %w", id, ErrComposerBusy)
-	case sessionguard.SuppressedNotFound:
-		return errors.Errorf("send %s: %w", id, ErrNotFound)
-	case sessionguard.SuppressedTerminated:
-		return errors.Errorf("send %s: %w", id, ErrTerminated)
-	case sessionguard.SuppressedExited:
-		return errors.Errorf("send %s: %w", id, ErrAgentExited)
-	case sessionguard.SuppressedAwaitingUser:
-		return errors.Errorf("send %s: %w", id, ErrAwaitingDecision)
-	case sessionguard.SuppressedStartupPending:
-		return errors.Errorf("send %s: %w", id, ErrStartupPending)
-	case sessionguard.SuppressedInputGated:
-		return errors.Errorf("send %s: %w", id, ErrOperationInProgress)
+	if err := terminalSendOutcome(outcome); err != nil {
+		return errors.Errorf("send %s: %w", id, err)
 	}
 	// Chat and transition queues persist interaction in their acceptance transaction.
 	// Only direct terminal sends need this separate fact; outbox replay already has it.
-	if options.SenderSessionID != "" && clientMessageID == "" {
+	if options.SenderSessionID != "" && (clientMessageID == "" || options.ClientMessageID != "") {
 		if recorder, ok := m.store.(ports.SessionInteractionRecorder); ok {
 			if err := recorder.RecordSessionInteraction(context.WithoutCancel(ctx), id, options.SenderSessionID, options.InteractionAt); err != nil {
 				return errors.Errorf("record interaction: %w", err)
@@ -6922,22 +6914,22 @@ func (m *Manager) sendWithConfirmationStop(
 	return nil
 }
 
-func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionID, message string) (string, error) {
+func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionID, message string) (string, domain.SessionRecord, error) {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return "", errors.Errorf("send %s: session: %w", id, err)
+		return "", rec, errors.Errorf("send %s: session: %w", id, err)
 	}
 	if !ok {
-		return message, nil
+		return message, rec, nil
 	}
 	if rec.Harness == domain.HarnessPi {
 		// Raw CR and tab would reach Pi as editor keybindings rather than pasted text.
-		return strings.NewReplacer("\r\n", "\n", "\r", "\n", "\t", "    ").Replace(message), nil
+		return strings.NewReplacer("\r\n", "\n", "\r", "\n", "\t", "    ").Replace(message), rec, nil
 	}
 	if rec.Harness != domain.HarnessCopilot || rec.Kind != domain.KindOrchestrator {
-		return message, nil
+		return message, rec, nil
 	}
-	return copilotOrchestratorMessage(rec.ProjectID, message), nil
+	return copilotOrchestratorMessage(rec.ProjectID, message), rec, nil
 }
 
 func copilotOrchestratorMessage(projectID domain.ProjectID, message string) string {
