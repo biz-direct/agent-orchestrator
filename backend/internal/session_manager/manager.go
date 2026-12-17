@@ -1648,12 +1648,22 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		branch = DefaultSpawnBranch(id, cfg.Kind, sessionPrefix(project), projectKind, m.dataDir)
 	}
 
+	recordRoutingPrompt := func(prompt string) {
+		if cfg.OnRoutingPrompt != nil {
+			cfg.OnRoutingPrompt(rec, domain.RoutingLogChoice{
+				RoutePreviewCandidate: domain.RoutePreviewCandidate{Harness: cfg.Harness, Model: resolvedSelection.Model, AccountID: cfg.AgentAccountID},
+				Effort:                resolvedSelection.Effort,
+			}, prompt)
+		}
+	}
+
 	// An asynchronous Chat spawn stops here and answers the caller. Everything
 	// below — the remote refresh, the worktree, the controller — is the same
 	// work, run in the background while the user already has the session open.
 	// The attachments are named now (spawnAttachmentRefs is derived, not read
 	// from disk) so the opening prompt is complete before the files land.
 	if asyncChat {
+		prompt = appendAttachmentReferences(prompt, spawnAttachmentRefs(cfg.Attachments))
 		started, promptBytes, systemPromptBytes, err := m.beginAsyncChatSpawn(ctx, asyncChatSpawn{
 			attribution:       spawnAttr,
 			cfg:               cfg,
@@ -1661,7 +1671,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			projectKind:       projectKind,
 			record:            rec,
 			branch:            branch,
-			prompt:            appendAttachmentReferences(prompt, spawnAttachmentRefs(cfg.Attachments)),
+			prompt:            prompt,
 			systemPrompt:      standingPrompt,
 			systemPromptFile:  systemPromptFile,
 			promptBytes:       promptBytes,
@@ -1670,6 +1680,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			releaseHarness:    releaseHarness,
 		})
 		if err == nil {
+			recordRoutingPrompt(prompt)
 			releaseHarness = nil // background start now owns the installer guard
 			if cfg.ClientRequestID != "" {
 				if commitErr := m.store.CommitClientRequestSession(ctx, started.ID); commitErr != nil {
@@ -1743,6 +1754,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		prompt = appendAttachmentReferences(prompt, refs)
 	}
+
+	recordRoutingPrompt(prompt)
 
 	// Everything above is shared: project, harness, prompts, seed row, worktree,
 	// provisioning, attachments. From here the two modes launch different

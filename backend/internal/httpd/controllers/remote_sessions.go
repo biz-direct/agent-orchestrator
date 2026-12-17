@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
@@ -285,6 +286,7 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 	if refuseRemoteSpawn(w, r, remoteTarget(host, pool), remoteSpawnUnsupported(in.Kind, len(in.Attachments) > 0 || referencesStagedAttachments(in.Prompt), runsPipeline(in.Pipeline), in.RequestedOutput, in.AccountID)) {
 		return
 	}
+	pins := smartrouting.LogPins(in.Harness != "" && in.Harness != in.DefaultHarness, in.Model != "", in.Effort != "", false, in.FastMode, in.AutoCompactWindow != "")
 	if in.Harness == "" {
 		in.Harness = in.DefaultHarness
 	}
@@ -305,7 +307,12 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: c.remoteSessionView(rs), Placement: placedFromPool(placement, rs)})
+	view := c.remoteSessionView(rs)
+	c.recordRemoteRouting(view, domain.RoutingLogRecord{
+		ProjectID: in.ProjectID, Source: "cli", OrchestratorSessionID: in.ParentSessionID,
+		TaskName: strings.TrimSpace(in.DisplayName), IssueID: in.IssueID, Pins: pins, Prompt: &in.Prompt,
+	})
+	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: view, Placement: placedFromPool(placement, rs)})
 }
 
 // remoteSpawnApproval is the approval mode a remote worker starts with. The
@@ -378,9 +385,10 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 	if in.Effort != nil {
 		effort = strings.TrimSpace(*in.Effort)
 	}
+	prompt := domain.SanitizeControlChars(in.Brief)
 	rs, err := c.Remote.SpawnRemoteSession(r.Context(), workerhost.SpawnInput{
 		Host: host, Pool: pool, LocalProjectID: string(in.ProjectID), ClientRequestID: in.ClientRequestID,
-		Prompt: domain.SanitizeControlChars(in.Brief), Harness: string(in.Agent),
+		Prompt: prompt, Harness: string(in.Agent),
 		Model: domain.SanitizeControlChars(strings.TrimSpace(in.Model)), Effort: effort, Mode: string(in.Mode),
 		Branch: domain.SanitizeControlChars(strings.TrimSpace(in.Branch)), BaseBranch: strings.TrimSpace(in.BaseBranch),
 		ApprovalMode: string(in.ApprovalMode), FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
@@ -389,7 +397,32 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		envelope.WriteError(w, r, err)
 		return
 	}
+	c.recordRemoteRouting(c.remoteSessionView(rs), domain.RoutingLogRecord{
+		ProjectID: in.ProjectID, Source: "ui", Prompt: &prompt,
+		Pins: smartrouting.LogPins(in.Agent != "", in.Model != "", in.Effort != nil, false, in.FastMode, in.AutoCompactWindow != ""),
+	})
 	envelope.WriteJSON(w, http.StatusAccepted, DelegateTaskResponse{OK: true, WorkerID: domain.SessionID(rs.ID), Placement: placedFromPool(placement, rs)})
+}
+
+func (c *SessionsController) recordRemoteRouting(view SessionView, record domain.RoutingLogRecord) {
+	if c.RoutingLog == nil {
+		return
+	}
+	record.At, record.SessionID = time.Now().UTC(), view.ID
+	record.WorkerHost = view.WorkerHost.Name
+	if record.OrchestratorSessionID != "" {
+		record.Source = "orchestrator"
+	}
+	if record.TaskName == "" {
+		record.TaskName = view.DisplayName
+	}
+	record.Mode = domain.SmartRoutingOff
+	record.Reason = "remote_placement"
+	record.Detail = "The worker host chose the launch configuration; local Smart Routing did not select a subscription."
+	record.Launch = &domain.RoutingLogChoice{
+		RoutePreviewCandidate: domain.RoutePreviewCandidate{Harness: view.Harness, Model: view.Model}, Effort: view.Effort,
+	}
+	c.RoutingLog(record)
 }
 
 // stagedAttachmentPath is a file the composer staged into a prepared worktree

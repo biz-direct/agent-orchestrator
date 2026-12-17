@@ -259,6 +259,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				defaultHarness = resolveSpawnHarness("", opts.kind, project)
 				opts.harness = ""
 			} else if !botWorker {
+				if strings.TrimSpace(opts.harness) == "" {
+					defaultHarness = resolveSpawnHarness("", opts.kind, project)
+				}
 				opts.harness = resolveSpawnHarness(opts.harness, opts.kind, project)
 			}
 
@@ -275,7 +278,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 
 			preflightHarness := opts.harness
-			if preflightHarness == "" && defaultHarness != "" && project.Config.SmartRouting.Mode == "preview" {
+			if preflightHarness == "" && defaultHarness != "" && project.Config != nil && project.Config.SmartRouting != nil && project.Config.SmartRouting.Mode == "preview" {
 				preflightHarness = defaultHarness
 			}
 			if !opts.skipAgentCheck && preflightHarness != "" && !remote {

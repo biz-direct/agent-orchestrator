@@ -136,6 +136,11 @@ func isLANControlBlockedRequest(method, path string) bool {
 // beneath it ("/api/v1/mobile/status") but must not catch unrelated siblings
 // such as "/api/v1/mobileapp".
 func isLANControlBlockedPath(path string) bool {
+	if rest, ok := strings.CutPrefix(path, "/api/v1/projects/"); ok {
+		if _, route, ok := strings.Cut(rest, "/"); ok && (route == "routing-log" || strings.HasPrefix(route, "routing-log/")) {
+			return true
+		}
+	}
 	if strings.HasPrefix(path, "/api/v1/sessions/") && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/preview/server") {
 		return true
 	}

@@ -241,6 +241,7 @@ func newProjectCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newProjectListCommand(ctx))
 	cmd.AddCommand(newProjectGetCommand(ctx))
 	cmd.AddCommand(newProjectRoutePreviewCommand(ctx))
+	cmd.AddCommand(newProjectRoutingLogCommand(ctx))
 	cmd.AddCommand(newProjectRoutingCommand(ctx))
 	cmd.AddCommand(newProjectRoutingEditCommand(ctx))
 	cmd.AddCommand(newProjectAddCommand(ctx))

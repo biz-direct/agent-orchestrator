@@ -10,7 +10,12 @@ import (
 )
 
 // SelectReviewer chooses one eligible native reviewer using saved subscription headroom.
-func SelectReviewer(ctx context.Context, choices []domain.ReviewerRoutingChoice, firstPosition int, catalog CatalogLookup, quota QuotaLookup, now time.Time, preflight func(domain.ReviewerHarness) string) PreviewResult {
+func SelectReviewer(ctx context.Context, choices []domain.ReviewerRoutingChoice, firstPosition int, catalog CatalogLookup, quota QuotaLookup, now time.Time, preflight func(domain.ReviewerHarness) string) (decision PreviewResult) {
+	var rows []domain.RoutingLogCandidate
+	defer func() {
+		decision.LogSelection = SelectionOrdered
+		decision.LogCandidates = rows
+	}()
 	rejected := make([]string, 0, len(choices))
 	var primary PreviewResult
 	for i, reviewer := range choices {
@@ -19,11 +24,17 @@ func SelectReviewer(ctx context.Context, choices []domain.ReviewerRoutingChoice,
 		label := fmt.Sprintf("%s / %s", reviewer.Harness, reviewer.Model)
 		snapshot := assessCatalog(ctx, choice.Harness, catalog)
 		if snapshot.unavailable != "" {
+			row := logCandidate(choice, reviewer.Effort, RoutingAccount{}, now)
+			row.Skipped = snapshot.unavailable
+			rows = append(rows, row)
 			rejected = append(rejected, label+": "+snapshot.unavailable)
 			continue
 		}
 		effort, why := previewChoice(snapshot.snapshot, choice, false)
 		if why != "" {
+			row := logCandidate(choice, reviewer.Effort, RoutingAccount{}, now)
+			row.Skipped = why
+			rows = append(rows, row)
 			rejected = append(rejected, label+": "+why)
 			continue
 		}
@@ -40,15 +51,27 @@ func SelectReviewer(ctx context.Context, choices []domain.ReviewerRoutingChoice,
 		if why == "" {
 			why = preflight(reviewer.Harness)
 		}
+		var accountID string
+		if provider, ok := domain.AgentAccountProviderFor(choice.Harness); ok {
+			accountID = domain.DeviceAgentAccountID(provider)
+		}
+		row := logCandidate(choice, effort, RoutingAccount{ID: accountID, Limits: limits}, now)
+		row.Skipped = why
+		rows = append(rows, row)
 		if why != "" {
 			rejected = append(rejected, label+": "+why)
 			continue
 		}
 		out := PreviewResult{
 			Candidate: &PreviewCandidate{Harness: choice.Harness, Model: choice.Model}, EffectiveEffort: effort,
-			Reason: "approved_choice", Detail: "Selected the primary reviewer: " + pressure.detail() + ".",
+			LogAccountID: accountID, Reason: "approved_choice", Detail: "Selected the primary reviewer: " + pressure.detail() + ".",
 		}
 		if alternative {
+			for i := range rows[:len(rows)-1] {
+				if rows[i].Skipped == "" {
+					rows[i].Skipped = "the primary subscription is constrained"
+				}
+			}
 			out.Reason = "subscription_headroom"
 			out.Detail = "Selected the approved alternative with verified subscription headroom."
 			if len(rejected) > 0 {

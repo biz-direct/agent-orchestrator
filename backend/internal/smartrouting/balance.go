@@ -31,13 +31,26 @@ func balanceChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 		id      string
 	}
 	type offer struct {
-		usage  domain.RouteCandidateUsage
-		effort string
-		skip   bool
+		usage    domain.RouteCandidateUsage
+		effort   string
+		skip     bool
+		logIndex int
 	}
 	byAccount := make(map[accountKey]int)
 	var offers []offer
 	var rejected []string
+	record := func(choice Choice, effort string, account RoutingAccount, usage *domain.RouteCandidateUsage, reason string) int {
+		if !sources.captureLog {
+			return -1
+		}
+		row := logCandidate(choice, effort, account, sources.Now)
+		row.Skipped = reason
+		if usage != nil {
+			row.LiveWorkers, row.Weight = &usage.LiveWorkers, &usage.Weight
+		}
+		out.LogCandidates = append(out.LogCandidates, row)
+		return len(out.LogCandidates) - 1
+	}
 	for _, choice := range choices {
 		catalog, checked := catalogs[choice.Harness]
 		if !checked {
@@ -62,6 +75,7 @@ func balanceChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 			return PreviewResult{}, err
 		}
 		if reason != "" {
+			record(choice, effort, RoutingAccount{}, nil, reason)
 			rejected = append(rejected, fmt.Sprintf("%s / %s: %s", choice.Harness, choice.Model, reason))
 			continue
 		}
@@ -69,9 +83,15 @@ func balanceChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 			key := accountKey{harness: choice.Harness, id: account.ID}
 			previous, seen := byAccount[key]
 			if seen && offers[previous].usage.Weight > 0 {
+				record(choice, effort, account, nil, "an earlier model is eligible for this account")
 				continue
 			}
 			usage := balanceUsage(choice, account, sources.Now)
+			reason := ""
+			if usage.Weight == 0 {
+				reason = "the subscription window is exhausted"
+			}
+			logIndex := record(choice, effort, account, &usage, reason)
 			if seen {
 				if usage.Weight == 0 {
 					continue
@@ -79,7 +99,7 @@ func balanceChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 				offers[previous].skip = true
 			}
 			byAccount[key] = len(offers)
-			offers = append(offers, offer{usage: usage, effort: effort})
+			offers = append(offers, offer{usage: usage, effort: effort, logIndex: logIndex})
 		}
 	}
 	ranked := make([]int, 0, len(offers))
@@ -91,6 +111,7 @@ func balanceChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 	slices.SortStableFunc(ranked, func(a, b int) int {
 		return cmp.Compare(offers[b].usage.Weight, offers[a].usage.Weight)
 	})
+	selected := -1
 	for _, index := range ranked {
 		offer := &offers[index]
 		candidate := &offer.usage.RoutePreviewCandidate
@@ -101,6 +122,9 @@ func balanceChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 			}
 			if errors.Is(err, ports.ErrAgentAccountSignedOut) || errors.Is(err, ports.ErrAgentAccountUnknown) {
 				offer.skip = true
+				if offer.logIndex >= 0 {
+					out.LogCandidates[offer.logIndex].Skipped = "the subscription account is unavailable"
+				}
 				rejected = append(rejected, fmt.Sprintf("%s / %s: the subscription account is unavailable", candidate.Harness, candidate.Model))
 				continue
 			}
@@ -108,11 +132,15 @@ func balanceChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 				return PreviewResult{}, err
 			}
 		}
+		selected = index
 		out.Candidate = candidate
 		out.EffectiveEffort = offer.effort
 		break
 	}
-	for _, offer := range offers {
+	for i, offer := range offers {
+		if offer.logIndex >= 0 && i != selected && out.LogCandidates[offer.logIndex].Skipped == "" {
+			out.LogCandidates[offer.logIndex].Skipped = "ranked below the selected choice"
+		}
 		if !offer.skip {
 			out.Candidates = append(out.Candidates, offer.usage)
 		}
@@ -153,7 +181,7 @@ func balanceUsage(choice Choice, account RoutingAccount, now time.Time) domain.R
 	}
 	provider, _ := domain.AgentAccountProviderFor(choice.Harness)
 	limits := account.Limits
-	if limits == nil || limits.FetchedAt.IsZero() || limits.FetchedAt.After(now) || now.Sub(limits.FetchedAt) > domain.AgentAccountReadingTTL {
+	if limits == nil || limits.RoutingStale || limits.FetchedAt.IsZero() || limits.FetchedAt.After(now) || now.Sub(limits.FetchedAt) > domain.AgentAccountReadingTTL {
 		return usage
 	}
 	var fullest *domain.AgentAccountLimitWindow

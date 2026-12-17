@@ -208,3 +208,19 @@ func (e *Engine) reviewerLaunchMode(harness domain.ReviewerHarness, row domain.R
 	}
 	return e.launcher.InterfaceMode(harness)
 }
+
+func (e *Engine) logReviewerRouting(worker domain.SessionRecord, run domain.ReviewRun, spec LaunchSpec) {
+	decision := run.RoutingDecision
+	if decision.Candidate == nil {
+		return
+	}
+	chosen := domain.RoutingLogChoice{RoutePreviewCandidate: *decision.Candidate, Effort: decision.EffectiveEffort}
+	chosen.AccountID = decision.LogAccountID
+	prompt, _ := reviewTexts(spec)
+	e.routingLog(domain.RoutingLogRecord{
+		At: run.CreatedAt.UTC(), ProjectID: worker.ProjectID, Source: "reviewer",
+		SessionID: worker.ID, ReviewRunID: run.ID, TaskName: worker.DisplayName, IssueID: worker.IssueID,
+		Mode: domain.SmartRoutingOn, Selection: decision.LogSelection, Chosen: &chosen, Launch: &chosen,
+		Candidates: decision.LogCandidates, Reason: decision.Reason, Detail: decision.Detail, Prompt: &prompt,
+	})
+}

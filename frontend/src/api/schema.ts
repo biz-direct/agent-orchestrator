@@ -3406,6 +3406,40 @@ export interface paths {
         patch: operations["editProjectRoutingPolicy"];
         trace?: never;
     };
+    "/api/v1/projects/{id}/routing-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the newest routing decisions on this computer */
+        get: operations["listProjectRoutingLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/routing-log/{decisionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one local routing decision, including its task prompt */
+        get: operations["getProjectRoutingLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/routing/preview": {
         parameters: {
             query?: never;
@@ -10521,6 +10555,9 @@ export interface components {
             /** @description The worker session this reviewer reviews, not the reviewer's own identity. */
             sessionId: string;
         };
+        ControllersRoutingLogResponse: {
+            records: components["schemas"]["RoutingLogRecord"][];
+        };
         ControllersSecurePairingStatus: {
             active: boolean;
             available: boolean;
@@ -13381,6 +13418,68 @@ export interface components {
             harness: string;
             higherEffort?: string;
             model: string;
+        };
+        RoutingLogCandidate: {
+            accountId?: string;
+            accountName?: string;
+            effort?: string;
+            /** Format: date-time */
+            fetchedAt?: null | string;
+            /** @enum {string} */
+            freshness: "fresh" | "stale" | "unknown";
+            harness: string;
+            liveWorkers?: null | number;
+            model: string;
+            skipped?: string;
+            weight?: null | number;
+            windows?: components["schemas"]["RoutingLogWindow"][];
+        };
+        RoutingLogChoice: {
+            accountId?: string;
+            accountName?: string;
+            effort?: string;
+            harness: string;
+            model: string;
+        };
+        RoutingLogRecord: {
+            /** Format: date-time */
+            at: string;
+            candidates?: components["schemas"]["RoutingLogCandidate"][];
+            category?: string;
+            /** @enum {string} */
+            categorySource?: "explicit" | "classified" | "default";
+            chosen?: components["schemas"]["RoutingLogChoice"];
+            detail: string;
+            /** Format: int64 */
+            id: number;
+            issueId?: string;
+            launch?: components["schemas"]["RoutingLogChoice"];
+            /** @enum {string} */
+            mode: "off" | "preview" | "on";
+            orchestratorSessionId?: string;
+            pins?: string[];
+            projectId: string;
+            prompt?: null | string;
+            reason: string;
+            reviewRunId?: string;
+            /** @enum {string} */
+            selection?: "balanced" | "ordered";
+            sessionId?: string;
+            /** @enum {string} */
+            source: "cli" | "orchestrator" | "ui" | "reviewer";
+            taskName?: string;
+            workerHost?: string;
+        };
+        RoutingLogWindow: {
+            durationMinutes?: number;
+            /** @enum {string} */
+            freshness: "fresh" | "stale" | "unknown";
+            id: string;
+            label: string;
+            /** Format: date-time */
+            resetsAt?: null | string;
+            scope?: string;
+            usedPercent?: null | number;
         };
         RoutingPolicyEditRequest: {
             /**
@@ -28054,6 +28153,104 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listProjectRoutingLog: {
+        parameters: {
+            query?: {
+                /** @description Newest records to return; defaults to 100. */
+                limit?: number;
+                /** @description Include full task prompts in the export. */
+                includePrompt?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersRoutingLogResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getProjectRoutingLog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Routing decision identifier. */
+                decisionId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingLogRecord"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

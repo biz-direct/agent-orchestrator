@@ -101,11 +101,11 @@ func TestSavedRoutingQuotaReadsOnlyFreshDefaultSubscription(t *testing.T) {
 				t.Fatalf("default quota = %+v, %q", limits, why)
 			}
 			svc.readings["default"].limits.FetchedAt = now.Add(-freshFor - time.Second)
-			if limits, why := svc.SavedRoutingQuota(t.Context(), harness, nil, data); limits != nil || why != "" {
+			if limits, why := svc.SavedRoutingQuota(t.Context(), harness, nil, data); limits == nil || !limits.RoutingStale || why != "" {
 				t.Fatalf("stale quota = %+v, %q", limits, why)
 			}
 			delete(svc.readings, "default")
-			if limits, why := svc.SavedRoutingQuota(t.Context(), harness, nil, data); limits != nil || why != "" {
+			if limits, why := svc.SavedRoutingQuota(t.Context(), harness, nil, data); limits == nil || limits.RoutingAccountID != "default" || !limits.FetchedAt.IsZero() || why != "" {
 				t.Fatalf("no default reading used another account's quota: %+v, %q", limits, why)
 			}
 			svc.readings["default"] = observe(96)
@@ -186,6 +186,11 @@ func TestSavedReviewerRoutingQuotaUsesTheDeviceLogin(t *testing.T) {
 	}, now, func(domain.ReviewerHarness) string { return "" })
 	if decision.Candidate == nil || decision.Candidate.Harness != domain.HarnessCodex || !strings.Contains(decision.Detail, "subscription quota is unknown") {
 		t.Fatalf("primary reviewer with a stale subscription reading = %+v", decision)
+	}
+	if len(decision.LogCandidates) != 1 || decision.LogCandidates[0].Freshness != "stale" ||
+		len(decision.LogCandidates[0].Windows) != 1 || decision.LogCandidates[0].Windows[0].UsedPercent == nil ||
+		*decision.LogCandidates[0].Windows[0].UsedPercent != 100 {
+		t.Fatalf("stale reviewer reading lost from audit: %+v", decision.LogCandidates)
 	}
 	svc.readings[deviceID] = observe(1, false)
 	svc.readings[deviceID].at = stale.at

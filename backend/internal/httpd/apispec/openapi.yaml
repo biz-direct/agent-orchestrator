@@ -9566,6 +9566,101 @@ paths:
         refuses stale or invalid results and never commits
       tags:
       - projects
+  /api/v1/projects/{id}/routing-log:
+    get:
+      operationId: listProjectRoutingLog
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Newest records to return; defaults to 100.
+        in: query
+        name: limit
+        schema:
+          description: Newest records to return; defaults to 100.
+          maximum: 1000
+          minimum: 1
+          type: integer
+      - description: Include full task prompts in the export.
+        in: query
+        name: includePrompt
+        schema:
+          description: Include full task prompts in the export.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersRoutingLogResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: List the newest routing decisions on this computer
+      tags:
+      - projects
+  /api/v1/projects/{id}/routing-log/{decisionId}:
+    get:
+      operationId: getProjectRoutingLog
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Routing decision identifier.
+        in: path
+        name: decisionId
+        required: true
+        schema:
+          description: Routing decision identifier.
+          format: int64
+          minimum: 1
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingLogRecord'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Get one local routing decision, including its task prompt
+      tags:
+      - projects
   /api/v1/projects/{id}/routing/preview:
     get:
       operationId: previewProjectRoute
@@ -31133,6 +31228,15 @@ components:
       - harness
       - memory
       type: object
+    ControllersRoutingLogResponse:
+      properties:
+        records:
+          items:
+            $ref: '#/components/schemas/RoutingLogRecord'
+          type: array
+      required:
+      - records
+      type: object
     ControllersSecurePairingStatus:
       properties:
         active:
@@ -38659,6 +38763,171 @@ components:
       required:
       - harness
       - model
+      type: object
+    RoutingLogCandidate:
+      properties:
+        accountId:
+          type: string
+        accountName:
+          type: string
+        effort:
+          type: string
+        fetchedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        freshness:
+          enum:
+          - fresh
+          - stale
+          - unknown
+          type: string
+        harness:
+          type: string
+        liveWorkers:
+          type:
+          - "null"
+          - integer
+        model:
+          type: string
+        skipped:
+          type: string
+        weight:
+          type:
+          - "null"
+          - number
+        windows:
+          items:
+            $ref: '#/components/schemas/RoutingLogWindow'
+          type: array
+      required:
+      - harness
+      - model
+      - freshness
+      type: object
+    RoutingLogChoice:
+      properties:
+        accountId:
+          type: string
+        accountName:
+          type: string
+        effort:
+          type: string
+        harness:
+          type: string
+        model:
+          type: string
+      required:
+      - harness
+      - model
+      type: object
+    RoutingLogRecord:
+      properties:
+        at:
+          format: date-time
+          type: string
+        candidates:
+          items:
+            $ref: '#/components/schemas/RoutingLogCandidate'
+          type: array
+        category:
+          type: string
+        categorySource:
+          enum:
+          - explicit
+          - classified
+          - default
+          type: string
+        chosen:
+          $ref: '#/components/schemas/RoutingLogChoice'
+        detail:
+          type: string
+        id:
+          format: int64
+          type: integer
+        issueId:
+          type: string
+        launch:
+          $ref: '#/components/schemas/RoutingLogChoice'
+        mode:
+          enum:
+          - "off"
+          - preview
+          - "on"
+          type: string
+        orchestratorSessionId:
+          type: string
+        pins:
+          items:
+            type: string
+          type: array
+        projectId:
+          type: string
+        prompt:
+          type:
+          - "null"
+          - string
+        reason:
+          type: string
+        reviewRunId:
+          type: string
+        selection:
+          enum:
+          - balanced
+          - ordered
+          type: string
+        sessionId:
+          type: string
+        source:
+          enum:
+          - cli
+          - orchestrator
+          - ui
+          - reviewer
+          type: string
+        taskName:
+          type: string
+        workerHost:
+          type: string
+      required:
+      - id
+      - at
+      - projectId
+      - source
+      - mode
+      - reason
+      - detail
+      type: object
+    RoutingLogWindow:
+      properties:
+        durationMinutes:
+          type: integer
+        freshness:
+          enum:
+          - fresh
+          - stale
+          - unknown
+          type: string
+        id:
+          type: string
+        label:
+          type: string
+        resetsAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        scope:
+          type: string
+        usedPercent:
+          type:
+          - "null"
+          - number
+      required:
+      - id
+      - label
+      - freshness
       type: object
     RoutingPolicyEditRequest:
       properties:

@@ -120,6 +120,7 @@ type Deps struct {
 	PRs                PRs
 	Projects           Projects
 	Launcher           Launcher
+	RoutingLog         domain.RoutingLogSink
 	RoutingCatalog     smartrouting.CatalogLookup
 	RoutingQuota       func(stdctx.Context, domain.AgentHarness, map[string]string) (*domain.AgentAccountLimits, string)
 	CodexOperationGate ports.CodexOperationGate
@@ -150,6 +151,7 @@ type Engine struct {
 	prs                PRs
 	projects           Projects
 	launcher           Launcher
+	routingLog         domain.RoutingLogSink
 	routingCatalog     smartrouting.CatalogLookup
 	routingQuota       func(stdctx.Context, domain.AgentHarness, map[string]string) (*domain.AgentAccountLimits, string)
 	codexOperationGate ports.CodexOperationGate
@@ -187,6 +189,7 @@ func New(d Deps) *Engine {
 		prs:                d.PRs,
 		projects:           d.Projects,
 		launcher:           d.Launcher,
+		routingLog:         d.RoutingLog,
 		routingCatalog:     d.RoutingCatalog,
 		routingQuota:       d.RoutingQuota,
 		codexOperationGate: d.CodexOperationGate,
@@ -820,6 +823,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			handleID = reviewRow.ReviewerHandleID
 		}
 	}
+	var launchSpec LaunchSpec
 	if handleID == "" {
 		// Each pass gets a fresh reviewer process on the same stable terminal
 		// handle when there is no resumable live agent session to notify.
@@ -875,7 +879,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 				return TriggerResult{}, rollbackReplacement(err)
 			}
 		}
-		launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, 0, launchAgentSessionID, launchID)
+		launchSpec = reviewLaunchSpec(worker, harness, config, launchRun, queue, launchAgentSessionID, launchID)
 		launchSpec.ProjectEnv = projectEnv
 		launchSpec.InterfaceMode = selectedMode
 		launchSpec.DeferInitialMessage = deferInitialMessage
@@ -898,7 +902,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if err := e.markRunsLaunching(ctx, created, reviewRow.ReviewerLaunchID); err != nil {
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
 		}
-		launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, 0, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID)
+		launchSpec = reviewLaunchSpec(worker, harness, config, launchRun, queue, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID)
 		launchSpec.InterfaceMode = selectedMode
 		if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, errors.Errorf("notify reviewer: %w", err))
@@ -953,7 +957,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		previousStopped = true
 		if deferInitialMessage {
-			launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, 0, persistedAgentSessionID, reviewRow.ReviewerLaunchID)
+			launchSpec = reviewLaunchSpec(worker, harness, config, launchRun, queue, persistedAgentSessionID, reviewRow.ReviewerLaunchID)
 			launchSpec.InterfaceMode = selectedMode
 			if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
 				return TriggerResult{}, rollbackReplacement(errors.Errorf("notify replacement reviewer: %w", err))
@@ -963,6 +967,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	// The prompt reached the reviewer: from here the reaper-driven run
 	// lifecycle owns it.
 	startedAt := e.clock()
+	if launchRun.RoutingDecision != nil && e.routingLog != nil {
+		e.logReviewerRouting(worker, launchRun, launchSpec)
+	}
 	for i := range created {
 		created[i].ReviewID = reviewRow.ID
 		run, err := e.markRunRunning(ctx, created[i], []domain.ReviewRunStatus{domain.ReviewRunLaunching}, reviewRow.ReviewerLaunchID, startedAt)
@@ -1646,7 +1653,6 @@ func reviewLaunchSpec(
 	config domain.AgentConfig,
 	run domain.ReviewRun,
 	queue []ports.ReviewTask,
-	index int,
 	agentSessionID string,
 	launchID string,
 ) LaunchSpec {
@@ -1665,7 +1671,6 @@ func reviewLaunchSpec(
 		PRURL:           run.PRURL,
 		TargetSHA:       run.TargetSHA,
 		ReviewQueue:     queue,
-		ReviewIndex:     index,
 	}
 }
 

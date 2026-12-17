@@ -409,6 +409,7 @@ func Run(buildVersion string) (retErr error) {
 	ctx, stop, stopSignals := daemonShutdownContext()
 	defer stopSignals()
 	defer stop()
+	routingLog := smartrouting.NewLogSink(ctx, store.InsertRoutingLog, log)
 	go telemetryPolicy.Watch(ctx, time.Second, cfg.Telemetry.Events, cfg.Telemetry.EventsExplicit, eventsAllowed, productEventsAllowed.Store)
 	var usage *usageTelemetryFlusher
 	if remoteTelemetryActive && telemetryIdentity != nil {
@@ -780,7 +781,7 @@ func Run(buildVersion string) (retErr error) {
 	steps.done(stepChatSetup)
 	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, telemetrySink, notificationWriter, agents, agentSvc, managedPreview, browserLifecycle, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, func(ctx context.Context, harness domain.AgentHarness, env map[string]string) (*domain.AgentAccountLimits, string) {
 		return agentAccountSvc.SavedReviewerRoutingQuota(ctx, harness, env, cfg.DataDir)
-	}, log)
+	}, log, routingLog)
 	if err != nil {
 		stop()
 		lcStack.Stop()
@@ -1023,6 +1024,7 @@ func Run(buildVersion string) (retErr error) {
 	// start fills them once an agent is installed.
 	sessionSvc.SetPreferredProjectAgent(preferredProjectAgent(agentSvc))
 	sessionSvc.SetRoutePreview(projectSvc.PreviewProjectRoute)
+	sessionSvc.SetRoutingLog(routingLog)
 	go projectSvc.WarmCanonicalRepos(ctx)
 	reportSessions, ok := sessMgr.(reportSemanticSession)
 	if !ok {
@@ -1594,6 +1596,8 @@ func Run(buildVersion string) (retErr error) {
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
 		Projects:           projectSvc,
+		RoutingLogReader:   store,
+		RoutingLogSink:     routingLog,
 		Pipelines:          pipelinessvc.New(store),
 		Crews:              crewRoleService(crewssvc.New(store), store, sessMgr),
 		PipelineRuns:       pipelineRunSvc,

@@ -34,7 +34,7 @@ type quotaAssessment struct {
 func assessQuota(limits *domain.AgentAccountLimits, choice Choice, now time.Time) quotaAssessment {
 	provider, _ := domain.AgentAccountProviderFor(choice.Harness)
 	if (provider != domain.AgentAccountProviderClaude && provider != domain.AgentAccountProviderCodex) ||
-		limits == nil || limits.FetchedAt.IsZero() ||
+		limits == nil || limits.RoutingStale || limits.FetchedAt.IsZero() ||
 		limits.FetchedAt.After(now) || now.Sub(limits.FetchedAt) > domain.AgentAccountReadingTTL {
 		return quotaAssessment{}
 	}

@@ -949,6 +949,16 @@ type ReviewRun struct {
 	RoutingDecision         string
 }
 
+type RoutingDecisionLog struct {
+	ID              int64
+	ProjectID       string
+	DecisionNs      int64
+	RemoteSessionID sql.NullString
+	DecisionJson    string
+	Prompt          string
+	Outcome         sql.NullString
+}
+
 type Session struct {
 	ID                               domain.SessionID
 	ProjectID                        *domain.ProjectID

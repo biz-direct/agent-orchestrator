@@ -273,3 +273,26 @@ func TestDelegateRouteKeepsABriefWithStagedFilesHere(t *testing.T) {
 		t.Fatalf("plain brief: %d %s", status, body)
 	}
 }
+
+func TestRemotePlacementRecordsHostAndPromptOnController(t *testing.T) {
+	records := make(chan domain.RoutingLogRecord, 1)
+	deps := httpd.APIDeps{
+		Sessions: newFakeSessionService(), RemoteSessions: &fakeRemoteSpawner{},
+		RoutingLogSink: func(row domain.RoutingLogRecord) { records <- row },
+	}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, deps, httpd.ControlDeps{}))
+	defer srv.Close()
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions", `{"kind":"worker","projectId":"ao","harness":"codex","workerHost":"vm-ci-1","prompt":"Raw task\n","displayName":"Test host"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("remote spawn: %d %s", status, body)
+	}
+	select {
+	case row := <-records:
+		if row.WorkerHost != "vm-ci-1" || row.ProjectID != "ao" || row.SessionID != "vm-ci-1-ao-1" ||
+			row.Prompt == nil || *row.Prompt != "Raw task\n" || row.TaskName != "Test host" {
+			t.Fatalf("remote placement record = %+v", row)
+		}
+	default:
+		t.Fatal("the controller did not record remote placement")
+	}
+}

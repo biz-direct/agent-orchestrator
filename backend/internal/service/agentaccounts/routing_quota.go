@@ -57,7 +57,7 @@ func (s *Service) SavedRoutingQuota(ctx context.Context, harness domain.AgentHar
 	r := s.cachedReading(id)
 	now := s.now()
 	if r == nil || !freshRoutingReading(r.at, now) {
-		return nil, ""
+		return routingLimitSnapshot(r, id, now), ""
 	}
 	if r.identityErr == "" && r.identity.LoggedIn && !r.identity.SignedIn {
 		return nil, "the device login is not a subscription"
@@ -65,11 +65,7 @@ func (s *Service) SavedRoutingQuota(ctx context.Context, harness domain.AgentHar
 	if r.knownUnusable() {
 		return nil, "the configured subscription login is unavailable"
 	}
-	if r.identityErr != "" || !r.identity.SignedIn || r.limitsErr != "" || r.limits == nil ||
-		!freshRoutingReading(r.limits.FetchedAt, now) {
-		return nil, ""
-	}
-	return r.limits, ""
+	return routingLimitSnapshot(r, id, now), ""
 }
 
 // SavedReviewerRoutingQuota reads the subscription used by the native review adapters.
@@ -103,12 +99,18 @@ func (s *Service) SavedReviewerRoutingQuota(ctx context.Context, harness domain.
 	if r.mismatch || (identity != nil && !identity.SignedIn) {
 		return nil, "the reviewer's device login is unavailable or is not a subscription"
 	}
-	now := s.now()
-	if !freshRoutingReading(r.at, now) || r.identityErr != "" || r.limitsErr != "" ||
-		r.limits == nil || !freshRoutingReading(r.limits.FetchedAt, now) {
-		return nil, ""
+	return routingLimitSnapshot(r, domain.DeviceAgentAccountID(p), s.now()), ""
+}
+
+func routingLimitSnapshot(r *reading, accountID string, now time.Time) *domain.AgentAccountLimits {
+	if r == nil || r.mismatch || r.identityErr != "" || !r.identity.SignedIn || r.limitsErr != "" || r.limits == nil ||
+		r.at.IsZero() || r.at.After(now) || r.limits.FetchedAt.IsZero() || r.limits.FetchedAt.After(now) {
+		return &domain.AgentAccountLimits{RoutingAccountID: accountID}
 	}
-	return r.limits, ""
+	limits := *r.limits
+	limits.RoutingAccountID = accountID
+	limits.RoutingStale = !freshRoutingReading(r.at, now) || !freshRoutingReading(limits.FetchedAt, now)
+	return &limits
 }
 
 func routingEnvSet(env map[string]string, keys ...string) bool {

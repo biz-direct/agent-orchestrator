@@ -22,6 +22,9 @@ type RoutingCategoryReason string
 
 // RoutePreviewResult is the decision shared by project preview and task state.
 type RoutePreviewResult struct {
+	LogSelection    string                 `json:"-"`
+	LogCandidates   []RoutingLogCandidate  `json:"-"`
+	LogAccountID    string                 `json:"-"`
 	Category        string                 `json:"category,omitempty"`
 	CategoryReason  RoutingCategoryReason  `json:"categoryReason,omitempty" enum:"category_selected,general_default,unknown_suggestion,unconfigured_fast,unknown_explicit_category"`
 	Candidate       *RoutePreviewCandidate `json:"candidate,omitempty"`
