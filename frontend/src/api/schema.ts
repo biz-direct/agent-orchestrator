@@ -13337,25 +13337,44 @@ export interface components {
             ok: boolean;
             sessionId: string;
         };
+        RouteCandidateUsage: {
+            accountId?: string;
+            accountName?: string;
+            harness: string;
+            liveWorkers: number;
+            model: string;
+            remainingPercent?: null | number;
+            /** Format: date-time */
+            resetsAt?: null | string;
+            /** Format: double */
+            weight: number;
+            window?: string;
+        };
         RoutePreviewCandidate: {
+            accountId?: string;
+            accountName?: string;
             harness: string;
             model: string;
         };
         RoutePreviewResult: {
+            applied?: boolean;
             candidate?: components["schemas"]["RoutePreviewCandidate"];
+            candidates?: components["schemas"]["RouteCandidateUsage"][];
             category?: string;
             /** @enum {string} */
             categoryReason?: "category_selected" | "general_default" | "unknown_suggestion" | "unconfigured_fast" | "unknown_explicit_category";
             detail: string;
             effectiveEffort?: string;
             /** @enum {string} */
-            reason: "manual_override" | "unknown_explicit_category" | "project_defaults" | "no_eligible_choice" | "approved_choice" | "subscription_headroom";
+            reason: "manual_override" | "unknown_explicit_category" | "project_defaults" | "no_eligible_choice" | "approved_choice" | "subscription_headroom" | "balanced_choice";
         };
         RoutingCategory: {
             builtIn: boolean;
             choices: components["schemas"]["RoutingChoice"][];
             description: string;
             id: string;
+            /** @enum {string} */
+            selection?: "balanced" | "ordered";
         };
         RoutingChoice: {
             effort?: string;
@@ -13379,6 +13398,11 @@ export interface components {
             dryRun?: boolean;
             /** @description Revision from the policy read; a changed file refuses the edit. */
             expectedRevision: string;
+            /**
+             * @description How to select an approved choice. Balanced is the default.
+             * @enum {null|string}
+             */
+            selection?: "balanced" | "ordered" | null;
         };
         RoutingPolicyEditResult: {
             applied: boolean;

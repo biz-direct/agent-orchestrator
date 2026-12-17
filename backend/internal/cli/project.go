@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -262,6 +264,7 @@ type projectRoutingState struct {
 		ID          string          `json:"id"`
 		Description string          `json:"description"`
 		BuiltIn     bool            `json:"builtIn"`
+		Selection   string          `json:"selection,omitempty"`
 		Choices     []routingChoice `json:"choices"`
 	} `json:"categories"`
 }
@@ -270,6 +273,7 @@ type projectRoutingEditRequest struct {
 	Action           string           `json:"action"`
 	Category         string           `json:"category"`
 	Description      *string          `json:"description,omitempty"`
+	Selection        *string          `json:"selection,omitempty"`
 	Choices          *[]routingChoice `json:"choices,omitempty"`
 	ExpectedRevision string           `json:"expectedRevision"`
 	DryRun           bool             `json:"dryRun,omitempty"`
@@ -335,6 +339,9 @@ func newProjectRoutingCommand(ctx *commandContext) *cobra.Command {
 					label += " (built-in)"
 				}
 				fmt.Fprintf(&b, "\n%s: %s\n", label, c.Description)
+				if c.Selection != "" && len(c.Choices) > 0 {
+					fmt.Fprintf(&b, "  %s selection\n", c.Selection)
+				}
 				if len(c.Choices) == 0 {
 					b.WriteString("  no choices; uses the project's worker defaults\n")
 				}
@@ -379,10 +386,10 @@ func parseRoutingChoice(value string) (routingChoice, error) {
 
 func newProjectRoutingEditCommand(ctx *commandContext) *cobra.Command {
 	var (
-		description, revision string
-		choiceFlags           []string
-		clearChoices, dryRun  bool
-		asJSON                bool
+		description, revision, selection string
+		choiceFlags                      []string
+		clearChoices, dryRun             bool
+		asJSON                           bool
 	)
 	cmd := &cobra.Command{
 		Use:   "routing-edit <id> <add|update|remove> <category>",
@@ -407,6 +414,12 @@ func newProjectRoutingEditCommand(ctx *commandContext) *cobra.Command {
 			}
 			if cmd.Flags().Changed("description") {
 				req.Description = &description
+			}
+			if cmd.Flags().Changed("selection") {
+				if selection != "balanced" && selection != "ordered" {
+					return usageError{errors.New("--selection must be balanced or ordered")}
+				}
+				req.Selection = &selection
 			}
 			if clearChoices && len(choiceFlags) > 0 {
 				return usageError{errors.New("use --choice or --clear-choices, not both")}
@@ -453,6 +466,7 @@ func newProjectRoutingEditCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&revision, "revision", "", "Policy revision from `ao project routing <id>` (required)")
 	cmd.Flags().StringVar(&description, "description", "", "Guidance for when to use the category; empty restores a built-in default")
+	cmd.Flags().StringVar(&selection, "selection", "", "How to select approved choices: balanced (default) or ordered")
 	cmd.Flags().StringArrayVar(&choiceFlags, "choice", nil, "Approved choice harness=<id>,model=<id>[,effort=<id>][,higherEffort=<id>] (repeatable, in order; replaces all choices)")
 	cmd.Flags().BoolVar(&clearChoices, "clear-choices", false, "Remove a built-in category's choices so it uses the defaults")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Validate and show the change without writing it")
@@ -460,13 +474,33 @@ func newProjectRoutingEditCommand(ctx *commandContext) *cobra.Command {
 	return cmd
 }
 
+type routingPreviewCandidate struct {
+	Harness     string `json:"harness"`
+	Model       string `json:"model"`
+	AccountID   string `json:"accountId,omitempty"`
+	AccountName string `json:"accountName,omitempty"`
+}
+
+func (c routingPreviewCandidate) label() string {
+	label := c.Harness + " / " + c.Model
+	if account := cmp.Or(c.AccountName, c.AccountID); account != "" {
+		label += " / " + account
+	}
+	return label
+}
+
 type projectRoutePreviewResult struct {
-	Category       string `json:"category,omitempty"`
-	CategoryReason string `json:"categoryReason,omitempty"`
-	Candidate      *struct {
-		Harness string `json:"harness"`
-		Model   string `json:"model"`
-	} `json:"candidate,omitempty"`
+	Category       string                   `json:"category,omitempty"`
+	CategoryReason string                   `json:"categoryReason,omitempty"`
+	Candidate      *routingPreviewCandidate `json:"candidate,omitempty"`
+	Candidates     []struct {
+		routingPreviewCandidate
+		Window           string     `json:"window,omitempty"`
+		ResetsAt         *time.Time `json:"resetsAt,omitempty"`
+		RemainingPercent *float64   `json:"remainingPercent,omitempty"`
+		LiveWorkers      int        `json:"liveWorkers"`
+		Weight           float64    `json:"weight"`
+	} `json:"candidates,omitempty"`
 	EffectiveEffort string `json:"effectiveEffort,omitempty"`
 	Reason          string `json:"reason"`
 	Detail          string `json:"detail"`
@@ -520,7 +554,16 @@ func newProjectRoutePreviewCommand(ctx *commandContext) *cobra.Command {
 				if effort == "" {
 					effort = "model default"
 				}
-				if _, err := fmt.Fprintf(out, "Candidate: %s / %s (effort: %s)\n", result.Candidate.Harness, result.Candidate.Model, effort); err != nil {
+				if _, err := fmt.Fprintf(out, "Candidate: %s (effort: %s)\n", result.Candidate.label(), effort); err != nil {
+					return err
+				}
+			}
+			for _, candidate := range result.Candidates {
+				usage := "usage unknown"
+				if candidate.RemainingPercent != nil {
+					usage = fmt.Sprintf("%.1f%% left in %s", *candidate.RemainingPercent, candidate.Window)
+				}
+				if _, err := fmt.Fprintf(out, "  %s: %s, %d live workers, weight %.3f\n", candidate.label(), usage, candidate.LiveWorkers, candidate.Weight); err != nil {
 					return err
 				}
 			}

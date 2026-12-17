@@ -235,6 +235,7 @@ type Service struct {
 	// preferredAgent picks the agent for a project role that names none.
 	preferredAgent func(context.Context) domain.AgentHarness
 	routePreview   func(context.Context, domain.ProjectRecord, smartrouting.PreviewInput) (domain.RoutePreviewResult, error)
+	routeAdmission chan struct{}
 	// prMoved tells a live session that another session took its PR.
 	prMoved             PRMovedNotifier
 	remotePROwner       RemotePROwner

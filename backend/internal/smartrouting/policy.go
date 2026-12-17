@@ -21,10 +21,12 @@ import (
 
 // PolicyPath and the built-in category IDs define the project policy layout.
 const (
-	PolicyPath     = ".ao/routing.yaml"
-	General        = "general"
-	Fast           = "fast"
-	maxPolicyBytes = 64 << 10
+	PolicyPath        = ".ao/routing.yaml"
+	General           = "general"
+	Fast              = "fast"
+	maxPolicyBytes    = 64 << 10
+	SelectionBalanced = "balanced"
+	SelectionOrdered  = "ordered"
 )
 
 var categoryID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
@@ -41,7 +43,15 @@ type Choice struct {
 type Category struct {
 	ID          string   `yaml:"id"`
 	Description string   `yaml:"description,omitempty"`
+	Selection   string   `yaml:"selection,omitempty"`
 	Choices     []Choice `yaml:"choices,omitempty"`
+}
+
+func (c Category) selectionMode() string {
+	if c.Selection == "" {
+		return SelectionBalanced
+	}
+	return c.Selection
 }
 
 // Policy contains the validated categories for one project.
@@ -177,6 +187,11 @@ func hasYAMLReferences(n *yaml.Node) bool {
 func validateCategory(c Category) error {
 	if len(c.ID) > 63 || !categoryID.MatchString(c.ID) {
 		return errors.Errorf("invalid category ID %q: use lowercase letters, digits, and hyphens (1–63 characters)", c.ID)
+	}
+	switch c.Selection {
+	case "", SelectionBalanced, SelectionOrdered:
+	default:
+		return errors.Errorf("category %q: selection must be balanced or ordered", c.ID)
 	}
 	if c.ID != Fast && c.ID != General && (strings.TrimSpace(c.Description) == "" || len(c.Choices) == 0) {
 		return errors.Errorf("category %q requires a description and at least one choice", c.ID)

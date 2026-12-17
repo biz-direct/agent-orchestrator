@@ -1,6 +1,6 @@
 # Smart Routing policy
 
-Smart Routing can recommend or select a harness, model, and effort for a new local worker. Native review has its own optional reviewer pair.
+Smart Routing can recommend or select a harness, model, effort, and subscription account for a new local worker. Native review has its own optional reviewer pair.
 
 ## Project file
 
@@ -17,6 +17,7 @@ categories:
         model: opus
   - id: visual-ui
     description: Match a mockup or improve layout and interaction, not every frontend fix.
+    selection: ordered
     choices:
       - harness: codex
         model: gpt-6.3-astra
@@ -38,9 +39,13 @@ ao project route-preview my-project --category general --json
 ao call project.route-preview --input '{"id":"my-project","category":"visual-ui"}'
 ```
 
-Preview checks the registered project and normally keeps the first configured choice supported by saved local model discovery and the model picker's installed-version check. If neither effort is configured, the model's own default applies. Preview can use a successful snapshot while a refresh runs and skips unreadable catalogs with an explanation. Use the regular model picker to load or refresh missing catalogs; preview does not refresh them itself.
+Preview checks approved choices against saved local model discovery and installed-version requirements. If neither effort is configured, the model's own default applies. Preview can use a successful snapshot while a refresh runs and skips unreadable catalogs with an explanation. Use the regular model picker to load or refresh missing catalogs.
 
-For the local default Claude and Codex subscriptions, preview can use readings already cached by the account service. If a relevant session, weekly, or model-specific window is at least 95% used or the provider explicitly reports that it is exhausted, the first later approved choice with verified room takes precedence. Healthy choices and unknown readings keep their configured order; preview does not compare plan sizes or change accounts. Missing, incomplete, stale, and expired readings cannot verify room. Known per-token logins or custom endpoints are not automatic choices, and exhausted included quota with paid overage enabled is not an automatic fallback.
+Routed categories use `selection: balanced` by default. Each eligible local Claude or Codex subscription account gets one weight, based on the fullest applicable window for its first eligible model in policy order. The selector multiplies the remaining fraction of that window by a reset factor between 1 and 2 (higher as the reset approaches) and divides by one plus the number of live routed workers bound to the account on this computer. Policy order breaks ties between choices, and the default account breaks ties for the same choice. Preview and the session's launch decision include the limiting usage window, live worker count, and score for each account.
+
+A missing or incomplete reading, a reading older than five minutes, or an expired window provides a neutral 50% baseline. Fresh verified exhaustion rules out the choice for that model, including when paid overage is enabled. Known per-token logins and custom endpoints are excluded from automatic subscription selection. On mode checks the selected account before launch and continues to the next ranked account if the login is unavailable.
+
+Set `selection: ordered` to keep the prior default-account behavior. The first available choice wins unless its subscription is at least 95% used or the provider reports exhaustion and a later approved choice has verified room. The ordered selector retains its existing paid-overage restriction.
 
 A manual `--harness`, `--model`, `--effort`, or `--account` pin bypasses routing without validating or changing the pin. The equivalent API is `GET /api/v1/projects/{id}/routing/preview`, available with project read access. The result is a recommendation, not a launch or account-availability guarantee: preview does not classify tasks, refresh subscription readings, spend reset credits, start a turn, or change project files or sessions.
 
@@ -56,7 +61,7 @@ Use `--category` to request a category explicitly. Unknown suggestions use Gener
 
 Explicit Chat Fast mode or an auto-compaction window also keeps the usual launch. If configured General choices are unavailable, Smart Routing can keep the project default when its subscription has verified room. An unreadable policy still asks for a manual choice in On and reports the policy error.
 
-In the desktop app, **New Task** shows a **Category** picker (General unless you choose another) and one line on what routing will do. In On, the agent, model, and effort pickers show the routed choice, and the line says why. In Preview, the task starts with the project's defaults and the line shows what routing would pick. Choosing an agent, model, effort, or account yourself pins the launch, and routing is skipped. If the policy can't be read, the line shows the error; in On, pick an agent, model, or effort to start the task. A routed worker's **Smart routing** section in its details shows the decision recorded at launch and the reason for it.
+In the desktop app, **New Task** shows a **Category** picker (General unless you choose another) and the routing explanation. In On, the agent, model, and effort pickers show the routed choice. In Preview, the task starts with the project's defaults and the explanation shows what routing would pick. A balanced decision lists the account, remaining usage, and weight for each candidate. Choosing an agent, model, effort, or account yourself pins the launch and skips routing. If the policy can't be read, the explanation shows the error. In On, pick an agent, model, or effort to start the task. A routed worker's **Smart routing** section in its details shows the launch decision.
 
 ## Edit categories
 
@@ -68,13 +73,13 @@ ao project routing-edit my-project add visual-ui --revision <rev> \
   --description "Match a mockup or improve layout and interaction." \
   --choice harness=codex,model=gpt-6.3-astra,effort=low,higherEffort=medium \
   --choice harness=claude-code,model=opus
-ao project routing-edit my-project update general --revision <rev> --choice harness=codex,model=gpt-6.2-sol
+ao project routing-edit my-project update general --revision <rev> --selection ordered
 ao project routing-edit my-project update fast --revision <rev> --clear-choices
 ao project routing-edit my-project remove visual-ui --revision <rev> --dry-run
 ```
 
 - `ao project routing` lists the categories as they apply and prints the file's revision (`none` before the file exists). Every edit must name that revision. If the file changed since you read it, the edit is refused; read it again and retry.
-- `add` creates a project category with a description and at least one choice. `update` replaces a category's description, its choices, or both. Each `--choice` is one approved choice, listed in order. `remove` deletes a project category. Category IDs stay fixed; to rename one, add the new ID and remove the old one.
+- `add` creates a project category with a description and at least one choice. `update` replaces a category's description, choices, or selection mode. Each `--choice` is one approved choice, listed in order. `--selection balanced` restores the default selection mode. `remove` deletes a project category. Category IDs stay fixed. To rename one, add the new ID and remove the old one.
 - **Fast** and **General** cannot be removed or added. Update them to configure their choices; `--clear-choices` returns them to their defaults, and an empty `--description ""` restores the built-in guidance.
 - The daemon validates the whole resulting policy before writing it. An invalid result, unreadable current file, or link at `.ao` or `.ao/routing.yaml` is refused and the file stays as it was. The write is atomic (the new file and the `.ao` directory are flushed to disk, and the project root too when `.ao` is new). If the file was replaced but the flush failed, the edit still reports it as applied, with the new revision and a warning. The write stays inside the registered project root; a worker's checkout cannot replace it. Comments and other categories are kept. The revision is checked again just before the file is replaced, but a hand edit saved in that brief moment can still be overwritten, so avoid editing the file by hand while an edit runs.
 - The result lists each change and a unified diff. `--dry-run` shows them without writing. Nothing is committed or pushed; review and commit `.ao/routing.yaml` yourself.

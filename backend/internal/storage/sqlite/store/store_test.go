@@ -255,6 +255,53 @@ func TestTaskPreparationPromotionPreservesWorkspace(t *testing.T) {
 	}
 }
 
+func TestRoutedPreparationCountsOnceBeforeAndAfterPromotion(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	seedProject(t, s, "mer")
+	prepared := sampleRecord("mer")
+	prepared.Kind = domain.KindWorker
+	prepared.IsTaskPreparation = true
+	prepared.ProvisionState = domain.SessionProvisionProvisioning
+	created, err := s.CreateSession(ctx, prepared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness := domain.HarnessCodex
+	account := domain.DeviceAgentAccountID(domain.AgentAccountProviderCodex)
+	if err := s.BindSessionAgentAccount(ctx, created.ID, domain.AgentAccountProviderCodex, account, created.CreatedAt); err != nil {
+		t.Fatal(err)
+	}
+	assertLoad := func(want int) {
+		t.Helper()
+		loads, err := s.CountLiveRoutedWorkersByAccount(ctx, harness)
+		if err != nil || loads[account] != want {
+			t.Fatalf("account load = %v (%v), want %d", loads, err, want)
+		}
+	}
+	assertLoad(0)
+	decision := &domain.RoutePreviewResult{Reason: "balanced_choice", Applied: true}
+	reserve := func(decision *domain.RoutePreviewResult) {
+		t.Helper()
+		if ok, err := s.SetTaskPreparationRouting(ctx, created.ID, harness, decision); err != nil || !ok {
+			t.Fatalf("record preparation route = %v (%v)", ok, err)
+		}
+	}
+	reserve(decision)
+	assertLoad(1)
+	reserve(nil)
+	assertLoad(0)
+	reserve(decision)
+	visible := sampleRecord("mer")
+	visible.Kind = domain.KindWorker
+	visible.Harness = harness
+	visible.Metadata.RoutingDecision = decision
+	if ok, err := s.PromoteTaskPreparation(ctx, created.ID, visible); err != nil || !ok {
+		t.Fatalf("promote preparation = %v (%v)", ok, err)
+	}
+	assertLoad(1)
+}
+
 func TestTaskPreparationBaseWriteCannotOverwritePromotedSession(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

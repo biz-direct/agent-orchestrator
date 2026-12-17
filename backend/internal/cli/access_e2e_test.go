@@ -164,10 +164,10 @@ categories:
 		category, model, effort string
 		reason, categoryReason  string
 	}{
-		{"default while catalog is refreshing", nil, "general", "general", "low", "approved_choice", "general_default"},
-		{"suggestion skips version-gated choice", []string{"--suggested-category", "visual-ui"}, "visual-ui", "sol", "low", "approved_choice", "category_selected"},
-		{"explicit wins", []string{"--category", "visual-ui", "--suggested-category", "general", "--effort-hint", "higher"}, "visual-ui", "sol", "medium", "approved_choice", "category_selected"},
-		{"unknown suggestion", []string{"--suggested-category", "unknown"}, "general", "general", "low", "approved_choice", "unknown_suggestion"},
+		{"default while catalog is refreshing", nil, "general", "general", "low", "balanced_choice", "general_default"},
+		{"suggestion skips version-gated choice", []string{"--suggested-category", "visual-ui"}, "visual-ui", "sol", "low", "balanced_choice", "category_selected"},
+		{"explicit wins", []string{"--category", "visual-ui", "--suggested-category", "general", "--effort-hint", "higher"}, "visual-ui", "sol", "medium", "balanced_choice", "category_selected"},
+		{"unknown suggestion", []string{"--suggested-category", "unknown"}, "general", "general", "low", "balanced_choice", "unknown_suggestion"},
 		{"unknown explicit", []string{"--category", "unknown", "--suggested-category", "visual-ui"}, "", "", "", "unknown_explicit_category", "unknown_explicit_category"},
 		{"no catalog", []string{"--category", "planning"}, "planning", "", "", "no_eligible_choice", "category_selected"},
 		{"manual account", []string{"--account", "manual", "--category", "unknown"}, "", "", "", "manual_override", ""},
@@ -196,9 +196,11 @@ categories:
 	}
 	out, err := runAccess(t, "project", "route-preview", "api", "--category", "quota-preview", "--json")
 	var quotaResult projectRoutePreviewResult
-	if err != nil || json.Unmarshal([]byte(out), &quotaResult) != nil || quotaResult.Reason != "subscription_headroom" ||
+	if err != nil || json.Unmarshal([]byte(out), &quotaResult) != nil || quotaResult.Reason != "balanced_choice" ||
 		quotaResult.Candidate == nil || quotaResult.Candidate.Harness != "claude-code" || quotaResult.Candidate.Model != "opus" ||
-		!strings.Contains(quotaResult.Detail, "session (5h) window") {
+		len(quotaResult.Candidates) != 2 || quotaResult.Candidates[1].Window != "session (5h) window" ||
+		quotaResult.Candidates[1].RemainingPercent == nil || *quotaResult.Candidates[1].RemainingPercent != 60 ||
+		quotaResult.Candidates[1].Weight <= quotaResult.Candidates[0].Weight {
 		t.Fatalf("subscription preview: %q %v", out, err)
 	}
 	var denied apiResponseError

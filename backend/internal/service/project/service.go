@@ -98,17 +98,19 @@ type autoSpawnPauser interface {
 
 // Service implements project registration and lookup use-cases for controllers.
 type Service struct {
-	store          Store
-	sessions       SessionTeardowner
-	clock          func() time.Time
-	telemetry      ports.EventSink
-	milestones     ports.InstallMilestones
-	defaultHarness domain.AgentHarness
-	preferredAgent func(context.Context) domain.AgentHarness
-	logger         *slog.Logger
-	githubRepos    ports.GitHubRepositoryResolver
-	routingCatalog smartrouting.CatalogLookup
-	routingQuota   func(context.Context, domain.AgentHarness, map[string]string) (*domain.AgentAccountLimits, string)
+	store                   Store
+	sessions                SessionTeardowner
+	clock                   func() time.Time
+	telemetry               ports.EventSink
+	milestones              ports.InstallMilestones
+	defaultHarness          domain.AgentHarness
+	preferredAgent          func(context.Context) domain.AgentHarness
+	logger                  *slog.Logger
+	githubRepos             ports.GitHubRepositoryResolver
+	routingCatalog          smartrouting.CatalogLookup
+	routingQuota            func(context.Context, domain.AgentHarness, map[string]string) (*domain.AgentAccountLimits, string)
+	routingAccounts         func(context.Context, domain.AgentHarness, map[string]string) ([]smartrouting.RoutingAccount, string, error)
+	routingAccountValidator func(context.Context, domain.AgentHarness, string) error
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
@@ -144,9 +146,11 @@ type Deps struct {
 	Logger *slog.Logger
 	// GitHubRepos resolves a github.com origin to its current owner/name so
 	// Get can report CanonicalRepo after a rename. Left nil, it is omitted.
-	GitHubRepos    ports.GitHubRepositoryResolver
-	RoutingCatalog smartrouting.CatalogLookup
-	RoutingQuota   func(context.Context, domain.AgentHarness, map[string]string) (*domain.AgentAccountLimits, string)
+	GitHubRepos             ports.GitHubRepositoryResolver
+	RoutingCatalog          smartrouting.CatalogLookup
+	RoutingQuota            func(context.Context, domain.AgentHarness, map[string]string) (*domain.AgentAccountLimits, string)
+	RoutingAccounts         func(context.Context, domain.AgentHarness, map[string]string) ([]smartrouting.RoutingAccount, string, error)
+	RoutingAccountValidator func(context.Context, domain.AgentHarness, string) error
 }
 
 // New returns a project service backed by the given durable store.
@@ -161,17 +165,19 @@ func NewWithDeps(d Deps) *Service {
 		defaultHarness = domain.AgentHarness(config.DefaultAgent)
 	}
 	s := &Service{
-		store:          d.Store,
-		sessions:       d.Sessions,
-		clock:          d.Clock,
-		telemetry:      d.Telemetry,
-		milestones:     d.Milestones,
-		defaultHarness: defaultHarness,
-		preferredAgent: d.PreferredAgent,
-		logger:         d.Logger,
-		githubRepos:    d.GitHubRepos,
-		routingCatalog: d.RoutingCatalog,
-		routingQuota:   d.RoutingQuota,
+		store:                   d.Store,
+		sessions:                d.Sessions,
+		clock:                   d.Clock,
+		telemetry:               d.Telemetry,
+		milestones:              d.Milestones,
+		defaultHarness:          defaultHarness,
+		preferredAgent:          d.PreferredAgent,
+		logger:                  d.Logger,
+		githubRepos:             d.GitHubRepos,
+		routingCatalog:          d.RoutingCatalog,
+		routingQuota:            d.RoutingQuota,
+		routingAccounts:         d.RoutingAccounts,
+		routingAccountValidator: d.RoutingAccountValidator,
 	}
 	if s.clock == nil {
 		s.clock = time.Now

@@ -2811,6 +2811,25 @@ func (q *Queries) SetTaskPreparationBase(ctx context.Context, arg SetTaskPrepara
 	return result.RowsAffected()
 }
 
+const setTaskPreparationRouting = `-- name: SetTaskPreparationRouting :execrows
+UPDATE sessions SET harness = ?, routing_decision = ?
+WHERE id = ? AND is_task_preparation = 1 AND is_terminated = 0
+`
+
+type SetTaskPreparationRoutingParams struct {
+	Harness         domain.AgentHarness
+	RoutingDecision string
+	ID              domain.SessionID
+}
+
+func (q *Queries) SetTaskPreparationRouting(ctx context.Context, arg SetTaskPreparationRoutingParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setTaskPreparationRouting, arg.Harness, arg.RoutingDecision, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const updateBrowserCapabilityVerifier = `-- name: UpdateBrowserCapabilityVerifier :execrows
 UPDATE sessions SET
     browser_capability_verifier = ?1

@@ -1,5 +1,7 @@
 package domain
 
+import "time"
+
 // SmartRoutingMode controls whether new local workers use route decisions.
 type SmartRoutingMode string
 
@@ -23,13 +25,27 @@ type RoutePreviewResult struct {
 	Category        string                 `json:"category,omitempty"`
 	CategoryReason  RoutingCategoryReason  `json:"categoryReason,omitempty" enum:"category_selected,general_default,unknown_suggestion,unconfigured_fast,unknown_explicit_category"`
 	Candidate       *RoutePreviewCandidate `json:"candidate,omitempty"`
+	Candidates      []RouteCandidateUsage  `json:"candidates,omitempty"`
 	EffectiveEffort string                 `json:"effectiveEffort,omitempty"`
-	Reason          string                 `json:"reason" enum:"manual_override,unknown_explicit_category,project_defaults,no_eligible_choice,approved_choice,subscription_headroom"`
+	Reason          string                 `json:"reason" enum:"manual_override,unknown_explicit_category,project_defaults,no_eligible_choice,approved_choice,subscription_headroom,balanced_choice"`
 	Detail          string                 `json:"detail"`
+	Applied         bool                   `json:"applied,omitempty"`
 }
 
 // RoutePreviewCandidate names an approved harness and model.
 type RoutePreviewCandidate struct {
-	Harness AgentHarness `json:"harness"`
-	Model   string       `json:"model"`
+	Harness     AgentHarness `json:"harness"`
+	Model       string       `json:"model"`
+	AccountID   string       `json:"accountId,omitempty"`
+	AccountName string       `json:"accountName,omitempty"`
+}
+
+// RouteCandidateUsage records the subscription and live load used to score a choice.
+type RouteCandidateUsage struct {
+	RoutePreviewCandidate
+	Window           string     `json:"window,omitempty"`
+	ResetsAt         *time.Time `json:"resetsAt,omitempty"`
+	RemainingPercent *float64   `json:"remainingPercent,omitempty"`
+	LiveWorkers      int        `json:"liveWorkers"`
+	Weight           float64    `json:"weight"`
 }

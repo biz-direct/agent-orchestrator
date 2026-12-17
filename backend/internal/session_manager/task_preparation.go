@@ -28,6 +28,7 @@ type taskPreparation struct {
 	workspaceProject *ports.WorkspaceProjectInfo
 	err              error
 	promoted         bool
+	routingRecorded  bool
 	cancelled        bool
 	cleaning         bool
 }
@@ -245,6 +246,12 @@ func (m *Manager) scheduleTaskPreparationCleanup(token domain.TaskPreparationTok
 }
 
 func (m *Manager) cleanupTaskPreparation(ctx context.Context, prep *taskPreparation) error {
+	if prep.routingRecorded && !prep.promoted {
+		if _, err := m.store.SetTaskPreparationRouting(ctx, prep.record.ID, prep.record.Harness, nil); err != nil {
+			return err
+		}
+		prep.routingRecorded = false
+	}
 	select {
 	case <-prep.done:
 	case <-ctx.Done():
@@ -315,6 +322,11 @@ func (m *Manager) CleanupInterruptedTaskPreparations(ctx context.Context) error 
 }
 
 func (m *Manager) cleanupTaskPreparationRecord(ctx context.Context, rec domain.SessionRecord) error {
+	if rec.Metadata.RoutingDecision != nil && rec.Metadata.RoutingDecision.Applied {
+		if _, err := m.store.SetTaskPreparationRouting(ctx, rec.ID, rec.Harness, nil); err != nil {
+			return err
+		}
+	}
 	ws := workspaceInfo(rec)
 	ws.BaseSHA = rec.Metadata.DiffBaseSHA
 	rows, err := m.store.ListSessionWorktrees(ctx, rec.ID)

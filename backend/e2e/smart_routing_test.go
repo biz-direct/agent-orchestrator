@@ -12,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
@@ -128,7 +129,17 @@ categories:
 	}, &out)
 	fallback := preview
 	fallback.CategoryReason = "unknown_suggestion"
+	fallback.Applied = true
 	assertTask(out.Session.ID, domain.HarnessClaudeCode, &fallback)
+	db, err = sqlite.OpenPreMigrated(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loads, err := db.CountLiveRoutedWorkersByAccount(t.Context(), domain.HarnessClaudeCode)
+	closeErr := db.Close()
+	if err != nil || closeErr != nil || loads["device-claude"] != 1 {
+		t.Fatalf("routed worker account load = %v, read error = %v, close error = %v", loads, err, closeErr)
+	}
 
 	status, refusal := d.callExpectingError("POST", "/sessions", map[string]any{
 		"projectId": projectID, "category": "fast", "mode": "chat",

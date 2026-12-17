@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -15,6 +16,30 @@ import (
 // SetRoutePreview wires the project's read-only selector before serving requests.
 func (s *Service) SetRoutePreview(preview func(context.Context, domain.ProjectRecord, smartrouting.PreviewInput) (domain.RoutePreviewResult, error)) {
 	s.routePreview = preview
+	s.routeAdmission = make(chan struct{}, 1)
+}
+
+func (s *Service) prepareWorkerRouting(ctx context.Context, project domain.ProjectRecord, cfg *ports.SpawnConfig) (func(), error) {
+	release := func() {}
+	setting := project.Config.SmartRouting
+	if s.routeAdmission != nil && cfg.WorkerRouting != nil && setting != nil && setting.Mode == domain.SmartRoutingOn {
+		select {
+		case s.routeAdmission <- struct{}{}:
+			release = sync.OnceFunc(func() { <-s.routeAdmission })
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if err := s.routeNewWorker(ctx, project, cfg); err != nil {
+		release()
+		return nil, err
+	}
+	if cfg.RoutingDecision != nil && cfg.RoutingDecision.Applied {
+		cfg.OnRouteRecorded = release
+	} else {
+		release()
+	}
+	return release, nil
 }
 
 func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectRecord, cfg *ports.SpawnConfig) error {
@@ -59,6 +84,7 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 		EffortPinned:        cfg.EffortOverride,
 		StartSettingsPinned: cfg.FastMode || cfg.AutoCompactWindow != "",
 		AccountID:           cfg.AgentAccountID,
+		VerifyLaunchAccount: setting.Mode == domain.SmartRoutingOn,
 	}
 	var fallback domain.AgentHarness
 	if project.Config.Worker.Harness == "" && s.preferredAgent != nil {
@@ -104,6 +130,8 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 		cfg.AgentConfig.Model = choice.Model
 		cfg.AgentConfig.Effort = decision.EffectiveEffort
 		cfg.EffortOverride = true
+		cfg.AgentAccountID = choice.AccountID
+		decision.Applied = true
 	} else if decision.Reason == "project_defaults" && fallback != "" {
 		cfg.Harness = fallback
 	}

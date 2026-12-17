@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -15,6 +17,81 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 )
+
+func TestConcurrentWorkerRoutesSeeEarlierBindings(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".ao")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "routing.yaml"), []byte("version: 1\ncategories: [{id: general, choices: [{harness: codex, model: sol}]}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project := domain.ProjectRecord{ID: "mer", Path: root, Config: domain.ProjectConfig{SmartRouting: &domain.SmartRoutingConfig{Mode: domain.SmartRoutingOn}}}
+	svc := &Service{}
+	var mu sync.Mutex
+	live := map[string]int{}
+	svc.SetRoutePreview(func(ctx context.Context, project domain.ProjectRecord, input smartrouting.PreviewInput) (domain.RoutePreviewResult, error) {
+		return smartrouting.Preview(ctx, project.Path, input, smartrouting.PreviewSources{
+			Catalog: func(context.Context, domain.AgentHarness) (ports.AgentModelCatalog, bool, error) {
+				return ports.AgentModelCatalog{AgentID: "codex", Models: []ports.AgentModelInfo{{ID: "sol"}}}, true, nil
+			},
+			Accounts: func(context.Context, domain.AgentHarness) ([]smartrouting.RoutingAccount, string, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				return []smartrouting.RoutingAccount{{ID: "a", LiveWorkers: live["a"]}, {ID: "b", LiveWorkers: live["b"]}}, "", nil
+			},
+		})
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	var spawns sync.WaitGroup
+	defer func() { cancel(); spawns.Wait() }()
+	start := make(chan struct{})
+	const count = 8
+	type pendingBinding struct {
+		account string
+		record  chan struct{}
+		err     error
+	}
+	selected := make(chan pendingBinding, count)
+	for range count {
+		spawns.Go(func() {
+			<-start
+			cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, WorkerRouting: &ports.WorkerRoutingInput{}}
+			release, err := svc.prepareWorkerRouting(ctx, project, &cfg)
+			if err != nil {
+				selected <- pendingBinding{err: err}
+				return
+			}
+			defer release()
+			record := make(chan struct{})
+			selected <- pendingBinding{account: cfg.AgentAccountID, record: record}
+			select {
+			case <-ctx.Done():
+				return
+			case <-record:
+			}
+			mu.Lock()
+			live[cfg.AgentAccountID]++
+			mu.Unlock()
+			cfg.OnRouteRecorded()
+			<-ctx.Done()
+		})
+	}
+	close(start)
+	for i := range count {
+		select {
+		case choice := <-selected:
+			want := []string{"a", "b"}[i%2]
+			if choice.err != nil || choice.account != want {
+				t.Fatalf("start %d = %q (%v), want %q", i, choice.account, choice.err, want)
+			}
+			close(choice.record)
+		case <-ctx.Done():
+			t.Fatal("a recorded worker did not release routing admission", ctx.Err())
+		}
+	}
+}
 
 func TestWorkerRoutingChecksCallerAndParent(t *testing.T) {
 	store := newFakeStore()
@@ -89,7 +166,7 @@ func TestWorkerRoutingKeepsExplicitStartSettings(t *testing.T) {
 		fast                  bool
 		harness               domain.AgentHarness
 	}{
-		{"without a pin", "", "approved_choice", false, domain.HarnessClaudeCode},
+		{"without a pin", "", "balanced_choice", false, domain.HarnessClaudeCode},
 		{"fast mode", "", "manual_override", true, domain.HarnessCodex},
 		{"auto-compact off", "off", "manual_override", false, domain.HarnessCodex},
 	} {

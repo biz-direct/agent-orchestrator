@@ -2,6 +2,8 @@ package agentaccounts
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,61 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 )
+
+func TestWorkerRoutingSkipsAccountThatSignedOutSinceItsReading(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	dir := filepath.Join(root, ".ao")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "routing.yaml"), []byte("version: 1\ncategories: [{id: general, choices: [{harness: claude-code, model: opus}]}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(5 * time.Hour)
+	p := domain.AgentAccountProviderClaude
+	harness := domain.HarnessClaudeCode
+	goneHome, readyHome := t.TempDir(), t.TempDir()
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
+	store := &memStore{
+		accounts: []domain.AgentAccount{
+			{ID: "gone", Provider: p, Home: goneHome, Email: "gone@example.test"},
+			{ID: "ready", Provider: p, Home: readyHome, Email: "ready@example.test"},
+		},
+		defaults: map[domain.AgentAccountProvider]string{p: "gone"}, bindings: make(map[domain.SessionID]string),
+	}
+	provider := &fakeClaude{signedInAs: map[string]string{readyHome: "ready@example.test"}}
+	svc := New(store, []ports.AgentAccountProviderCLI{provider}, root, nil, nil)
+	svc.now = func() time.Time { return now }
+	svc.readings[domain.DeviceAgentAccountID(p)] = &reading{at: now}
+	svc.readings["gone"] = &reading{at: now.Add(-freshFor - time.Second), identity: domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true}}
+	svc.readings["ready"] = &reading{at: now, identity: domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true}, limits: &domain.AgentAccountLimits{
+		FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{{UsedPercent: 75, ResetsAt: &reset, DurationMinutes: 300}},
+	}}
+	sources := smartrouting.PreviewSources{
+		Now: now,
+		Catalog: func(context.Context, domain.AgentHarness) (ports.AgentModelCatalog, bool, error) {
+			return ports.AgentModelCatalog{AgentID: string(harness), Models: []ports.AgentModelInfo{{ID: "opus"}}}, true, nil
+		},
+		Accounts: func(ctx context.Context, harness domain.AgentHarness) ([]smartrouting.RoutingAccount, string, error) {
+			return svc.SavedWorkerRoutingAccounts(ctx, harness, nil, root)
+		},
+	}
+	preview, err := smartrouting.Preview(ctx, root, smartrouting.PreviewInput{}, sources)
+	if err != nil || preview.Candidate == nil || preview.Candidate.AccountID != "gone" || provider.wasChecked(goneHome) {
+		t.Fatalf("preview = %+v (%v), want stale account eligible with no live check", preview, err)
+	}
+	sources.ValidateAccount = svc.ValidateAccount
+	decision, err := smartrouting.Preview(ctx, root, smartrouting.PreviewInput{}, sources)
+	if err != nil || decision.Candidate == nil || decision.Candidate.AccountID != "ready" || !provider.wasChecked(goneHome) {
+		t.Fatalf("launch decision = %+v (%v), want signed-in account after checking stale login", decision, err)
+	}
+	if err := svc.BindSession(ctx, "worker", harness, decision.Candidate.AccountID); err != nil || store.bindings["worker"] != "ready" {
+		t.Fatalf("bind = %v (%v), want ready account", store.bindings, err)
+	}
+}
 
 func TestSavedRoutingQuotaReadsOnlyFreshDefaultSubscription(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
