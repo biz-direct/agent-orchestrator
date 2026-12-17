@@ -584,12 +584,19 @@ func TestSpawnRoutingHintsDoNotPinTheProjectDefault(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/projects/demo":
 			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","config":{"worker":{"agent":"codex"},"smartRouting":{"mode":"on"}}}}`)
+		case "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, authorizedAgentsJSON("codex"))
 		case "/api/v1/sessions":
+			req = spawnRequest{}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			_, _ = io.WriteString(w, `{"session":{"id":"demo-1","status":"idle","routingDecision":{"reason":"approved_choice","candidate":{"harness":"claude-code","model":"opus"},"detail":"Fixture choice."}}}`)
+			if req.Model != "" {
+				_, _ = io.WriteString(w, `{"session":{"id":"demo-2","status":"idle","routingDecision":{"reason":"manual_override","pins":["model","effort"],"detail":"Routing skipped (manual pin)."}}}`)
+			} else {
+				_, _ = io.WriteString(w, `{"session":{"id":"demo-1","status":"idle","routingDecision":{"reason":"approved_choice","applied":true,"category":"visual-ui","candidate":{"harness":"claude-code","model":"opus"},"effectiveEffort":"high","detail":"Fixture choice."}}}`)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -605,8 +612,20 @@ func TestSpawnRoutingHintsDoNotPinTheProjectDefault(t *testing.T) {
 	if req.Harness != "" || req.DefaultHarness != "codex" || req.SuggestedCategory != "visual-ui" || req.EffortHint != "higher" {
 		t.Fatalf("spawn request = %#v", req)
 	}
-	if !strings.Contains(out, "routing (approved_choice): claude-code / opus") {
+	if !strings.Contains(out, "routed: claude-code / opus / high (category visual-ui)") {
 		t.Fatalf("spawn output omitted the route: %q", out)
+	}
+
+	out, errOut, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo",
+		"--name", "pinned worker", "--model", "sol", "--effort", "high")
+	if err != nil {
+		t.Fatalf("pinned spawn failed: %v stderr=%s", err, errOut)
+	}
+	if req.Harness != "codex" || req.DefaultHarness != "codex" || req.Model != "sol" || req.Effort != "high" {
+		t.Fatalf("pinned spawn request = %#v", req)
+	}
+	if !strings.Contains(out, "manual pin: routing skipped for model, effort") {
+		t.Fatalf("pinned spawn output omitted the pins: %q", out)
 	}
 }
 

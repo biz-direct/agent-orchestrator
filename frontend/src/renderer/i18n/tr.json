@@ -3138,6 +3138,7 @@
 	"settings.routing.log.empty": "Henüz yönlendirme kararı kaydedilmedi.",
 	"settings.routing.log.noChoice": "Yönlendirme seçimi yok",
 	"settings.routing.log.untitled": "Adsız görev",
+	"settings.routing.log.mostlyPinned": "Son yerel çalışanların çoğu, başlatma ayarları sabitlendiği için yönlendirmeyi atladı. Akıllı yönlendirmenin bir seçeneği değerlendirebilmesi için aracıyı, modeli, eforu ve hesabı belirtmeyin.",
 	"settings.routing.log.wouldChoose": "Önizleme: {{choice}} seçilirdi",
 	"settings.routing.log.used": "{{value}} kullanıldı",
 	"settings.routing.log.source.cli": "CLI",

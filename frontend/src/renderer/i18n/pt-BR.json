@@ -2723,6 +2723,7 @@
 	"settings.routing.log.empty": "Nenhuma decisão de roteamento registrada ainda.",
 	"settings.routing.log.noChoice": "Sem seleção de roteamento",
 	"settings.routing.log.untitled": "Tarefa sem título",
+	"settings.routing.log.mostlyPinned": "A maioria dos workers locais recentes ignorou o roteamento porque as configurações de inicialização estavam fixas. Não defina agente, modelo, esforço ou conta para que o roteamento inteligente possa avaliar uma opção.",
 	"settings.routing.log.wouldChoose": "Prévia: escolheria {{choice}}",
 	"settings.routing.log.used": "{{value}} usado",
 	"settings.routing.log.source.cli": "CLI",

@@ -2671,6 +2671,7 @@
 	"settings.routing.log.empty": "ルーティング判断はまだ記録されていません。",
 	"settings.routing.log.noChoice": "ルーティングでの選択なし",
 	"settings.routing.log.untitled": "無題のタスク",
+	"settings.routing.log.mostlyPinned": "最近のローカルワーカーの大半は、起動設定が固定されていたためルーティングをスキップしました。スマートルーティングで候補を評価するには、エージェント、モデル、推論レベル、アカウントを指定しないでください。",
 	"settings.routing.log.wouldChoose": "プレビュー：{{choice}} を選択予定",
 	"settings.routing.log.used": "{{value}} 使用済み",
 	"settings.routing.log.source.cli": "CLI",

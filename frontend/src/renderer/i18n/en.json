@@ -3138,6 +3138,7 @@
 	"settings.routing.log.empty": "No routing decisions recorded yet.",
 	"settings.routing.log.noChoice": "No routing pick",
 	"settings.routing.log.untitled": "Untitled task",
+	"settings.routing.log.mostlyPinned": "Most recent local workers skipped routing because launch settings were pinned. Leave agent, model, effort, and account unset to let Smart Routing evaluate a choice.",
 	"settings.routing.log.wouldChoose": "Preview: would choose {{choice}}",
 	"settings.routing.log.used": "{{value}} used",
 	"settings.routing.log.source.cli": "CLI",

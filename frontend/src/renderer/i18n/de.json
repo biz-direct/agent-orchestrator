@@ -2671,6 +2671,7 @@
 	"settings.routing.log.empty": "Noch keine Routing-Entscheidungen aufgezeichnet.",
 	"settings.routing.log.noChoice": "Keine Routing-Auswahl",
 	"settings.routing.log.untitled": "Unbenannte Aufgabe",
+	"settings.routing.log.mostlyPinned": "Bei den meisten kürzlich gestarteten lokalen Workern wurde das Routing wegen fest vorgegebener Starteinstellungen übersprungen. Lass Agent, Modell, Aufwand und Konto offen, damit Smart Routing eine Option ermitteln kann.",
 	"settings.routing.log.wouldChoose": "Vorschau: Würde {{choice}} wählen",
 	"settings.routing.log.used": "{{value}} genutzt",
 	"settings.routing.log.source.cli": "CLI",

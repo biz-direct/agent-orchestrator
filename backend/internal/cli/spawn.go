@@ -406,15 +406,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				}
 			}
 			if decision := res.Session.RoutingDecision; decision != nil {
-				choice := ""
-				if decision.Candidate != nil {
-					choice = decision.Candidate.Harness + " / " + decision.Candidate.Model
-					if decision.EffectiveEffort != "" {
-						choice += " (" + decision.EffectiveEffort + ")"
-					}
-					choice += ": "
-				}
-				if _, err := fmt.Fprintf(out, "routing (%s): %s%s\n", decision.Reason, choice, decision.Detail); err != nil {
+				if _, err := fmt.Fprintln(out, spawnRoutingLine(decision)); err != nil {
 					return err
 				}
 			}
@@ -484,6 +476,24 @@ var spawnStartPollInterval = 500 * time.Millisecond
 // awaitSpawnStart waits until a session the daemon starts in the background is
 // running or has failed. A failed start stays in AO with its reason and a Retry
 // action, so the error names the session rather than removing it.
+func spawnRoutingLine(decision *projectRoutePreviewResult) string {
+	if decision.Reason == "manual_override" && len(decision.Pins) != 0 {
+		return "manual pin: routing skipped for " + strings.Join(decision.Pins, ", ")
+	}
+	choice := ""
+	if decision.Candidate != nil {
+		choice = decision.Candidate.Harness + " / " + decision.Candidate.Model
+		if decision.EffectiveEffort != "" {
+			choice += " / " + decision.EffectiveEffort
+		}
+		if decision.Applied {
+			return fmt.Sprintf("routed: %s (category %s)", choice, decision.Category)
+		}
+		choice += ": "
+	}
+	return fmt.Sprintf("routing (%s): %s%s", decision.Reason, choice, decision.Detail)
+}
+
 func (c *commandContext) awaitSpawnStart(ctx context.Context, sess spawnedSession) (spawnedSession, error) {
 	for sess.ProvisionState == "provisioning" && !sess.IsTerminated {
 		select {

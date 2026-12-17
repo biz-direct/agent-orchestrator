@@ -3183,6 +3183,7 @@
 	"settings.routing.log.empty": "Решения о маршрутизации ещё не записаны.",
 	"settings.routing.log.noChoice": "Маршрутизация ничего не выбрала",
 	"settings.routing.log.untitled": "Задача без названия",
+	"settings.routing.log.mostlyPinned": "Большинство недавних локальных воркеров пропустили маршрутизацию из-за явно заданных параметров запуска. Не задавайте агент, модель, уровень рассуждений и аккаунт, чтобы умная маршрутизация могла оценить варианты.",
 	"settings.routing.log.wouldChoose": "Предпросмотр: будет выбран вариант {{choice}}",
 	"settings.routing.log.used": "Использовано {{value}}",
 	"settings.routing.log.source.cli": "CLI",

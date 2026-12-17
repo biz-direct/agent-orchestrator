@@ -13402,6 +13402,7 @@ export interface components {
             categoryReason?: "category_selected" | "general_default" | "unknown_suggestion" | "unconfigured_fast" | "unknown_explicit_category";
             detail: string;
             effectiveEffort?: string;
+            pins?: string[];
             /** @enum {string} */
             reason: "manual_override" | "unknown_explicit_category" | "project_defaults" | "no_eligible_choice" | "approved_choice" | "subscription_headroom" | "balanced_choice";
         };

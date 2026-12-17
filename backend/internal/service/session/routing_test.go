@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -230,6 +231,7 @@ func TestRoutingLogFollowsWorkerModeAndDoesNotWaitForInsert(t *testing.T) {
 		{name: "on", mode: domain.SmartRoutingOn, category: "general", categorySource: "explicit"},
 		{name: "preview", mode: domain.SmartRoutingPreview, suggestion: "general", categorySource: "classified"},
 		{name: "pin", mode: domain.SmartRoutingOn, pinned: true, categorySource: "default"},
+		{name: "preview with pin", mode: domain.SmartRoutingPreview, pinned: true, categorySource: "default"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, st, commander, _ := newBreakerService(t)
@@ -284,8 +286,23 @@ func TestRoutingLogFollowsWorkerModeAndDoesNotWaitForInsert(t *testing.T) {
 			cfg := manualStart
 			cfg.DisplayName, cfg.IssueID = "Audit routing", "235"
 			cfg.WorkerRouting = &ports.WorkerRoutingInput{Source: "ui", Category: tc.category, SuggestedCategory: tc.suggestion}
+			wantSource := "ui"
+			var wantPins []string
 			if tc.pinned {
+				const parent = "mer-orchestrator-1"
+				st.sessions[parent] = domain.SessionRecord{ID: parent, Kind: domain.KindOrchestrator, ProjectID: "mer"}
+				cfg.ParentSessionID = parent
+				cfg.Harness = domain.HarnessCodex
+				cfg.WorkerRouting.DefaultHarness = cfg.Harness
 				cfg.AgentConfig.Model = "manual-model"
+				wantPins = []string{"model"}
+				if tc.mode == domain.SmartRoutingPreview {
+					cfg.WorkerRouting.DefaultHarness = ""
+					cfg.AgentConfig.Effort = "high"
+					cfg.AgentAccountID = "manual-account"
+					wantPins = []string{"harness", "model", "effort", "account"}
+				}
+				wantSource = "orchestrator"
 			}
 			sess, _, _, err := svc.Spawn(t.Context(), cfg)
 			if err != nil || sess.ID != "mer-9" {
@@ -293,13 +310,21 @@ func TestRoutingLogFollowsWorkerModeAndDoesNotWaitForInsert(t *testing.T) {
 			}
 			select {
 			case row := <-recorded:
-				if row.Mode != tc.mode || row.Source != "ui" || row.CategorySource != tc.categorySource || row.SessionID != sess.ID ||
+				if row.Mode != tc.mode || row.Source != wantSource || row.OrchestratorSessionID != cfg.ParentSessionID || row.CategorySource != tc.categorySource || row.SessionID != sess.ID ||
 					row.TaskName != cfg.DisplayName || row.IssueID != "235" || row.Prompt == nil || *row.Prompt != "raw worker brief\n" {
 					t.Fatalf("decision = %+v", row)
 				}
 				if tc.pinned {
-					if len(row.Pins) != 1 || row.Pins[0] != "model" || row.Chosen != nil {
+					if row.Reason != "manual_override" || !strings.Contains(row.Detail, "Routing skipped (manual pin)") ||
+						!slices.Equal(row.Pins, wantPins) || row.Launch.Harness != domain.HarnessCodex {
 						t.Fatalf("manual decision = %+v", row)
+					}
+					if tc.mode == domain.SmartRoutingPreview {
+						if row.Chosen == nil || row.Chosen.Model != "opus" || row.Chosen.AccountID != "a" || len(row.Candidates) != 1 {
+							t.Fatalf("manual decision omitted the unpinned preview: %+v", row)
+						}
+					} else if row.Chosen != nil {
+						t.Fatalf("On mode should not select a candidate when pinned: %+v", row)
 					}
 				} else {
 					wantLaunch := domain.HarnessClaudeCode

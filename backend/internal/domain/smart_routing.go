@@ -32,6 +32,7 @@ type RoutePreviewResult struct {
 	EffectiveEffort string                 `json:"effectiveEffort,omitempty"`
 	Reason          string                 `json:"reason" enum:"manual_override,unknown_explicit_category,project_defaults,no_eligible_choice,approved_choice,subscription_headroom,balanced_choice"`
 	Detail          string                 `json:"detail"`
+	Pins            []string               `json:"pins,omitempty"`
 	Applied         bool                   `json:"applied,omitempty"`
 }
 
