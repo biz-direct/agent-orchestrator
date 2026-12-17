@@ -226,11 +226,12 @@ func TestRoutingLogFollowsWorkerModeAndDoesNotWaitForInsert(t *testing.T) {
 	for _, tc := range []struct {
 		name, category, suggestion, categorySource string
 		mode                                       domain.SmartRoutingMode
-		pinned                                     bool
+		pinned, invalidPolicy                      bool
 	}{
 		{name: "on", mode: domain.SmartRoutingOn, category: "general", categorySource: "explicit"},
 		{name: "preview", mode: domain.SmartRoutingPreview, suggestion: "general", categorySource: "classified"},
 		{name: "pin", mode: domain.SmartRoutingOn, pinned: true, categorySource: "default"},
+		{name: "pin with invalid policy", mode: domain.SmartRoutingOn, pinned: true, invalidPolicy: true, categorySource: "default"},
 		{name: "preview with pin", mode: domain.SmartRoutingPreview, pinned: true, categorySource: "default"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -245,11 +246,18 @@ func TestRoutingLogFollowsWorkerModeAndDoesNotWaitForInsert(t *testing.T) {
 			if err := os.Mkdir(filepath.Join(root, ".ao"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(root, ".ao", "routing.yaml"), []byte("version: 1\ncategories: [{id: general, choices: [{harness: claude-code, model: opus}]}]\n"), 0o600); err != nil {
+			policy := "version: 1\ncategories: [{id: general, choices: [{harness: claude-code, model: opus}]}]\n"
+			if tc.invalidPolicy {
+				policy = "version: ["
+			}
+			if err := os.WriteFile(filepath.Join(root, ".ao", "routing.yaml"), []byte(policy), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			reset := now.Add(time.Hour)
 			svc.SetRoutePreview(func(ctx context.Context, _ domain.ProjectRecord, in smartrouting.PreviewInput) (domain.RoutePreviewResult, error) {
+				if tc.pinned && in.VerifyLaunchAccount {
+					t.Error("the log-only preview must not verify the launch account")
+				}
 				return smartrouting.Preview(ctx, root, in, smartrouting.PreviewSources{
 					Now: now,
 					Catalog: func(context.Context, domain.AgentHarness) (ports.AgentModelCatalog, bool, error) {
@@ -280,7 +288,10 @@ func TestRoutingLogFollowsWorkerModeAndDoesNotWaitForInsert(t *testing.T) {
 					harness = project.Config.Worker.Harness
 				}
 				rec := domain.SessionRecord{ID: "mer-9", Kind: domain.KindWorker, ProjectID: "mer", Harness: harness}
-				cfg.OnRoutingPrompt(rec, domain.RoutingLogChoice{RoutePreviewCandidate: domain.RoutePreviewCandidate{Harness: harness}}, "raw worker brief\n")
+				cfg.OnRoutingPrompt(rec, domain.RoutingLogChoice{
+					RoutePreviewCandidate: domain.RoutePreviewCandidate{Harness: harness, Model: cfg.AgentConfig.Model, AccountID: cfg.AgentAccountID},
+					Effort:                cfg.AgentConfig.Effort,
+				}, "raw worker brief\n")
 				return rec
 			}
 			cfg := manualStart
@@ -316,15 +327,17 @@ func TestRoutingLogFollowsWorkerModeAndDoesNotWaitForInsert(t *testing.T) {
 				}
 				if tc.pinned {
 					if row.Reason != "manual_override" || !strings.Contains(row.Detail, "Routing skipped (manual pin)") ||
-						!slices.Equal(row.Pins, wantPins) || row.Launch.Harness != domain.HarnessCodex {
+						!slices.Equal(row.Pins, wantPins) || row.Launch.Harness != domain.HarnessCodex ||
+						row.Launch.Model != cfg.AgentConfig.Model || row.Launch.AccountID != cfg.AgentAccountID || row.Launch.Effort != cfg.AgentConfig.Effort {
 						t.Fatalf("manual decision = %+v", row)
 					}
-					if tc.mode == domain.SmartRoutingPreview {
-						if row.Chosen == nil || row.Chosen.Model != "opus" || row.Chosen.AccountID != "a" || len(row.Candidates) != 1 {
-							t.Fatalf("manual decision omitted the unpinned preview: %+v", row)
+					if tc.invalidPolicy {
+						if row.Chosen != nil || len(row.Candidates) != 0 || !strings.Contains(row.Detail, "Could not evaluate the unpinned preview.") {
+							t.Fatalf("manual decision omitted the preview failure: %+v", row)
 						}
-					} else if row.Chosen != nil {
-						t.Fatalf("On mode should not select a candidate when pinned: %+v", row)
+					} else if row.Chosen == nil || row.Chosen.Model != "opus" || row.Chosen.AccountID != "a" ||
+						len(row.Candidates) != 1 || !strings.Contains(row.Detail, "Without pins:") {
+						t.Fatalf("manual decision omitted the unpinned preview: %+v", row)
 					}
 				} else {
 					wantLaunch := domain.HarnessClaudeCode
