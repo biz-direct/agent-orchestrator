@@ -114,6 +114,7 @@ import (
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
 	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
@@ -998,6 +999,20 @@ func Run(buildVersion string) (retErr error) {
 		Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent),
 		PreferredAgent: preferredProjectAgent(agentSvc), Telemetry: telemetrySink, Milestones: installMilestones(cfg),
 		Logger: log, GitHubRepos: githubRepos, RoutingCatalog: agentSvc.SavedModelCatalog,
+		RoutingAccounts: func(ctx context.Context, harness domain.AgentHarness, projectEnv map[string]string) ([]smartrouting.RoutingAccount, string, error) {
+			accounts, reason, err := agentAccountSvc.SavedWorkerRoutingAccounts(ctx, harness, projectEnv, cfg.DataDir)
+			if err != nil || reason != "" || len(accounts) == 0 {
+				return accounts, reason, err
+			}
+			loads, err := store.CountLiveRoutedWorkersByAccount(ctx, harness)
+			if err != nil {
+				return nil, "", err
+			}
+			for i := range accounts {
+				accounts[i].LiveWorkers = loads[accounts[i].ID]
+			}
+			return accounts, "", nil
+		},
 		RoutingQuota: func(ctx context.Context, harness domain.AgentHarness, projectEnv map[string]string) (*domain.AgentAccountLimits, string) {
 			return agentAccountSvc.SavedRoutingQuota(ctx, harness, projectEnv, cfg.DataDir)
 		},

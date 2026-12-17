@@ -1495,6 +1495,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAgentAccount, err)
 		}
 	}
+	if prep == nil && cfg.OnRouteRecorded != nil {
+		cfg.OnRouteRecorded()
+	}
 	// The system prompt embeds the artifact directory path, so the directory
 	// must exist and be known before buildSpawnTexts runs. For a prep-derived
 	// session the value is threaded through the later promoteTaskPreparation
@@ -1595,6 +1598,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				}
 			}
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
+		}
+		if cfg.OnRouteRecorded != nil {
+			cfg.OnRouteRecorded()
 		}
 		// PromoteTaskPreparation does not write the artifact columns and the
 		// full-row UpdateSession leaves them alone, so persist the directory

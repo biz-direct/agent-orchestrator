@@ -131,9 +131,11 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 		FastMode:          in.FastMode,
 		AutoCompactWindow: in.AutoCompactWindow,
 	}
-	if err := s.routeNewWorker(ctx, project, &spawnCfg); err != nil {
+	releaseRoute, err := s.prepareWorkerRouting(ctx, project, &spawnCfg)
+	if err != nil {
 		return DelegateTaskOutcome{}, err
 	}
+	defer releaseRoute()
 	// This path does not go through spawn, so it runs the same check itself.
 	if err := refuseUnsupportedStartSettings(spawnCfg, project); err != nil {
 		return DelegateTaskOutcome{}, err

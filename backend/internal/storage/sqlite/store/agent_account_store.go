@@ -15,6 +15,25 @@ import (
 
 var _ ports.AgentAccountStore = (*Store)(nil)
 
+// CountLiveRoutedWorkersByAccount groups live, automatically routed workers by current account.
+func (s *Store) CountLiveRoutedWorkersByAccount(ctx context.Context, harness domain.AgentHarness) (map[string]int, error) {
+	provider, _ := domain.AgentAccountProviderFor(harness)
+	if provider != domain.AgentAccountProviderClaude && provider != domain.AgentAccountProviderCodex {
+		provider = ""
+	}
+	rows, err := s.qr.CountLiveRoutedWorkersByAccount(ctx, gen.CountLiveRoutedWorkersByAccountParams{
+		Provider: string(provider), Harness: harness,
+	})
+	if err != nil {
+		return nil, errors.Errorf("count live routed workers by account: %w", err)
+	}
+	loads := make(map[string]int, len(rows))
+	for _, row := range rows {
+		loads[row.AccountID] = int(row.LiveWorkers)
+	}
+	return loads, nil
+}
+
 // ListAgentAccounts returns the saved accounts; the device accounts are implicit.
 func (s *Store) ListAgentAccounts(ctx context.Context) ([]domain.AgentAccount, error) {
 	rows, err := s.qr.ListAgentAccounts(ctx)

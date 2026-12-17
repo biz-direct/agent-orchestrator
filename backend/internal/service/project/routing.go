@@ -29,6 +29,11 @@ func (m *Service) PreviewProjectRoute(ctx context.Context, row domain.ProjectRec
 		return smartrouting.PreviewResult{}, apierr.Invalid("INVALID_ROUTING_EFFORT_HINT", "effortHint must be normal or higher", nil)
 	}
 	sources := smartrouting.PreviewSources{Catalog: m.routingCatalog, Now: m.clock()}
+	if m.routingAccounts != nil {
+		sources.Accounts = func(ctx context.Context, harness domain.AgentHarness) ([]smartrouting.RoutingAccount, string, error) {
+			return m.routingAccounts(ctx, harness, row.Config.Env)
+		}
+	}
 	if m.routingQuota != nil {
 		sources.Quota = func(ctx context.Context, harness domain.AgentHarness) (*domain.AgentAccountLimits, string) {
 			return m.routingQuota(ctx, harness, row.Config.Env)

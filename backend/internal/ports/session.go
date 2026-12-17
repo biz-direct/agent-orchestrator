@@ -19,8 +19,10 @@ var ErrActivityProjectionContention = errors.New("activity projection contention
 // SpawnConfig is the request to start a new session: which project/issue, which
 // agent harness, and the branch/prompt the agent launches with.
 type SpawnConfig struct {
-	WorkerRouting                *WorkerRoutingInput
-	RoutingDecision              *domain.RoutePreviewResult
+	WorkerRouting   *WorkerRoutingInput
+	RoutingDecision *domain.RoutePreviewResult
+	// OnRouteRecorded releases routing admission once the session and account binding are durable.
+	OnRouteRecorded              func()
 	DelegatedAutoParkIdleMinutes *int
 	DelegatedControllerAccount   string
 	ProjectID                    domain.ProjectID

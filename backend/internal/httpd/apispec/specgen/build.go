@@ -460,6 +460,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersGetProjectResponse":                       "ProjectGetResponse",
 	"DomainRoutePreviewResult":                            "RoutePreviewResult",
 	"DomainRoutePreviewCandidate":                         "RoutePreviewCandidate",
+	"DomainRouteCandidateUsage":                           "RouteCandidateUsage",
 	"DomainSmartRoutingConfig":                            "SmartRoutingConfig",
 	"DomainReviewerRoutingChoice":                         "ReviewerRoutingChoice",
 	"SmartroutingPolicyState":                             "RoutingPolicyState",

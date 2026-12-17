@@ -89,7 +89,7 @@ func TestWorkerRoutingKeepsExplicitStartSettings(t *testing.T) {
 		fast                  bool
 		harness               domain.AgentHarness
 	}{
-		{"without a pin", "", "approved_choice", false, domain.HarnessClaudeCode},
+		{"without a pin", "", "balanced_choice", false, domain.HarnessClaudeCode},
 		{"fast mode", "", "manual_override", true, domain.HarnessCodex},
 		{"auto-compact off", "off", "manual_override", false, domain.HarnessCodex},
 	} {

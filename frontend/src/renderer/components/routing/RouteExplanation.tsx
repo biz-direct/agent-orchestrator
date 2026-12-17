@@ -12,6 +12,7 @@ const REASON_KEYS = {
 	no_eligible_choice: "settings.routing.reason.noEligibleChoice",
 	approved_choice: "settings.routing.reason.approvedChoice",
 	subscription_headroom: "settings.routing.reason.subscriptionHeadroom",
+	balanced_choice: "settings.routing.reason.balancedChoice",
 } as const satisfies Record<RouteDecision["reason"], string>;
 
 const CATEGORY_REASON_KEYS = {
@@ -33,13 +34,14 @@ export function routingCategoryName(id: string, t: TFunction): string {
 /** The routed agent, model and effort, or that none was picked. */
 export function routePickText(decision: RouteDecision, t: TFunction, agentLabel: (harness: string) => string = (id) => id): string {
 	const { candidate, effectiveEffort } = decision;
-	return candidate
-		? t("settings.routing.decision.pick", {
-				agent: agentLabel(candidate.harness),
-				model: candidate.model,
-				effort: effectiveEffort ? formatEffortLabel(effectiveEffort, t) : t("settings.routing.modelDefaultEffort"),
-			})
-		: t("settings.routing.decision.noPick");
+	if (!candidate) return t("settings.routing.decision.noPick");
+	const pick = t("settings.routing.decision.pick", {
+		agent: agentLabel(candidate.harness),
+		model: candidate.model,
+		effort: effectiveEffort ? formatEffortLabel(effectiveEffort, t) : t("settings.routing.modelDefaultEffort"),
+	});
+	const account = candidate.accountName || candidate.accountId;
+	return account ? `${pick} · ${account}` : pick;
 }
 
 /** Why the decision went the way it did, in one or two sentences. */
@@ -54,6 +56,26 @@ export function routeDetailText(decision: RouteDecision): string | undefined {
 	return decision.detail && DETAIL_REASONS.has(decision.reason) ? decision.detail : undefined;
 }
 
+export function RouteCandidateUsage({ decision, agentLabel }: { decision: RouteDecision; agentLabel: (harness: string) => string }) {
+	const { t, i18n } = useTranslation();
+	if (!decision.candidates?.length) return null;
+	const number = new Intl.NumberFormat(i18n.resolvedLanguage, { maximumSignificantDigits: 3 });
+	const percent = new Intl.NumberFormat(i18n.resolvedLanguage, { style: "percent", maximumFractionDigits: 1 });
+	return (
+		<ul className="text-xs text-muted-foreground" aria-label={t("settings.routing.usage.candidates")}>
+			{decision.candidates.map((candidate) => {
+				const label = [agentLabel(candidate.harness), candidate.model, candidate.accountName || candidate.accountId].filter(Boolean).join(" · ");
+				const usage = typeof candidate.remainingPercent !== "number"
+					? t("settings.routing.usage.unknown")
+					: t("settings.routing.usage.remaining", { remaining: percent.format(candidate.remainingPercent / 100), window: candidate.window });
+				return <li key={JSON.stringify([candidate.harness, candidate.model, candidate.accountId])}>
+					{label} · {usage} · {t("settings.routing.usage.live", { workers: candidate.liveWorkers })} · {t("settings.routing.usage.weight", { weight: number.format(candidate.weight) })}
+				</li>;
+			})}
+		</ul>
+	);
+}
+
 export function RouteExplanation({ decision, agentLabel = (id) => id }: { decision: RouteDecision; agentLabel?: (harness: string) => string }) {
 	const { t } = useTranslation();
 	const detail = routeDetailText(decision);
@@ -62,6 +84,7 @@ export function RouteExplanation({ decision, agentLabel = (id) => id }: { decisi
 			<p className="text-sm text-foreground">{routePickText(decision, t, agentLabel)}</p>
 			<p className="text-control text-muted-foreground">{routeReasonText(decision, t)}</p>
 			{detail ? <p className="text-pretty text-xs text-passive">{detail}</p> : null}
+			<RouteCandidateUsage decision={decision} agentLabel={agentLabel} />
 		</div>
 	);
 }

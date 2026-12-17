@@ -3,7 +3,7 @@ import { Route } from "@/components/app-icons";
 import { agentLabel } from "../../lib/agent-options";
 import { cn } from "../../lib/utils";
 import { SettingsOptionMenu } from "../settings/SettingsOptionMenu";
-import { routeDetailText, routePickText, routeReasonText, routingCategoryName } from "./RouteExplanation";
+import { RouteCandidateUsage, routeDetailText, routePickText, routeReasonText, routingCategoryName } from "./RouteExplanation";
 import type { TaskRouting } from "./useTaskRouting";
 
 /** The Smart Routing category a new task asks for. General is the default. */
@@ -74,9 +74,12 @@ export function TaskRoutingNote({ routing, className }: { routing: TaskRouting; 
 				: t(routing.mode === "on" ? "newTask.routing.onDefaults" : "newTask.routing.previewDefaults", { reason });
 	}
 	return (
-		<p role={alert ? "alert" : "status"} data-testid="task-routing-note"
-			className={cn("min-w-0 text-pretty text-xs", alert ? "text-destructive" : "text-muted-foreground", className)}>
-			{text}
-		</p>
+		<div className={cn("min-w-0", className)}>
+			<p role={alert ? "alert" : "status"} data-testid="task-routing-note"
+				className={cn("text-pretty text-xs", alert ? "text-destructive" : "text-muted-foreground")}>
+				{text}
+			</p>
+			{!routing.manual && routing.error === undefined && routing.decision ? <RouteCandidateUsage decision={routing.decision} agentLabel={agentLabel} /> : null}
+		</div>
 	);
 }

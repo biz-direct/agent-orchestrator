@@ -248,9 +248,11 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			return domain.Session{}, 0, 0, err
 		}
 		if s.store != nil {
-			if err := s.routeNewWorker(ctx, project, &cfg); err != nil {
+			releaseRoute, err := s.prepareWorkerRouting(ctx, project, &cfg)
+			if err != nil {
 				return domain.Session{}, 0, 0, err
 			}
+			defer releaseRoute()
 			harness := autoSpawnHarness(cfg, project)
 			launch := cfg
 			launch.Harness = harness

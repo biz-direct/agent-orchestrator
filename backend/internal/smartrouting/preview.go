@@ -21,6 +21,7 @@ type QuotaLookup func(context.Context, domain.AgentHarness) (limits *domain.Agen
 type PreviewSources struct {
 	Catalog       CatalogLookup
 	Quota         QuotaLookup
+	Accounts      func(context.Context, domain.AgentHarness) ([]RoutingAccount, string, error)
 	Now           time.Time
 	WorkerDefault func(context.Context) Choice
 }
@@ -64,7 +65,11 @@ func Preview(ctx context.Context, projectRoot string, input PreviewInput, source
 		out.Reason = "project_defaults"
 		out.Detail = "General has no approved choices; keep the existing worker defaults."
 	default:
-		out, err = previewChoices(ctx, out, plan.Category.Choices, input.EffortHint == "higher", sources)
+		if plan.Category.Selection == SelectionOrdered {
+			out, err = previewChoices(ctx, out, plan.Category.Choices, input.EffortHint == "higher", sources)
+		} else {
+			out, err = balanceChoices(ctx, out, plan.Category.Choices, input.EffortHint == "higher", sources)
+		}
 		if err != nil {
 			return PreviewResult{}, err
 		}

@@ -50,6 +50,7 @@ type CategoryView struct {
 	ID          string   `json:"id"`
 	Description string   `json:"description"`
 	BuiltIn     bool     `json:"builtIn"`
+	Selection   string   `json:"selection,omitempty" enum:"balanced,ordered"`
 	Choices     []Choice `json:"choices"`
 }
 
@@ -58,6 +59,7 @@ type EditInput struct {
 	Action           string    `json:"action" enum:"add,update,remove" description:"add a project category, update a category's description or choices, or remove a project category."`
 	Category         string    `json:"category" description:"Category ID."`
 	Description      *string   `json:"description,omitempty" description:"New guidance for when to use the category. Empty restores a built-in default."`
+	Selection        *string   `json:"selection,omitempty" enum:"balanced,ordered" description:"How to select an approved choice. Balanced is the default."`
 	Choices          *[]Choice `json:"choices,omitempty" description:"Replacement ordered choices. Empty clears a built-in's choices."`
 	ExpectedRevision string    `json:"expectedRevision" description:"Revision from the policy read; a changed file refuses the edit."`
 	DryRun           bool      `json:"dryRun,omitempty" description:"Validate and return the change without writing it."`
@@ -99,7 +101,7 @@ func ReadState(ctx context.Context, projectRoot string) (PolicyState, error) {
 			c.Choices = []Choice{}
 		}
 		state.Categories = append(state.Categories, CategoryView{
-			ID: c.ID, Description: c.Description, BuiltIn: isBuiltIn(c.ID), Choices: c.Choices,
+			ID: c.ID, Description: c.Description, BuiltIn: isBuiltIn(c.ID), Selection: c.selectionMode(), Choices: c.Choices,
 		})
 	}
 	return state, nil
@@ -173,6 +175,9 @@ func validateEditInput(in EditInput) error {
 		return errors.Errorf("%w: invalid category ID %q: use lowercase letters, digits, and hyphens (1–63 characters)", ErrInvalidEdit, in.Category)
 	}
 	builtIn := isBuiltIn(in.Category)
+	if in.Selection != nil && *in.Selection != SelectionBalanced && *in.Selection != SelectionOrdered {
+		return errors.Errorf("%w: selection must be balanced or ordered", ErrInvalidEdit)
+	}
 	switch in.Action {
 	case EditAdd:
 		if builtIn {
@@ -182,15 +187,15 @@ func validateEditInput(in EditInput) error {
 			return errors.Errorf("%w: a new category needs a description and at least one choice", ErrInvalidEdit)
 		}
 	case EditUpdate:
-		if in.Description == nil && in.Choices == nil {
-			return errors.Errorf("%w: update needs a description or choices", ErrInvalidEdit)
+		if in.Description == nil && in.Choices == nil && in.Selection == nil {
+			return errors.Errorf("%w: update needs a description, choices, or selection", ErrInvalidEdit)
 		}
 	case EditRemove:
 		if builtIn {
 			return errors.Errorf("%w: built-in category %q cannot be removed", ErrInvalidEdit, in.Category)
 		}
-		if in.Description != nil || in.Choices != nil {
-			return errors.Errorf("%w: remove takes no description or choices", ErrInvalidEdit)
+		if in.Description != nil || in.Choices != nil || in.Selection != nil {
+			return errors.Errorf("%w: remove takes no description, choices, or selection", ErrInvalidEdit)
 		}
 	default:
 		return errors.Errorf("%w: action must be add, update, or remove", ErrInvalidEdit)
@@ -250,6 +255,9 @@ func applyEdit(before []byte, current Policy, in EditInput) ([]byte, []string, e
 			return nil, nil, errors.Errorf("%w: category %q already exists; use update", ErrInvalidEdit, in.Category)
 		}
 		added := Category{ID: in.Category, Description: strings.TrimSpace(*in.Description), Choices: *in.Choices}
+		if in.Selection != nil {
+			added.Selection = *in.Selection
+		}
 		var item yaml.Node
 		if err := item.Encode(added); err != nil {
 			return nil, nil, errors.Errorf("encode category: %w", err)
@@ -259,6 +267,9 @@ func applyEdit(before []byte, current Policy, in EditInput) ([]byte, []string, e
 		}
 		list.Content = append(list.Content, &item)
 		changes = append(changes, fmt.Sprintf("Added category %q with choices %s.", in.Category, describeChoices(added.Choices)))
+		if added.Selection == SelectionOrdered {
+			changes = append(changes, fmt.Sprintf("Set %q selection to ordered.", in.Category))
+		}
 	case EditUpdate:
 		if !known {
 			return nil, nil, errors.Errorf("%w: category %q does not exist; use add", ErrInvalidEdit, in.Category)
@@ -270,6 +281,14 @@ func applyEdit(before []byte, current Policy, in EditInput) ([]byte, []string, e
 			index = len(list.Content) - 1
 		}
 		item := list.Content[index]
+		if in.Selection != nil && *in.Selection != old.selectionMode() {
+			if *in.Selection == SelectionBalanced {
+				removeKey(item, "selection")
+			} else {
+				setValue(item, "selection", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: *in.Selection})
+			}
+			changes = append(changes, fmt.Sprintf("Changed %q selection from %s to %s.", in.Category, old.selectionMode(), *in.Selection))
+		}
 		if in.Description != nil {
 			description := strings.TrimSpace(*in.Description)
 			if description == "" {

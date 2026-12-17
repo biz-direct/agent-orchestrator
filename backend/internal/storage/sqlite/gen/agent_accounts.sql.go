@@ -173,6 +173,56 @@ func (q *Queries) CancelSessionTurnAutoResume(ctx context.Context, arg CancelSes
 	return err
 }
 
+const countLiveRoutedWorkersByAccount = `-- name: CountLiveRoutedWorkersByAccount :many
+SELECT CAST(COALESCE(a.account_id, '') AS TEXT) AS account_id, COUNT(*) AS live_workers
+FROM sessions s
+LEFT JOIN session_agent_accounts a ON a.session_id = s.id
+    AND a.provider = ?1
+    AND a.bound_at = (
+        SELECT MAX(binding.bound_at) FROM session_agent_accounts binding
+        WHERE binding.session_id = s.id AND binding.provider = a.provider
+    )
+WHERE s.harness = ?2 AND s.kind = 'worker'
+    AND (?1 = '' OR a.account_id IS NOT NULL)
+    AND s.is_terminated = 0 AND s.is_task_preparation = 0
+    AND s.hibernated_at IS NULL AND s.activity_state <> 'exited' AND s.provision_state <> 'failed'
+    AND json_extract(NULLIF(s.routing_decision, ''), '$.applied') = 1
+GROUP BY a.account_id
+`
+
+type CountLiveRoutedWorkersByAccountParams struct {
+	Provider string
+	Harness  domain.AgentHarness
+}
+
+type CountLiveRoutedWorkersByAccountRow struct {
+	AccountID   string
+	LiveWorkers int64
+}
+
+func (q *Queries) CountLiveRoutedWorkersByAccount(ctx context.Context, arg CountLiveRoutedWorkersByAccountParams) ([]CountLiveRoutedWorkersByAccountRow, error) {
+	rows, err := q.db.QueryContext(ctx, countLiveRoutedWorkersByAccount, arg.Provider, arg.Harness)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountLiveRoutedWorkersByAccountRow{}
+	for rows.Next() {
+		var i CountLiveRoutedWorkersByAccountRow
+		if err := rows.Scan(&i.AccountID, &i.LiveWorkers); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createAgentAccount = `-- name: CreateAgentAccount :exec
 INSERT INTO agent_accounts (id, provider, home, email, plan, kind, name, key_hint, color, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

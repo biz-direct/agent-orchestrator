@@ -38539,8 +38539,44 @@ components:
       - ok
       - sessionId
       type: object
+    RouteCandidateUsage:
+      properties:
+        accountId:
+          type: string
+        accountName:
+          type: string
+        harness:
+          type: string
+        liveWorkers:
+          type: integer
+        model:
+          type: string
+        remainingPercent:
+          type:
+          - "null"
+          - number
+        resetsAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        weight:
+          format: double
+          type: number
+        window:
+          type: string
+      required:
+      - harness
+      - model
+      - liveWorkers
+      - weight
+      type: object
     RoutePreviewCandidate:
       properties:
+        accountId:
+          type: string
+        accountName:
+          type: string
         harness:
           type: string
         model:
@@ -38551,8 +38587,14 @@ components:
       type: object
     RoutePreviewResult:
       properties:
+        applied:
+          type: boolean
         candidate:
           $ref: '#/components/schemas/RoutePreviewCandidate'
+        candidates:
+          items:
+            $ref: '#/components/schemas/RouteCandidateUsage'
+          type: array
         category:
           type: string
         categoryReason:
@@ -38575,6 +38617,7 @@ components:
           - no_eligible_choice
           - approved_choice
           - subscription_headroom
+          - balanced_choice
           type: string
       required:
       - reason
@@ -38591,6 +38634,11 @@ components:
         description:
           type: string
         id:
+          type: string
+        selection:
+          enum:
+          - balanced
+          - ordered
           type: string
       required:
       - id
@@ -38644,6 +38692,14 @@ components:
         expectedRevision:
           description: Revision from the policy read; a changed file refuses the edit.
           type: string
+        selection:
+          description: How to select an approved choice. Balanced is the default.
+          enum:
+          - balanced
+          - ordered
+          type:
+          - "null"
+          - string
       required:
       - action
       - category

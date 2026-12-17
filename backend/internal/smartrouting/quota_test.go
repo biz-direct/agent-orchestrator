@@ -227,3 +227,89 @@ func TestPreviewDoesNotRecommendPaidClaudeOverage(t *testing.T) {
 		t.Fatalf("preview = %+v, candidate = %+v, error = %v", got, got.Candidate, err)
 	}
 }
+
+func TestBalancedWorkerStartsFollowHeadroomPerAccount(t *testing.T) {
+	root := t.TempDir()
+	const policy = "version: 1\ncategories: [{id: general, choices: [{harness: codex, model: sol}]}]\n"
+	writePolicy(t, root, policy)
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(5 * time.Hour)
+	accounts := []RoutingAccount{
+		{ID: "small", Limits: &domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{
+			{UsedPercent: 75, ResetsAt: &reset, DurationMinutes: 300},
+		}}},
+		{ID: "large", Limits: &domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{
+			{UsedPercent: 25, ResetsAt: &reset, DurationMinutes: 300},
+		}}},
+	}
+	sources := PreviewSources{
+		Now: now,
+		Catalog: func(context.Context, domain.AgentHarness) (ports.AgentModelCatalog, bool, error) {
+			return ports.AgentModelCatalog{AgentID: "codex", Models: []ports.AgentModelInfo{{ID: "sol"}}}, true, nil
+		},
+		Accounts: func(context.Context, domain.AgentHarness) ([]RoutingAccount, string, error) {
+			return accounts, "", nil
+		},
+	}
+	for i, want := range []string{"large", "large", "small", "large", "large", "large", "small", "large"} {
+		got, err := Preview(t.Context(), root, PreviewInput{}, sources)
+		if err != nil || got.Candidate == nil || got.Candidate.AccountID != want || got.Reason != "balanced_choice" {
+			t.Fatalf("start %d: got %+v (%v), want %s", i, got, err, want)
+		}
+		if len(got.Candidates) != 2 || got.Candidates[0].Weight != 0.25/float64(1+accounts[0].LiveWorkers) ||
+			got.Candidates[1].Weight != 0.75/float64(1+accounts[1].LiveWorkers) {
+			t.Fatalf("start %d weights: %+v", i, got.Candidates)
+		}
+		for j := range accounts {
+			if accounts[j].ID == got.Candidate.AccountID {
+				accounts[j].LiveWorkers++
+			}
+		}
+	}
+	accounts[1].Limits.ReachedScopes = []string{""}
+	accounts[0].Limits.FetchedAt = now.Add(-domain.AgentAccountReadingTTL - time.Second)
+	got, err := Preview(t.Context(), root, PreviewInput{}, sources)
+	if err != nil || got.Candidate == nil || got.Candidate.AccountID != "small" || len(got.Candidates) != 2 ||
+		got.Candidates[0].RemainingPercent != nil || got.Candidates[1].Weight != 0 {
+		t.Fatalf("fresh exhaustion versus an unknown reading: %+v (%v)", got, err)
+	}
+	writePolicy(t, root, strings.Replace(policy, "id: general,", "id: general, selection: ordered,", 1))
+	sources.Accounts = func(context.Context, domain.AgentHarness) ([]RoutingAccount, string, error) {
+		t.Fatal("ordered selection read alternate accounts")
+		return nil, "", nil
+	}
+	got, err = Preview(t.Context(), root, PreviewInput{}, sources)
+	if err != nil || got.Reason != "approved_choice" || got.Candidate == nil || got.Candidate.AccountID != "" {
+		t.Fatalf("ordered decision = %+v (%v)", got, err)
+	}
+}
+
+func TestBalancedQuotaUsesConstrainingApplicableWindow(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(5 * time.Hour)
+	weeklyReset := now.Add(84 * time.Hour)
+	limits := domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{
+		{UsedPercent: 20, ResetsAt: &reset, DurationMinutes: 300},
+		{UsedPercent: 75, ResetsAt: &weeklyReset, DurationMinutes: 7 * 24 * 60, Scope: "opus"},
+		{UsedPercent: 100, ResetsAt: &weeklyReset, DurationMinutes: 7 * 24 * 60, Scope: "sonnet"},
+	}}
+	choice := Choice{Harness: domain.HarnessClaudeCode, Model: "claude-opus"}
+	account := RoutingAccount{ID: "account", Limits: &limits, LiveWorkers: 1}
+	usage := balanceUsage(choice, account, now)
+	if usage.Weight != 0.1875 || usage.RemainingPercent == nil || *usage.RemainingPercent != 25 ||
+		usage.Window != "model-specific weekly window" || !weeklyReset.Equal(*usage.ResetsAt) {
+		t.Fatalf("limiting window = %+v", usage)
+	}
+	limits.ReachedScopes = []string{"opus"}
+	if got := balanceUsage(choice, account, now); got.Weight != 0 || got.RemainingPercent == nil || *got.RemainingPercent != 0 {
+		t.Fatalf("verified exhaustion = %+v", got)
+	}
+	limits.FetchedAt = now.Add(-domain.AgentAccountReadingTTL - time.Nanosecond)
+	if got := balanceUsage(choice, account, now); got.Weight != 0.25 || got.RemainingPercent != nil {
+		t.Fatalf("stale exhaustion = %+v", got)
+	}
+	account.Limits = nil
+	if got := balanceUsage(choice, account, now); got.Weight != 0.25 || got.RemainingPercent != nil {
+		t.Fatalf("unknown usage = %+v", got)
+	}
+}
