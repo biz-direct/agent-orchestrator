@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "@/components/app-icons";
 import type { components } from "../../../api/schema";
 import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
+import { isConcreteModelID, newestClaudeFamilyModel } from "../../lib/agent-model-choices";
 import { apiClient, apiErrorCode } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { AgentModelCombobox } from "../settings/AgentModelCombobox";
@@ -191,6 +192,19 @@ function ReviewBody({ result }: { result: RoutingEditResult }) {
 	</>;
 }
 
+/**
+ * The catalog model a choice should name, so the router can match it by ID.
+ * Claude Code's bare family aliases ("opus", "fable") name no model the
+ * router can match, so they become the newest effort-capable model of that
+ * family. A variant such as "opus[1m]" is its own choice and stays as saved.
+ * An empty model takes the catalog's default.
+ */
+export function routableChoiceModel<T extends { id: string; label: string; isDefault?: boolean; efforts?: string[] }>(harness: string, model: string, models: T[]): T | undefined {
+	const named = model || models.find((entry) => entry.isDefault && isConcreteModelID(entry.id))?.id || "";
+	if (!named) return undefined;
+	return (harness === "claude-code" && !named.includes("[") ? newestClaudeFamilyModel(models, named) : undefined) ?? models.find((entry) => entry.id === named);
+}
+
 function ChoiceRow({ index, count, choice, projectId, agents, onChange, onMove, onRemove }: {
 	index: number;
 	count: number;
@@ -204,7 +218,13 @@ function ChoiceRow({ index, count, choice, projectId, agents, onChange, onMove, 
 	const { t } = useTranslation();
 	const catalog = useQuery({ ...agentModelsQueryOptions(choice.harness, projectId, undefined, true), enabled: choice.harness !== "" });
 	const models = catalog.data?.models ?? [];
-	const efforts = (models.find((model) => model.id === choice.model)?.efforts ?? []).filter((value) => value && value.toLowerCase() !== "default");
+	// Once the catalog is read, an empty model takes the catalog's default and
+	// a Claude alias its concrete model, so the row names what it shows.
+	const routable = catalog.isSuccess && choice.harness ? routableChoiceModel(choice.harness, choice.model, models)?.id : undefined;
+	useEffect(() => {
+		if (routable && routable !== choice.model) onChange({ model: routable });
+	}, [routable, choice.model, onChange]);
+	const efforts = ((choice.model ? routableChoiceModel(choice.harness, choice.model, models) : undefined)?.efforts ?? []).filter((value) => value && value.toLowerCase() !== "default");
 	const known = new Set(efforts);
 	for (const saved of [choice.effort, choice.higherEffort]) if (saved && !known.has(saved)) efforts.push(saved);
 	const effortOptions = [{ value: "", label: t("settings.routing.modelDefaultEffort") }, ...efforts.map((value) => ({ value, label: formatEffortLabel(value, t) }))];
@@ -223,6 +243,8 @@ function ChoiceRow({ index, count, choice, projectId, agents, onChange, onMove, 
 				onChange={(harness) => onChange({ harness, model: "", effort: undefined, higherEffort: undefined })} />
 			<AgentModelCombobox aria-label={`${t("settings.routing.editor.model")} (${position})`} value={choice.model} models={models}
 				agentId={choice.harness} allowCustom customModelEntry="direct" compact refreshing={catalog.isFetching}
+				// A policy choice names its model: picking the catalog's default keeps that model's ID, not "".
+				preserveDefaultSelection
 				emptyLabel={t("settings.routing.editor.pickModel")}
 				onChange={(model) => onChange({ model, effort: undefined, higherEffort: undefined })} onCustom={(model) => onChange({ model })} />
 			<SettingsOptionMenu aria-label={`${t("settings.routing.editor.effort")} (${position})`} value={choice.effort ?? ""} options={effortOptions}
