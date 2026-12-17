@@ -44,12 +44,13 @@ type reviewRun struct {
 	DeliveredAt    *time.Time `json:"deliveredAt,omitempty"`
 	// Worker notice fields mirror domain.ReviewRun: the "review done" message
 	// state and its last failed delivery.
-	WorkerNotice            string     `json:"workerNotice,omitempty"`
-	WorkerNoticeAttempts    int        `json:"workerNoticeAttempts,omitempty"`
-	WorkerNoticeError       string     `json:"workerNoticeError,omitempty"`
-	WorkerNoticeAttemptedAt *time.Time `json:"workerNoticeAttemptedAt,omitempty"`
-	FailureReason           string     `json:"failureReason,omitempty"`
-	CancelledBy             string     `json:"cancelledBy,omitempty"`
+	WorkerNotice            string                     `json:"workerNotice,omitempty"`
+	WorkerNoticeAttempts    int                        `json:"workerNoticeAttempts,omitempty"`
+	WorkerNoticeError       string                     `json:"workerNoticeError,omitempty"`
+	WorkerNoticeAttemptedAt *time.Time                 `json:"workerNoticeAttemptedAt,omitempty"`
+	FailureReason           string                     `json:"failureReason,omitempty"`
+	CancelledBy             string                     `json:"cancelledBy,omitempty"`
+	RoutingDecision         *projectRoutePreviewResult `json:"routingDecision,omitempty"`
 }
 
 type reviewState struct {
@@ -550,6 +551,9 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 		if _, err := fmt.Fprintf(out, "  %s reviewing %s at %s (run %s)\n", run.Harness, run.PRURL, shortReviewSHA(run.TargetSHA), run.ID); err != nil {
 			return err
 		}
+		if err := writeReviewRouting(out, "  ", run.RoutingDecision); err != nil {
+			return err
+		}
 	}
 	switch {
 	case res.AutoInjectEnabled:
@@ -627,6 +631,13 @@ func writeReviewList(cmd *cobra.Command, session string, res listReviewsResponse
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	for _, review := range res.Reviews {
+		if review.LatestRun != nil {
+			if err := writeReviewRouting(out, fmt.Sprintf("#%d ", review.PRNumber), review.LatestRun.RoutingDecision); err != nil {
+				return err
+			}
+		}
+	}
 	// Surface underlying failure details for failed review passes that ended without submitting.
 	for _, review := range res.Reviews {
 		run := review.LatestRun
@@ -664,6 +675,14 @@ func writeReviewList(cmd *cobra.Command, session string, res listReviewsResponse
 		}
 	}
 	return nil
+}
+
+func writeReviewRouting(out io.Writer, prefix string, decision *projectRoutePreviewResult) error {
+	if decision == nil || decision.Candidate == nil {
+		return nil
+	}
+	_, err := fmt.Fprintf(out, "%s%s / %s. %s\n", prefix, decision.Candidate.Harness, decision.Candidate.Model, domain.SanitizeControlChars(decision.Detail))
+	return err
 }
 
 // reviewRunLabel names the latest pass's state, with the daemon's reason code

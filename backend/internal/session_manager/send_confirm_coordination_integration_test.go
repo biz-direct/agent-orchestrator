@@ -48,7 +48,7 @@ func TestSendPiRequiresPromptSubmission(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			st := sqlitetest.MustOpen(t)
-			at := time.Now().UTC().Add(-time.Minute)
+			at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Minute)
 			rec, err := st.CreateSession(ctx, domain.SessionRecord{
 				Kind: domain.KindWorker, Harness: domain.HarnessPi, Mode: domain.SessionModeTUI,
 				CreatedAt: at, UpdatedAt: at, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: at},

@@ -432,6 +432,8 @@ func (c *ReviewsController) submit(w http.ResponseWriter, r *http.Request) {
 
 func writeReviewError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, reviewcore.ErrReviewerRoutingUnavailable):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "REVIEW_ROUTING_UNAVAILABLE", err.Error(), nil)
 	case errors.Is(err, reviewsvc.ErrInvalid):
 		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "unprocessable", "REVIEW_INVALID", err.Error(), nil)
 	case errors.Is(err, reviewsvc.ErrNotFound):

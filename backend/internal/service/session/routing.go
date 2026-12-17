@@ -60,6 +60,13 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 		StartSettingsPinned: cfg.FastMode || cfg.AutoCompactWindow != "",
 		AccountID:           cfg.AgentAccountID,
 	}
+	var fallback domain.AgentHarness
+	if project.Config.Worker.Harness == "" && s.preferredAgent != nil {
+		input.WorkerDefaultHarness = func(ctx context.Context) domain.AgentHarness {
+			fallback = s.pickLaunchableProjectAgent(ctx)
+			return fallback
+		}
+	}
 	decision, err := s.routePreview(ctx, project, input)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -97,6 +104,8 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 		cfg.AgentConfig.Model = choice.Model
 		cfg.AgentConfig.Effort = decision.EffectiveEffort
 		cfg.EffortOverride = true
+	} else if decision.Reason == "project_defaults" && fallback != "" {
+		cfg.Harness = fallback
 	}
 	return nil
 }

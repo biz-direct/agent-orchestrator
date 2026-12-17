@@ -71,7 +71,8 @@ type ProjectConfig struct {
 	// Reviewers names the agent(s) that review a worker's PR when a review is
 	// triggered. It is configured independently of the Worker override; an empty
 	// list falls back to claude-code (see ResolveReviewerHarness).
-	Reviewers []ReviewerConfig `json:"reviewers,omitempty"`
+	Reviewers       []ReviewerConfig        `json:"reviewers,omitempty"`
+	ReviewerRouting []ReviewerRoutingChoice `json:"reviewerRouting,omitempty"`
 	// TrackerIntake controls issue-driven worker spawning. It is opt-in and
 	// read-only toward the tracker in v1: matching issues spawn sessions, but the
 	// tracker is not commented on or transitioned.
@@ -272,6 +273,13 @@ type ReviewerConfig struct {
 	AgentConfig AgentConfig     `json:"agentConfig,omitempty"`
 }
 
+// ReviewerRoutingChoice is an approved native review harness, model, and effort.
+type ReviewerRoutingChoice struct {
+	Harness ReviewerHarness `json:"harness" enum:"codex,claude-code"`
+	Model   string          `json:"model"`
+	Effort  string          `json:"effort,omitempty"`
+}
+
 // FallbackReviewerHarness is the reviewer used when a project configures none
 // and the worker's harness is not itself a supported reviewer.
 const FallbackReviewerHarness = ReviewerClaudeCode
@@ -449,6 +457,9 @@ func (c ProjectConfig) Validate() error {
 			return errors.Errorf("reviewers[%d].agentConfig: %w", i, err)
 		}
 	}
+	if err := c.ValidateReviewerRouting(); err != nil {
+		return err
+	}
 	if err := c.TrackerIntake.Validate(); err != nil {
 		return err
 	}
@@ -467,6 +478,31 @@ func (c ProjectConfig) Validate() error {
 	if c.DefaultCrew != nil {
 		if err := c.DefaultCrew.Validate(); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// ValidateReviewerRouting checks the optional choice pair independently of worker settings.
+func (c ProjectConfig) ValidateReviewerRouting() error {
+	if c.ReviewerRouting != nil {
+		if len(c.ReviewerRouting) != 2 {
+			return errors.New("reviewerRouting: configure exactly two choices")
+		}
+		for i, choice := range c.ReviewerRouting {
+			if choice.Harness != ReviewerCodex && choice.Harness != ReviewerClaudeCode {
+				return errors.Errorf("reviewerRouting[%d].harness: choose codex or claude-code", i)
+			}
+			if choice.Model == "" || choice.Model != strings.TrimSpace(choice.Model) {
+				return errors.Errorf("reviewerRouting[%d].model: provide an exact model ID", i)
+			}
+			if choice.Effort != strings.TrimSpace(choice.Effort) {
+				return errors.Errorf("reviewerRouting[%d].effort: provide an exact effort ID", i)
+			}
+		}
+		primary, alternative := c.ReviewerRouting[0], c.ReviewerRouting[1]
+		if primary.Harness == alternative.Harness && primary.Model == alternative.Model {
+			return errors.New("reviewerRouting: choices must have distinct harness and model combinations")
 		}
 	}
 	return nil

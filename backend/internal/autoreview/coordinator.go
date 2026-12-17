@@ -110,7 +110,11 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		return Result{}, err
 	}
 	harness := effectiveReviewerHarness(session, config)
-	if harness == "" {
+	routed := len(config.ReviewerRouting) != 0 && session.ReviewerHarness == "" && session.ReviewerConfig.IsZero()
+	if routed {
+		harness = ""
+	}
+	if harness == "" && !routed {
 		return Result{Reason: "missing_reviewer_harness"}, nil
 	}
 	prs, err := c.store.ListPRsBySession(ctx, id)
@@ -124,8 +128,9 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 	harnessRuns := make([]domain.ReviewRun, 0, len(runs))
 	hasRunning := reviewcore.HasRunningRun(runs, harness)
 	for _, run := range runs {
-		if run.Harness == harness || run.Harness == "" {
+		if routed || run.Harness == harness || run.Harness == "" {
 			harnessRuns = append(harnessRuns, run)
+			hasRunning = hasRunning || run.Status.IsActive()
 		}
 	}
 	states := reviewcore.PlanAuto(prs, harnessRuns)
@@ -179,7 +184,7 @@ func triggerResultReason(prs []domain.PullRequest, result reviewcore.TriggerResu
 	}
 	runs := make([]domain.ReviewRun, 0, len(result.Runs))
 	for _, run := range result.Runs {
-		if run.Harness == harness || run.Harness == "" {
+		if harness == "" || run.Harness == harness || run.Harness == "" {
 			runs = append(runs, run)
 		}
 	}

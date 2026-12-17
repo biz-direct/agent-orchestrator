@@ -993,7 +993,7 @@ func validateScratchProjectConfig(cfg domain.ProjectConfig) error {
 	if cfg.TrackerIntake.Enabled {
 		return errors.New("scratch projects do not support tracker intake")
 	}
-	if len(cfg.Reviewers) > 0 {
+	if len(cfg.Reviewers) > 0 || len(cfg.ReviewerRouting) > 0 {
 		return errors.New("scratch projects do not support reviewers")
 	}
 	return nil

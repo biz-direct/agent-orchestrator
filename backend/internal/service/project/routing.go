@@ -33,9 +33,20 @@ func (m *Service) PreviewProjectRoute(ctx context.Context, row domain.ProjectRec
 		sources.Quota = func(ctx context.Context, harness domain.AgentHarness) (*domain.AgentAccountLimits, string) {
 			return m.routingQuota(ctx, harness, row.Config.Env)
 		}
-		harness := row.Config.Worker.Harness
-		tuning := sessionmanager.EffectiveSpawnAgentConfig(ports.SpawnConfig{Kind: domain.KindWorker, Harness: harness}, row.Config)
-		sources.WorkerDefault = smartrouting.Choice{Harness: harness, Model: tuning.Model}
+		sources.WorkerDefault = func(ctx context.Context) smartrouting.Choice {
+			harness := row.Config.Worker.Harness
+			if harness == "" {
+				pick := input.WorkerDefaultHarness
+				if pick == nil {
+					pick = m.PreferredAgent
+				}
+				harness = pick(ctx)
+			}
+			config := row.Config
+			config.Worker.Harness = harness
+			tuning := sessionmanager.EffectiveSpawnAgentConfig(ports.SpawnConfig{Kind: domain.KindWorker, Harness: harness}, config)
+			return smartrouting.Choice{Harness: harness, Model: tuning.Model}
+		}
 	}
 	result, err := smartrouting.Preview(ctx, row.Path, input, sources)
 	if err != nil {

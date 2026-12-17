@@ -946,6 +946,7 @@ type ReviewRun struct {
 	CancelRequestedAt       sql.NullTime
 	EndedAt                 sql.NullTime
 	RequesterSessionID      domain.SessionID
+	RoutingDecision         string
 }
 
 type Session struct {

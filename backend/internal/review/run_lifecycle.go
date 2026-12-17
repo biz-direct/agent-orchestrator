@@ -311,7 +311,9 @@ func (e *Engine) revertRelaunch(ctx stdctx.Context, runs []domain.ReviewRun) err
 	var errs []error
 	for _, run := range runs {
 		// Back on the launch that was serving it, with that launch's evidence.
-		if _, err := e.transitionRun(ctx, run, []domain.ReviewRunStatus{domain.ReviewRunLaunching}, domain.ReviewRunRunning, domain.ReviewRunPatch{LaunchID: run.LaunchID, ReviewerModel: &run.ReviewerModel, FirstActivityAt: run.FirstActivityAt}); err != nil {
+		if _, err := e.transitionRun(ctx, run, []domain.ReviewRunStatus{domain.ReviewRunLaunching}, domain.ReviewRunRunning, domain.ReviewRunPatch{
+			LaunchID: run.LaunchID, ReviewerModel: &run.ReviewerModel, RoutingDecision: run.RoutingDecision, FirstActivityAt: run.FirstActivityAt,
+		}); err != nil {
 			errs = append(errs, err)
 		}
 	}

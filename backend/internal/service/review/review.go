@@ -717,6 +717,7 @@ func (s *Service) triggerWithOptions(
 			return reviewcore.TriggerResult{}, err
 		}
 		defer release()
+		opts.CodexAdmitted = true
 	}
 	result, err := s.engineTrigger(ctx, workerID, opts)
 	if err != nil {

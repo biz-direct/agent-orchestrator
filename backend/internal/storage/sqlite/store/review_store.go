@@ -254,6 +254,7 @@ func (s *Store) InsertReviewRun(ctx context.Context, r domain.ReviewRun) error {
 		CreatedAt:          r.CreatedAt,
 		AutoInjectReview:   r.AutoInjectReview,
 		ReviewerModel:      r.ReviewerModel,
+		RoutingDecision:    marshalRoutingDecision(r.RoutingDecision),
 	})
 	if isSQLiteUnique(err) {
 		return errors.Errorf("insert review run for session %s pr %s sha %s: %w", r.SessionID, r.PRURL, r.TargetSHA, domain.ErrDuplicateReviewRun)
@@ -279,6 +280,7 @@ func (s *Store) TransitionReviewRun(ctx context.Context, id string, from []domai
 		GithubReviewID:     p.githubReviewID,
 		AutoInjectReview:   p.autoInjectReview,
 		ReviewerModel:      p.reviewerModel,
+		RoutingDecision:    p.routingDecision,
 		FailureReason:      p.failureReason,
 		CancelledBy:        p.cancelledBy,
 		LaunchID:           p.launchID,
@@ -391,6 +393,7 @@ type reviewRunPatchSQL struct {
 	githubReviewID     sql.NullString
 	autoInjectReview   sql.NullBool
 	reviewerModel      sql.NullString
+	routingDecision    sql.NullString
 	failureReason      string
 	cancelledBy        string
 	launchID           string
@@ -420,6 +423,7 @@ func reviewRunPatchParams(p domain.ReviewRunPatch) reviewRunPatchSQL {
 	}
 	if p.ReviewerModel != nil {
 		out.reviewerModel = sql.NullString{String: *p.ReviewerModel, Valid: true}
+		out.routingDecision = sql.NullString{String: marshalRoutingDecision(p.RoutingDecision), Valid: true}
 	}
 	out.launchingAt = timePtrToNullTime(p.LaunchingAt)
 	out.startedAt = timePtrToNullTime(p.StartedAt)
@@ -735,6 +739,7 @@ func reviewRunFromRow(r gen.ReviewRun) domain.ReviewRun {
 		DeliveredAt:             deliveredAt,
 		AutoInjectReview:        r.AutoInjectReview,
 		ReviewerModel:           r.ReviewerModel,
+		RoutingDecision:         unmarshalRoutingDecision(r.RoutingDecision),
 		WorkerNotice:            reviewWorkerNotice(r.WorkerNotice, r.WorkerNoticeAttempts),
 		WorkerNoticeAttempts:    int(r.WorkerNoticeAttempts),
 		WorkerNoticeError:       r.WorkerNoticeError,

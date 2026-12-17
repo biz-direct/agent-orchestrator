@@ -1,6 +1,6 @@
 # Smart Routing policy
 
-Smart Routing can recommend or select a harness, model, and effort for a new local worker. Review launches do not use the worker policy.
+Smart Routing can recommend or select a harness, model, and effort for a new local worker. Native review has its own optional reviewer pair.
 
 ## Project file
 
@@ -80,3 +80,22 @@ ao project routing-edit my-project remove visual-ui --revision <rev> --dry-run
 - The result lists each change and a unified diff. `--dry-run` shows them without writing. Nothing is committed or pushed; review and commit `.ao/routing.yaml` yourself.
 
 The API is `GET` and `PATCH /api/v1/projects/{id}/routing` (`project.routing` and `project.routing-edit`). Editing needs a `manage` grant for the project, separate from the `operate` grant that launches workers, so an agent token that can start workers cannot change routing. A call that identifies as a worker or another project's session is refused (`ROUTING_EDIT_REQUIRES_USER`); only the project's own orchestrator session may edit at your direction. That check is a guard against agents changing routing on their own through the provided CLI and MCP tools, not a security boundary: the session identity is self-reported, and a local process can still write the file directly. An agent token with only `operate` is the hard limit. Edits do not change global settings, accounts, review gates, or permissions.
+
+## Route native reviews
+
+Add `reviewerRouting` to the existing project config to opt in. Read the config with `ao project get my-project --json`, add the field below to the config object, then pass the complete object to `ao project set-config my-project --config-json`. The first choice is the primary. Omit `effort` to use that model's default, and omit `reviewerRouting` to use the existing fixed reviewer.
+
+```json
+{
+  "reviewerRouting": [
+    {"harness": "codex", "model": "gpt-6.3-astra", "effort": "medium"},
+    {"harness": "claude-code", "model": "opus", "effort": "high"}
+  ]
+}
+```
+
+Use distinct harness/model combinations from the saved local model catalogs. The pair uses the computer's Codex and Claude Code subscription logins, which are the logins native reviews use. Orchestrator keeps the primary when it is eligible and prefers the alternate only when its subscription has verified room. Exhausted included quota, metered credentials, and custom endpoints are ineligible. If neither choice can run, Orchestrator reports why and the review gate stays pending. The pair works independently of the worker routing mode and categories.
+
+`ao review trigger` and `ao review ls` report the reviewer and the reason for its selection. A session reviewer preference or a per-pass override such as `--agent`, `--model`, or `--effort` takes precedence. Automatic review uses one slot per PR head. It can retry an eligible failure with the original reviewer, and `--rerun` explicitly requests another pass.
+
+Each routed pass starts a fresh reviewer so the approved effort and the device credentials checked during selection apply to the launch. An existing reviewer may still carry the effort or credentials from an earlier pass. An API override with `agentConfig.model` set to an empty string uses the provider's default model for that pass, including for fixed reviewers.

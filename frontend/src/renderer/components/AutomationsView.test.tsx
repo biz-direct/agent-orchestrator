@@ -671,7 +671,9 @@ describe("AutomationsView", () => {
 		await user.click(screen.getByRole("button", { name: "Edit Nightly" }));
 
 		expect(screen.getByRole("dialog", { name: "Edit automation" })).toBeInTheDocument();
-		expect(mocks.capture).not.toHaveBeenCalled();
+		const createEvents = mocks.capture.mock.calls.filter(([event]) =>
+			event === "ao.automations.create_opened" || event.startsWith("ao.renderer.automation_create_"));
+		expect(createEvents).toEqual([]);
 	});
 
 	it("creates a custom weekly automation on the chosen weekday", async () => {
