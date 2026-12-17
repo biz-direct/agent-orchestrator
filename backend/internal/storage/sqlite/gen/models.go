@@ -549,6 +549,16 @@ type DeviceAgentAccountIdentity struct {
 	Color     sql.NullString
 }
 
+type IssueChain struct {
+	ID            string
+	ProjectID     string
+	WorkerID      string
+	RetainWorker  bool
+	ReservedIssue int64
+	Pending       bool
+	StateJson     string
+}
+
 type KeptArtifact struct {
 	ID            string
 	SessionID     string

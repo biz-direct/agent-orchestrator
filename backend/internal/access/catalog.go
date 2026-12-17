@@ -60,6 +60,7 @@ func everyProject(id, level, method, path string) Action {
 var catalog = []Action{
 	{ID: "session.list", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/sessions", Project: ProjectQuery, Key: "project"},
 	onSession("session.get", LevelRead, http.MethodGet, ""),
+	onSession("chain.status", LevelRead, http.MethodGet, "/issue-chain"),
 	onSession("session.history", LevelRead, http.MethodGet, "/history"),
 	onSession("session.conversation", LevelRead, http.MethodGet, "/conversation"),
 	onSession("session.artifact-file", LevelRead, http.MethodGet, "/artifact-files/*"),

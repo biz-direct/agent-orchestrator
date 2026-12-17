@@ -28,6 +28,7 @@ import (
 	crewssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/crews"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/issuechain"
 	pipelineruns "github.com/aoagents/agent-orchestrator/backend/internal/service/pipelineruns"
 	pipelinessvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pipelines"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
@@ -435,6 +436,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"PipelinerunsStageOverride":       "PipelineStageOverride",
 	"PipelinerunsStageView":           "PipelineStageView",
 	"PipelinerunsStartInput":          "StartPipelineRequest",
+	"IssuechainStartInput":            "IssueChainStartRequest",
+	"IssuechainControlInput":          "IssueChainControlRequest",
+	"IssuechainStatus":                "IssueChainStatus",
 	"PipelinerunsIntentView":          "PipelineIntentView",
 	"PipelinerunsControlInput":        "PipelineControlRequest",
 	"PipelinerunsControlResult":       "PipelineControlResponse",
@@ -4912,6 +4916,45 @@ func projectOperations() []operation {
 				{http.StatusOK, controllers.ProjectResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/issue-chain", id: "getIssueChain", tag: "sessions",
+			summary:    "Read a worker issue chain",
+			pathParams: []any{controllers.SessionIDParam{}},
+
+			resps: []respUnit{
+				{http.StatusOK, issuechain.Status{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/issue-chain", id: "startIssueChain", tag: "sessions",
+			summary:    "Enable opt-in issue chain handoffs for a GitHub issue worker",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    issuechain.StartInput{},
+			resps: []respUnit{
+				{http.StatusOK, issuechain.Status{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/sessions/{sessionId}/issue-chain", id: "controlIssueChain", tag: "sessions",
+			summary:    "Pause or resume future issue chain handoffs",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    issuechain.ControlInput{},
+			resps: []respUnit{
+				{http.StatusOK, issuechain.Status{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},
 		},
