@@ -1039,8 +1039,12 @@ func (r *Runtime) SendMessage(ctx context.Context, handle ports.RuntimeHandle, m
 			}
 		}
 	}
-	if _, err := r.runForSession(enterCtx, id, sendEnterArgs(id)...); err != nil {
-		return errors.Errorf("tmux runtime: send enter %s: %w", id, err)
+	submit := sendEnterArgs(id)
+	if ports.TerminalSubmitTab(ctx) {
+		submit[len(submit)-1] = "Tab"
+	}
+	if _, err := r.runForSession(enterCtx, id, submit...); err != nil {
+		return errors.Errorf("tmux runtime: submit message %s: %w", id, err)
 	}
 	return nil
 }

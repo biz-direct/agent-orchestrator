@@ -3217,14 +3217,14 @@ func TestHooks_ReviewerPermissionRequestAnswersInsteadOfBlocking(t *testing.T) {
 }
 
 func TestHooksSessionDeliveryPreservesCoordinationOrigin(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessMiniMaxCode} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessMiniMaxCode} {
 		t.Run(string(harness), func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "ao-worker")
 			t.Setenv("AO_RUNTIME_LAUNCH_ID", "launch-1")
 			cfg := setConfigEnv(t)
 			srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
 			writeRunFileFor(t, cfg, srv)
-			payload, _ := json.Marshal(map[string]string{"session_id": "native-1", "prompt": domain.WrapSessionDelivery("session-send:1", "orchestrator direction")})
+			payload, _ := json.Marshal(map[string]string{"session_id": "native-1", "turn_id": "codex-turn-1", "hook_event_name": "UserPromptSubmit", "prompt": domain.WrapSessionDelivery("session-send:1", "orchestrator direction")})
 			_, _, err := executeCLI(t, Deps{In: strings.NewReader(string(payload)), ProcessAlive: func(int) bool { return true }}, "hooks", string(harness), "user-prompt-submit")
 			if err != nil {
 				t.Fatal(err)

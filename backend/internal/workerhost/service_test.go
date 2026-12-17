@@ -36,9 +36,10 @@ type fakeHost struct {
 	sessions []map[string]any
 	events   chan string
 	// failing makes reads of these sessions answer 500.
-	failing map[string]bool
-	sent    []string
-	actions []string
+	failing     map[string]bool
+	sent        []string
+	sendReceipt func(map[string]any) (int, map[string]any)
+	actions     []string
 	// placed lists the calls that carried the worker-placement header.
 	placed         []string
 	autoPark       []string
@@ -500,6 +501,11 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 				return
 			}
 			f.sent = append(f.sent, message)
+			if f.sendReceipt != nil {
+				status, receipt := f.sendReceipt(body)
+				write(w, status, receipt)
+				return
+			}
 			write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": session["id"], "message": message})
 		case "kill":
 			session["isTerminated"], session["status"] = true, "terminated"
@@ -895,6 +901,42 @@ func TestPairNeverReportsARejectedPasswordOutsideTheExchange(t *testing.T) {
 			t.Fatalf("Pair error = %v, want WORKER_HOST_PAIRING_FAILED", err)
 		}
 	})
+}
+
+func TestRemoteTerminalDeliveryReceipt(t *testing.T) {
+	for _, harness := range []string{"codex", "claude-code"} {
+		t.Run(harness, func(t *testing.T) {
+			ctx := t.Context()
+			svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
+			if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword, WorkerLimit: roomy()}); err != nil {
+				t.Fatal(err)
+			}
+			worker, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: harness})
+			if err != nil {
+				t.Fatal(err)
+			}
+			host.mu.Lock()
+			host.sendReceipt = func(body map[string]any) (int, map[string]any) {
+				if body["clientMessageId"] != "stable-send-1" {
+					return http.StatusBadRequest, map[string]any{"code": "WRONG_DELIVERY_ID"}
+				}
+				if body["message"] == "stuck draft" {
+					return http.StatusConflict, map[string]any{"code": "SESSION_DELIVERY_UNCONFIRMED", "message": "check the terminal before resending"}
+				}
+				return http.StatusOK, map[string]any{"ok": true, "queued": true}
+			}
+			host.mu.Unlock()
+			var queued bool
+			in := SendInput{Message: "stuck draft", ClientMessageID: "stable-send-1", Queued: &queued}
+			if err := svc.SendRemoteSession(ctx, worker.ID, in); apiCode(err) != "SESSION_DELIVERY_UNCONFIRMED" || queued {
+				t.Fatalf("stuck remote send = %v, queued=%v", err, queued)
+			}
+			in.Message = "accepted by native queue"
+			if err := svc.SendRemoteSession(ctx, worker.ID, in); err != nil || !queued {
+				t.Fatalf("queued remote send = %v, queued=%v", err, queued)
+			}
+		})
+	}
 }
 
 func TestSpawnClonesOnceUnderAHostNamedProjectThenForwardsSessionCalls(t *testing.T) {

@@ -124,7 +124,7 @@ func (p *Plugin) InspectTerminalSurface(output string) ports.TerminalSurfaceObse
 	}
 	if prompt >= 0 {
 		observation.NativeConversationNotStarted = codexInitialComposer(lines, prompt)
-		if prompt > start && codexActiveStatusLine(lines[prompt-1]) {
+		if codexWorkingAboveComposer(lines[:prompt]) {
 			observation.Work = ports.TerminalSurfaceWorkActive
 			observation.NativeConversationNotStarted = false
 			return observation
@@ -133,6 +133,48 @@ func (p *Plugin) InspectTerminalSurface(output string) ports.TerminalSurfaceObse
 		return observation
 	}
 	return observation
+}
+
+func codexWorkingAboveComposer(rows []string) bool {
+	i := len(rows) - 1
+	for i >= 0 {
+		line := strings.TrimSpace(rows[i])
+		if len([]rune(line)) < 16 || strings.Trim(line, "─") != "" {
+			break
+		}
+		i--
+	}
+	if i < 0 {
+		return false
+	}
+	if codexActiveStatusLine(rows[i]) {
+		return true
+	}
+	for ; i >= 0; i-- {
+		line := strings.TrimSpace(rows[i])
+		switch {
+		case codexQueueHeader(line):
+			return i > 0 && codexActiveStatusLine(rows[i-1])
+		case codexQueueEditHint(line), strings.HasPrefix(line, "↳ "), codexQueueContinuation(rows[i]):
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+func codexQueueHeader(line string) bool {
+	return strings.TrimPrefix(line, "• ") == "Queued follow-up inputs"
+}
+
+func codexQueueEditHint(line string) bool {
+	_, hint, _ := strings.Cut(line, " ")
+	return strings.HasPrefix(hint, "edit last queued")
+}
+
+func codexQueueContinuation(row string) bool {
+	line := strings.TrimSpace(row)
+	return strings.HasPrefix(row, "    ") && !strings.HasPrefix(line, "↳ ") && !codexQueueEditHint(line)
 }
 
 func codexInitialComposer(lines []string, currentPrompt int) bool {
@@ -283,8 +325,7 @@ func terminalLines(output string) []string {
 	raw := terminalui.PlainTerminalLines(output)
 	lines := raw[:0]
 	for _, line := range raw {
-		line = strings.TrimSpace(line)
-		if line != "" {
+		if strings.TrimSpace(line) != "" {
 			lines = append(lines, line)
 		}
 	}
@@ -297,4 +338,40 @@ func codexPickerOptionRow(line string) bool {
 	line = strings.TrimSpace(line)
 	marker, ok := codexPromptMarker(line)
 	return ok && codexNumberedOption(strings.TrimSpace(strings.TrimPrefix(line, marker)))
+}
+
+// InspectTerminalDelivery distinguishes a draft from a Codex queued follow-up.
+func (p *Plugin) InspectTerminalDelivery(output, message string) ports.TerminalDeliveryObservation {
+	surface := p.InspectTerminalSurface(output)
+	result := ports.TerminalDeliveryObservation{Work: surface.Work}
+	if surface.Work != ports.TerminalSurfaceWorkActive && surface.Work != ports.TerminalSurfaceWorkIdle {
+		return result
+	}
+	frame := codexComposerFrame(output)
+	marker := codexLastPromptMarker(frame)
+	result.Draft = surface.Composer == ports.TerminalComposerDraft && terminalui.DeliveryDraftMatches(frame, marker, message)
+	lines := terminalLines(output)
+	inQueue := false
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if codexQueueHeader(line) {
+			inQueue = true
+			continue
+		}
+		text, entry := strings.CutPrefix(line, "↳ ")
+		if !inQueue || !entry {
+			inQueue = false
+			continue
+		}
+		preview := []string{text}
+		for i+1 < len(lines) && codexQueueContinuation(lines[i+1]) {
+			i++
+			preview = append(preview, lines[i])
+		}
+		if terminalui.DeliveryPreviewMatches(preview, message) {
+			result.Queued = true
+			break
+		}
+	}
+	return result
 }

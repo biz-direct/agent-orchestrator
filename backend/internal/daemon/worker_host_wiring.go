@@ -103,7 +103,7 @@ func (o workerHostOrchestrators) DeliverWorkerMessage(ctx context.Context, proje
 		return err
 	}
 	return o.sessions.SendWithOptions(ctx, target.ID, domain.SanitizeControlChars(message.Text), nil,
-		ports.MessageDeliveryOptions{SenderSessionID: string(message.WorkerID)})
+		ports.MessageDeliveryOptions{SenderSessionID: string(message.WorkerID), ClientMessageID: message.ClientMessageID})
 }
 
 // startWorkerHosts builds the worker-host service, carries over hosts paired

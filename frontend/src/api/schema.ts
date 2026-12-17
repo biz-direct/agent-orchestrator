@@ -13085,6 +13085,7 @@ export interface components {
             token?: string;
         };
         RelayMessage: {
+            clientMessageId?: string;
             id: string;
             orchestratorId?: string;
             targetId: string;
@@ -13596,6 +13597,7 @@ export interface components {
         };
         SendSessionMessageRequest: {
             attachment?: components["schemas"]["AttachmentInput"];
+            clientMessageId?: string;
             message: string;
             senderName?: string;
             senderSessionId?: string;
@@ -13604,6 +13606,8 @@ export interface components {
         SendSessionMessageResponse: {
             message: string;
             ok: boolean;
+            /** @description The terminal confirmed the message is on its native follow-up queue. */
+            queued?: boolean;
             sessionId: string;
             /** @description The message was written to the terminal but submission was not yet confirmed. Do not resend automatically. */
             submissionPending?: boolean;

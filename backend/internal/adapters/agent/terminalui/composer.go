@@ -406,3 +406,46 @@ func styledString(line []styledRune) string {
 	}
 	return b.String()
 }
+
+// DeliveryPreviewMatches matches a complete entry or its explicitly ellipsized prefix.
+func DeliveryPreviewMatches(rows []string, message string) bool {
+	message = strings.Join(strings.Fields(message), " ")
+	visible := false
+	for i, row := range rows {
+		line := strings.Join(strings.Fields(row), " ")
+		if line == "" {
+			continue
+		}
+		message = strings.TrimPrefix(message, " ")
+		if remaining, ok := strings.CutPrefix(message, line); ok {
+			message = remaining
+			visible = true
+			continue
+		}
+		prefix, clipped := strings.CutSuffix(line, "…")
+		prefix = strings.TrimSpace(prefix)
+		return i == len(rows)-1 && clipped && (visible || prefix != "") &&
+			len(message) > len(prefix) && strings.HasPrefix(message, prefix)
+	}
+	return visible && message == ""
+}
+
+// DeliveryDraftMatches requires the entire visible composer to match the message.
+func DeliveryDraftMatches(output, marker, message string) bool {
+	lines := styledTerminalLines(output)
+	for i := len(lines) - 1; i >= max(0, len(lines)-composerLookbackLines); i-- {
+		head, ok := strings.CutPrefix(strings.TrimSpace(styledString(lines[i])), marker)
+		if !ok {
+			continue
+		}
+		rows := []string{head}
+		for _, row := range lines[i+1:] {
+			if horizontalRuleWidth(row) > 0 {
+				break
+			}
+			rows = append(rows, styledString(row))
+		}
+		return strings.Join(strings.Fields(strings.Join(rows, "\n")), " ") == strings.Join(strings.Fields(message), " ")
+	}
+	return false
+}

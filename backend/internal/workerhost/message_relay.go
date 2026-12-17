@@ -22,9 +22,10 @@ const messageRelayCapacity = 32
 
 // RelayMessage is a delegated worker's send to a session on its controller.
 type RelayMessage struct {
-	ID       string           `json:"id"`
-	WorkerID domain.SessionID `json:"workerId"`
-	TargetID domain.SessionID `json:"targetId"`
+	ClientMessageID string           `json:"clientMessageId,omitempty"`
+	ID              string           `json:"id"`
+	WorkerID        domain.SessionID `json:"workerId"`
+	TargetID        domain.SessionID `json:"targetId"`
 	// Scoped messages leave TargetID empty so older controllers cannot deliver them without the kind check.
 	OrchestratorID domain.SessionID `json:"orchestratorId,omitempty"`
 	Text           string           `json:"text"`

@@ -646,7 +646,32 @@ func (m runtimeMessenger) Send(ctx context.Context, id domain.SessionID, message
 	if handleID == "" {
 		return errors.Errorf("session %s: %w", id, sessionmanager.ErrIncompleteHandle)
 	}
-	return m.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: handleID}, message)
+	handle := ports.RuntimeHandle{ID: handleID}
+	if rec.Harness == domain.HarnessCodex && ports.TerminalFollowUp(ctx) {
+		active := rec.Activity.State == domain.ActivityActive
+		if m.agents != nil {
+			if agent, ok := m.agents.Agent(rec.Harness); ok {
+				inspector, inspects := agent.(ports.TerminalSurfaceInspector)
+				reader, reads := m.runtime.(ports.StyledTerminalOutputReader)
+				if inspects && reads {
+					if screen, err := reader.GetStyledOutput(ctx, handle, 32); err == nil {
+						switch inspector.InspectTerminalSurface(screen).Work {
+						case ports.TerminalSurfaceWorkActive:
+							active = true
+						case ports.TerminalSurfaceWorkIdle:
+							active = false
+						case ports.TerminalSurfaceWorkBlocked, ports.TerminalSurfaceWorkWaitingInput:
+							return sessionmanager.ErrAwaitingDecision
+						}
+					}
+				}
+			}
+		}
+		if active {
+			ctx = ports.WithTerminalSubmitTab(ctx)
+		}
+	}
+	return m.runtime.SendMessage(ctx, handle, message)
 }
 
 // newSessionMessenger assembles the per-daemon agent messenger. For now, ao

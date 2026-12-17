@@ -758,3 +758,29 @@ type WorkspaceRepoInfo struct {
 	ProjectID    domain.ProjectID
 	RelativePath string
 }
+
+type terminalFollowUpKey struct{}
+
+// WithTerminalFollowUp allows a runtime messenger to choose the harness’s follow-up key.
+func WithTerminalFollowUp(ctx context.Context) context.Context {
+	return context.WithValue(ctx, terminalFollowUpKey{}, true)
+}
+
+// TerminalFollowUp reports whether the caller requested follow-up delivery.
+func TerminalFollowUp(ctx context.Context) bool {
+	followUp, _ := ctx.Value(terminalFollowUpKey{}).(bool)
+	return followUp
+}
+
+type terminalSubmitTabKey struct{}
+
+// WithTerminalSubmitTab selects Tab instead of Enter for the final submit key.
+func WithTerminalSubmitTab(ctx context.Context) context.Context {
+	return context.WithValue(ctx, terminalSubmitTabKey{}, true)
+}
+
+// TerminalSubmitTab reports whether to submit with Tab.
+func TerminalSubmitTab(ctx context.Context) bool {
+	tab, _ := ctx.Value(terminalSubmitTabKey{}).(bool)
+	return tab
+}

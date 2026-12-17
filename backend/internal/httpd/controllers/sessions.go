@@ -2847,6 +2847,12 @@ func (c *SessionsController) sendMessage(w http.ResponseWriter, r *http.Request,
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	if in.ClientMessageID != "" {
+		if _, ok := domain.CoordinationDeliveryID(domain.WrapSessionDelivery(in.ClientMessageID, "")); !ok {
+			envelope.WriteError(w, r, apierr.Invalid("INVALID_CLIENT_MESSAGE_ID", "clientMessageId must be 1-128 letters, digits, colons, underscores, or hyphens", nil))
+			return
+		}
+	}
 	if in.Message == "" {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "MESSAGE_REQUIRED", "Message is required", nil)
 		return
@@ -2904,11 +2910,11 @@ func (c *SessionsController) sendMessage(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	var err error
-	var submissionPending bool
+	var submissionPending, queued bool
 	if sender, ok := c.Svc.(sessionMessageOptionsSender); ok {
 		err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, ports.MessageDeliveryOptions{
 			AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name,
-			SubmissionPending: &submissionPending,
+			SubmissionPending: &submissionPending, Queued: &queued, ClientMessageID: in.ClientMessageID,
 		})
 	} else if in.UserAuthored || in.SenderSessionID != "" || name != "" {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
@@ -2939,7 +2945,7 @@ func (c *SessionsController) sendMessage(w http.ResponseWriter, r *http.Request,
 	if recorder, ok := c.Svc.(UserMessageRecorder); ok {
 		recordUserMessage(r.Context(), recorder, sessionID(r), in.SenderSessionID, false)
 	}
-	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message, SubmissionPending: submissionPending}
+	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message, SubmissionPending: submissionPending, Queued: queued}
 	if rec, getErr := c.Svc.GetRecord(r.Context(), sessionID(r)); getErr == nil {
 		response.URL = sessionLinkURL(c.HostID, rec.ProjectID, rec.ID)
 	}
@@ -2957,7 +2963,7 @@ func (c *SessionsController) relayWorkerSend(w http.ResponseWriter, r *http.Requ
 	if c.MessageRelay == nil || !isWorkerSend(r, in) {
 		return false
 	}
-	relay := workerhost.RelayMessage{WorkerID: domain.SessionID(in.SenderSessionID), Text: message}
+	relay := workerhost.RelayMessage{WorkerID: domain.SessionID(in.SenderSessionID), Text: message, ClientMessageID: in.ClientMessageID}
 	if orchestratorOnly {
 		relay.OrchestratorID = sessionID(r)
 	} else {
