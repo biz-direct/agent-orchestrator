@@ -106,19 +106,17 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 		cfg.RoutingDecision = &decision
 		if s.routingLog != nil {
 			snapshot := decision
-			if setting.Mode == domain.SmartRoutingPreview {
-				preview, err := s.routePreview(ctx, project, smartrouting.PreviewInput{
-					CaptureLog: true, Category: input.Category, SuggestedCategory: input.SuggestedCategory,
-					EffortHint: input.EffortHint, WorkerDefaultHarness: input.WorkerDefaultHarness,
-				})
-				if err == nil {
-					snapshot = preview
-					snapshot.Reason = decision.Reason
-					snapshot.Detail = decision.Detail + " Without pins: " + preview.Detail
-					snapshot.Pins = pins
-				} else {
-					snapshot.Detail += " Could not evaluate the unpinned preview."
-				}
+			preview, err := s.routePreview(ctx, project, smartrouting.PreviewInput{
+				CaptureLog: true, Category: input.Category, SuggestedCategory: input.SuggestedCategory,
+				EffortHint: input.EffortHint, WorkerDefaultHarness: input.WorkerDefaultHarness,
+			})
+			if err == nil {
+				snapshot = preview
+				snapshot.Reason = decision.Reason
+				snapshot.Detail = decision.Detail + " Without pins: " + preview.Detail
+				snapshot.Pins = pins
+			} else {
+				snapshot.Detail += " Could not evaluate the unpinned preview."
 			}
 			s.setRoutingPromptHook(cfg, setting.Mode, parent, input, snapshot)
 		}
