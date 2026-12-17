@@ -333,6 +333,16 @@ func (s *Store) SetSessionBranchState(ctx context.Context, id domain.SessionID, 
 	return rows > 0, nil
 }
 
+// SetTaskPreparationRouting records or clears the routed launch on its hidden row.
+func (s *Store) SetTaskPreparationRouting(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, decision *domain.RoutePreviewResult) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.SetTaskPreparationRouting(ctx, gen.SetTaskPreparationRoutingParams{
+		ID: id, Harness: harness, RoutingDecision: marshalRoutingDecision(decision),
+	})
+	return rows > 0, err
+}
+
 // PromoteTaskPreparation makes a hidden speculative row visible without
 // touching workspace facts that may be published by the preparation goroutine.
 func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID, rec domain.SessionRecord) (bool, error) {

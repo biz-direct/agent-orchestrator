@@ -84,6 +84,7 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 		EffortPinned:        cfg.EffortOverride,
 		StartSettingsPinned: cfg.FastMode || cfg.AutoCompactWindow != "",
 		AccountID:           cfg.AgentAccountID,
+		VerifyLaunchAccount: setting.Mode == domain.SmartRoutingOn,
 	}
 	var fallback domain.AgentHarness
 	if project.Config.Worker.Harness == "" && s.preferredAgent != nil {

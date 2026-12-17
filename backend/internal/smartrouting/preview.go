@@ -17,13 +17,14 @@ type CatalogLookup func(context.Context, domain.AgentHarness) (ports.AgentModelC
 // QuotaLookup returns saved subscription limits or a reason the harness is ineligible.
 type QuotaLookup func(context.Context, domain.AgentHarness) (limits *domain.AgentAccountLimits, unavailable string)
 
-// PreviewSources supplies read-only local observations and the time they are evaluated.
+// PreviewSources supplies saved observations and an optional account check for launches.
 type PreviewSources struct {
-	Catalog       CatalogLookup
-	Quota         QuotaLookup
-	Accounts      func(context.Context, domain.AgentHarness) ([]RoutingAccount, string, error)
-	Now           time.Time
-	WorkerDefault func(context.Context) Choice
+	Catalog         CatalogLookup
+	Quota           QuotaLookup
+	Accounts        func(context.Context, domain.AgentHarness) ([]RoutingAccount, string, error)
+	ValidateAccount func(context.Context, domain.AgentHarness, string) error
+	Now             time.Time
+	WorkerDefault   func(context.Context) Choice
 }
 
 // PreviewInput separates manual pins from category and effort recommendations.
@@ -37,6 +38,7 @@ type PreviewInput struct {
 	EffortPinned         bool
 	StartSettingsPinned  bool
 	AccountID            string
+	VerifyLaunchAccount  bool
 	WorkerDefaultHarness func(context.Context) domain.AgentHarness
 }
 

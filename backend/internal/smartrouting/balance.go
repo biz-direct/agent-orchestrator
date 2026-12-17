@@ -1,13 +1,17 @@
 package smartrouting
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // RoutingAccount supplies a candidate account's saved limits and current load.
@@ -22,8 +26,18 @@ func balanceChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 	accounts := make(map[domain.AgentHarness][]RoutingAccount)
 	catalogs := make(map[domain.AgentHarness]previewCatalog)
 	unavailable := make(map[domain.AgentHarness]string)
+	type accountKey struct {
+		harness domain.AgentHarness
+		id      string
+	}
+	type offer struct {
+		usage  domain.RouteCandidateUsage
+		effort string
+		skip   bool
+	}
+	byAccount := make(map[accountKey]int)
+	var offers []offer
 	var rejected []string
-	bestWeight := 0.0
 	for _, choice := range choices {
 		catalog, checked := catalogs[choice.Harness]
 		if !checked {
@@ -52,13 +66,55 @@ func balanceChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 			continue
 		}
 		for _, account := range accounts[choice.Harness] {
-			usage := balanceUsage(choice, account, sources.Now)
-			out.Candidates = append(out.Candidates, usage)
-			if usage.Weight > bestWeight {
-				bestWeight = usage.Weight
-				out.Candidate = &usage.RoutePreviewCandidate
-				out.EffectiveEffort = effort
+			key := accountKey{harness: choice.Harness, id: account.ID}
+			previous, seen := byAccount[key]
+			if seen && offers[previous].usage.Weight > 0 {
+				continue
 			}
+			usage := balanceUsage(choice, account, sources.Now)
+			if seen {
+				if usage.Weight == 0 {
+					continue
+				}
+				offers[previous].skip = true
+			}
+			byAccount[key] = len(offers)
+			offers = append(offers, offer{usage: usage, effort: effort})
+		}
+	}
+	ranked := make([]int, 0, len(offers))
+	for i, offer := range offers {
+		if !offer.skip && offer.usage.Weight > 0 {
+			ranked = append(ranked, i)
+		}
+	}
+	slices.SortStableFunc(ranked, func(a, b int) int {
+		return cmp.Compare(offers[b].usage.Weight, offers[a].usage.Weight)
+	})
+	for _, index := range ranked {
+		offer := &offers[index]
+		candidate := &offer.usage.RoutePreviewCandidate
+		if validate := sources.ValidateAccount; validate != nil && candidate.AccountID != "" {
+			err := validate(ctx, candidate.Harness, candidate.AccountID)
+			if ctx.Err() != nil {
+				return PreviewResult{}, ctx.Err()
+			}
+			if errors.Is(err, ports.ErrAgentAccountSignedOut) || errors.Is(err, ports.ErrAgentAccountUnknown) {
+				offer.skip = true
+				rejected = append(rejected, fmt.Sprintf("%s / %s: the subscription account is unavailable", candidate.Harness, candidate.Model))
+				continue
+			}
+			if err != nil {
+				return PreviewResult{}, err
+			}
+		}
+		out.Candidate = candidate
+		out.EffectiveEffort = offer.effort
+		break
+	}
+	for _, offer := range offers {
+		if !offer.skip {
+			out.Candidates = append(out.Candidates, offer.usage)
 		}
 	}
 	out.Reason, out.Detail = "balanced_choice", "Picked the highest weight using subscription headroom, reset time, and live routed workers."

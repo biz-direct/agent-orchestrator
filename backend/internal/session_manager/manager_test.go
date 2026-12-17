@@ -395,6 +395,17 @@ func (f *fakeStore) SetSessionProvisionSteps(_ context.Context, id domain.Sessio
 	return nil
 }
 
+func (f *fakeStore) SetTaskPreparationRouting(_ context.Context, id domain.SessionID, harness domain.AgentHarness, decision *domain.RoutePreviewResult) (bool, error) {
+	rec, ok := f.sessions[id]
+	if !ok || !rec.IsTaskPreparation || rec.IsTerminated {
+		return false, nil
+	}
+	rec.Harness = harness
+	rec.Metadata.RoutingDecision = decision
+	f.sessions[id] = rec
+	return true, nil
+}
+
 func (f *fakeStore) PromoteTaskPreparation(_ context.Context, id domain.SessionID, rec domain.SessionRecord) (bool, error) {
 	if f.promoteTaskErr != nil {
 		err := f.promoteTaskErr

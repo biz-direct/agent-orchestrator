@@ -284,6 +284,48 @@ func TestBalancedWorkerStartsFollowHeadroomPerAccount(t *testing.T) {
 	}
 }
 
+func TestBalancedWorkerStartsAcrossHarnessesUseFirstEligibleModel(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(5 * time.Hour)
+	claude, codex := domain.HarnessClaudeCode, domain.HarnessCodex
+	accounts := map[domain.AgentHarness][]RoutingAccount{
+		claude: {{ID: "claude", Limits: &domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{
+			{UsedPercent: 10, ResetsAt: &reset, DurationMinutes: 300},
+			{UsedPercent: 75, ResetsAt: &reset, DurationMinutes: 300, Scope: "opus"},
+		}}}},
+		codex: {{ID: "codex", Limits: &domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{
+			{UsedPercent: 25, ResetsAt: &reset, DurationMinutes: 300},
+		}}}},
+	}
+	choices := []Choice{{Harness: claude, Model: "opus"}, {Harness: codex, Model: "sol"}, {Harness: claude, Model: "sonnet"}}
+	models := map[domain.AgentHarness][]ports.AgentModelInfo{claude: {{ID: "opus"}, {ID: "sonnet"}}, codex: {{ID: "sol"}}}
+	sources := PreviewSources{
+		Now: now,
+		Catalog: func(_ context.Context, harness domain.AgentHarness) (ports.AgentModelCatalog, bool, error) {
+			return ports.AgentModelCatalog{AgentID: string(harness), Models: models[harness]}, true, nil
+		},
+		Accounts: func(_ context.Context, harness domain.AgentHarness) ([]RoutingAccount, string, error) {
+			return accounts[harness], "", nil
+		},
+	}
+	for i, want := range []domain.AgentHarness{codex, codex, claude, codex, codex, codex, claude, codex} {
+		got, err := balanceChoices(t.Context(), PreviewResult{}, choices, false, sources)
+		if err != nil || got.Candidate == nil || got.Candidate.Harness != want {
+			t.Fatalf("start %d = %+v (%v), want %s", i, got, err, want)
+		}
+		if len(got.Candidates) != 2 || got.Candidates[0].Model != "opus" || got.Candidates[0].Weight != 0.25/float64(1+accounts[claude][0].LiveWorkers) ||
+			got.Candidates[1].Model != "sol" || got.Candidates[1].Weight != 0.75/float64(1+accounts[codex][0].LiveWorkers) {
+			t.Fatalf("start %d candidate weights = %+v", i, got.Candidates)
+		}
+		accounts[want][0].LiveWorkers++
+	}
+	accounts[claude][0].Limits.Windows[1].UsedPercent = 100
+	got, err := balanceChoices(t.Context(), PreviewResult{}, choices, false, sources)
+	if err != nil || len(got.Candidates) != 2 || got.Candidate == nil || got.Candidate.Harness != claude || got.Candidate.Model != "sonnet" {
+		t.Fatalf("exhausted first Claude model = %+v (%v), want Sonnet on the same account", got, err)
+	}
+}
+
 func TestBalancedQuotaUsesConstrainingApplicableWindow(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	reset := now.Add(5 * time.Hour)

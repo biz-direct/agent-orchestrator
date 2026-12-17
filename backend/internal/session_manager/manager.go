@@ -435,6 +435,7 @@ type Store interface {
 	SetSessionImportWorkspace(ctx context.Context, id domain.SessionID, expected, next *domain.SessionImportSource, workspace domain.SessionMetadata, now time.Time) (bool, error)
 	SetPreparedImportIdentity(ctx context.Context, id domain.SessionID, expected, next *domain.SessionImportSource, workspace domain.SessionMetadata, now time.Time) (bool, error)
 	SetTaskPreparationBase(ctx context.Context, id domain.SessionID, baseSHA, baseRef string) (bool, error)
+	SetTaskPreparationRouting(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, decision *domain.RoutePreviewResult) (bool, error)
 	PromoteTaskPreparation(ctx context.Context, id domain.SessionID, rec domain.SessionRecord) (bool, error)
 	DeleteTaskPreparation(ctx context.Context, id domain.SessionID) (bool, error)
 }
@@ -1495,7 +1496,20 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAgentAccount, err)
 		}
 	}
-	if prep == nil && cfg.OnRouteRecorded != nil {
+	if cfg.OnRouteRecorded != nil {
+		if prep != nil {
+			recorded, err := m.store.SetTaskPreparationRouting(ctx, id, cfg.Harness, cfg.RoutingDecision)
+			if err != nil || !recorded {
+				cleanupCtx, cancel := spawnRollbackContext(ctx)
+				m.discardClaimedTaskPreparation(cleanupCtx, prep)
+				cancel()
+				if err == nil {
+					err = errors.New("task preparation is no longer available")
+				}
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
+			}
+			prep.routingRecorded = true
+		}
 		cfg.OnRouteRecorded()
 	}
 	// The system prompt embeds the artifact directory path, so the directory
@@ -1598,9 +1612,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				}
 			}
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
-		}
-		if cfg.OnRouteRecorded != nil {
-			cfg.OnRouteRecorded()
 		}
 		// PromoteTaskPreparation does not write the artifact columns and the
 		// full-row UpdateSession leaves them alone, so persist the directory

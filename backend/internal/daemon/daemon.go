@@ -999,6 +999,7 @@ func Run(buildVersion string) (retErr error) {
 		Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent),
 		PreferredAgent: preferredProjectAgent(agentSvc), Telemetry: telemetrySink, Milestones: installMilestones(cfg),
 		Logger: log, GitHubRepos: githubRepos, RoutingCatalog: agentSvc.SavedModelCatalog,
+		RoutingAccountValidator: agentAccountSvc.ValidateAccount,
 		RoutingAccounts: func(ctx context.Context, harness domain.AgentHarness, projectEnv map[string]string) ([]smartrouting.RoutingAccount, string, error) {
 			accounts, reason, err := agentAccountSvc.SavedWorkerRoutingAccounts(ctx, harness, projectEnv, cfg.DataDir)
 			if err != nil || reason != "" || len(accounts) == 0 {
