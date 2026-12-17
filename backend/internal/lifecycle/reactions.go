@@ -491,6 +491,13 @@ func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.Sessi
 // slots. Local sessions keep the merged-only bar, so closing a PR on this
 // computer never ends its worker.
 func (m *Manager) sessionComplete(ctx context.Context, id domain.SessionID) (bool, error) {
+	if chains, ok := m.store.(interface {
+		RetainedIssueChainWorker(context.Context, domain.SessionID) (bool, error)
+	}); ok {
+		if retained, err := chains.RetainedIssueChainWorker(ctx, id); retained || err != nil {
+			return false, err
+		}
+	}
 	prs, err := m.store.ListPRsBySession(ctx, id)
 	if err != nil {
 		return false, err

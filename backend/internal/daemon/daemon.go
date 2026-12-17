@@ -95,6 +95,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/hookprocess"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/issuechain"
 	linkpreviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/linkpreview"
 	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/panes"
@@ -1445,6 +1446,26 @@ func Run(buildVersion string) (retErr error) {
 		}
 		<-pipelineRunSvc.Run(ctx)
 	}()
+	var issueChains *issuechain.Service
+	if chainRuntime, ok := sessMgr.(issueChainRuntime); ok {
+		if github, err := newGitHubSCMProvider(log); err == nil {
+			issueChains = issuechain.New(store, github, issueChainWorkers{store: store, runtime: chainRuntime, sessions: sessionSvc, pipelines: pipelineRunSvc}, issueChainReporter(store, reportCoordinator.Wake))
+			chainDone := make(chan struct{})
+			defer func() {
+				stop()
+				<-chainDone
+			}()
+			go func() {
+				defer close(chainDone)
+				defer sentryobs.RecoverBackground()
+				select {
+				case <-ctx.Done():
+				case <-pipelineReconciled:
+					issueChains.Run(ctx, log)
+				}
+			}()
+		}
+	}
 	agentSvc.WarmCodexAccounts()
 	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, telemetrySink, log)
 	lcStack.automationDone = automationDone
@@ -1601,6 +1622,7 @@ func Run(buildVersion string) (retErr error) {
 		Pipelines:          pipelinessvc.New(store),
 		Crews:              crewRoleService(crewssvc.New(store), store, sessMgr),
 		PipelineRuns:       pipelineRunSvc,
+		IssueChains:        issueChains,
 		ArtifactVersions:   lcStack.ArtifactVersions,
 		HostID:             hostIdentity.HostID,
 		Endpoints:          bs,

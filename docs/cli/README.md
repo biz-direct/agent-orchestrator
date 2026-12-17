@@ -857,6 +857,40 @@ PR actions are available through `ao pr merge` and
 `ao review trigger` (also `execute` and `restart`), `ao review cancel` (also
 `stop`), and `ao review submit`.
 
+### Advance a GitHub issue chain after merges
+
+Auto-advance is off unless you enable it for a worker already assigned to an
+issue. Use the **starting session ID** in all commands, even if the chain uses a
+new worker for each issue:
+
+```sh
+ao chain start my-project-3                        # follow GitHub's blocked-by links
+ao chain start my-project-3 --next 204,205,206      # explicit order instead
+ao chain status my-project-3 --json
+ao chain pause my-project-3
+ao chain resume my-project-3
+```
+
+Start only one chain per starting worker. AO waits for a tracked PR owned by the
+chain worker to merge **and** close the current issue. It checks resolved
+blockers before assigning the next issue. Chains run one ticket at a time in a
+single GitHub repository, and AO never merges a PR. An issue already assigned
+to another live project worker is left alone. An unmerged PR closure or an issue
+closed outside a verified merge stops the chain.
+
+By default AO reuses and, if needed, wakes the same worker. It retains that
+worker during the chain even when merge auto-termination is on. A wake failure
+is retried. If a terminal submission is uncertain, AO checks for the original
+receipt without repasting the prompt. Check chain status and the worker's
+terminal before intervening. AO reports the result and any known context
+compaction or high context usage to the project orchestrator.
+
+Use `--fresh-worker` to start a new local worker for each next issue. It keeps
+the predecessor's resolved harness, model, effort, account, and pipeline
+selection instead of making a new Smart Routing decision. Configure chains on
+the daemon that owns the worker; remote mirrors cannot start chains. A worker
+delegated from another machine can reuse its session on the owning host.
+
 ## Configuration
 
 The CLI and daemon share the same environment-driven config:

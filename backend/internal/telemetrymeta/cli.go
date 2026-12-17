@@ -323,6 +323,11 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao pipeline authorize-repairs": {},
 	"ao pipeline trust":             {},
 	"ao pipeline validate":          {},
+	"ao chain":                      {},
+	"ao chain pause":                {},
+	"ao chain resume":               {},
+	"ao chain start":                {},
+	"ao chain status":               {},
 
 	// Legacy commands observed in PostHog's current billing-period data.
 	"ao handoff":                   {},

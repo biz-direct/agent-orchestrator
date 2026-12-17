@@ -17748,6 +17748,151 @@ paths:
       summary: Acknowledge a failed or recovered interface handoff notice
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/issue-chain:
+    get:
+      operationId: getIssueChain
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssueChainStatus'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Read a worker issue chain
+      tags:
+      - sessions
+    post:
+      operationId: startIssueChain
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssueChainStartRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssueChainStatus'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Enable opt-in issue chain handoffs for a GitHub issue worker
+      tags:
+      - sessions
+    put:
+      operationId: controlIssueChain
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssueChainControlRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssueChainStatus'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Pause or resume future issue chain handoffs
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/kill:
     post:
       operationId: killSession
@@ -34640,6 +34785,50 @@ components:
           type: string
       required:
       - path
+      type: object
+    IssueChainControlRequest:
+      properties:
+        paused:
+          type: boolean
+      required:
+      - paused
+      type: object
+    IssueChainStartRequest:
+      properties:
+        freshWorker:
+          type: boolean
+        next:
+          items:
+            type: integer
+          type: array
+      type: object
+    IssueChainStatus:
+      properties:
+        finished:
+          type: boolean
+        id:
+          type: string
+        issue:
+          type: integer
+        paused:
+          type: boolean
+        pendingIssue:
+          type: integer
+        reason:
+          type: string
+        remaining:
+          items:
+            type: integer
+          type: array
+        workerId:
+          type: string
+      required:
+      - id
+      - workerId
+      - issue
+      - paused
+      - finished
+      - reason
       type: object
     KillReviewResponse:
       properties:

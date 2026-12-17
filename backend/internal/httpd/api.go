@@ -28,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
 	crewssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/crews"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/issuechain"
 	pipelineruns "github.com/aoagents/agent-orchestrator/backend/internal/service/pipelineruns"
 	pipelinessvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pipelines"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
@@ -58,6 +59,7 @@ type APIDeps struct {
 	Pipelines          pipelinessvc.Manager
 	Crews              crewssvc.Manager
 	PipelineRuns       pipelineruns.Manager
+	IssueChains        *issuechain.Service
 	Sessions           controllers.SessionService
 	SessionMoves       controllers.SessionMover
 	ArtifactVersions   controllers.ArtifactVersionService
@@ -229,6 +231,7 @@ type API struct {
 	pipelines     *controllers.PipelinesController
 	crews         *controllers.CrewsController
 	pipelineRuns  *controllers.PipelineRunsController
+	issueChains   controllers.IssueChainsController
 	sessions      *controllers.SessionsController
 	sessionForks  *controllers.SessionForksController
 	automations   *controllers.AutomationsController
@@ -311,6 +314,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		pipelines:    &controllers.PipelinesController{Mgr: deps.Pipelines, Callers: pipelineCallers(deps)},
 		crews:        &controllers.CrewsController{Mgr: deps.Crews, Callers: pipelineCallers(deps)},
 		pipelineRuns: &controllers.PipelineRunsController{Mgr: deps.PipelineRuns, Callers: pipelineCallers(deps)},
+		issueChains:  controllers.IssueChainsController{Service: deps.IssueChains},
 		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks, HostID: deps.HostID},
 		sessions: &controllers.SessionsController{
 			Pipelines:                pipelineSelector(deps.PipelineRuns),
@@ -565,6 +569,7 @@ func (a *API) Register(root chi.Router) {
 			a.pipelines.Register(r)
 			a.crews.Register(r)
 			a.pipelineRuns.Register(r)
+			a.issueChains.Register(r)
 			a.sessions.Register(r)
 			a.sessionForks.Register(r)
 			a.automations.Register(r)
