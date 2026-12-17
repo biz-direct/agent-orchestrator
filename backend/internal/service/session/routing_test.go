@@ -3,6 +3,8 @@ package session
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -216,5 +218,103 @@ func TestWorkerRoutingDoesNotGrantUnrealBypass(t *testing.T) {
 	cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, WorkerRouting: &ports.WorkerRoutingInput{}}
 	if err := svc.routeNewWorker(t.Context(), project, &cfg); spawnCode(err) != "ROUTING_MANUAL_CHOICE_REQUIRED" || cfg.AgentConfig.Permissions != "" || cfg.Harness != "" {
 		t.Fatalf("err = %v, config = %+v", err, cfg)
+	}
+}
+
+func TestRoutingLogFollowsWorkerModeAndDoesNotWaitForInsert(t *testing.T) {
+	for _, tc := range []struct {
+		name, category, suggestion, categorySource string
+		mode                                       domain.SmartRoutingMode
+		pinned                                     bool
+	}{
+		{name: "on", mode: domain.SmartRoutingOn, category: "general", categorySource: "explicit"},
+		{name: "preview", mode: domain.SmartRoutingPreview, suggestion: "general", categorySource: "classified"},
+		{name: "pin", mode: domain.SmartRoutingOn, pinned: true, categorySource: "default"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, st, commander, _ := newBreakerService(t)
+			project := st.projects["mer"]
+			project.Config.Worker.Harness = domain.HarnessCodex
+			project.Config.SmartRouting = &domain.SmartRoutingConfig{Mode: tc.mode}
+			st.projects[project.ID] = project
+
+			now := svc.now()
+			root := t.TempDir()
+			if err := os.Mkdir(filepath.Join(root, ".ao"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, ".ao", "routing.yaml"), []byte("version: 1\ncategories: [{id: general, choices: [{harness: claude-code, model: opus}]}]\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			reset := now.Add(time.Hour)
+			svc.SetRoutePreview(func(ctx context.Context, _ domain.ProjectRecord, in smartrouting.PreviewInput) (domain.RoutePreviewResult, error) {
+				return smartrouting.Preview(ctx, root, in, smartrouting.PreviewSources{
+					Now: now,
+					Catalog: func(context.Context, domain.AgentHarness) (ports.AgentModelCatalog, bool, error) {
+						return ports.AgentModelCatalog{AgentID: "claude-code", Models: []ports.AgentModelInfo{{ID: "opus"}}}, true, nil
+					},
+					Accounts: func(context.Context, domain.AgentHarness) ([]smartrouting.RoutingAccount, string, error) {
+						return []smartrouting.RoutingAccount{{ID: "a", Limits: &domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{
+							{ID: "5h", UsedPercent: 37, ResetsAt: &reset},
+							{ID: "weekly", UsedPercent: 52, ResetsAt: &reset},
+						}}}}, "", nil
+					},
+				})
+			})
+			recorded := make(chan domain.RoutingLogRecord, 1)
+			insertRelease := make(chan struct{})
+			defer close(insertRelease)
+			svc.SetRoutingLog(smartrouting.NewLogSink(t.Context(), func(ctx context.Context, row domain.RoutingLogRecord) error {
+				recorded <- row
+				select {
+				case <-ctx.Done():
+				case <-insertRelease:
+				}
+				return fmt.Errorf("database unavailable")
+			}, slog.New(slog.NewTextHandler(io.Discard, nil))))
+			commander.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {
+				harness := cfg.Harness
+				if harness == "" {
+					harness = project.Config.Worker.Harness
+				}
+				rec := domain.SessionRecord{ID: "mer-9", Kind: domain.KindWorker, ProjectID: "mer", Harness: harness}
+				cfg.OnRoutingPrompt(rec, domain.RoutingLogChoice{RoutePreviewCandidate: domain.RoutePreviewCandidate{Harness: harness}}, "raw worker brief\n")
+				return rec
+			}
+			cfg := manualStart
+			cfg.DisplayName, cfg.IssueID = "Audit routing", "235"
+			cfg.WorkerRouting = &ports.WorkerRoutingInput{Source: "ui", Category: tc.category, SuggestedCategory: tc.suggestion}
+			if tc.pinned {
+				cfg.AgentConfig.Model = "manual-model"
+			}
+			sess, _, _, err := svc.Spawn(t.Context(), cfg)
+			if err != nil || sess.ID != "mer-9" {
+				t.Fatalf("spawn = %q (%v)", sess.ID, err)
+			}
+			select {
+			case row := <-recorded:
+				if row.Mode != tc.mode || row.Source != "ui" || row.CategorySource != tc.categorySource || row.SessionID != sess.ID ||
+					row.TaskName != cfg.DisplayName || row.IssueID != "235" || row.Prompt == nil || *row.Prompt != "raw worker brief\n" {
+					t.Fatalf("decision = %+v", row)
+				}
+				if tc.pinned {
+					if len(row.Pins) != 1 || row.Pins[0] != "model" || row.Chosen != nil {
+						t.Fatalf("manual decision = %+v", row)
+					}
+				} else {
+					wantLaunch := domain.HarnessClaudeCode
+					if tc.mode == domain.SmartRoutingPreview {
+						wantLaunch = domain.HarnessCodex
+					}
+					if row.Chosen == nil || row.Chosen.AccountID != "a" || row.Launch.Harness != wantLaunch ||
+						row.Selection != "balanced" || len(row.Candidates) != 1 || len(row.Candidates[0].Windows) != 2 ||
+						row.Candidates[0].Weight == nil || row.Candidates[0].Windows[1].Freshness != "fresh" {
+						t.Fatalf("routed decision = %+v", row)
+					}
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("routing decision was never queued")
+			}
+		})
 	}
 }

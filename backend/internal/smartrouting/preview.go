@@ -19,6 +19,7 @@ type QuotaLookup func(context.Context, domain.AgentHarness) (limits *domain.Agen
 
 // PreviewSources supplies saved observations and an optional account check for launches.
 type PreviewSources struct {
+	captureLog      bool
 	Catalog         CatalogLookup
 	Quota           QuotaLookup
 	Accounts        func(context.Context, domain.AgentHarness) ([]RoutingAccount, string, error)
@@ -38,6 +39,7 @@ type PreviewInput struct {
 	EffortPinned         bool
 	StartSettingsPinned  bool
 	AccountID            string
+	CaptureLog           bool
 	VerifyLaunchAccount  bool
 	WorkerDefaultHarness func(context.Context) domain.AgentHarness
 }
@@ -53,12 +55,13 @@ func Preview(ctx context.Context, projectRoot string, input PreviewInput, source
 	if input.Harness != "" || input.Model != "" || input.Effort != "" || input.EffortPinned || input.AccountID != "" || input.StartSettingsPinned {
 		return PreviewResult{Reason: "manual_override", Detail: "Manual pins take precedence; no routing candidate was selected."}, nil
 	}
+	sources.captureLog = input.CaptureLog
 	policy, err := Load(ctx, projectRoot)
 	if err != nil {
 		return PreviewResult{}, err
 	}
 	plan := policy.Plan(input.Category, input.SuggestedCategory)
-	out := PreviewResult{Category: plan.Category.ID, CategoryReason: plan.Reason}
+	out := PreviewResult{Category: plan.Category.ID, CategoryReason: plan.Reason, LogSelection: plan.Category.selectionMode()}
 	switch {
 	case plan.Reason == UnknownExplicit:
 		out.Reason = string(UnknownExplicit)
@@ -87,7 +90,16 @@ func Preview(ctx context.Context, projectRoot string, input PreviewInput, source
 			if ctx.Err() != nil {
 				return PreviewResult{}, ctx.Err()
 			}
-			if unavailable == "" && assessQuota(limits, worker, sources.Now).state == quotaHealthy {
+			pressure := assessQuota(limits, worker, sources.Now)
+			if sources.captureLog {
+				row := logCandidate(worker, worker.Effort, (savedQuota{limits: limits}).logAccount(), sources.Now)
+				row.Skipped = unavailable
+				if row.Skipped == "" && pressure.state != quotaHealthy {
+					row.Skipped = pressure.detail()
+				}
+				out.LogCandidates = append(out.LogCandidates, row)
+			}
+			if unavailable == "" && pressure.state == quotaHealthy {
 				out.Reason = "project_defaults"
 				out.Detail += " Keep the existing worker defaults; the default subscription has verified room."
 			}
@@ -106,6 +118,7 @@ func previewChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 	quotas := make(map[domain.AgentHarness]savedQuota)
 	rejected := make([]string, 0, len(choices))
 	var preferred quotaAssessment
+	preferredLog := -1
 	for _, choice := range choices {
 		label := fmt.Sprintf("%s / %s", choice.Harness, choice.Model)
 		catalog, checked := catalogs[choice.Harness]
@@ -120,7 +133,17 @@ func previewChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 		if reason == "" {
 			effort, reason = previewChoice(catalog.snapshot, choice, higher)
 		}
+		record := func(quota savedQuota, skipped string) int {
+			if !sources.captureLog {
+				return -1
+			}
+			row := logCandidate(choice, effort, quota.logAccount(), sources.Now)
+			row.Skipped = skipped
+			out.LogCandidates = append(out.LogCandidates, row)
+			return len(out.LogCandidates) - 1
+		}
 		if reason != "" {
+			record(savedQuota{}, reason)
 			rejected = append(rejected, label+": "+reason)
 			continue
 		}
@@ -133,6 +156,7 @@ func previewChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 			quotas[choice.Harness] = quota
 		}
 		if quota.unavailable != "" {
+			record(quota, quota.unavailable)
 			rejected = append(rejected, label+": "+quota.unavailable)
 			continue
 		}
@@ -140,6 +164,8 @@ func previewChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 		if out.Candidate == nil {
 			out.Candidate = &PreviewCandidate{Harness: choice.Harness, Model: choice.Model}
 			out.EffectiveEffort = effort
+			preferredLog = record(quota, "")
+			out.LogAccountID = quota.logAccount().ID
 			preferred = pressure
 			if pressure.state != quotaConstrained {
 				break
@@ -147,9 +173,15 @@ func previewChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 			continue
 		}
 		if pressure.state != quotaHealthy {
+			record(quota, pressure.detail())
 			rejected = append(rejected, label+": "+pressure.detail())
 			continue
 		}
+		record(quota, "")
+		if preferredLog >= 0 {
+			out.LogCandidates[preferredLog].Skipped = preferred.detail()
+		}
+		out.LogAccountID = quota.logAccount().ID
 		out.Detail = fmt.Sprintf("Preferred %s / %s: %s. Selected the first approved subscription choice with verified room.",
 			out.Candidate.Harness, out.Candidate.Model, preferred.detail())
 		out.Candidate = &PreviewCandidate{Harness: choice.Harness, Model: choice.Model}
@@ -163,6 +195,9 @@ func previewChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 		out.Reason = "no_eligible_choice"
 		out.Detail = "No approved choice could be evaluated as available."
 	case preferred.paidOverage:
+		if preferredLog >= 0 {
+			out.LogCandidates[preferredLog].Skipped = "paid overage is enabled for the exhausted subscription"
+		}
 		out.Candidate, out.EffectiveEffort = nil, ""
 		out.Reason = "no_eligible_choice"
 		out.Detail = "Preferred choice may use paid overage: the " + preferred.window + " is exhausted and no approved alternative has verified room."

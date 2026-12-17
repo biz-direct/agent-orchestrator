@@ -5,7 +5,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { ProjectRoutingSettings } from "./ProjectRoutingSettings";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { getMock, patchMock, putMock } = vi.hoisted(() => ({ getMock: vi.fn(), patchMock: vi.fn(), putMock: vi.fn() }));
+const { getMock, patchMock, putMock, navigateToSession } = vi.hoisted(() => ({ getMock: vi.fn(), patchMock: vi.fn(), putMock: vi.fn(), navigateToSession: vi.fn() }));
+vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => navigateToSession }));
 vi.mock("../lib/api-client", () => ({
 	apiClient: { GET: getMock, PATCH: patchMock, PUT: putMock },
 	apiErrorCode: (error: { code?: string }) => error?.code,
@@ -33,6 +34,7 @@ beforeEach(() => {
 	getMock.mockReset().mockImplementation(async (path: string) => {
 		if (path === "/api/v1/projects/{id}") return { data: { status: "ok", project } };
 		if (path === "/api/v1/projects/{id}/routing") return { data: policy("sha256:a") };
+		if (path === "/api/v1/projects/{id}/routing-log") return { data: { records: [] } };
 		if (path === "/api/v1/projects/{id}/routing/preview") return { data: { category: "general", categoryReason: "general_default", reason: "approved_choice", candidate: { harness: "codex", model: "gpt-6.2-sol" }, detail: "" } };
 		return { data: { models: [] } };
 	});
@@ -224,4 +226,36 @@ it("keeps a saved Claude context variant such as opus[1m] when only the guidance
 	await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/agents/{agent}/models", expect.objectContaining({ params: expect.objectContaining({ path: { agent: "claude-code" } }) })));
 	fireEvent.change(screen.getByLabelText("When to use it"), { target: { value: "Tests first" } });
 	expect(await reviewedChoices()).toEqual([{ harness: "claude-code", model: "opus[1m]" }]);
+});
+
+it("lists the preview pick and loads the exact prompt only when the record is expanded", async () => {
+	const fallback = getMock.getMockImplementation();
+	const record = {
+		id: 12, projectId: "p", sessionId: "p-12", at: "2026-12-17T14:00:00Z", source: "ui",
+		taskName: "Audit account choice", mode: "preview", category: "general", categorySource: "explicit",
+		detail: "Picked the highest weight.", chosen: { harness: "codex", model: "sol" },
+		candidates: [{ harness: "codex", model: "sol", weight: 0.51, freshness: "fresh", windows: [
+			{ id: "weekly", label: "Weekly", usedPercent: 49, freshness: "fresh" },
+		] }],
+	};
+	const prompt = "Raw worker prompt\n  including indentation.";
+	const detail = "/api/v1/projects/{id}/routing-log/{decisionId}";
+	getMock.mockImplementation(async (path: string, ...args: unknown[]) => {
+		if (path === "/api/v1/projects/{id}/routing-log") return { data: { records: [record] } };
+		if (path === detail) return { data: { ...record, prompt } };
+		return fallback?.(path, ...args);
+	});
+	renderPage();
+	const row = await screen.findByRole("button", { name: /Audit account choice.*Preview: would choose Codex · sol.*49% used/ });
+	expect(row).toHaveAttribute("aria-expanded", "false");
+	expect(getMock.mock.calls.some(([path]) => path === detail)).toBe(false);
+	await userEvent.click(row);
+	expect(row).toHaveAttribute("aria-expanded", "true");
+	expect((await screen.findByLabelText("Task prompt")).textContent).toBe(prompt);
+	expect(screen.getByText(/Weight 0.510/)).toBeInTheDocument();
+	expect(screen.getByRole("button", { name: "Copy prompt" })).toBeEnabled();
+	await userEvent.click(screen.getByRole("link", { name: "Open session" }));
+	expect(navigateToSession).toHaveBeenCalledWith("p", "p-12");
+	await userEvent.click(row);
+	expect(screen.queryByLabelText("Task prompt")).not.toBeInTheDocument();
 });

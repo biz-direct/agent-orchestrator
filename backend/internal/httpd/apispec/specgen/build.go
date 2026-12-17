@@ -458,6 +458,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCodexAccountIDParam":                      "CodexAccountIDParam",
 	"ControllersCodexAccountLoginIDParam":                 "CodexAccountLoginIDParam",
 	"ControllersGetProjectResponse":                       "ProjectGetResponse",
+	"DomainRoutingLogRecord":                              "RoutingLogRecord",
+	"DomainRoutingLogChoice":                              "RoutingLogChoice",
+	"DomainRoutingLogCandidate":                           "RoutingLogCandidate",
+	"DomainRoutingLogWindow":                              "RoutingLogWindow",
 	"DomainRoutePreviewResult":                            "RoutePreviewResult",
 	"DomainRoutePreviewCandidate":                         "RoutePreviewCandidate",
 	"DomainRouteCandidateUsage":                           "RouteCandidateUsage",
@@ -4809,6 +4813,25 @@ func projectOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/projects/{id}/routing-log", id: "listProjectRoutingLog", tag: "projects",
+			summary:    "List the newest routing decisions on this computer",
+			pathParams: []any{controllers.ProjectIDParam{}, controllers.RoutingLogQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.RoutingLogResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		}, {
+			method: http.MethodGet, path: "/api/v1/projects/{id}/routing-log/{decisionId}", id: "getProjectRoutingLog", tag: "projects",
+			summary:    "Get one local routing decision, including its task prompt",
+			pathParams: []any{controllers.ProjectIDParam{}, controllers.RoutingLogIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, domain.RoutingLogRecord{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		}, {
 			method: http.MethodGet, path: "/api/v1/projects/{id}/routing", id: "getProjectRoutingPolicy", tag: "projects",
 			summary:    "Read the project's Smart Routing categories and the revision an edit must name",
 			pathParams: []any{controllers.ProjectIDParam{}},

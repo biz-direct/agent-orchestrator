@@ -13,6 +13,7 @@ import { formatEffortLabel } from "./settings/EffortPicker";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { SettingsRow } from "./settings/SettingsRow";
 import { SettingsSection } from "./settings/SettingsSection";
+import { ProjectRoutingLog } from "./routing/ProjectRoutingLog";
 import { RouteExplanation, routingCategoryName, type RouteDecision } from "./routing/RouteExplanation";
 import { RoutingCategoryDialog, type RoutingAgentOption, type RoutingEditResult } from "./routing/RoutingCategoryDialog";
 import { Button } from "./ui/button";
@@ -117,6 +118,8 @@ export function ProjectRoutingSettings({ projectId }: { projectId: string }) {
 			</p> : null}
 
 			{policy.data ? <RoutePreview projectId={projectId} categories={policy.data.categories} revision={policy.data.revision} agentLabel={agentLabel} /> : null}
+
+			<ProjectRoutingLog key={projectId} projectId={projectId} agentLabel={agentLabel} />
 
 			{editing !== undefined && policy.data ? <RoutingCategoryDialog projectId={projectId} revision={policy.data.revision} category={editing} agents={agents}
 				onClose={() => setEditing(undefined)} onStale={refresh}

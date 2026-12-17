@@ -122,6 +122,22 @@ type ProjectIDParam struct {
 	ID string `path:"id" description:"Project identifier (registry key)."`
 }
 
+// RoutingLogQuery filters the project decision export.
+type RoutingLogQuery struct {
+	Limit         int  `query:"limit,omitempty" minimum:"1" maximum:"1000" description:"Newest records to return; defaults to 100."`
+	IncludePrompt bool `query:"includePrompt,omitempty" description:"Include full task prompts in the export."`
+}
+
+// RoutingLogIDParam identifies one decision in a project.
+type RoutingLogIDParam struct {
+	DecisionID int64 `path:"decisionId" minimum:"1" description:"Routing decision identifier."`
+}
+
+// RoutingLogResponse lists the project decisions newest first.
+type RoutingLogResponse struct {
+	Records []domain.RoutingLogRecord `json:"records"`
+}
+
 // RoutePreviewQuery supplies optional Smart Routing inputs.
 type RoutePreviewQuery struct {
 	Category          string `query:"category,omitempty" description:"Explicit category ID; takes precedence over the suggestion."`

@@ -212,7 +212,9 @@ type AgentLimitReading struct {
 // AgentAccountLimits is what the provider's CLI reports about an account's
 // subscription limits. AO never reads the account's token to get it.
 type AgentAccountLimits struct {
-	Windows []AgentAccountLimitWindow `json:"windows"`
+	RoutingStale     bool                      `json:"-"`
+	RoutingAccountID string                    `json:"-"`
+	Windows          []AgentAccountLimitWindow `json:"windows"`
 	// AutoResumeResetsAt is present only when native rolling limits identify an
 	// unambiguous future deadline. Nil does not establish available capacity.
 	AutoResumeResetsAt *time.Time `json:"-"`

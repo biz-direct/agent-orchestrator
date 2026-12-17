@@ -3926,6 +3926,8 @@ func TestReviewerRoutingSelection(t *testing.T) {
 			worker := liveWorker()
 			launcher := &fakeLauncher{handle: "review-mer-1", alive: true}
 			engine := newRoutedReviewEngine(store, worker, prAt("sha1"), launcher, !tc.disabled, func(_ domain.AgentHarness, used float64) float64 { return used }, tc.primary, tc.alternative, tc.alternativeUnavailable)
+			var audit []domain.RoutingLogRecord
+			engine.routingLog = func(record domain.RoutingLogRecord) { audit = append(audit, record) }
 			result, err := engine.TriggerWithOptions(t.Context(), worker.ID, tc.override)
 			if tc.want == "" {
 				if !errors.Is(err, ErrReviewerRoutingUnavailable) || len(store.runs) != 0 || launcher.spawnCount != 0 {
@@ -3940,6 +3942,20 @@ func TestReviewerRoutingSelection(t *testing.T) {
 			if decision := result.Run.RoutingDecision; tc.reason == "" && decision != nil ||
 				tc.reason != "" && (decision == nil || decision.Reason != tc.reason) {
 				t.Fatalf("decision=%+v, want reason %q", decision, tc.reason)
+			}
+			if tc.reason == "" {
+				if len(audit) != 0 {
+					t.Fatalf("unrouted reviewer produced a routing log: %+v", audit)
+				}
+				return
+			}
+			prompt, _ := reviewTexts(launcher.gotSpec)
+			if len(audit) != 1 || audit[0].ReviewRunID != result.Run.ID || audit[0].SessionID != worker.ID ||
+				audit[0].Selection != "ordered" || audit[0].Prompt == nil || *audit[0].Prompt != prompt {
+				t.Fatalf("review routing log = %+v", audit)
+			}
+			if tc.reason == "subscription_headroom" && (len(audit[0].Candidates) != 2 || audit[0].Candidates[0].Skipped == "") {
+				t.Fatalf("review routing log omitted the skipped primary: %+v", audit[0].Candidates)
 			}
 		})
 	}

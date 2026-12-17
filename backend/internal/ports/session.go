@@ -21,6 +21,7 @@ var ErrActivityProjectionContention = errors.New("activity projection contention
 type SpawnConfig struct {
 	WorkerRouting   *WorkerRoutingInput
 	RoutingDecision *domain.RoutePreviewResult
+	OnRoutingPrompt func(domain.SessionRecord, domain.RoutingLogChoice, string)
 	// OnRouteRecorded releases routing admission once the session and account binding are durable.
 	OnRouteRecorded              func()
 	DelegatedAutoParkIdleMinutes *int
@@ -149,6 +150,7 @@ type SpawnConfig struct {
 
 // WorkerRoutingInput is supplied only by interactive local task creation.
 type WorkerRoutingInput struct {
+	Source            string
 	Category          string
 	SuggestedCategory string
 	EffortHint        string

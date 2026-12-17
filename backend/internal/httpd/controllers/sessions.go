@@ -216,6 +216,7 @@ type UsageHookRecorder interface {
 // SessionsController owns the session routes. Nil keeps routes registered but
 // returns OpenAPI-backed 501s.
 type SessionsController struct {
+	RoutingLog domain.RoutingLogSink
 	// Pipelines applies a task's creation-time pipeline selection (explicit or
 	// the project default). Nil leaves every spawn an ordinary worker.
 	Pipelines PipelineSelector
@@ -508,6 +509,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	routing := in.localWorkerRouting(in.Pipeline, r)
 	if routing != nil {
 		routing.DefaultHarness = in.DefaultHarness
+		routing.Source = "cli"
 	}
 	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(workerPlacementContext(r), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, ControllerPlaced: controllerPlaced(r), TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
 		WorkerRouting:                routing,
@@ -538,7 +540,7 @@ func (in WorkerRoutingRequest) localWorkerRouting(pipeline *domain.PipelineSelec
 	if controllerPlaced(r) {
 		return nil
 	}
-	return &ports.WorkerRoutingInput{Category: in.Category, SuggestedCategory: in.SuggestedCategory, EffortHint: in.EffortHint, Pipeline: pipeline}
+	return &ports.WorkerRoutingInput{Source: "ui", Category: in.Category, SuggestedCategory: in.SuggestedCategory, EffortHint: in.EffortHint, Pipeline: pipeline}
 }
 
 // withoutPipelines drops an explicit normal-worker selection in a build that

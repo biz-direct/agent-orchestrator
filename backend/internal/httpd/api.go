@@ -20,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -52,6 +53,8 @@ type APIDeps struct {
 	CodexAccounts      controllers.CodexAccountService
 	AgentAccounts      controllers.AgentAccountService
 	Projects           projectsvc.Manager
+	RoutingLogReader   controllers.RoutingLogReader
+	RoutingLogSink     domain.RoutingLogSink
 	Pipelines          pipelinessvc.Manager
 	Crews              crewssvc.Manager
 	PipelineRuns       pipelineruns.Manager
@@ -303,7 +306,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		codexAccounts: &controllers.CodexAccountsController{Svc: deps.CodexAccounts},
 		agentAccounts: newAgentAccountsController(deps),
 		projects: &controllers.ProjectsController{
-			Mgr: deps.Projects,
+			Mgr: deps.Projects, RoutingLog: deps.RoutingLogReader,
 		},
 		pipelines:    &controllers.PipelinesController{Mgr: deps.Pipelines, Callers: pipelineCallers(deps)},
 		crews:        &controllers.CrewsController{Mgr: deps.Crews, Callers: pipelineCallers(deps)},
@@ -313,6 +316,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			Pipelines:                pipelineSelector(deps.PipelineRuns),
 			Svc:                      deps.Sessions,
 			Remote:                   deps.RemoteSessions,
+			RoutingLog:               deps.RoutingLogSink,
 			MessageRelay:             deps.WorkerMessageRelay,
 			Projects:                 deps.Projects,
 			Activity:                 deps.Activity,

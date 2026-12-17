@@ -422,6 +422,8 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 	defer m.Stop(context.Background())
 
 	blocked := []string{
+		"/api/v1/projects/ao/routing-log?includePrompt=true",
+		"/api/v1/projects/ao/routing-log/123",
 		"/api/v1/awake",
 		"/api/v1/awake/sessions",
 		"/api/v1/awake/settings",

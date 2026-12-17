@@ -23,7 +23,8 @@ import (
 // ProjectsController owns the /projects routes. The controller depends only on
 // projectsvc.Manager; nil keeps routes registered but returns OpenAPI-backed 501s.
 type ProjectsController struct {
-	Mgr projectsvc.Manager
+	Mgr        projectsvc.Manager
+	RoutingLog RoutingLogReader
 }
 
 // Register mounts the project routes on the supplied router.
@@ -38,6 +39,8 @@ func (c *ProjectsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Post("/projects/initialize", c.initialize)
 	r.Get("/projects/{id}", c.get)
 	r.Get("/projects/{id}/routing/preview", c.previewRoute)
+	r.Get("/projects/{id}/routing-log", c.listRoutingLog)
+	r.Get("/projects/{id}/routing-log/{decisionId}", c.getRoutingLog)
 	r.Get("/projects/{id}/routing", c.routingPolicy)
 	r.Patch("/projects/{id}/routing", c.editRoutingPolicy)
 	r.Put("/projects/{id}", c.updateSettings)

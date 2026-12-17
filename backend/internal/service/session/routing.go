@@ -19,6 +19,11 @@ func (s *Service) SetRoutePreview(preview func(context.Context, domain.ProjectRe
 	s.routeAdmission = make(chan struct{}, 1)
 }
 
+// SetRoutingLog wires the best-effort sink before the service starts.
+func (s *Service) SetRoutingLog(sink domain.RoutingLogSink) {
+	s.routingLog = sink
+}
+
 func (s *Service) prepareWorkerRouting(ctx context.Context, project domain.ProjectRecord, cfg *ports.SpawnConfig) (func(), error) {
 	release := func() {}
 	setting := project.Config.SmartRouting
@@ -75,6 +80,7 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 		return apierr.Invalid("INVALID_ROUTING_EFFORT_HINT", "effortHint must be normal or higher", nil)
 	}
 	input := smartrouting.PreviewInput{
+		CaptureLog:          s.routingLog != nil,
 		Category:            strings.TrimSpace(request.Category),
 		SuggestedCategory:   strings.TrimSpace(request.SuggestedCategory),
 		EffortHint:          request.EffortHint,
@@ -109,6 +115,10 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 		decision = domain.RoutePreviewResult{Reason: "no_eligible_choice", Detail: detail}
 	}
 	cfg.RoutingDecision = &decision
+	if s.routingLog != nil {
+		s.setRoutingPromptHook(cfg, setting.Mode, parent, input, decision)
+		cfg.RoutingDecision.LogCandidates = nil
+	}
 	if setting.Mode != domain.SmartRoutingOn || decision.Reason == "manual_override" {
 		return nil
 	}
@@ -140,4 +150,41 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 
 func routingManualChoice(decision domain.RoutePreviewResult) *apierr.Error {
 	return apierr.Conflict("ROUTING_MANUAL_CHOICE_REQUIRED", "Smart Routing cannot start this task automatically. Choose a harness, model, effort, or account to continue.", map[string]any{"routingDecision": decision})
+}
+
+func (s *Service) setRoutingPromptHook(cfg *ports.SpawnConfig, mode domain.SmartRoutingMode, parent domain.SessionID, input smartrouting.PreviewInput, decision domain.RoutePreviewResult) {
+	record := domain.RoutingLogRecord{
+		At: s.now().UTC(), ProjectID: cfg.ProjectID, Source: cfg.WorkerRouting.Source,
+		OrchestratorSessionID: parent, TaskName: cfg.DisplayName, IssueID: cfg.IssueID,
+		Mode: mode, Category: decision.Category, Selection: decision.LogSelection,
+		Candidates: decision.LogCandidates, Reason: decision.Reason, Detail: decision.Detail,
+	}
+	if parent != "" {
+		record.Source = "orchestrator"
+	} else if record.Source == "" {
+		record.Source = "cli"
+	}
+	record.CategorySource = smartrouting.CategorySource(input.Category, input.SuggestedCategory)
+	if record.Category == "" {
+		record.Category = input.Category
+	}
+	if choice := decision.Candidate; choice != nil {
+		record.Chosen = &domain.RoutingLogChoice{RoutePreviewCandidate: *choice, Effort: decision.EffectiveEffort}
+		if record.Chosen.AccountID == "" {
+			record.Chosen.AccountID = decision.LogAccountID
+		}
+	}
+	record.Pins = smartrouting.LogPins(
+		input.Harness != "" && input.Harness != string(cfg.WorkerRouting.DefaultHarness), input.Model != "", input.Effort != "" || input.EffortPinned,
+		input.AccountID != "", cfg.FastMode, cfg.AutoCompactWindow != "",
+	)
+	cfg.OnRoutingPrompt = func(rec domain.SessionRecord, launch domain.RoutingLogChoice, prompt string) {
+		row := record
+		row.SessionID = rec.ID
+		if row.TaskName == "" {
+			row.TaskName = rec.DisplayName
+		}
+		row.Launch, row.Prompt = &launch, &prompt
+		s.routingLog(row)
+	}
 }

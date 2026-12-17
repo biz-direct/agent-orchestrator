@@ -58,14 +58,11 @@ func (s *Service) SavedWorkerRoutingAccounts(ctx context.Context, harness domain
 		if candidate.Name == "" && account.Device() {
 			candidate.Name = "Computer login"
 		}
-		if r := s.cachedReading(account.ID); r != nil && freshRoutingReading(r.at, now) {
-			if r.knownUnusable() || r.identityErr == "" && r.identity.LoggedIn && !r.identity.SignedIn {
-				continue
-			}
-			if r.identityErr == "" && r.identity.SignedIn && r.limitsErr == "" && r.limits != nil && freshRoutingReading(r.limits.FetchedAt, now) {
-				candidate.Limits = r.limits
-			}
+		r := s.cachedReading(account.ID)
+		if r != nil && freshRoutingReading(r.at, now) && (r.knownUnusable() || r.identityErr == "" && r.identity.LoggedIn && !r.identity.SignedIn) {
+			continue
 		}
+		candidate.Limits = routingLimitSnapshot(r, account.ID, now)
 		available = append(available, candidate)
 	}
 	if len(available) == 0 {

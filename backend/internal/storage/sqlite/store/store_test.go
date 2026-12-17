@@ -2995,3 +2995,45 @@ func TestSessionOwnerSkipsTaskPreparationRows(t *testing.T) {
 		t.Fatalf("owner on a task preparation: ok=%v err=%v", ok, err)
 	}
 }
+
+func TestRoutingLogRetentionAndPromptExportAreProjectScoped(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	seedProject(t, s, "routing-a")
+	seedProject(t, s, "routing-b")
+	prompt := "Raw prompt\n  with indentation."
+	at := time.Now().UTC()
+	insert := func(project domain.ProjectID, when time.Time, host string, session domain.SessionID) {
+		t.Helper()
+		err := s.InsertRoutingLog(ctx, domain.RoutingLogRecord{
+			At: when, ProjectID: project, SessionID: session, WorkerHost: host, Prompt: &prompt,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("routing-b", at, "vm", "vm-routing-b-1")
+	insert("routing-b", at, "vm", "vm-routing-b-1")
+	for i := range 1002 {
+		insert("routing-a", at.Add(time.Duration(i)), "", "")
+	}
+	insert("routing-a", at.Add(-time.Second), "", "")
+	rows, err := s.ListRoutingLog(ctx, "routing-a", 1001, false)
+	if err != nil || len(rows) != 1000 {
+		t.Fatalf("retention: got %d decisions (%v)", len(rows), err)
+	}
+	if rows[0].At != at.Add(1001) || rows[999].At != at.Add(2) || rows[0].Prompt != nil {
+		t.Fatalf("unexpected time ordering or prompt leak: first=%+v last=%+v", rows[0], rows[999])
+	}
+	other, err := s.ListRoutingLog(ctx, "routing-b", 1000, true)
+	if err != nil || len(other) != 1 || other[0].Prompt == nil || *other[0].Prompt != prompt {
+		t.Fatalf("project-isolated export = %+v (%v)", other, err)
+	}
+	if _, found, err := s.GetRoutingLog(ctx, "routing-b", rows[0].ID); err != nil || found {
+		t.Fatalf("detail leaked across projects: found=%v, err=%v", found, err)
+	}
+	got, found, err := s.GetRoutingLog(ctx, "routing-a", rows[0].ID)
+	if err != nil || !found || got.Prompt == nil || *got.Prompt != prompt {
+		t.Fatalf("detail = %+v, found=%v, err=%v", got, found, err)
+	}
+}
