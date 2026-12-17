@@ -293,20 +293,25 @@ func (p *Plugin) InspectTerminalDelivery(output, message string) ports.TerminalD
 	if surface.Work != ports.TerminalSurfaceWorkActive && surface.Work != ports.TerminalSurfaceWorkIdle {
 		return result
 	}
-	firstLine := terminalui.DeliveryPreviewLine(message)
 	result.Draft = surface.Composer == ports.TerminalComposerDraft && terminalui.DeliveryDraftMatches(output, "❯", message)
 	lines := terminalui.PlainTerminalLines(output)
-	matching := false
+	preview := make([]string, 0, 1)
 	for _, row := range lines {
 		line := strings.TrimSpace(row)
 		switch {
 		case strings.HasPrefix(line, "❯"):
-			matching = terminalui.DeliveryPromptMatches(line, "❯", firstLine)
+			preview = append(preview[:0], strings.TrimPrefix(line, "❯"))
 		case strings.HasPrefix(line, "⎿"):
-			if matching && (line == "⎿  Queued" || strings.HasPrefix(line, "⎿  Queued · ")) {
+			if (line == "⎿  Queued" || strings.HasPrefix(line, "⎿  Queued · ")) &&
+				terminalui.DeliveryPreviewMatches(preview, message) {
 				result.Queued = true
+				return result
 			}
-			matching = false
+			preview = preview[:0]
+		case len(preview) > 0 && strings.HasPrefix(row, "  "):
+			preview = append(preview, row)
+		case line != "":
+			preview = preview[:0]
 		}
 	}
 	return result

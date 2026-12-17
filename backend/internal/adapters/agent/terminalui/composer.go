@@ -407,16 +407,27 @@ func styledString(line []styledRune) string {
 	return b.String()
 }
 
-// DeliveryPreviewLine is the first message line shown in a queue preview.
-func DeliveryPreviewLine(message string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(message), "\n")
-	return strings.TrimSpace(line)
-}
-
-// DeliveryPromptMatches compares a native preview row with the message’s first line.
-func DeliveryPromptMatches(row, marker, firstLine string) bool {
-	text, ok := strings.CutPrefix(strings.TrimSpace(row), marker)
-	return ok && firstLine != "" && strings.TrimSpace(text) == firstLine
+// DeliveryPreviewMatches matches a complete entry or its explicitly ellipsized prefix.
+func DeliveryPreviewMatches(rows []string, message string) bool {
+	message = strings.Join(strings.Fields(message), " ")
+	visible := false
+	for i, row := range rows {
+		line := strings.Join(strings.Fields(row), " ")
+		if line == "" {
+			continue
+		}
+		message = strings.TrimPrefix(message, " ")
+		if remaining, ok := strings.CutPrefix(message, line); ok {
+			message = remaining
+			visible = true
+			continue
+		}
+		prefix, clipped := strings.CutSuffix(line, "…")
+		prefix = strings.TrimSpace(prefix)
+		return i == len(rows)-1 && clipped && (visible || prefix != "") &&
+			len(message) > len(prefix) && strings.HasPrefix(message, prefix)
+	}
+	return visible && message == ""
 }
 
 // DeliveryDraftMatches requires the entire visible composer to match the message.

@@ -1735,3 +1735,28 @@ func TestErrorOriginStack(t *testing.T) {
 	}
 	errorstest.RequireOriginStack(t, err, "adapters/agent/claudecode")
 }
+
+func TestInspectTerminalDeliveryQueuePreviews(t *testing.T) {
+	const composer = "\n✶ Working… (esc to interrupt)\n────────────────────────────────\n❯\n────────────────────────────────\n"
+	const badge = "\n  ⎿  Queued · ctrl+x ctrl+s to send now\n"
+	for _, tc := range []struct {
+		name, preview, message string
+		queued                 bool
+	}{
+		{"wrapped", "❯ Read the report from the\n  previous run before editing" + badge, "Read the report from the previous run before editing", true},
+		{"hard wrap", "❯ Use the deploymen\n  t-checklist", "Use the deployment-checklist", false},
+		{"hard wrap with queue badge", "❯ Use the deploymen\n  t-checklist" + badge, "Use the deployment-checklist", true},
+		{"truncated", "❯ Read the report from the\n  previous run before edi…" + badge, "Read the report from the previous run before editing", true},
+		{"multiline", "❯ Read the report from the\n  previous run\n  Then post the findings" + badge, "Read the report from the previous run\nThen post the findings", true},
+		{"wrong continuation", "❯ Read the report from the\n  previous run before editing" + badge, "Read the report from the current run before editing", false},
+		{"separate entries", "❯ Read the report" + badge + "❯ Then post the findings" + badge, "Read the report\nThen post the findings", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := New().InspectTerminalDelivery(tc.preview+composer, tc.message)
+			want := ports.TerminalDeliveryObservation{Work: ports.TerminalSurfaceWorkActive, Queued: tc.queued}
+			if got != want {
+				t.Fatalf("InspectTerminalDelivery = %+v, want %+v", got, want)
+			}
+		})
+	}
+}

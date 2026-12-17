@@ -340,6 +340,7 @@ func TestSendConfirmedTerminalDelivery(t *testing.T) {
 				nudge bool
 				hook  bool
 				queue bool
+				human bool
 			}{
 				{name: "fast hook", state: domain.ActivityIdle, hook: true},
 				{name: "exact stuck draft retried", state: domain.ActivityIdle, frame: "draft", nudge: true},
@@ -347,6 +348,7 @@ func TestSendConfirmedTerminalDelivery(t *testing.T) {
 				{name: "approval not answered", state: domain.ActivityIdle, frame: "approval"},
 				{name: "existing turn is not confirmation", state: domain.ActivityActive},
 				{name: "native queue", state: domain.ActivityActive, frame: "queue", queue: true},
+				{name: "wrapped user message queues without hook", state: domain.ActivityActive, frame: "queue", queue: true, human: true},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					ctx := t.Context()
@@ -397,11 +399,15 @@ func TestSendConfirmedTerminalDelivery(t *testing.T) {
 						case "approval":
 							runtime.screen = "Allow this action?\n" + harness.marker + " 1. Yes\n  2. No\n  Press enter to confirm\n"
 						case "queue":
-							first, _, _ := strings.Cut(msg, "\n")
+							if tc.human {
+								msg = strings.Replace(msg, "from the previous", "from the\nprevious", 1)
+							}
 							if harness.id == domain.HarnessCodex {
-								runtime.screen = "• Working (3s • esc to interrupt)\n• Queued follow-up inputs\n  ↳ " + first + "\n  ⇧← edit last queued message\n" + composer("")
+								runtime.screen = "• Working (3s • esc to interrupt)\n• Queued follow-up inputs\n  ↳ " +
+									strings.ReplaceAll(msg, "\n", "\n    ") + "\n    ⇧← edit last queued message\n" + composer("")
 							} else {
-								runtime.screen = "❯ " + msg + "\n  ⎿  Queued · ctrl+x ctrl+s to send now\n\n✶ Computing… (esc to interrupt)\n" + composer("")
+								runtime.screen = "❯ " + strings.ReplaceAll(msg, "\n", "\n  ") +
+									"\n  ⎿  Queued · ctrl+x ctrl+s to send now\n\n✶ Computing… (esc to interrupt)\n" + composer("")
 							}
 						}
 					}}
@@ -410,8 +416,12 @@ func TestSendConfirmedTerminalDelivery(t *testing.T) {
 					m.interfaceTransition = fastComposerProbe
 					m.sendConfirm = sendConfirmConfig{pollInterval: time.Millisecond, attemptDeadline: 30 * time.Millisecond, maxAttempts: 3}
 					var queued bool
-					opts := ports.MessageDeliveryOptions{ClientMessageID: delivery, Queued: &queued}
-					err = m.SendWithOptions(ctx, rec.ID, "read the update", nil, opts)
+					opts := ports.MessageDeliveryOptions{ClientMessageID: delivery, Queued: &queued, AuthoredByUser: tc.human}
+					message := "read the update"
+					if tc.human {
+						message = "read the update from the previous deployment"
+					}
+					err = m.SendWithOptions(ctx, rec.ID, message, nil, opts)
 					wantError := !tc.hook && !tc.nudge && !tc.queue
 					if wantError && !errors.Is(err, ErrDeliveryUnconfirmed) || !wantError && err != nil || queued != tc.queue {
 						t.Fatalf("Send = %v, queued=%v; want unconfirmed=%v, queued=%v", err, queued, wantError, tc.queue)
@@ -422,6 +432,9 @@ func TestSendConfirmedTerminalDelivery(t *testing.T) {
 					}
 					if len(messenger.msgs) != wantWrites || tc.nudge && messenger.msgs[1] != "" {
 						t.Fatalf("unexpected terminal writes: %q", messenger.msgs)
+					}
+					if tc.human {
+						return
 					}
 					if wantError {
 						if err := m.SendWithOptions(ctx, rec.ID, "read the update", nil, opts); !errors.Is(err, ErrDeliveryUnconfirmed) {

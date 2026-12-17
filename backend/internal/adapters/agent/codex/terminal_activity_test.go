@@ -383,3 +383,29 @@ func TestInspectTerminalSurfaceIgnoresWarningsBadgeBelowComposer(t *testing.T) {
 		t.Fatalf("observation = %+v, want real composer text to remain a draft", got)
 	}
 }
+
+func TestInspectTerminalDeliveryQueuePreviews(t *testing.T) {
+	const composer = "────────────────────────────────\n› Ask Codex to do anything\n────────────────────────────────\nmodel · project\n"
+	for _, tc := range []struct {
+		name, preview, message string
+		queued                 bool
+	}{
+		{"wrapped", "  ↳ Read the report from the\n    previous run before editing", "Read the report from the previous run before editing", true},
+		{"truncated with overflow row", "  ↳ Read the report from the\n    previous run before editing\n    and report the findings\n    …", "Read the report from the previous run before editing and report the findings to the team", true},
+		{"truncated inline", "  ↳ Read the report from the\n    previous run before edi…", "Read the report from the previous run before editing", true},
+		{"multiline", "  ↳ Read the report from the\n    previous run\n    Then post the findings", "Read the report from the previous run\nThen post the findings", true},
+		{"wrong continuation", "  ↳ Read the report from the\n    previous run before editing", "Read the report from the current run before editing", false},
+		{"separate entries", "  ↳ Read the report\n  ↳ Then post the findings", "Read the report\nThen post the findings", false},
+		{"exact shorter entry", "  ↳ Read the report", "Read the report and post findings", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frame := "• Working (3s • esc to interrupt)\n\n• Queued follow-up inputs\n" + tc.preview +
+				"\n    ⇧← edit last queued message\n" + composer
+			got := New().InspectTerminalDelivery(frame, tc.message)
+			want := ports.TerminalDeliveryObservation{Work: ports.TerminalSurfaceWorkActive, Queued: tc.queued}
+			if got != want {
+				t.Fatalf("InspectTerminalDelivery = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
