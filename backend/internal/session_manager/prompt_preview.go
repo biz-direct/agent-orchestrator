@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // ErrUnknownPromptRole is returned for a role other than orchestrator or worker.
@@ -213,6 +215,10 @@ func (m *Manager) commitAppliedRules(id domain.SessionID) {
 		return
 	}
 	fingerprint, _ := staged.(string)
+	m.writeAppliedRules(id, fingerprint)
+}
+
+func (m *Manager) writeAppliedRules(id domain.SessionID, fingerprint string) {
 	dir := m.systemPromptDir(id)
 	if dir == "" || id == "" || fingerprint == "" {
 		return
@@ -221,6 +227,128 @@ func (m *Manager) commitAppliedRules(id domain.SessionID) {
 		return
 	}
 	_ = os.WriteFile(filepath.Join(dir, rulesFingerprintFile), []byte(fingerprint+"\n"), 0o600)
+}
+
+// appliedRules reads the rules digest the session's agent last received.
+// known is false when none was ever recorded.
+func (m *Manager) appliedRules(id domain.SessionID) (fingerprint string, known bool) {
+	dir := m.systemPromptDir(id)
+	if dir == "" {
+		return "", false
+	}
+	applied, err := os.ReadFile(filepath.Join(dir, rulesFingerprintFile))
+	if err != nil {
+		return "", false
+	}
+	fingerprint = strings.TrimSpace(string(applied))
+	return fingerprint, fingerprint != ""
+}
+
+// noRulesFingerprint is the digest of a prompt with no user-controlled rules.
+var noRulesFingerprint = rulesFingerprint(nil)
+
+// rulesNoticeBudget bounds one rules-changed notice: waiting for the resumed
+// agent to accept input, then the confirmed send.
+var rulesNoticeBudget = 3 * time.Minute
+
+// takeStagedRules removes the rules digest staged by the last prompt build for
+// id, so the launch that follows does not record it as applied.
+func (m *Manager) takeStagedRules(id domain.SessionID) string {
+	staged, ok := m.pendingRules.LoadAndDelete(id)
+	if !ok {
+		return ""
+	}
+	fingerprint, _ := staged.(string)
+	return fingerprint
+}
+
+// settleResumedRules runs after a launch that resumed the session's stored
+// native conversation, with the rules digest its prompt build staged. Claude
+// Code and Codex keep the system prompt a conversation started with whatever a
+// resume passes (Claude Code pins it in the transcript, Codex records developer
+// instructions once at thread start), so the rebuilt prompt did not reach the
+// agent. When the rules differ from those it last received, the current rules
+// are delivered as an AO notice, and recorded as applied only once that
+// delivery is confirmed. Unchanged rules send nothing.
+func (m *Manager) settleResumedRules(id domain.SessionID, staged string) {
+	if staged == "" {
+		return
+	}
+	applied, known := m.appliedRules(id)
+	if known && applied == staged {
+		return
+	}
+	if !known && staged == noRulesFingerprint {
+		// Nothing recorded and no rules to give: the agent has none to miss.
+		m.writeAppliedRules(id, staged)
+		return
+	}
+	if _, inFlight := m.rulesNotices.LoadOrStore(id, struct{}{}); inFlight {
+		return
+	}
+	m.runInBackground(func() {
+		defer m.rulesNotices.Delete(id)
+		m.deliverRulesNotice(id)
+	})
+}
+
+// deliverRulesNotice sends a resumed session the rules it should follow now,
+// rebuilt at delivery time so a later edit is not lost, and records them as
+// applied after the confirmed send.
+func (m *Manager) deliverRulesNotice(id domain.SessionID) {
+	base := m.backgroundContext
+	if base == nil {
+		base = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(base, rulesNoticeBudget)
+	defer cancel()
+	rec, err := m.getRecord(ctx, id)
+	if err != nil || rec.IsTerminated {
+		return
+	}
+	sections, err := m.buildSystemPromptSections(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat)
+	if err != nil {
+		m.logger.Warn("rules notice: build current rules", "sessionID", id, "error", err)
+		return
+	}
+	fingerprint := rulesFingerprint(sections)
+	if applied, known := m.appliedRules(id); known && applied == fingerprint {
+		return
+	}
+	if err := m.waitForWakeInput(ctx, id); err != nil {
+		m.logger.Warn("rules notice: resumed session not ready", "sessionID", id, "error", err)
+		return
+	}
+	notice := rulesChangedNotice(sections)
+	if err := m.sendWithConfirmationStop(ctx, id, notice, "", ports.MessageDeliveryOptions{InteractionAt: m.clock()}, nil); err != nil {
+		// Not recorded: the session stays stale and the next resume tries again.
+		m.logger.Warn("rules notice: delivery not confirmed", "sessionID", id, "error", err)
+		return
+	}
+	m.writeAppliedRules(id, fingerprint)
+}
+
+// rulesChangedNotice is the AO message that carries the current user-controlled
+// rule layers to a session whose agent still runs an older prompt.
+func rulesChangedNotice(sections []PromptSection) string {
+	var rules []string
+	for _, section := range sections {
+		switch section.Layer {
+		case PromptLayerGlobal, PromptLayerProject, PromptLayerFile:
+			if text := strings.TrimSpace(section.Text); text != "" {
+				rules = append(rules, text)
+			}
+		}
+	}
+	var b strings.Builder
+	b.WriteString("[AO] Your standing rules changed after this conversation started. A resumed conversation keeps the system prompt it began with, so AO delivers the current rules here. ")
+	if len(rules) == 0 {
+		b.WriteString("There are no global or project rules and no rules file now. Disregard any global rules, project rules, or rules file you were given earlier in this conversation; your built-in AO instructions still apply.")
+		return b.String()
+	}
+	b.WriteString("The rules below replace any global rules, project rules, or rules file you were given earlier in this conversation (including none). Follow them from now on; your built-in AO instructions still apply.\n\n")
+	b.WriteString(strings.Join(rules, "\n\n"))
+	return b.String()
 }
 
 func (m *Manager) promptFreshness(ctx context.Context, rec domain.SessionRecord) string {
