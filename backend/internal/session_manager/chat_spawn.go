@@ -723,6 +723,10 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		awakeTarget = &target
 	}
 	var completionErr error
+	// The rules staged for this launch, taken from the first commit when the
+	// provider continued the stored conversation; later controller rebuilds
+	// apply no new prompt.
+	resumedRules, firstReady := "", true
 	if err := m.versionMoveStage(ctx, rec.ID, domain.VersionMoveStarting); err != nil {
 		return RestoreResult{}, err
 	}
@@ -804,6 +808,13 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 			if ws.Branch != "" {
 				metadata.Branch = ws.Branch
 			}
+			// A provider that resumed the stored conversation keeps the prompt it
+			// began with (#245), so its rules are settled by a notice instead.
+			if firstReady && !started.LiveReconnect &&
+				(rec.Metadata.ProviderConversationID == "" || started.ProviderConversationID == rec.Metadata.ProviderConversationID) {
+				resumedRules = m.takeStagedRules(rec.ID)
+			}
+			firstReady = false
 			if freshIfMissing && started.ProviderConversationID != rec.Metadata.ProviderConversationID {
 				// The provider started fresh in place of a conversation it never
 				// persisted. Move the session and its untouched root together.
@@ -874,6 +885,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		// cannot establish that it is safe to put the session back to sleep.
 		return RestoreResult{}, errors.Errorf("%w: load resumed chat after native start: %w", ports.ErrChatRecoveryInconclusive, err)
 	}
+	m.settleResumedRules(rec.ID, resumedRules)
 	// Native continuity: the provider still holds the conversation, so the agent
 	// resumes with its own history rather than a replayed prompt.
 	return RestoreResult{Session: restored, Mode: RestoreModeNative}, nil

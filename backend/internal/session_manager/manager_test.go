@@ -8066,6 +8066,9 @@ func TestRestore_OrchestratorRederivesSystemPrompt(t *testing.T) {
 	dataDir := t.TempDir()
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: dataDir, LookPath: lookPath})
+	// A native restore with rules and no recorded digest delivers a rules
+	// notice in the background; let it finish before the data dir is removed.
+	t.Cleanup(func() { _ = m.WaitBackgroundWorkers(ctx) })
 
 	if _, err := m.RestoreWithMode(ctx, "mer-1"); err != nil {
 		t.Fatal(err)

@@ -497,7 +497,10 @@ type Manager struct {
 	lcm lifecycleRecorder
 	// pendingRules holds, per session, the rules digest of the prompt just built
 	// for a launch. It becomes the applied digest only when that launch succeeds.
-	pendingRules                sync.Map
+	pendingRules sync.Map
+	// rulesNotices marks the sessions with a rules-changed notice in flight,
+	// so a second resume does not deliver the same notice twice.
+	rulesNotices                sync.Map
 	preview                     PreviewLifecycle
 	browser                     BrowserLifecycle
 	browserCapabilities         BrowserCapabilityIssuer
@@ -5110,6 +5113,12 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		m.cleanupSystemPromptDir(rec.ID)
 		return RestoreResult{}, relaunchFailed("record launch", errors.Errorf("%s %s: completed: %w", operation, rec.ID, err))
 	}
+	// A native restore continues the stored conversation, whose agent keeps the
+	// prompt it began with: its rules are settled by a notice once it is up.
+	resumedRules := ""
+	if mode == RestoreModeNative {
+		resumedRules = m.takeStagedRules(rec.ID)
+	}
 	m.commitAppliedRules(rec.ID)
 	if initialization != nil {
 		if err := m.initializeNativeRestore(ctx, rec, handle, launchID, initialization); err != nil {
@@ -5155,6 +5164,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		}
 	}
 	commitComputerLogin(ctx)
+	m.settleResumedRules(rec.ID, resumedRules)
 	return RestoreResult{Session: updated, Mode: mode}, nil
 }
 
