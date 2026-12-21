@@ -749,9 +749,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the account a session uses per provider */
+        /** Read the account a session uses per provider; for a remote worker, read from its server */
         get: operations["getSessionAgentAccounts"];
-        /** Start moving a session to another account through the durable controller handoff */
+        /** Start moving a session to another account through the durable controller handoff; a remote worker moves to one of its server's accounts, and one the server lacks is refused with WORKER_HOST_ACCOUNT_NOT_ON_SERVER */
         put: operations["switchSessionAgentAccount"];
         post?: never;
         delete?: never;
@@ -18778,8 +18778,35 @@ export interface operations {
                     "application/json": components["schemas"]["SessionAgentAccountsResponse"];
                 };
             };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18843,6 +18870,15 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -37839,6 +37875,15 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

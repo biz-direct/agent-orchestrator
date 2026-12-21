@@ -50,15 +50,25 @@ func newAccountServer(t *testing.T, final string) (*httptest.Server, *accountSer
 			_, _ = io.WriteString(w, accounts)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/demo-1":
 			_, _ = io.WriteString(w, `{"session":`+sessionJSON("demo-1", "demo", "worker", "idle", false)+`}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/vm-app-1":
+			remote := sessionJSON("vm-app-1", "demo", "worker", "idle", false)
+			_, _ = io.WriteString(w, `{"session":{"workerHost":{"name":"vm","state":"connected"},`+remote[1:]+`}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/agents/accounts/sessions/vm-app-1":
+			_, _ = io.WriteString(w, `{"codex":"server-main"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/ghost":
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"error":"not_found","code":"SESSION_NOT_FOUND","message":"Unknown session"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/agents/accounts/sessions/demo-1":
 			_, _ = io.WriteString(w, `{"claude":"work","codex":"device-codex"}`)
-		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/agents/accounts/sessions/demo-1":
+		case r.Method == http.MethodPut && (r.URL.Path == "/api/v1/agents/accounts/sessions/demo-1" || r.URL.Path == "/api/v1/agents/accounts/sessions/vm-app-1"):
 			var req switchSessionAccountRequest
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if req.AccountID == "Spare" {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, `{"error":"conflict","code":"WORKER_HOST_ACCOUNT_NOT_ON_SERVER","message":"Server vm has no account Spare. Add it to the server first: ao worker-host account add vm --account Spare, or in Settings → Accounts with Add to server."}`)
 				return
 			}
 			state.mu.Lock()
@@ -66,7 +76,7 @@ func newAccountServer(t *testing.T, final string) (*httptest.Server, *accountSer
 			state.mu.Unlock()
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-1","transition":{"id":"t-1","phase":"requested","targetAccountId":`+jsonQuote(req.AccountID)+`}}`)
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/demo-1/interface-transition":
+		case r.Method == http.MethodGet && (r.URL.Path == "/api/v1/sessions/demo-1/interface-transition" || r.URL.Path == "/api/v1/sessions/vm-app-1/interface-transition"):
 			state.mu.Lock()
 			state.polls++
 			id, phase := "t-1", "draining"
@@ -255,5 +265,45 @@ func TestAccountSwitchWaitStopsWhenSuperseded(t *testing.T) {
 	}
 	if state.polls != 2 {
 		t.Fatalf("polled %d times, want 2", state.polls)
+	}
+}
+
+// A remote worker's id goes to the same routes, which the daemon relays to
+// its server; show names the server whose account ids these are.
+func TestAccountShowNamesTheServerOfARemoteWorker(t *testing.T) {
+	out, _, err := runAccountCLI(t, "completed", "account", "show", "vm-app-1")
+	if err != nil {
+		t.Fatalf("account show: %v", err)
+	}
+	if out != "server: vm (accounts on the server: ao worker-host account ls vm)\nclaude-code: -\ncodex: server-main\nagy: -\n" {
+		t.Fatalf("unexpected output:\n%q", out)
+	}
+	out, _, err = runAccountCLI(t, "completed", "account", "show", "vm-app-1", "--json")
+	if err != nil || !strings.Contains(out, `"server": "vm"`) || !strings.Contains(out, `"codex": "server-main"`) {
+		t.Fatalf("account show --json: %q, %v", out, err)
+	}
+}
+
+func TestAccountSwitchWaitsForARemoteWorker(t *testing.T) {
+	old := accountSwitchPoll
+	accountSwitchPoll = time.Millisecond
+	t.Cleanup(func() { accountSwitchPoll = old })
+
+	out, state, err := runAccountCLI(t, "completed", "account", "switch", "vm-app-1", "server-work", "--wait")
+	if err != nil || !strings.Contains(out, "moved vm-app-1 to server-work") || state.polls != 2 {
+		t.Fatalf("remote switch --wait: %q after %d polls, %v", out, state.polls, err)
+	}
+	if want := "GET /api/v1/sessions/vm-app-1/interface-transition"; state.requests[len(state.requests)-1] != want {
+		t.Fatalf("waiting must read the remote worker's handoff: %v", state.requests)
+	}
+}
+
+func TestAccountSwitchOfARemoteWorkerToAMacOnlyAccountOffersAddToServer(t *testing.T) {
+	_, state, err := runAccountCLI(t, "completed", "account", "switch", "vm-app-1", "Spare", "--wait")
+	if err == nil || !strings.Contains(err.Error(), "ao worker-host account add vm --account Spare") {
+		t.Fatalf("switch to a Mac-only account: %v", err)
+	}
+	if state.polls != 0 {
+		t.Fatalf("a refused switch must not wait: %d polls", state.polls)
 	}
 }

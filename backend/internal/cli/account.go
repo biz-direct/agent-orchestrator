@@ -38,6 +38,8 @@ type sessionAgentAccounts struct {
 	Claude string `json:"claude,omitempty"`
 	Codex  string `json:"codex,omitempty"`
 	Agy    string `json:"agy,omitempty"`
+	// Server names the worker server a remote worker runs on; its account ids are that server's.
+	Server string `json:"server,omitempty"`
 }
 
 type switchSessionAccountRequest struct {
@@ -253,17 +255,26 @@ func newAccountShowCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, err := ctx.fetchScopedSession(cmd.Context(), sessionID, ""); err != nil {
+			session, err := ctx.fetchScopedSession(cmd.Context(), sessionID, "")
+			if err != nil {
 				return err
 			}
 			var res sessionAgentAccounts
 			if err := ctx.getJSON(cmd.Context(), "agents/accounts/sessions/"+url.PathEscape(sessionID), &res); err != nil {
 				return err
 			}
+			if session.WorkerHost != nil {
+				res.Server = session.WorkerHost.Name
+			}
 			if asJSON {
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
 			out := cmd.OutOrStdout()
+			if res.Server != "" {
+				if _, err := fmt.Fprintf(out, "server: %s (accounts on the server: ao worker-host account ls %s)\n", res.Server, res.Server); err != nil {
+					return err
+				}
+			}
 			_, err = fmt.Fprintf(out, "claude-code: %s\ncodex: %s\nagy: %s\n", dash(res.Claude), dash(res.Codex), dash(res.Agy))
 			return err
 		},
@@ -289,6 +300,7 @@ func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
 		Use:   "switch <session-id> <account-id>",
 		Short: "Move a session to another account; the agent continues the same conversation there",
 		Long: "Move a session to another account. The agent restarts in the same conversation on the new account.\n" +
+			"A worker on a server moves to one of that server's accounts, named by its id, name or email.\n" +
 			"A working agent finishes its turn first, unless --stop-turn stops it now.\n" +
 			"An agent that moves its own session without --stop-turn moves after its turn ends, so do not pass --wait then.",
 		Args: exactArgs(2),

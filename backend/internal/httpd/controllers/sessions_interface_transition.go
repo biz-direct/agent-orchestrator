@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -30,7 +31,26 @@ func (c *SessionsController) interfaceTransitionService() (sessionInterfaceTrans
 	return service, ok
 }
 
+// remoteInterfaceTransitions reads a remote worker's handoff from its server.
+// It is optional so RemoteSessionRouter fakes need not implement it.
+type remoteInterfaceTransitions interface {
+	RemoteInterfaceTransitionStatus(ctx context.Context, sessionID string) (json.RawMessage, error)
+}
+
 func (c *SessionsController) interfaceTransitionStatus(w http.ResponseWriter, r *http.Request) {
+	if relay, ok := c.Remote.(remoteInterfaceTransitions); ok {
+		if remote, handled := c.remoteSessionID(w, r); handled {
+			return
+		} else if remote {
+			raw, err := relay.RemoteInterfaceTransitionStatus(r.Context(), string(sessionID(r)))
+			if err != nil {
+				envelope.WriteError(w, r, err)
+				return
+			}
+			writeRelayed(w, r, http.StatusOK, raw, &SessionInterfaceTransitionStatusResponse{})
+			return
+		}
+	}
 	service, ok := c.interfaceTransitionService()
 	if !ok {
 		apispec.NotImplemented(w, r, http.MethodGet, interfaceTransitionPath)
