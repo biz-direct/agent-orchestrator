@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -124,7 +125,7 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 			"GET /api/v1/worker-hosts/vm/accounts/add/add-1", nil, "person@example.test"},
 		{"account default", nil, []string{"worker-host", "account", "default", "vm", "Work Account"},
 			"POST /api/v1/worker-hosts/vm/accounts/Work Account/default", nil, "Set Work Account as the default"},
-		{"account rm", nil, []string{"worker-host", "account", "rm", "vm", "saved"},
+		{"account rm --yes", nil, []string{"worker-host", "account", "rm", "vm", "saved", "--yes"},
 			"DELETE /api/v1/worker-hosts/vm/accounts/saved", nil, "Removed Codex account saved"},
 		{"rm", nil, []string{"worker-host", "rm", "vm"}, "DELETE /api/v1/worker-hosts/vm", nil, "Removed worker host vm"},
 		{"remove --forget", nil, []string{"worker-host", "remove", "vm", "--forget"}, "DELETE /api/v1/worker-hosts/vm?forget=true", nil, "Forgot worker host vm"},
@@ -298,6 +299,68 @@ func TestWorkerHostCLIProjectReset(t *testing.T) {
 	}
 	if len(routes) != 2 {
 		t.Fatalf("routes = %q", routes)
+	}
+}
+
+func TestWorkerHostAccountRemoveRequiresConfirmation(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var deletes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && r.URL.Path == "/api/v1/worker-hosts/vm/accounts/saved" {
+			deletes.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	probe := workerHostAccountStdinIsTerminal
+	t.Cleanup(func() { workerHostAccountStdinIsTerminal = probe })
+	for _, tc := range []struct {
+		name, input           string
+		terminal, yes, remove bool
+	}{
+		{name: "confirmed at terminal", input: "yes\n", terminal: true, remove: true},
+		{name: "declined at terminal", input: "no\n", terminal: true},
+		{name: "piped yes is not confirmation", input: "yes\n"},
+		{name: "explicit yes without terminal", yes: true, remove: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deletes.Store(0)
+			workerHostAccountStdinIsTerminal = probe
+			if tc.terminal {
+				workerHostAccountStdinIsTerminal = func(io.Reader) bool { return true }
+			}
+			args := []string{"worker-host", "account", "rm", "vm", "saved"}
+			if tc.yes {
+				args = append(args, "--yes")
+			}
+			deps := Deps{In: strings.NewReader(tc.input), ProcessAlive: func(int) bool { return true }}
+			out, _, err := executeCLI(t, deps, args...)
+			if tc.terminal {
+				if !strings.Contains(out, `Remove Codex account "saved" from server "vm"? Workers using it will stop. Type yes to confirm:`) {
+					t.Fatalf("missing destructive confirmation: %q", out)
+				}
+			} else if strings.Contains(out, "Type yes to confirm") {
+				t.Fatalf("non-interactive command prompted: %q", out)
+			}
+			if !tc.terminal && !tc.yes {
+				if ExitCode(err) != 2 || !strings.Contains(err.Error(), "requires --yes") {
+					t.Fatalf("non-interactive command: %v; want --yes usage error", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if tc.remove {
+				if deletes.Load() != 1 || !strings.Contains(out, "Removed Codex account saved from server vm") {
+					t.Fatalf("expected one DELETE and success: %d, %q", deletes.Load(), out)
+				}
+			} else if deletes.Load() != 0 {
+				t.Fatalf("unconfirmed removal sent DELETE: %d", deletes.Load())
+			}
+		})
 	}
 }
 

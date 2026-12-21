@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -76,8 +77,14 @@ func newWorkerHostAccountCommand(ctx *commandContext) *cobra.Command {
 	return root
 }
 
+var workerHostAccountStdinIsTerminal = func(in io.Reader) bool {
+	file, ok := in.(*os.File)
+	return ok && term.IsTerminal(file.Fd())
+}
+
 func newWorkerHostAccountChange(ctx *commandContext, name, description, method, suffix string) *cobra.Command {
-	return &cobra.Command{
+	var yes bool
+	cmd := &cobra.Command{
 		Use:   name + " <server> <account>",
 		Short: description,
 		Long:  description + ". Use the server account ID. A unique name or email also works for saved sign-ins.",
@@ -85,6 +92,19 @@ func newWorkerHostAccountChange(ctx *commandContext, name, description, method, 
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(args[1]) == "" {
 				return usageError{fmt.Errorf("choose a server Codex account by ID, name or email")}
+			}
+			if method == http.MethodDelete && !yes {
+				if !workerHostAccountStdinIsTerminal(cmd.InOrStdin()) {
+					return usageError{fmt.Errorf("removing a server Codex account without a terminal requires --yes")}
+				}
+				confirmed, err := confirmTyped(cmd, fmt.Sprintf("Remove Codex account %q from server %q? Workers using it will stop. Type yes to confirm: ", args[1], args[0]))
+				if err != nil {
+					return err
+				}
+				if !confirmed {
+					_, err := fmt.Fprintln(cmd.OutOrStdout(), "aborted")
+					return err
+				}
 			}
 			path := workerHostAccountsPath(args[0]) + "/" + url.PathEscape(args[1]) + suffix
 			if err := ctx.doJSON(cmd.Context(), method, path, nil, nil); err != nil {
@@ -98,6 +118,11 @@ func newWorkerHostAccountChange(ctx *commandContext, name, description, method, 
 			return err
 		},
 	}
+	if method == http.MethodDelete {
+		cmd.Long += " Workers using it will stop. Type yes at the prompt or pass --yes to remove without prompting."
+		cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Remove without asking (required without a terminal)")
+	}
+	return cmd
 }
 
 func workerHostAccountsPath(host string) string {

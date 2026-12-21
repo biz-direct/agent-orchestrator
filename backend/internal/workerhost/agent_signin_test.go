@@ -286,12 +286,13 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 	t.Cleanup(func() { remoteAccountPoll = oldPoll })
 	const expected = "person@example.test"
 	for _, tc := range []struct {
-		name, status, code string
-		existing           bool
+		name, status, code  string
+		existing, mainLogin bool
 	}{
 		{name: "new", status: "succeeded"},
 		{name: "sign in again", status: "succeeded", existing: true},
-		{name: "main login shares email", status: "unsupported", code: "WORKER_HOST_ACCOUNT_AMBIGUOUS", existing: true},
+		{name: "sign in again when main login shares email", status: "succeeded", existing: true, mainLogin: true},
+		{name: "main login only", status: "unsupported", code: "WORKER_HOST_ACCOUNT_IS_DEVICE", mainLogin: true},
 		{name: "wrong email", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH"},
 		{name: "wrong email on sign in again", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH", existing: true},
 		{name: "other workspace on sign in again", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH", existing: true},
@@ -326,7 +327,7 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 					h.savedAccounts.actualEmail = "wrong@example.test"
 					h.savedAccounts.dropVerify = strings.Contains(tc.name, "lost verify response")
 				}
-				if tc.code == "WORKER_HOST_ACCOUNT_AMBIGUOUS" {
+				if tc.mainLogin {
 					h.savedAccounts.rows = append(h.savedAccounts.rows, remoteCodexAccount{Provider: domain.AgentAccountProviderCodex,
 						CodexAccountView: CodexAccountView{ID: "device-codex", Device: true, Email: expected}})
 				} else if tc.status == "unsupported" {
@@ -391,9 +392,16 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 				if tc.existing {
 					id, name = "remote-id", "Existing"
 				}
-				if result.Status != "succeeded" || result.SignedInAgain != tc.existing || result.Account == nil || len(accounts) != 1 ||
+				count := 1
+				if tc.mainLogin {
+					count++
+				}
+				if result.Status != "succeeded" || result.SignedInAgain != tc.existing || result.Account == nil || result.Account.ID != id || len(accounts) != count ||
 					accounts[0].ID != id || accounts[0].Name != name || !accounts[0].SignedIn {
 					t.Fatalf("wanted one signed-in account %s: %+v %+v", id, result, accounts)
+				}
+				if tc.mainLogin && (accounts[1].ID != "device-codex" || accounts[1].SignedIn) {
+					t.Fatalf("signing in again must not touch the main login: %+v", accounts[1])
 				}
 				if !tc.existing && (!accounts[0].Default || accounts[0].Limits == nil || len(accounts[0].Limits.Windows) != 1) {
 					t.Fatalf("missing account usage or default: %+v", accounts[0])
@@ -410,9 +418,9 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 				if len(accounts) != kept || (tc.existing && (accounts[0].ID != "remote-id" || accounts[0].SignedIn)) || !strings.Contains(apiMessage(err), expected) || !strings.Contains(apiMessage(err), second) {
 					t.Fatalf("mismatch must keep existing accounts, remove a new mismatch, and name both emails: %+v %v", accounts, err)
 				}
-			case tc.code == "WORKER_HOST_ACCOUNT_AMBIGUOUS":
-				if len(accounts) != 2 || accounts[0].SignedIn {
-					t.Fatalf("ambiguous add must leave both accounts unchanged: %+v", accounts)
+			case tc.code == "WORKER_HOST_ACCOUNT_IS_DEVICE":
+				if len(accounts) != 1 || accounts[0].ID != "device-codex" || accounts[0].SignedIn {
+					t.Fatalf("account add must not sign in the main login: %+v", accounts)
 				}
 			case tc.status != "unsupported":
 				host.mu.Lock()

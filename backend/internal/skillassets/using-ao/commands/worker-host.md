@@ -136,14 +136,16 @@ Use `ao worker-host account ls vm` to see the server's Codex accounts, sign-in
 state, default, and remaining usage. To add a saved Codex subscription account,
 run `ao worker-host account add vm --account Work` (name, email, or account ID).
 Wait for the server's link and device code, then open the link in your browser
-and approve as the selected account. A matching saved server account is signed
-in again rather than duplicated. For the server's main login, use
+and approve as the selected account. A unique matching saved server account is
+signed in again, even if the main login has the same email. Two matching saved
+accounts are ambiguous. To manage the main login, use
 `ao worker-host sign-in vm --agent codex`.
 
 Use `ao worker-host account default vm Work` to choose the default for new
 workers. `ao worker-host account rm vm Work` removes a saved account and stops
-any agents using it. Their sessions stay saved and continue on the server's
-default account when reopened. Use the ID from `account ls`, or a unique name
+any agents using it. Type `yes` at the prompt, or pass `--yes` in a script.
+Their sessions stay saved and continue on the server's default account when
+reopened. Use the ID from `account ls`, or a unique name
 or email for a saved subscription sign-in. API keys and the server's main CLI
 login require an ID. The main CLI login cannot be removed here.
 

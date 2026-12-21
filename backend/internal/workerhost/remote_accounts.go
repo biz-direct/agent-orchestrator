@@ -247,10 +247,7 @@ func (s *Service) addRemoteAccount(ctx context.Context, c *client, host string, 
 		path = remoteAccountsPath + "/" + url.PathEscape(existing) + "/login"
 		body = map[string]string{"method": remoteSignInMethods[remoteCodex]}
 	}
-	if existing != "" && deviceMatch {
-		return nil, false, apierr.Conflict("WORKER_HOST_ACCOUNT_AMBIGUOUS", "A saved account and the main Codex login on server "+host+" both have that email", nil)
-	}
-	if deviceMatch {
+	if existing == "" && deviceMatch {
 		return nil, false, apierr.Conflict("WORKER_HOST_ACCOUNT_IS_DEVICE", "That email belongs to the server's main Codex login; use ao worker-host sign-in "+host+" instead", nil)
 	}
 	if ctx.Err() != nil {
