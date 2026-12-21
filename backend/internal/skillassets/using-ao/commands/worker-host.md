@@ -12,6 +12,7 @@ commits only on this computer are not visible to it.
 ```
 ao worker-host ls | show <name>
 ao worker-host refresh [name]
+ao worker-host sign-in <name> [--agent codex]
 ao worker-host placement [--json]
 ao worker-host placement set <local|<server>|pool <server>...|default> [--project <id>]
 ao worker-host spawn <server> [ao spawn flags]
@@ -58,7 +59,7 @@ error says why:
 | `WORKER_HOST_CAPACITY_UNAVAILABLE` | A fresh resource measurement failed | Refresh the server, then retry |
 | `WORKER_HOST_POOL_UNAVAILABLE` | No pool server can take it; lists each server's reason | As for each reason |
 | `WORKER_HOST_UNREACHABLE` | The server does not answer | Retry later; raise it if it stays down |
-| `WORKER_HOST_NEEDS_SIGN_IN` | GitHub or the coding agent is not signed in there | Ask the user to sign in on the server, then `ao worker-host refresh <name>` and retry |
+| `WORKER_HOST_NEEDS_SIGN_IN` | GitHub or the coding agent is not signed in there | Ask the user to sign in on the server (Codex: `ao worker-host sign-in <name>` here, which the user approves in a browser), then `ao worker-host refresh <name>` and retry |
 | `WORKER_HOST_NEEDS_UPDATE` | The server's release is too old | Ask the user whether to run `ao worker-host update <name>` |
 | `WORKER_HOST_BRANCH_NOT_PUSHED` | The start branch has commits origin does not | Have the branch's owner push it, then retry |
 | `WORKER_HOST_PROJECT_HAS_NO_REMOTE` | The project has no origin a server can clone | Raise it with the user |
@@ -106,6 +107,12 @@ unaffected. Details: "Reviving a remote worker" in [session.md](session.md).
   its limit (`WORKERS 2/3`). A check runs every
   30 seconds; `refresh [name]` checks now, for example right after the user
   signs in on the server or fixes its network.
+- `sign-in <name>` signs a server in to Codex from this computer with no shell
+  on it: it prints the server's own device-code link and code, waits until the
+  user approves in a browser, then shows the server re-checked. The Codex
+  login is created on the server; this computer's own login is never sent.
+  Only Codex is supported. Run it only when the user asks or agrees: the user
+  must approve the sign-in.
 - `update <name>` updates a server to this computer's release (or `--version`)
   without SSH and waits until it answers on the new release. It is refused
   while the restart would stop its sessions, listing them. Run it only when the

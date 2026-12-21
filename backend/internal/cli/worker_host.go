@@ -2,14 +2,17 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/url"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -93,11 +96,14 @@ type workerHostSignIn struct {
 }
 
 // describeWorkerHostSignIn is one line about a sign-in on a host.
-func describeWorkerHostSignIn(signIn workerHostSignIn) string {
+func describeWorkerHostSignIn(hostName string, signIn workerHostSignIn) string {
 	switch signIn.State {
 	case "signed_in":
 		return "signed in"
 	case "signed_out":
+		if signIn.ID == workerHostRemoteSignInAgent {
+			return "signed out; sign in from here with `ao worker-host sign-in " + hostName + " --agent codex`, or run on the server: " + signIn.Fix
+		}
 		if signIn.Fix != "" {
 			return "signed out; run on the server: " + signIn.Fix
 		}
@@ -166,7 +172,7 @@ func printWorkerHost(out io.Writer, host workerHostView) error {
 		_, _ = fmt.Fprintf(tw, "Auto update:\t%s\n", line)
 	}
 	for _, signIn := range host.SignIns {
-		_, _ = fmt.Fprintf(tw, "%s:\t%s\n", signIn.Label, describeWorkerHostSignIn(signIn))
+		_, _ = fmt.Fprintf(tw, "%s:\t%s\n", signIn.Label, describeWorkerHostSignIn(host.Name, signIn))
 	}
 	if host.CheckedAt != nil {
 		_, _ = fmt.Fprintf(tw, "Checked:\t%s\n", host.CheckedAt.Local().Format(time.RFC3339))
@@ -239,6 +245,7 @@ func newWorkerHostCommand(ctx *commandContext) *cobra.Command {
 		},
 	})
 	root.AddCommand(newWorkerHostRefreshCommand(ctx))
+	root.AddCommand(newWorkerHostSignInCommand(ctx))
 	root.AddCommand(newWorkerHostSetCommand(ctx))
 	root.AddCommand(newWorkerHostAutoUpdateCommand(ctx))
 	root.AddCommand(newWorkerHostUpdateCommand(ctx))
@@ -320,7 +327,7 @@ func newWorkerHostRefreshCommand(ctx *commandContext) *cobra.Command {
 						if signIn.State != "signed_out" {
 							continue
 						}
-						if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\n%s on %s: %s\n", signIn.Label, host.Name, describeWorkerHostSignIn(signIn)); err != nil {
+						if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\n%s on %s: %s\n", signIn.Label, host.Name, describeWorkerHostSignIn(host.Name, signIn)); err != nil {
 							return err
 						}
 					}
@@ -336,6 +343,82 @@ func newWorkerHostRefreshCommand(ctx *commandContext) *cobra.Command {
 			return printWorkerHost(cmd.OutOrStdout(), res.Host)
 		},
 	}
+}
+
+const workerHostRemoteSignInAgent = "codex"
+
+var workerHostSignInPoll = 2 * time.Second
+
+type workerHostAgentSignIn struct {
+	ID         string          `json:"id"`
+	Status     string          `json:"status"`
+	LoginURL   string          `json:"loginUrl,omitempty"`
+	DeviceCode string          `json:"deviceCode,omitempty"`
+	Server     *workerHostView `json:"server,omitempty"`
+}
+
+func newWorkerHostSignInCommand(ctx *commandContext) *cobra.Command {
+	var agent string
+	cmd := &cobra.Command{
+		Use:   "sign-in <name> --agent codex",
+		Short: "Sign a server in to Codex from this computer (no shell on the server)",
+		Long: "Start Codex's own device sign-in on a paired server, as `codex login --device-auth` there\n" +
+			"would, and print its link and one-time code. Open the link in a browser on this computer,\n" +
+			"enter the code and approve. The Codex login is created on the server and never crosses the\n" +
+			"network; this computer's own Codex login is never sent. The command waits until the sign-in\n" +
+			"finishes, then shows the server re-checked. Ctrl-C stops the sign-in. Only Codex is supported.",
+		Args: usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if agent != workerHostRemoteSignInAgent {
+				return usageError{fmt.Errorf("--agent must be %s: only Codex can be signed in on a server from here", workerHostRemoteSignInAgent)}
+			}
+			path := "worker-hosts/" + url.PathEscape(args[0]) + "/agents/" + url.PathEscape(agent) + "/sign-in"
+			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			var signIn workerHostAgentSignIn
+			if err := ctx.postJSON(runCtx, path, struct{}{}, &signIn); err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if _, err := fmt.Fprintf(out, "Starting the Codex sign-in on server %s (Ctrl-C to stop)...\n", args[0]); err != nil {
+				return err
+			}
+			shown := false
+			for signIn.Status == "running" {
+				if !shown && signIn.LoginURL != "" && signIn.DeviceCode != "" {
+					shown = true
+					if _, err := fmt.Fprintf(out, "Open %s in a browser here and enter the code %s\nWaiting for the sign-in to finish...\n", signIn.LoginURL, signIn.DeviceCode); err != nil {
+						return err
+					}
+				}
+				select {
+				case <-runCtx.Done():
+				case <-time.After(workerHostSignInPoll):
+				}
+				if runCtx.Err() == nil {
+					if err := ctx.getJSON(runCtx, path+"/"+url.PathEscape(signIn.ID), &signIn); err != nil && runCtx.Err() == nil {
+						return err
+					}
+				}
+				if runCtx.Err() != nil {
+					_ = ctx.deleteJSON(context.WithoutCancel(runCtx), path+"/"+url.PathEscape(signIn.ID), nil)
+					return runCtx.Err()
+				}
+			}
+			if signIn.Status != "succeeded" {
+				return fmt.Errorf("the Codex sign-in on server %s did not finish: %s", args[0], strings.ReplaceAll(signIn.Status, "_", " "))
+			}
+			if _, err := fmt.Fprintf(out, "Server %s is signed in to Codex.\n", args[0]); err != nil {
+				return err
+			}
+			if signIn.Server == nil {
+				return nil
+			}
+			return printWorkerHost(out, *signIn.Server)
+		},
+	}
+	cmd.Flags().StringVar(&agent, "agent", workerHostRemoteSignInAgent, "Coding agent to sign in on the server (only codex)")
+	return cmd
 }
 
 func newWorkerHostRemoveCommand(ctx *commandContext) *cobra.Command {

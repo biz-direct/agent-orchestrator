@@ -27,6 +27,9 @@ type WorkerHostService interface {
 	AutoUpdateDefaultOn(context.Context) (bool, error)
 	SetAutoUpdateDefault(context.Context, bool) error
 	ResetProject(ctx context.Context, name, projectID string) (workerhost.ProjectResetView, error)
+	StartAgentSignIn(ctx context.Context, name, agent string) (workerhost.AgentSignInView, error)
+	AgentSignIn(ctx context.Context, name, agent, operationID string) (workerhost.AgentSignInView, error)
+	CancelAgentSignIn(ctx context.Context, name, agent, operationID string) (workerhost.AgentSignInView, error)
 }
 
 // WorkerHostNameParam is the {name} path parameter of the worker-host routes.
@@ -49,6 +52,31 @@ type WorkerHostProjectReset struct {
 	Unregistered  bool     `json:"unregistered" description:"The server had the project registered and removed it."`
 	RemovedFolder bool     `json:"removedFolder" description:"The server deleted its clone folder."`
 	EndedWorkers  []string `json:"endedWorkers,omitempty" description:"This computer's ended workers of the project there, now gone: they can no longer be restored."`
+}
+
+// WorkerHostAgentParam is the {agent} path parameter of a worker host's
+// sign-in routes.
+type WorkerHostAgentParam struct {
+	Agent string `path:"agent" description:"The coding agent to sign in on the server. Only codex is supported."`
+}
+
+// WorkerHostSignInParam is the {operationId} path parameter of a sign-in.
+type WorkerHostSignInParam struct {
+	OperationID string `path:"operationId" description:"The sign-in's id, from startWorkerHostAgentSignIn."`
+}
+
+// WorkerHostAgentSignIn is a server's own sign-in to a coding agent, started
+// from this computer. The sign-in is created on the server; only its link and
+// one-time device code are returned.
+type WorkerHostAgentSignIn struct {
+	ID         string          `json:"id"`
+	Host       string          `json:"host"`
+	AgentID    string          `json:"agentId"`
+	Status     string          `json:"status" enum:"running,succeeded,failed,cancelled,timed_out"`
+	LoginURL   string          `json:"loginUrl,omitempty" description:"Open this page in a browser on this computer to approve the sign-in."`
+	DeviceCode string          `json:"deviceCode,omitempty" description:"The one-time code to enter on that page."`
+	ExpiresAt  time.Time       `json:"expiresAt"`
+	Server     *WorkerHostView `json:"server,omitempty" description:"The server as re-checked once the sign-in succeeded."`
 }
 
 // RemoveWorkerHostQuery is the query string of DELETE /api/v1/worker-hosts/{name}.
@@ -185,6 +213,9 @@ func (c *WorkerHostsController) Register(r chi.Router) {
 	r.Post("/worker-hosts/{name}/check", c.refresh)
 	r.Post("/worker-hosts/{name}/update", c.startUpdate)
 	r.Post("/worker-hosts/{name}/projects/{projectId}/reset", c.resetProject)
+	r.Post("/worker-hosts/{name}/agents/{agent}/sign-in", c.startAgentSignIn)
+	r.Get("/worker-hosts/{name}/agents/{agent}/sign-in/{operationId}", c.agentSignIn)
+	r.Delete("/worker-hosts/{name}/agents/{agent}/sign-in/{operationId}", c.agentSignIn)
 	r.Delete("/worker-hosts/{name}", c.remove)
 	r.Get("/worker-host-settings", c.settings)
 	r.Patch("/worker-host-settings", c.updateSharedSettings)
@@ -400,6 +431,48 @@ func (c *WorkerHostsController) resetProject(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, WorkerHostProjectReset(reset))
+}
+
+func (c *WorkerHostsController) startAgentSignIn(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if c.unavailable(w, r, "POST", "/api/v1/worker-hosts/{name}/agents/{agent}/sign-in") {
+		return
+	}
+	signIn, err := c.Svc.StartAgentSignIn(r.Context(), chi.URLParam(r, "name"), chi.URLParam(r, "agent"))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, workerHostAgentSignIn(signIn))
+}
+
+func (c *WorkerHostsController) agentSignIn(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if c.unavailable(w, r, r.Method, "/api/v1/worker-hosts/{name}/agents/{agent}/sign-in/{operationId}") {
+		return
+	}
+	read := c.Svc.AgentSignIn
+	if r.Method == http.MethodDelete {
+		read = c.Svc.CancelAgentSignIn
+	}
+	signIn, err := read(r.Context(), chi.URLParam(r, "name"), chi.URLParam(r, "agent"), chi.URLParam(r, "operationId"))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, workerHostAgentSignIn(signIn))
+}
+
+func workerHostAgentSignIn(s workerhost.AgentSignInView) WorkerHostAgentSignIn {
+	out := WorkerHostAgentSignIn{
+		ID: s.ID, Host: s.Host, AgentID: s.AgentID, Status: s.Status,
+		LoginURL: s.LoginURL, DeviceCode: s.DeviceCode, ExpiresAt: s.ExpiresAt,
+	}
+	if s.Server != nil {
+		server := workerHostView(*s.Server)
+		out.Server = &server
+	}
+	return out
 }
 
 func (c *WorkerHostsController) remove(w http.ResponseWriter, r *http.Request) {

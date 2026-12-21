@@ -1,11 +1,12 @@
-import { CircleAlert, CircleCheck, LoaderCircle, Plus, RefreshCw, WifiOff } from "@/components/app-icons";
-import { useCallback, useId, useState, type FormEvent, type ReactNode } from "react";
+import { CircleAlert, CircleCheck, ExternalLink, LoaderCircle, Plus, RefreshCw, WifiOff } from "@/components/app-icons";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { components } from "../../../api/schema";
 import { apiClient, apiErrorCode, apiErrorDetails } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
+import { aoBridge } from "../../lib/bridge";
 import { CopyButton } from "../chat/CopyButton";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
@@ -40,6 +41,10 @@ import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 export type WorkerHost = components["schemas"]["WorkerHostView"];
 type WorkerHostState = WorkerHost["state"];
 type WorkerHostSignIn = NonNullable<WorkerHost["signIns"]>[number];
+type ServerAgentSignIn = components["schemas"]["WorkerHostAgentSignIn"];
+
+const SIGN_IN_FROM_HERE = new Set(["codex"]);
+const SIGN_IN_POLL_MS = 2_000;
 
 export const serversQueryKey = ["worker-hosts"] as const;
 export const serverSettingsQueryKey = ["worker-host-settings"] as const;
@@ -165,6 +170,7 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 	const [forgetting, setForgetting] = useState<WorkerHost | null>(null);
 	const [updating, setUpdating] = useState<WorkerHost | null>(null);
 	const [resetting, setResetting] = useState<WorkerHost | null>(null);
+	const [signingIn, setSigningIn] = useState<{ host: WorkerHost; signIn: WorkerHostSignIn } | null>(null);
 	const hosts = servers.data ?? [];
 	const refresher = useServerRefresh();
 
@@ -224,6 +230,7 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 							onForget={() => setForgetting(host)}
 							onUpdate={() => setUpdating(host)}
 							onResetProject={() => setResetting(host)}
+							onSignIn={(signIn) => setSigningIn({ host, signIn })}
 						/>
 					))
 				)}
@@ -242,6 +249,7 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 			{forgetting ? <ForgetServerDialog host={forgetting} onClose={() => setForgetting(null)} /> : null}
 			{updating ? <UpdateServerDialog host={updating} onClose={() => setUpdating(null)} /> : null}
 			{resetting ? <ResetProjectDialog host={resetting} onClose={() => setResetting(null)} /> : null}
+			{signingIn ? <ServerSignInDialog host={signingIn.host} signIn={signingIn.signIn} onClose={() => setSigningIn(null)} /> : null}
 		</>
 	);
 }
@@ -462,7 +470,7 @@ export function missingSignIns(host: WorkerHost): WorkerHostSignIn[] {
 }
 
 /** Each missing sign-in on its own line, with the command to run on the server and a copy button. */
-function ServerSignIns({ host, signIns }: { host: WorkerHost; signIns: WorkerHostSignIn[] }) {
+function ServerSignIns({ host, signIns, onSignIn }: { host: WorkerHost; signIns: WorkerHostSignIn[]; onSignIn: (signIn: WorkerHostSignIn) => void }) {
 	const { t } = useTranslation();
 	return (
 		<span className="mt-1 grid gap-1.5" data-testid="server-sign-ins">
@@ -479,6 +487,19 @@ function ServerSignIns({ host, signIns }: { host: WorkerHost; signIns: WorkerHos
 							onFocus={(event) => event.currentTarget.select()}
 						/>
 						<CopyButton text={signIn.fix} label={t("settings.servers.copyCommand")} copiedLabel={t("settings.servers.copied")} compact />
+						{SIGN_IN_FROM_HERE.has(signIn.id) ? (
+							<Button
+								aria-label={t("settings.servers.signInHereLabel", { label: signIn.label, name: host.name })}
+								className="shrink-0"
+								data-testid="server-sign-in-here"
+								onClick={() => onSignIn(signIn)}
+								size="sm"
+								type="button"
+								variant="secondary"
+							>
+								{t("settings.servers.signInHere")}
+							</Button>
+						) : null}
 					</span>
 				) : (
 					<span key={signIn.id} data-testid="server-sign-in">
@@ -501,6 +522,7 @@ function ServerRow({
 	onForget,
 	onUpdate,
 	onResetProject,
+	onSignIn,
 }: {
 	host: WorkerHost;
 	refreshing: boolean;
@@ -511,6 +533,7 @@ function ServerRow({
 	onForget: () => void;
 	onUpdate: () => void;
 	onResetProject: () => void;
+	onSignIn: (signIn: WorkerHostSignIn) => void;
 }) {
 	const { t, i18n } = useTranslation();
 	const signIns = missingSignIns(host);
@@ -555,7 +578,7 @@ function ServerRow({
 						</span>
 					) : null}
 					{detail ? <span className="mt-1 block" data-testid="server-detail">{detail}</span> : null}
-					{signIns.length > 0 ? <ServerSignIns host={host} signIns={signIns} /> : null}
+					{signIns.length > 0 ? <ServerSignIns host={host} signIns={signIns} onSignIn={onSignIn} /> : null}
 					{refreshError ? (
 						<span className="mt-1 block text-error" data-testid="server-refresh-error" role="alert">
 							{t("settings.servers.refreshFailed", { reason: refreshError })}
@@ -1212,6 +1235,133 @@ function UpdateServerDialog({ host, onClose }: { host: WorkerHost; onClose: () =
 				</div>
 			) : null}
 		</ConfirmDialog>
+	);
+}
+
+function ServerSignInDialog({ host, signIn, onClose }: { host: WorkerHost; signIn: WorkerHostSignIn; onClose: () => void }) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const [started, setStarted] = useState<ServerAgentSignIn | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	const startedOnce = useRef(false);
+	const openedFor = useRef<string | null>(null);
+	const path = { name: host.name, agent: signIn.id };
+
+	const start = useCallback(async () => {
+		setError(null);
+		setStarted(null);
+		const { data, error: failure } = await apiClient.POST("/api/v1/worker-hosts/{name}/agents/{agent}/sign-in", { params: { path: { name: host.name, agent: signIn.id } } });
+		if (failure || !data) {
+			setError(apiErrorException(failure).message || t("settings.servers.signInStartFailed"));
+			return;
+		}
+		setStarted(data);
+	}, [host.name, signIn.id, t]);
+
+	useEffect(() => {
+		if (startedOnce.current) return;
+		startedOnce.current = true;
+		void start();
+	}, [start]);
+
+	const poll = useQuery({
+		queryKey: ["worker-host-sign-in", host.name, signIn.id, started?.id],
+		enabled: started?.status === "running",
+		refetchOnWindowFocus: false,
+		refetchInterval: (query) => (query.state.data && query.state.data.status !== "running" ? false : SIGN_IN_POLL_MS),
+		queryFn: async () => {
+			const { data, error: failure } = await apiClient.GET("/api/v1/worker-hosts/{name}/agents/{agent}/sign-in/{operationId}", {
+				params: { path: { ...path, operationId: started!.id } },
+			});
+			if (failure || !data) throw apiErrorException(failure);
+			return data;
+		},
+	});
+	const current = poll.data ?? started;
+	const status = current?.status;
+	const server = current?.server;
+	const loginUrl = status === "running" ? current?.loginUrl : undefined;
+
+	useEffect(() => {
+		if (!loginUrl || !current || openedFor.current === current.id) return;
+		openedFor.current = current.id;
+		void aoBridge.app.openExternal(loginUrl).catch(() => undefined);
+	}, [current, loginUrl]);
+
+	useEffect(() => {
+		if (server) queryClient.setQueryData<WorkerHost[]>(serversQueryKey, (hosts) => mergeServers(hosts, [server]));
+	}, [queryClient, server]);
+
+	const close = () => {
+		if (status === "running" && current) {
+			void apiClient.DELETE("/api/v1/worker-hosts/{name}/agents/{agent}/sign-in/{operationId}", { params: { path: { ...path, operationId: current.id } } });
+		}
+		onClose();
+	};
+	const ended = status !== undefined && status !== "running" && status !== "succeeded";
+	const failure = error ?? (poll.isError ? poll.error.message : null) ?? (ended ? t(status === "timed_out" ? "settings.servers.signInExpired" : "settings.servers.signInFailed") : null);
+
+	return (
+		<Dialog open onOpenChange={(open) => !open && close()}>
+			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
+				<div className={settingsDialogHeaderClass}>
+					<DialogTitle className="settings-dialog-title">{t("settings.servers.signInTitle", { name: host.name, label: signIn.label })}</DialogTitle>
+					<DialogDescription className="text-sm text-settings-muted">{t("settings.servers.signInDescription", { label: signIn.label })}</DialogDescription>
+				</div>
+				<div className={settingsDialogBodyClass} data-testid="server-sign-in-dialog">
+					{failure ? (
+						<p className="text-xs text-error" role="alert">
+							{failure}
+						</p>
+					) : status === "succeeded" ? (
+						<p className="flex items-center gap-2 text-sm text-foreground" role="status">
+							<CircleCheck aria-hidden="true" className="size-icon-sm text-status-ready" />
+							{t("settings.servers.signInDone", { name: host.name, label: signIn.label })}
+						</p>
+					) : current?.deviceCode ? (
+						<div className="grid gap-2">
+							<span className="flex items-center gap-2">
+								<code aria-label={t("settings.harness.loginUi.deviceCode")} className="font-mono text-subtitle font-medium tracking-wide text-foreground" data-testid="server-sign-in-code">
+									{current.deviceCode}
+								</code>
+								<CopyButton text={current.deviceCode} label={t("settings.harness.loginUi.copyCode")} copiedLabel={t("settings.servers.copied")} compact />
+							</span>
+							<p className="text-xs text-settings-muted" role="status">
+								{t("settings.harness.loginUi.waitingForCode")}
+							</p>
+						</div>
+					) : (
+						<p className="flex items-center gap-2 text-sm text-settings-muted" role="status">
+							<LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" />
+							{t("settings.servers.signInStarting")}
+						</p>
+					)}
+				</div>
+				<div className={settingsDialogFooterClass}>
+					{status === "succeeded" ? (
+						<Button onClick={close} type="button" variant="primary">
+							{t("common.close")}
+						</Button>
+					) : (
+						<>
+							<Button onClick={close} type="button" variant="secondary">
+								{t("confirm.cancel")}
+							</Button>
+							{failure ? (
+								<Button onClick={() => void start()} type="button" variant="primary">
+									{t("settings.servers.signInRetry")}
+								</Button>
+							) : current?.loginUrl ? (
+								<Button onClick={() => void aoBridge.app.openExternal(current.loginUrl!).catch(() => undefined)} type="button" variant="primary">
+									<ExternalLink aria-hidden="true" className="size-icon-sm" />
+									{t("settings.harness.loginUi.openBrowser")}
+								</Button>
+							) : null}
+						</>
+					)}
+				</div>
+			</DialogContent>
+		</Dialog>
 	);
 }
 
