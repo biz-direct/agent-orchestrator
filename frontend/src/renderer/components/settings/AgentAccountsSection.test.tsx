@@ -807,9 +807,9 @@ const devicePage = "https://auth.openai.com/codex/device";
 const startAccountAdd = "/api/v1/worker-hosts/{name}/accounts/add";
 const accountAdd = "/api/v1/worker-hosts/{name}/accounts/add/{operationId}";
 
-function pairedServers(poll: (name: string) => unknown) {
+function pairedServers(poll: (name: string) => unknown, hosts = [{ name: "build-box" }, { name: "test-box" }]) {
 	getMock.mockImplementation(async (path: string, input?: { params: { path: { name: string } } }) => {
-		if (path === "/api/v1/worker-hosts") return { data: { hosts: [{ name: "build-box" }, { name: "test-box" }] } };
+		if (path === "/api/v1/worker-hosts") return { data: { hosts } };
 		if (path === accountAdd) return poll(input!.params.path.name);
 		if (path === "/api/v1/agents/accounts/usage") return { data: { usage: [] } };
 		return { data: { accounts: [codexAccount, { ...device, provider: "codex" }, { ...codexAccount, id: "metered", kind: "api_key" }] } };
@@ -825,6 +825,14 @@ async function chooseServers(user: ReturnType<typeof userEvent.setup>, names: st
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+it("offers Add to server… only when a server is paired", async () => {
+	pairedServers(() => undefined, []);
+	renderPanel(undefined, "codex");
+	expect(await screen.findByText("Work")).toBeInTheDocument();
+	await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/worker-hosts"));
+	expect(screen.queryByRole("button", { name: "Add to server…" })).not.toBeInTheDocument();
+});
 
 it("adds a Codex account to two paired servers in order and names both emails on mismatch", async () => {
 	const user = userEvent.setup();
