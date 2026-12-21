@@ -2,8 +2,13 @@ package workerhost
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // A remote Codex spawn relies on the server's own Codex sign-in: this
@@ -164,5 +169,219 @@ func TestServerSignsInToCodexFromThisComputer(t *testing.T) {
 	cancelled, err := svc.CancelAgentSignIn(ctx, "vm", "codex", started.ID)
 	if err != nil || cancelled.Status != "cancelled" {
 		t.Fatalf("cancel: %+v %v", cancelled, err)
+	}
+}
+
+type fakeSavedAccounts struct {
+	rows            []remoteCodexAccount
+	existing, name  string
+	actualEmail     string
+	startRefusal    string
+	cancelled       bool
+	pollUnreachable bool
+	dropVerify      bool
+}
+
+func (f *fakeHost) registerSavedAccounts(t *testing.T, mux *http.ServeMux, authed func(http.HandlerFunc) http.HandlerFunc, write func(http.ResponseWriter, int, any)) {
+	mux.HandleFunc("GET "+remoteAccountsPath, authed(func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		write(w, http.StatusOK, map[string]any{"accounts": f.savedAccounts.rows})
+	}))
+	start := authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		a := &f.savedAccounts
+		if a.startRefusal != "" {
+			status := http.StatusBadRequest
+			if a.startRefusal == "ROUTE_NOT_FOUND" {
+				status = http.StatusNotFound
+			}
+			write(w, status, map[string]string{"code": a.startRefusal})
+			return
+		}
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		existing := r.PathValue("account")
+		if body["method"] != "device_code" || (existing == "" && (len(body) != 3 || body["provider"] != "codex")) || (existing != "" && len(body) != 1) {
+			t.Error("expected only the remote sign-in method and new account metadata")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		a.existing, a.name = existing, body["name"]
+		write(w, http.StatusAccepted, remoteAccountLogin{OperationID: "saved-op", AuthOperationID: "op-1"})
+	})
+	mux.HandleFunc("POST "+remoteAccountsPath+"/login", start)
+	mux.HandleFunc("POST "+remoteAccountsPath+"/{account}/login", start)
+	mux.HandleFunc("POST "+remoteAccountsPath+"/login/saved-op/cancel", authed(func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.savedAccounts.cancelled, f.signInStatus = true, "cancelled"
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	mux.HandleFunc("POST "+remoteAccountsPath+"/login/saved-op/verify", authed(func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		a := &f.savedAccounts
+		if f.signInStatus != "succeeded" {
+			write(w, http.StatusOK, map[string]string{"status": "waiting"})
+			return
+		}
+		for i := range a.rows {
+			row := &a.rows[i]
+			if a.existing != "" && row.ID == a.existing {
+				row.SignedIn = true
+				write(w, http.StatusOK, map[string]any{"status": "complete", "account": row})
+				return
+			}
+		}
+		account := remoteCodexAccount{
+			Provider: domain.AgentAccountProviderCodex,
+			CodexAccountView: CodexAccountView{ID: "saved-op", Name: a.name, Email: a.actualEmail, SignedIn: true, Default: true,
+				Limits: &domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{{Label: "Weekly", UsedPercent: 20}}}},
+		}
+		a.rows = append(a.rows, account)
+		if a.dropVerify {
+			panic(http.ErrAbortHandler)
+		}
+		write(w, http.StatusOK, map[string]any{"status": "complete", "account": account})
+	}))
+	mux.HandleFunc("DELETE "+remoteAccountsPath+"/{account}", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		a := &f.savedAccounts
+		for i, row := range a.rows {
+			if row.ID == r.PathValue("account") {
+				a.rows = append(a.rows[:i], a.rows[i+1:]...)
+				break
+			}
+		}
+		write(w, http.StatusOK, map[string]any{"accounts": a.rows})
+	}))
+}
+
+func TestWorkerHostSavedCodexAccount(t *testing.T) {
+	oldPoll := remoteAccountPoll
+	remoteAccountPoll = time.Millisecond
+	t.Cleanup(func() { remoteAccountPoll = oldPoll })
+	const expected = "person@example.test"
+	for _, tc := range []struct {
+		name, status, code string
+		existing           bool
+	}{
+		{name: "new", status: "succeeded"},
+		{name: "sign in again", status: "succeeded", existing: true},
+		{name: "wrong email", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH"},
+		{name: "wrong email, lost verify response", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH"},
+		{name: "cancel", status: "cancelled"},
+		{name: "expired", status: "timed_out", code: "WORKER_HOST_ACCOUNT_CODE_EXPIRED"},
+		{name: "unreachable", status: "unreachable", code: "WORKER_HOST_UNREACHABLE"},
+		{name: "old method", status: "unsupported", code: "WORKER_HOST_NEEDS_UPDATE"},
+		{name: "missing route", status: "unsupported", code: "WORKER_HOST_NEEDS_UPDATE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			svc, host, _, address, _ := newTestService(t, "")
+			home := t.TempDir()
+			svc.localAccounts = func(context.Context) ([]domain.AgentAccount, error) {
+				return []domain.AgentAccount{{ID: "local-id", Home: home, Name: "Work", Email: expected, Provider: domain.AgentAccountProviderCodex}}, nil
+			}
+			_, err := svc.Pair(ctx, PairInput{Name: "vm", URL: address, Password: testPassword})
+			if err != nil {
+				t.Fatal(err)
+			}
+			host.set(func(h *fakeHost) {
+				h.savedAccounts.rows = []remoteCodexAccount{{Provider: domain.AgentAccountProviderClaude}}
+				h.savedAccounts.actualEmail = "PERSON@example.test"
+				if tc.existing {
+					h.savedAccounts.rows = append(h.savedAccounts.rows, remoteCodexAccount{Provider: domain.AgentAccountProviderCodex,
+						CodexAccountView: CodexAccountView{ID: "remote-id", Name: "Existing", Email: "PERSON@example.test"}})
+				}
+				if tc.code == "WORKER_HOST_ACCOUNT_MISMATCH" {
+					h.savedAccounts.actualEmail = "wrong@example.test"
+					h.savedAccounts.dropVerify = strings.Contains(tc.name, "lost verify response")
+				}
+				if tc.status == "unsupported" {
+					h.savedAccounts.startRefusal = "AGENT_ACCOUNT_METHOD_INVALID"
+					if tc.name == "missing route" {
+						h.savedAccounts.startRefusal = "ROUTE_NOT_FOUND"
+					}
+				}
+			})
+			op, err := svc.StartAccountAdd(ctx, "vm", "Work")
+			if err != nil || op.Status != "running" || op.LoginURL != "" || op.DeviceCode != "" {
+				t.Fatalf("start must return before it has a code: %+v %v", op, err)
+			}
+			t.Cleanup(func() {
+				ctx, stop := context.WithTimeout(context.Background(), time.Second)
+				defer stop()
+				_, _ = svc.AccountAdd(ctx, "vm", op.ID, true)
+			})
+			read := func() (AccountAddView, error) { return svc.AccountAdd(ctx, "vm", op.ID, false) }
+			deadline, stop := context.WithTimeout(ctx, 5*time.Second)
+			defer stop()
+			if tc.status != "unsupported" {
+				for view, err := read(); view.DeviceCode == ""; view, err = read() {
+					if err != nil || waitAccountPoll(deadline) != nil {
+						t.Fatalf("wait for server code: %+v %v", view, err)
+					}
+				}
+				view, err := read()
+				if err != nil || view.DeviceCode != "ABCD-1234" || view.LoginURL != "https://auth.openai.com/codex/device" {
+					t.Fatalf("invalid relayed login: %+v %v", view, err)
+				}
+			}
+			var result AccountAddView
+			if tc.status == "cancelled" {
+				result, err = svc.AccountAdd(ctx, "vm", op.ID, true)
+			} else {
+				host.set(func(h *fakeHost) {
+					if tc.status == "unreachable" {
+						h.savedAccounts.pollUnreachable = true
+					} else {
+						h.signInStatus = tc.status
+					}
+				})
+				result, err = read()
+				for err == nil && result.Status == "running" {
+					if waitAccountPoll(deadline) != nil {
+						t.Fatal("account add did not finish")
+					}
+					result, err = read()
+				}
+			}
+			if apiCode(err) != tc.code || (tc.code == "" && err != nil) || result.DeviceCode != "" {
+				t.Fatalf("final result: %+v %v, want code %s", result, err, tc.code)
+			}
+			accounts, listErr := svc.CodexAccounts(ctx, "vm")
+			if listErr != nil {
+				t.Fatal(listErr)
+			}
+			switch {
+			case tc.status == "succeeded" && tc.code == "":
+				id, name := "saved-op", "Work"
+				if tc.existing {
+					id, name = "remote-id", "Existing"
+				}
+				if result.Status != "succeeded" || result.Account == nil || len(accounts) != 1 ||
+					accounts[0].ID != id || accounts[0].Name != name || !accounts[0].SignedIn {
+					t.Fatalf("wanted one signed-in account %s: %+v %+v", id, result, accounts)
+				}
+				if !tc.existing && (!accounts[0].Default || accounts[0].Limits == nil || len(accounts[0].Limits.Windows) != 1) {
+					t.Fatalf("missing account usage or default: %+v", accounts[0])
+				}
+			case tc.code == "WORKER_HOST_ACCOUNT_MISMATCH":
+				if len(accounts) != 0 || !strings.Contains(apiMessage(err), expected) || !strings.Contains(apiMessage(err), "wrong@example.test") {
+					t.Fatalf("mismatch must remove the new account and name both emails: %+v %v", accounts, err)
+				}
+			case tc.status != "unsupported":
+				host.mu.Lock()
+				cancelled := host.savedAccounts.cancelled
+				host.mu.Unlock()
+				if !cancelled || len(accounts) != 0 || (tc.status == "cancelled" && result.Status != "cancelled") {
+					t.Fatalf("wanted cancelled server login, got %+v, accounts=%+v, cancelled=%v", result, accounts, cancelled)
+				}
+			}
+		})
 	}
 }

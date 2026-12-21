@@ -90,6 +90,7 @@ type fakeHost struct {
 	// agents re-checked.
 	signInMethods []string
 	signInStatus  string
+	savedAccounts fakeSavedAccounts
 	probed        []string
 	// identityCalls counts identity probes, one per health check;
 	// identityHold, when set, holds each probe until it is closed.
@@ -260,7 +261,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		}})
 	}))
 	signInSnapshot := func(agent, status string, printed bool) map[string]any {
-		snapshot := map[string]any{"id": "op-1", "agentId": agent, "method": "device_code", "status": status, "expiresAt": "2026-12-21T18:00:00Z"}
+		snapshot := map[string]any{"id": "op-1", "agentId": agent, "method": "device_code", "status": status, "expiresAt": time.Now().Add(15 * time.Minute)}
 		if status == "running" && printed {
 			snapshot["loginUrl"], snapshot["deviceCode"] = "https://auth.openai.com/codex/device", "ABCD-1234"
 		}
@@ -279,6 +280,9 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 	mux.HandleFunc("GET /api/v1/agents/{agent}/auth/operations/{id}", authed(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.savedAccounts.pollUnreachable {
+			panic(http.ErrAbortHandler)
+		}
 		status := f.signInStatus
 		if status == "" {
 			status = "running"
@@ -297,6 +301,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.probed = append(f.probed, r.PathValue("agent"))
 		write(w, http.StatusOK, map[string]any{})
 	}))
+	f.registerSavedAccounts(t, mux, authed, write)
 	mux.HandleFunc("POST /api/v1/remote-host/account-token", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		refusal := f.tokenRefusal

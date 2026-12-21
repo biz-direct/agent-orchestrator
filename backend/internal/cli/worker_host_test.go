@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +20,7 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 	}
 	var calls []call
 	signInPolls := 0
+	accountPolls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := map[string]any{}
 		raw, _ := io.ReadAll(r.Body)
@@ -58,6 +61,22 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 				return
 			}
 			_, _ = io.WriteString(w, `{"id":"op-1","host":"vm","agentId":"codex","status":"succeeded","expiresAt":"2026-12-21T18:00:00Z","server":{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote","state":"connected","liveWorkers":0,"workerLimit":3,"retentionDays":30,"idleNoticeMinutes":120}}`)
+		case "GET /api/v1/worker-hosts/vm/accounts":
+			_, _ = io.WriteString(w, `{"accounts":[{"id":"saved","name":"Work","email":"person@example.test","signedIn":true,"default":true,"limits":{"windows":[{"label":"Weekly","usedPercent":25}]}}]}`)
+		case "POST /api/v1/worker-hosts/vm/accounts/add":
+			if len(body) != 1 || body["account"] != "Work" {
+				t.Error("account add should send only the local account selector")
+			}
+			w.WriteHeader(http.StatusAccepted)
+			accountPolls = 0
+			_, _ = io.WriteString(w, `{"id":"add-1","status":"running"}`)
+		case "GET /api/v1/worker-hosts/vm/accounts/add/add-1":
+			accountPolls++
+			if accountPolls == 1 {
+				_, _ = io.WriteString(w, `{"id":"add-1","status":"running","loginUrl":"https://auth.openai.com/codex/device","deviceCode":"ABCD-1234"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"id":"add-1","status":"succeeded","account":{"id":"saved","name":"Work","email":"person@example.test","signedIn":true}}`)
 		case "POST /api/v1/sessions":
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{"session":{"id":"vm-app-1","projectId":"app","displayName":"task","status":"working","workerHost":{"name":"vm","state":"connected"}}}`)
@@ -95,6 +114,9 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 			"GET /api/v1/worker-hosts/vm/agents/codex/sign-in/op-1", nil, "Server vm is signed in to Codex."},
 		{"sign-in prints the code", nil, []string{"worker-host", "sign-in", "vm"},
 			"GET /api/v1/worker-hosts/vm/agents/codex/sign-in/op-1", nil, "Open https://auth.openai.com/codex/device in a browser here and enter the code ABCD-1234"},
+		{"account ls", nil, []string{"worker-host", "account", "ls", "vm"}, "GET /api/v1/worker-hosts/vm/accounts", nil, "Weekly: 75%"},
+		{"account add", nil, []string{"worker-host", "account", "add", "vm", "--account", "Work"},
+			"GET /api/v1/worker-hosts/vm/accounts/add/add-1", nil, "person@example.test"},
 		{"rm", nil, []string{"worker-host", "rm", "vm"}, "DELETE /api/v1/worker-hosts/vm", nil, "Removed worker host vm"},
 		{"remove --forget", nil, []string{"worker-host", "remove", "vm", "--forget"}, "DELETE /api/v1/worker-hosts/vm?forget=true", nil, "Forgot worker host vm"},
 		{"spawn", nil, []string{"worker-host", "spawn", "vm", "--project", "app", "--name", "task", "--prompt", "do it", "--agent", "claude-code"},
@@ -114,6 +136,9 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 			if !strings.Contains(out, tc.want) {
 				t.Fatalf("output %q is missing %q", out, tc.want)
 			}
+			if tc.name == "account add" && strings.Count(out, "enter the code ABCD-1234") != 1 {
+				t.Fatalf("should print the code once: %q", out)
+			}
 			last := calls[len(calls)-1]
 			if last.route != tc.route {
 				t.Fatalf("route = %s, want %s (all calls: %+v)", last.route, tc.route, calls)
@@ -131,6 +156,8 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 		args []string
 	}{
 		{"add without url", []string{"worker-host", "add", "vm"}},
+		{"account add without account", []string{"worker-host", "account", "add", "vm"}},
+		{"account ls without server", []string{"worker-host", "account", "ls"}},
 		{"sign-in another agent", []string{"worker-host", "sign-in", "vm", "--agent", "claude-code"}},
 		{"add without password", []string{"worker-host", "add", "vm", "--url", "http://10.0.0.5:3011"}},
 		{"spawn without name", []string{"worker-host", "spawn", "vm", "--project", "app"}},
@@ -317,5 +344,38 @@ func TestWorkerHostCLIUpdate(t *testing.T) {
 	}
 	if len(posted) != 0 {
 		t.Errorf("an update without flags posted %+v", posted)
+	}
+}
+
+func TestWorkerHostAccountAddInterruptCancelsRemoteSignIn(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	runCtx, interrupt := context.WithCancel(t.Context())
+	defer interrupt()
+	cancelled := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/v1/worker-hosts/vm/accounts/add":
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"id":"add-1","status":"running"}`)
+			interrupt()
+		case "DELETE /api/v1/worker-hosts/vm/accounts/add/add-1":
+			w.WriteHeader(http.StatusNoContent)
+			cancelled <- struct{}{}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+	cmd := NewRootCommand(Deps{ProcessAlive: func(int) bool { return true }, Out: io.Discard, Err: io.Discard})
+	cmd.SetArgs([]string{"worker-host", "account", "add", "vm", "--account", "Work"})
+	if err := cmd.ExecuteContext(runCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("command returned %v, want context cancellation", err)
+	}
+	select {
+	case <-cancelled:
+	default:
+		t.Fatal("interrupt did not cancel the pending server sign-in")
 	}
 }

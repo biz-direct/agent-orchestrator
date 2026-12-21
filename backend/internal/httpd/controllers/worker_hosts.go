@@ -16,6 +16,9 @@ import (
 
 // WorkerHostService is the controller-facing worker-host contract.
 type WorkerHostService interface {
+	CodexAccounts(context.Context, string) ([]workerhost.CodexAccountView, error)
+	StartAccountAdd(context.Context, string, string) (workerhost.AccountAddView, error)
+	AccountAdd(context.Context, string, string, bool) (workerhost.AccountAddView, error)
 	Pair(context.Context, workerhost.PairInput) (workerhost.HostView, error)
 	List(context.Context) ([]workerhost.HostView, error)
 	Get(context.Context, string) (workerhost.HostView, error)
@@ -213,6 +216,10 @@ func (c *WorkerHostsController) Register(r chi.Router) {
 	r.Post("/worker-hosts/{name}/check", c.refresh)
 	r.Post("/worker-hosts/{name}/update", c.startUpdate)
 	r.Post("/worker-hosts/{name}/projects/{projectId}/reset", c.resetProject)
+	r.Get("/worker-hosts/{name}/accounts", c.codexAccounts)
+	r.Post("/worker-hosts/{name}/accounts/add", c.startAccountAdd)
+	r.Get("/worker-hosts/{name}/accounts/add/{operationId}", c.accountAdd)
+	r.Delete("/worker-hosts/{name}/accounts/add/{operationId}", c.accountAdd)
 	r.Post("/worker-hosts/{name}/agents/{agent}/sign-in", c.startAgentSignIn)
 	r.Get("/worker-hosts/{name}/agents/{agent}/sign-in/{operationId}", c.agentSignIn)
 	r.Delete("/worker-hosts/{name}/agents/{agent}/sign-in/{operationId}", c.agentSignIn)
@@ -484,4 +491,48 @@ func (c *WorkerHostsController) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *WorkerHostsController) codexAccounts(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if c.unavailable(w, r, http.MethodGet, "/api/v1/worker-hosts/{name}/accounts") {
+		return
+	}
+	accounts, err := c.Svc.CodexAccounts(r.Context(), chi.URLParam(r, "name"))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, WorkerHostCodexAccountsResponse{Accounts: accounts})
+}
+
+func (c *WorkerHostsController) startAccountAdd(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if c.unavailable(w, r, http.MethodPost, "/api/v1/worker-hosts/{name}/accounts/add") {
+		return
+	}
+	var in StartWorkerHostAccountAddRequest
+	if err := decodeJSONStrict(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	op, err := c.Svc.StartAccountAdd(r.Context(), chi.URLParam(r, "name"), in.Account)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, op)
+}
+
+func (c *WorkerHostsController) accountAdd(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if c.unavailable(w, r, r.Method, "/api/v1/worker-hosts/{name}/accounts/add/{operationId}") {
+		return
+	}
+	op, err := c.Svc.AccountAdd(r.Context(), chi.URLParam(r, "name"), chi.URLParam(r, "operationId"), r.Method == http.MethodDelete)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, op)
 }

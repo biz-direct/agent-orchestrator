@@ -108,9 +108,10 @@ func (o workerHostOrchestrators) DeliverWorkerMessage(ctx context.Context, proje
 
 // startWorkerHosts builds the worker-host service, carries over hosts paired
 // with the spike, and starts the health checks and report relay.
-func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.Registry, localHostID, version string, projects *projectsvc.Service, sessions *sessionsvc.Service, rules workerhost.WorkerRules, terminateOnPRMerge *bool, unpackagedBuild bool, liveDial, liveResponse time.Duration, log *slog.Logger) *workerhost.Service {
+func startWorkerHosts(ctx context.Context, dataDir string, registry workerhost.Registry, localAccounts func(context.Context) ([]domain.AgentAccount, error), localHostID, version string, projects *projectsvc.Service, sessions *sessionsvc.Service, rules workerhost.WorkerRules, terminateOnPRMerge *bool, unpackagedBuild bool, liveDial, liveResponse time.Duration, log *slog.Logger) *workerhost.Service {
 	svc := workerhost.New(workerhost.Deps{
 		Registry:        registry,
+		LocalAccounts:   localAccounts,
 		CredentialsPath: filepath.Join(dataDir, workerHostCredentialsFile),
 		LocalHostID:     localHostID,
 		Version:         version,

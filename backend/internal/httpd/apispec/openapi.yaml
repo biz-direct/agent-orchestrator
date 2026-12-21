@@ -24622,6 +24622,257 @@ paths:
         period or automatic updates
       tags:
       - worker-hosts
+  /api/v1/worker-hosts/{name}/accounts:
+    get:
+      operationId: listWorkerHostCodexAccounts
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersWorkerHostCodexAccountsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: List a paired server's Codex accounts with identity, sign-in state,
+        default and usage limits. Loopback only
+      tags:
+      - worker-hosts
+  /api/v1/worker-hosts/{name}/accounts/add:
+    post:
+      operationId: startWorkerHostAccountAdd
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersStartWorkerHostAccountAddRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostAccountAdd'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Start the server's own device sign-in for a saved local Codex account.
+        Does not send the local login or return a code yet. Loopback only
+      tags:
+      - worker-hosts
+  /api/v1/worker-hosts/{name}/accounts/add/{operationId}:
+    delete:
+      operationId: cancelWorkerHostAccountAdd
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      - description: Account add operation ID returned by startWorkerHostAccountAdd.
+        in: path
+        name: operationId
+        required: true
+        schema:
+          description: Account add operation ID returned by startWorkerHostAccountAdd.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostAccountAdd'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Cancel a pending server account sign-in. Loopback only
+      tags:
+      - worker-hosts
+    get:
+      operationId: getWorkerHostAccountAdd
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      - description: Account add operation ID returned by startWorkerHostAccountAdd.
+        in: path
+        name: operationId
+        required: true
+        schema:
+          description: Account add operation ID returned by startWorkerHostAccountAdd.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostAccountAdd'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Read a server account sign-in's device link and code when ready, then
+        the verified account. A different email fails with WORKER_HOST_ACCOUNT_MISMATCH.
+        Loopback only
+      tags:
+      - worker-hosts
   /api/v1/worker-hosts/{name}/agents/{agent}/sign-in:
     post:
       operationId: startWorkerHostAgentSignIn
@@ -32045,6 +32296,14 @@ components:
         secret:
           type: string
       type: object
+    ControllersStartWorkerHostAccountAddRequest:
+      properties:
+        account:
+          description: ID, name or email of a saved local Codex subscription account.
+          type: string
+      required:
+      - account
+      type: object
     ControllersUpdateGlobalOrchestratorRulesRequest:
       properties:
         globalOrchestratorRules:
@@ -32150,6 +32409,15 @@ components:
       required:
       - days
       - hours
+      type: object
+    ControllersWorkerHostCodexAccountsResponse:
+      properties:
+        accounts:
+          items:
+            $ref: '#/components/schemas/WorkerHostCodexAccount'
+          type: array
+      required:
+      - accounts
       type: object
     ControllersWorkerHostSignIn:
       properties:
@@ -43851,6 +44119,30 @@ components:
       required:
       - kind
       type: object
+    WorkerHostAccountAdd:
+      properties:
+        account:
+          $ref: '#/components/schemas/WorkerHostCodexAccount'
+        deviceCode:
+          type: string
+        expiresAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        loginUrl:
+          type: string
+        status:
+          enum:
+          - running
+          - succeeded
+          - cancelled
+          type: string
+      required:
+      - id
+      - status
+      - expiresAt
+      type: object
     WorkerHostAgentSignIn:
       properties:
         agentId:
@@ -44016,6 +44308,30 @@ components:
           type: object
       required:
       - resources
+      type: object
+    WorkerHostCodexAccount:
+      properties:
+        default:
+          type: boolean
+        device:
+          type: boolean
+        email:
+          type: string
+        id:
+          type: string
+        limits:
+          $ref: '#/components/schemas/AgentAccountLimits'
+        name:
+          type: string
+        signedIn:
+          type: boolean
+      required:
+      - id
+      - name
+      - email
+      - device
+      - signedIn
+      - default
       type: object
     WorkerHostProjectReset:
       properties:
