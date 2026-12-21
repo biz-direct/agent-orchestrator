@@ -916,6 +916,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPairWorkerHostRequest":           "PairWorkerHostRequest",
 	"ControllersUpdateWorkerHostRequest":         "UpdateWorkerHostRequest",
 	"ControllersWorkerHostProjectReset":          "WorkerHostProjectReset",
+	"ControllersWorkerHostAgentSignIn":           "WorkerHostAgentSignIn",
 	"ControllersWorkerHostProjectParam":          "WorkerHostProjectParam",
 	"ControllersHostProjectParam":                "HostProjectParam",
 	"ControllersWorkerHostResponse":              "WorkerHostResponse",
@@ -1595,6 +1596,24 @@ func workerHostOperations() []operation {
 			summary:    "Remove a server's copy of a project (its registration and clone), so the next spawn there clones the project's current origin. Refused with WORKER_HOST_PROJECT_HAS_LIVE_WORKERS (listing them) while workers of the project run there, and with WORKER_HOST_NEEDS_UPDATE on a server from before worker-host protocol 2",
 			pathParams: []any{controllers.WorkerHostNameParam{}, controllers.WorkerHostProjectParam{}},
 			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostProjectReset{}}),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/agents/{agent}/sign-in", id: "startWorkerHostAgentSignIn", tag: "worker-hosts",
+			summary:    "Start a coding agent's own device sign-in on a worker host, as `codex login --device-auth` there would, and return its link and one-time code to approve in a browser on this computer. The sign-in is created on the server and never crosses the network. Only codex is supported (WORKER_HOST_SIGN_IN_AGENT_UNSUPPORTED otherwise)",
+			pathParams: []any{controllers.WorkerHostNameParam{}, controllers.WorkerHostAgentParam{}},
+			resps:      with(respUnit{http.StatusAccepted, controllers.WorkerHostAgentSignIn{}}),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/worker-hosts/{name}/agents/{agent}/sign-in/{operationId}", id: "getWorkerHostAgentSignIn", tag: "worker-hosts",
+			summary:    "Read a worker host sign-in started from this computer. Once it has succeeded, the server re-checks the agent and this computer re-checks the server, returned in server",
+			pathParams: []any{controllers.WorkerHostNameParam{}, controllers.WorkerHostAgentParam{}, controllers.WorkerHostSignInParam{}},
+			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostAgentSignIn{}}),
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/worker-hosts/{name}/agents/{agent}/sign-in/{operationId}", id: "cancelWorkerHostAgentSignIn", tag: "worker-hosts",
+			summary:    "Stop a worker host sign-in started from this computer",
+			pathParams: []any{controllers.WorkerHostNameParam{}, controllers.WorkerHostAgentParam{}, controllers.WorkerHostSignInParam{}},
+			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostAgentSignIn{}}),
 		},
 		{
 			method: http.MethodDelete, path: "/api/v1/worker-hosts/{name}", id: "removeWorkerHost", tag: "worker-hosts",

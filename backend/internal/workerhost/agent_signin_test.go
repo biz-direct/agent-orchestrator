@@ -119,3 +119,50 @@ func TestHostCodexAccountRefusalIsReportedAsTheServerNeedingSignIn(t *testing.T)
 		t.Fatalf("both servers were tried and each needs Codex signed in: %+v", servers)
 	}
 }
+
+// A server is signed in to Codex from this computer through its own device
+// sign-in: this computer relays the link and code, and once the sign-in has
+// succeeded the server re-checks Codex and leaves needs sign-in.
+func TestServerSignsInToCodexFromThisComputer(t *testing.T) {
+	ctx := context.Background()
+	svc, host, _, _ := pairedWithClone(t)
+	host.set(func(h *fakeHost) { h.agentSignedOut, h.codexAuth = true, "unauthorized" })
+	if view, err := svc.Check(ctx, "vm"); err != nil || view.State != "needs_sign_in" {
+		t.Fatalf("no agent is signed in: %+v %v", view, err)
+	}
+
+	if _, err := svc.StartAgentSignIn(ctx, "vm", "claude-code"); apiCode(err) != "WORKER_HOST_SIGN_IN_AGENT_UNSUPPORTED" {
+		t.Fatalf("only Codex is supported, got %v", err)
+	}
+	started, err := svc.StartAgentSignIn(ctx, "vm", "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started.ID != "op-1" || started.Status != "running" || started.DeviceCode != "ABCD-1234" || started.LoginURL == "" {
+		t.Fatalf("started %+v", started)
+	}
+	running, err := svc.AgentSignIn(ctx, "vm", "codex", started.ID)
+	if err != nil || running.Status != "running" || running.Server != nil {
+		t.Fatalf("a running sign-in re-checks nothing: %+v %v", running, err)
+	}
+
+	host.set(func(h *fakeHost) { h.signInStatus, h.codexAuth = "succeeded", "authorized" })
+	done, err := svc.AgentSignIn(ctx, "vm", "codex", started.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.Status != "succeeded" || done.DeviceCode != "" || done.Server == nil || done.Server.State != "connected" {
+		t.Fatalf("a succeeded sign-in returns the re-checked server: %+v", done)
+	}
+	host.mu.Lock()
+	methods, probed := host.signInMethods, host.probed
+	host.mu.Unlock()
+	if len(methods) != 1 || methods[0] != "codex:device_code" || len(probed) != 1 || probed[0] != "codex" {
+		t.Fatalf("started %v, probed %v", methods, probed)
+	}
+
+	cancelled, err := svc.CancelAgentSignIn(ctx, "vm", "codex", started.ID)
+	if err != nil || cancelled.Status != "cancelled" {
+		t.Fatalf("cancel: %+v %v", cancelled, err)
+	}
+}

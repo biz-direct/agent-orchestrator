@@ -494,7 +494,21 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   after signing in on the server, fixing its network or updating it. Needs
   sign-in names each missing sign-in and the command to run on the server:
   `gh auth login` for GitHub, `claude auth login` for Claude Code, `codex login
-  --device-auth` for Codex (one signed-in coding agent is enough). Refreshes
+  --device-auth` for Codex (one signed-in coding agent is enough). Codex can
+  also be signed in from this computer, with no shell on the server:
+  `ao worker-host sign-in vm --agent codex`, or **Sign in from here** on the
+  Codex line in Settings > Servers. This computer starts Codex's own device
+  sign-in on the server over the paired channel, shows its link and one-time
+  code, and opens the link in this computer's browser; after you approve, the
+  server re-checks Codex and leaves needs sign-in. The Codex login is created
+  on the server and never crosses the network, and this computer's own Codex
+  login is never sent (Codex refresh tokens rotate, so one login file must not
+  be shared between machines). It signs in the server's own Codex login, the
+  one `codex login` there would; a server whose default Codex account is a
+  saved account needs that account signed in on the server. The routes are
+  `POST /api/v1/worker-hosts/{name}/agents/codex/sign-in` and
+  `GET`/`DELETE .../sign-in/{operationId}`, loopback-only like every
+  `/worker-hosts` route. Refreshes
   running at once share one check, and one within 5 seconds of the last shows
   the state that check recorded. `ao worker-host check` is the older name.
 - Each host keeps a worker limit (fixed at 3 by default), a retention period (default 30

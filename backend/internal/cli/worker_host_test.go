@@ -46,6 +46,11 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 			_, _ = io.WriteString(w, `{"host":{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote","state":"needs_sign_in","stateReason":"Sign in to GitHub on the server","liveWorkers":2,"workerLimit":3,"retentionDays":30,"idleNoticeMinutes":120}}`)
 		case "DELETE /api/v1/worker-hosts/vm":
 			w.WriteHeader(http.StatusNoContent)
+		case "POST /api/v1/worker-hosts/vm/agents/codex/sign-in":
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"id":"op-1","host":"vm","agentId":"codex","status":"running","loginUrl":"https://auth.openai.com/codex/device","deviceCode":"ABCD-1234","expiresAt":"2026-12-21T18:00:00Z"}`)
+		case "GET /api/v1/worker-hosts/vm/agents/codex/sign-in/op-1":
+			_, _ = io.WriteString(w, `{"id":"op-1","host":"vm","agentId":"codex","status":"succeeded","expiresAt":"2026-12-21T18:00:00Z","server":{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote","state":"connected","liveWorkers":0,"workerLimit":3,"retentionDays":30,"idleNoticeMinutes":120}}`)
 		case "POST /api/v1/sessions":
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{"session":{"id":"vm-app-1","projectId":"app","displayName":"task","status":"working","workerHost":{"name":"vm","state":"connected"}}}`)
@@ -57,6 +62,9 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 	writeRunFileFor(t, cfg, srv)
 	t.Setenv("AO_SESSION_ID", "")
 	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	oldPoll := workerHostSignInPoll
+	workerHostSignInPoll = time.Millisecond
+	t.Cleanup(func() { workerHostSignInPoll = oldPoll })
 
 	for _, tc := range []struct {
 		name  string
@@ -70,12 +78,16 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 			"POST /api/v1/worker-hosts", map[string]any{"name": "vm", "url": "10.0.0.5:3011", "password": "pairpass", "workerLimit": float64(2)}, "needs sign-in"},
 		{"ls", nil, []string{"worker-host", "ls"}, "GET /api/v1/worker-hosts", nil, "needs sign-in  2/3"},
 		{"show", nil, []string{"worker-host", "show", "vm"}, "GET /api/v1/worker-hosts/vm", nil, "Sign in to GitHub on the server"},
-		{"refresh", nil, []string{"worker-host", "refresh", "vm"}, "POST /api/v1/worker-hosts/vm/refresh", nil, "Codex:         signed out; run on the server: codex login --device-auth"},
+		{"refresh", nil, []string{"worker-host", "refresh", "vm"}, "POST /api/v1/worker-hosts/vm/refresh", nil, "Codex:         signed out; sign in from here with `ao worker-host sign-in vm --agent codex`, or run on the server: codex login --device-auth"},
 		{"refresh lists unchecked sign-ins", nil, []string{"worker-host", "refresh", "vm"}, "POST /api/v1/worker-hosts/vm/refresh", nil, "Aider:         could not be checked"},
 		{"check is refresh", nil, []string{"worker-host", "check", "vm"}, "POST /api/v1/worker-hosts/vm/refresh", nil, "Live workers:  2 of 3"},
 		{"refresh all", nil, []string{"worker-host", "refresh"}, "POST /api/v1/worker-hosts/refresh", nil, "GitHub on vm: signed out; run on the server: gh auth login"},
 		{"set", nil, []string{"worker-host", "set", "vm", "--worker-limit", "5", "--idle-notice", "90m"},
 			"PATCH /api/v1/worker-hosts/vm", map[string]any{"workerLimit": float64(5), "idleNoticeMinutes": float64(90)}, "Idle notice:"},
+		{"sign-in", nil, []string{"worker-host", "sign-in", "vm", "--agent", "codex"},
+			"GET /api/v1/worker-hosts/vm/agents/codex/sign-in/op-1", nil, "Server vm is signed in to Codex."},
+		{"sign-in prints the code", nil, []string{"worker-host", "sign-in", "vm"},
+			"GET /api/v1/worker-hosts/vm/agents/codex/sign-in/op-1", nil, "open https://auth.openai.com/codex/device in a browser here and enter the code ABCD-1234"},
 		{"rm", nil, []string{"worker-host", "rm", "vm"}, "DELETE /api/v1/worker-hosts/vm", nil, "Removed worker host vm"},
 		{"remove --forget", nil, []string{"worker-host", "remove", "vm", "--forget"}, "DELETE /api/v1/worker-hosts/vm?forget=true", nil, "Forgot worker host vm"},
 		{"spawn", nil, []string{"worker-host", "spawn", "vm", "--project", "app", "--name", "task", "--prompt", "do it", "--agent", "claude-code"},
@@ -112,6 +124,7 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 		args []string
 	}{
 		{"add without url", []string{"worker-host", "add", "vm"}},
+		{"sign-in another agent", []string{"worker-host", "sign-in", "vm", "--agent", "claude-code"}},
 		{"add without password", []string{"worker-host", "add", "vm", "--url", "http://10.0.0.5:3011"}},
 		{"spawn without name", []string{"worker-host", "spawn", "vm", "--project", "app"}},
 		{"spawn without server", []string{"worker-host", "spawn", "--project", "app", "--name", "task"}},

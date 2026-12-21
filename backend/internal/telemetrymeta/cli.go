@@ -292,6 +292,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao worker-host rm":             {},
 	"ao worker-host set":            {},
 	"ao worker-host show":           {},
+	"ao worker-host sign-in":        {},
 	"ao worker-host spawn":          {},
 	"ao worker-host update":         {},
 	"ao crew":                       {},

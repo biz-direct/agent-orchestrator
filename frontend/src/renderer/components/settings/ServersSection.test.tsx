@@ -439,6 +439,31 @@ describe("ServersSection", () => {
 		expect(screen.queryByTestId("server-detail")).not.toBeInTheDocument();
 	});
 
+	it("signs a server in to Codex from here with the server's own device code", async () => {
+		const signedOut = host({
+			state: "needs_sign_in",
+			signIns: [
+				{ id: "claude-code", label: "Claude Code", state: "signed_out", fix: "claude auth login" },
+				{ id: "codex", label: "Codex", state: "signed_out", fix: "codex login --device-auth" },
+			],
+		});
+		const started = { id: "op-1", host: "build-box", agentId: "codex", status: "running", loginUrl: "https://auth.openai.com/codex/device", deviceCode: "ABCD-1234", expiresAt: "2026-12-21T18:00:00Z" };
+		const done = { ...started, status: "succeeded", loginUrl: undefined, deviceCode: undefined, server: host({ state: "connected" }) };
+		vi.spyOn(apiClient, "GET").mockImplementation((async (path: string) =>
+			path === "/api/v1/worker-hosts" ? { data: { hosts: [signedOut] } } : { data: done }) as never);
+		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: started } as never);
+		const open = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined as never);
+		renderSection();
+		const buttons = await screen.findAllByTestId("server-sign-in-here");
+		expect(buttons).toHaveLength(1);
+		fireEvent.click(screen.getByRole("button", { name: "Sign build-box in to Codex from this computer" }));
+		expect(await screen.findByTestId("server-sign-in-code")).toHaveTextContent("ABCD-1234");
+		expect(post).toHaveBeenCalledWith("/api/v1/worker-hosts/{name}/agents/{agent}/sign-in", { params: { path: { name: "build-box", agent: "codex" } } });
+		expect(open).toHaveBeenCalledWith("https://auth.openai.com/codex/device");
+		expect(await screen.findByText("build-box is signed in to Codex.", {}, { timeout: 4000 })).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByTestId("server-state")).toHaveTextContent("Connected"));
+	});
+
 	it("keeps the reason when the server sent no sign-in list", async () => {
 		listing([host({ state: "needs_sign_in", stateReason: "Sign in to GitHub on the server" })]);
 		renderSection();

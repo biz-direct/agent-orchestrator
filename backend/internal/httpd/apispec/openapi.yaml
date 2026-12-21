@@ -24622,6 +24622,217 @@ paths:
         period or automatic updates
       tags:
       - worker-hosts
+  /api/v1/worker-hosts/{name}/agents/{agent}/sign-in:
+    post:
+      operationId: startWorkerHostAgentSignIn
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      - description: The coding agent to sign in on the server. Only codex is supported.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: The coding agent to sign in on the server. Only codex is supported.
+          type: string
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostAgentSignIn'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Start a coding agent's own device sign-in on a worker host, as `codex
+        login --device-auth` there would, and return its link and one-time code to
+        approve in a browser on this computer. The sign-in is created on the server
+        and never crosses the network. Only codex is supported (WORKER_HOST_SIGN_IN_AGENT_UNSUPPORTED
+        otherwise)
+      tags:
+      - worker-hosts
+  /api/v1/worker-hosts/{name}/agents/{agent}/sign-in/{operationId}:
+    delete:
+      operationId: cancelWorkerHostAgentSignIn
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      - description: The coding agent to sign in on the server. Only codex is supported.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: The coding agent to sign in on the server. Only codex is supported.
+          type: string
+      - description: The sign-in's id, from startWorkerHostAgentSignIn.
+        in: path
+        name: operationId
+        required: true
+        schema:
+          description: The sign-in's id, from startWorkerHostAgentSignIn.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostAgentSignIn'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Stop a worker host sign-in started from this computer
+      tags:
+      - worker-hosts
+    get:
+      operationId: getWorkerHostAgentSignIn
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      - description: The coding agent to sign in on the server. Only codex is supported.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: The coding agent to sign in on the server. Only codex is supported.
+          type: string
+      - description: The sign-in's id, from startWorkerHostAgentSignIn.
+        in: path
+        name: operationId
+        required: true
+        schema:
+          description: The sign-in's id, from startWorkerHostAgentSignIn.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerHostAgentSignIn'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Read a worker host sign-in started from this computer. Once it has
+        succeeded, the server re-checks the agent and this computer re-checks the
+        server, returned in server
+      tags:
+      - worker-hosts
   /api/v1/worker-hosts/{name}/check:
     post:
       operationId: checkWorkerHost
@@ -43639,6 +43850,42 @@ components:
           type: string
       required:
       - kind
+      type: object
+    WorkerHostAgentSignIn:
+      properties:
+        agentId:
+          type: string
+        deviceCode:
+          description: The one-time code to enter on that page.
+          type: string
+        expiresAt:
+          format: date-time
+          type: string
+        host:
+          type: string
+        id:
+          type: string
+        loginUrl:
+          description: Open this page in a browser on this computer to approve the
+            sign-in.
+          type: string
+        server:
+          $ref: '#/components/schemas/WorkerHostView'
+          description: The server as re-checked once the sign-in succeeded.
+        status:
+          enum:
+          - running
+          - succeeded
+          - failed
+          - cancelled
+          - timed_out
+          type: string
+      required:
+      - id
+      - host
+      - agentId
+      - status
+      - expiresAt
       type: object
     WorkerHostAutoLimit:
       properties:

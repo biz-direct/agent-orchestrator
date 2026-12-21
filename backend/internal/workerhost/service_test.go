@@ -85,6 +85,12 @@ type fakeHost struct {
 	agentDiagnostics []string
 	// codexAuth, when set, installs Codex with this authentication state.
 	codexAuth string
+	// signInMethods records each agent sign-in started on the host, signInStatus
+	// is what reading it answers (running by default), and probed lists the
+	// agents re-checked.
+	signInMethods []string
+	signInStatus  string
+	probed        []string
 	// identityCalls counts identity probes, one per health check;
 	// identityHold, when set, holds each probe until it is closed.
 	identityCalls int
@@ -252,6 +258,44 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			{"id": "claude-code", "installation": map[string]any{"state": "installed"}, "authentication": map[string]any{"state": claude, "diagnostics": diagnostics}},
 			codex,
 		}})
+	}))
+	signInSnapshot := func(agent, status string) map[string]any {
+		snapshot := map[string]any{"id": "op-1", "agentId": agent, "method": "device_code", "status": status, "expiresAt": "2026-12-21T18:00:00Z"}
+		if status == "running" {
+			snapshot["loginUrl"], snapshot["deviceCode"] = "https://auth.openai.com/codex/device", "ABCD-1234"
+		}
+		return snapshot
+	}
+	mux.HandleFunc("POST /api/v1/agents/{agent}/auth/operations", authed(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.signInMethods = append(f.signInMethods, r.PathValue("agent")+":"+body.Method)
+		write(w, http.StatusAccepted, signInSnapshot(r.PathValue("agent"), "running"))
+	}))
+	mux.HandleFunc("GET /api/v1/agents/{agent}/auth/operations/{id}", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		status := f.signInStatus
+		if status == "" {
+			status = "running"
+		}
+		write(w, http.StatusOK, signInSnapshot(r.PathValue("agent"), status))
+	}))
+	mux.HandleFunc("DELETE /api/v1/agents/{agent}/auth/operations/{id}", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.signInStatus = "cancelled"
+		write(w, http.StatusOK, signInSnapshot(r.PathValue("agent"), "cancelled"))
+	}))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/probe", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.probed = append(f.probed, r.PathValue("agent"))
+		write(w, http.StatusOK, map[string]any{})
 	}))
 	mux.HandleFunc("POST /api/v1/remote-host/account-token", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
