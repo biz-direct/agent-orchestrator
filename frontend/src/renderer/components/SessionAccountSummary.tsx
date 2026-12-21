@@ -8,11 +8,14 @@ import { cloudAgentAccountName, CLOUD_ACCOUNT_SWITCH_HARNESSES, useCloudAgentAcc
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
+import { isWorkerHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
+import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import type { AccountChoice } from "./chat/AgentSwitchPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { AccountLimits } from "./settings/AgentAccountsSection";
+import { Button } from "./ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 
 /** The account a session's agent runs under, and the move to another account.
@@ -23,8 +26,11 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 	const { t } = useTranslation();
 	const hostId = sessionHostId === LOCAL_HOST ? undefined : sessionHostId;
 	const provider = agentAccountProviderFor(session.provider);
-	// Only a live Claude Code or Codex session on a daemon has an account to show.
-	const shown = Boolean(provider) && !session.cloud && !session.isTerminated;
+	// A remote worker routed to its server lists and moves between that server's accounts.
+	const server = hostId && isWorkerHost(hostId) ? labelForHost(hostId) ?? hostId : undefined;
+	// Only a live Claude Code or Codex session on a daemon has an account to show. A remote worker
+	// not routed to its server shows none: this computer's accounts are not the server's.
+	const shown = Boolean(provider) && !session.cloud && !session.isTerminated && !(session.workerHost && !server);
 	const shownId = shown ? session.id : undefined;
 	const accounts = useAgentAccounts(shown, hostId);
 	const current = useSessionAgentAccounts(shownId, hostId);
@@ -119,7 +125,7 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 		onOpenChange={(open) => { if (!open) setConfirming(null); }}
 	/> : null;
 
-	return { shown, choice, account, moving, status, dialog, error: message, clearError: () => setMessage("") };
+	return { shown, choice, account, moving, status, dialog, server, error: message, clearError: () => setMessage("") };
 }
 
 /** The account the session's agent runs under, its limits, and the move to
@@ -131,7 +137,8 @@ export function SessionAccountSummary({ session, hostId }: { session: WorkspaceS
 
 function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
 	const { t } = useTranslation();
-	const { shown, choice, account, moving, status, dialog, error } = useSessionAccountSwitch(session, hostId ?? session.hostId);
+	const { shown, choice, account, moving, status, dialog, server, error } = useSessionAccountSwitch(session, hostId ?? session.hostId);
+	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	if (!shown || !choice) return null;
 
 	return <section className="mt-3 border-t border-(--color-border-settings-input) pt-3" data-testid="session-account-summary">
@@ -157,6 +164,13 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
 		{error ? <p className="mt-2 text-xs text-muted-foreground" role="status">{error}</p> : null}
 		{status ? <p className="mt-2 text-xs text-muted-foreground" role="status">{status}</p> : null}
 		{account ? <AccountLimits account={account} /> : null}
+		{server ? <div className="mt-2 flex items-center justify-between gap-3">
+			<p className="text-xs text-muted-foreground">{t("settings.agentAccounts.sessionServerAccounts", { server })}</p>
+			<Button type="button" size="sm" variant="secondary" className="shrink-0"
+				onClick={() => openSettings("harness", { focusAgentId: session.provider, harnessView: "local", preserveProject: true })}>
+				{t("settings.agentAccounts.sessionAddToServer")}
+			</Button>
+		</div> : null}
 		{dialog}
 	</section>;
 }

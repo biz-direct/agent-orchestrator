@@ -5836,6 +5836,8 @@
 	"settings.agentAccounts.aoUsage": "Токены в Orchestrator за последние 30 дней: {{tokens}}",
 	"settings.agentAccounts.extraUsage": "Дополнительное использование: {{used}} из {{limit}}",
 	"settings.agentAccounts.sessionAccount": "Аккаунт",
+	"settings.agentAccounts.sessionServerAccounts": "Аккаунты на сервере {{server}}. Чтобы использовать другой, сначала добавьте его на сервер.",
+	"settings.agentAccounts.sessionAddToServer": "Добавить на сервер…",
 	"settings.agentAccounts.handoff": "Переходить на другой аккаунт при достижении лимита",
 	"settings.agentAccounts.handoffDescription": "Действует для Claude Code и Codex. Когда сеанс Chat достигает лимита использования, Orchestrator переносит его на другой вошедший аккаунт со свободным лимитом и один раз повторяет запрос. Если свободного аккаунта нет, Orchestrator возобновит сеанс при сбросе лимита, если провайдер сообщает время сброса. У аккаунтов с API-ключом нет лимита использования, поэтому сеансы никогда не переносятся на них или с них. Сеансы никогда не переносятся на вход через CLI Claude Code или Codex.",
 	"settings.agentAccounts.moved": "Перенесено из {{from}} в {{to}}",

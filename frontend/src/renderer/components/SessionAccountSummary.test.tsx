@@ -203,3 +203,51 @@ it("follows the binding once it is read again after a move, whatever the host's 
 	queryClient.clear();
 	await new Promise((resolve) => setTimeout(resolve, 0));
 });
+
+// A remote worker routed to its server lists and moves between that server's
+// accounts, through the server's route, and says how to add another there. Not
+// routed to its server, it shows none: this computer's accounts are not the server's.
+it("lists and switches a remote worker between its server's accounts", async () => {
+	const { holdWorkerHost } = await import("../lib/host-clients");
+	const { useUiStore } = await import("../stores/ui-store");
+	const release = holdWorkerHost({ hostId: "h_vm", label: "vm", url: "http://vm.test", base: "http://127.0.0.1:3001/api/v1/worker-hosts/vm/live", workerHost: "vm" });
+	hostsAsked.length = 0;
+	putMock.mockReset();
+	putMock.mockResolvedValue({ data: { transition: { id: "move-1", phase: "requested", targetAccountId: "server-work" } } });
+	getMock.mockImplementation((path: string) => Promise.resolve({ data:
+		path === "/api/v1/agents/accounts" ? { accounts: [
+			{ id: "server-main", provider: "codex", email: "main@example.com", signedIn: true, default: true },
+			{ id: "server-work", provider: "codex", email: "work@example.com", signedIn: true },
+		] }
+		: path === "/api/v1/agents/accounts/sessions/{sessionId}" ? { codex: "server-main" }
+		: {} }));
+	const remote = session("vm-app-1", { provider: "codex", workerHost: { name: "vm", state: "connected" } as WorkspaceSession["workerHost"] });
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+
+	const unrouted = renderHook(() => useSessionAccountSwitch(remote, "local"), { wrapper });
+	expect(unrouted.result.current.shown).toBe(false);
+	unrouted.unmount();
+
+	const { result, unmount } = renderHook(() => useSessionAccountSwitch(remote, "h_vm"), { wrapper });
+	await waitFor(() => expect(result.current.choice?.value).toBe("server-main"));
+	expect(result.current.server).toBe("vm");
+	expect(result.current.choice?.options.map((option) => option.id)).toEqual(["server-main", "server-work"]);
+	act(() => result.current.choice?.onPick("server-work"));
+	await waitFor(() => expect(putMock).toHaveBeenCalledWith("/api/v1/agents/accounts/sessions/{sessionId}", expect.objectContaining({
+		params: { path: { sessionId: "vm-app-1" } }, body: { accountId: "server-work" },
+	})));
+	expect(hostsAsked.every((host) => host === "h_vm")).toBe(true);
+	unmount();
+
+	const view = render(<SessionAccountSummary session={remote} hostId="h_vm" />, { wrapper });
+	expect(await view.findByText("Accounts on server vm. To use another, add it to the server first.")).toBeInTheDocument();
+	fireEvent.click(view.getByRole("button", { name: "Add to server…" }));
+	expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "harness", focusAgentId: "codex" });
+
+	await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+	view.unmount();
+	release();
+	queryClient.clear();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+});
