@@ -70,8 +70,10 @@ describe("ServersSection", () => {
 	it("manages server Codex accounts and stops showing them when the server goes offline", async () => {
 		const saved = { id: "server-work", name: "Work", email: "work@example.test", signedIn: true, default: false, device: false };
 		const main = { id: "device-codex", name: "Main", email: "main@example.test", signedIn: true, default: true, device: true };
-		const limits = (usedPercent: number) => ({ windows: [{ id: "weekly", label: "Weekly", usedPercent }] });
-		let rows = [{ ...main, limits: limits(100) }, { ...saved, limits: limits(25) }];
+		const limits = (usedPercent: number) => ({ windows: [{ id: "codex:Weekly", label: "Weekly", usedPercent }] });
+		let rows = [{ ...main, limits: limits(100) }, { ...saved, limits: {
+			windows: [...limits(25).windows, { id: "codex_spark:Weekly", label: "Spark · Weekly", usedPercent: 100 }],
+		} }];
 		let server = host();
 		const get = vi.spyOn(apiClient, "GET").mockImplementation(((path: string) => Promise.resolve({
 			data: path === "/api/v1/worker-hosts" ? { hosts: [server] }
@@ -91,7 +93,8 @@ describe("ServersSection", () => {
 		renderSection();
 		const list = within(await screen.findByRole("region", { name: "Codex accounts" }));
 		expect(await list.findByText(/work@example\.test · Signed in/)).toBeInTheDocument();
-		expect(list.getByText("Weekly: 75% left")).toBeInTheDocument();
+		expect(list.getByText(/Weekly: 75% left/)).toBeInTheDocument();
+		expect(list.queryByRole("button", { name: "Add to server…" })).not.toBeInTheDocument();
 		expect(list.queryByRole("button", { name: "Remove Main" })).not.toBeInTheDocument();
 
 		fireEvent.click(list.getByRole("button", { name: "Make Work default" }));

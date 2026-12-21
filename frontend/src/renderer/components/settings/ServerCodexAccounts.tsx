@@ -35,7 +35,7 @@ function outOfUsage(accounts: Account[]) {
 	const signedIn = accounts.filter((account) => account.signedIn);
 	const now = Date.now();
 	return signedIn.length > 0 && signedIn.every((account) => account.limits?.windows?.some(
-		(window) => !window.scope && window.usedPercent >= 100 && (!window.resetsAt || Date.parse(window.resetsAt) > now),
+		(window) => window.id.startsWith("codex:") && window.usedPercent >= 100 && (!window.resetsAt || Date.parse(window.resetsAt) > now),
 	));
 }
 
