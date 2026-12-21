@@ -20,6 +20,8 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { TerminalPane } from "../TerminalPane";
 import { AccountBadge } from "../AccountBadge";
 import { Badge } from "../ui/badge";
+import { AddAccountToServersDialog } from "./AddAccountToServersDialog";
+import { useServersQuery } from "./ServersSection";
 import { AccountEditDialog } from "./AccountEditDialog";
 import { takenAccountColors } from "./AccountColorPicker";
 import { accountLetters } from "../../lib/account-identity";
@@ -86,6 +88,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 	const accounts = useAgentAccounts(true, hostId);
 	const usage = useAgentAccountUsage(30, hostId);
 	const actions = useAgentAccountActions(hostId);
+	const pairedServers = useServersQuery(provider === "codex" && !hostId);
 	const loginKey = `${hostId ?? ""}|${provider}`;
 	const [logins, setLogins] = useState(() => pendingLogins);
 	const [loginNote, setLoginNote] = useState("");
@@ -96,6 +99,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 	const [needsDeveloperMode, setNeedsDeveloperMode] = useState(false);
 	const [removing, setRemoving] = useState<AgentAccount | null>(null);
 	const [editing, setEditing] = useState<AgentAccount | null>(null);
+	const [addingToServers, setAddingToServers] = useState<{ account: string; label: string; hosts: string[]; trigger: HTMLButtonElement } | null>(null);
 	// The in-app sign-in: adding an account, or signing one in again. The
 	// account's own sign-in it started is kept to save or cancel it.
 	// endpoint opens it on the custom base URL, as Edit on a saved one does.
@@ -399,11 +403,15 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 				onReplaceKey={signInReady(account) ? () => openSignIn(account) : undefined}
 				onRemove={() => { setError(""); setNeedsDeveloperMode(false); setRemoving(account); }}
 				onEdit={() => setEditing(account)}
+				onAddToServers={provider === "codex" && !hostId && !account.device && !perToken(account) && account.email?.trim() && pairedServers.data?.length
+					? (trigger) => setAddingToServers({ account: account.id, label: agentAccountLabel(account, rows, t), hosts: pairedServers.data.map((host) => host.name), trigger })
+					: undefined}
 				badged={rows.length > 1}
 				letters={letters.get(account.id)}
 			/>; })}
 			{!hostId && hasMultipleAccounts ? <AccountHandoffRow /> : null}
 		</HarnessDetailGroup>
+		{addingToServers ? <AddAccountToServersDialog {...addingToServers} onClose={() => setAddingToServers(null)} /> : null}
 		{editing ? <AccountEditDialog
 			account={editing}
 			label={agentAccountLabel(editing, rows, t)}
@@ -445,7 +453,7 @@ function EndpointRow({ endpoint, agent, disabled, onEdit }: { endpoint: AgentEnd
 	</div>;
 }
 
-function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, onUseReset, onSignInAgain, onReplaceKey, onRemove, onEdit, badged, letters }: {
+function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, onUseReset, onSignInAgain, onReplaceKey, onRemove, onEdit, onAddToServers, badged, letters }: {
 	account: AgentAccount;
 	name: string;
 	aoTokens: number | undefined;
@@ -459,6 +467,7 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 	onReplaceKey?: () => void;
 	onRemove: () => void;
 	onEdit?: () => void;
+	onAddToServers?: (trigger: HTMLButtonElement) => void;
 	/** The provider has 2 or more accounts, so each shows its badge. */
 	badged?: boolean;
 	/** The badge's letters, unique among the provider's accounts. */
@@ -507,6 +516,7 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 				{account.default
 					? <span className="text-xs text-muted-foreground">{t("settings.agentAccounts.default")}</span>
 					: agentAccountUsable(account) ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onMakeDefault}>{t("settings.agentAccounts.makeDefault")}</Button> : null}
+				{onAddToServers ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={(event) => onAddToServers(event.currentTarget)}>{t("settings.serverAccountAdd.action")}</Button> : null}
 				{onEdit ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onEdit}>{t("settings.agentAccounts.edit")}</Button> : null}
 				{replaces ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null || !onReplaceKey} onClick={onReplaceKey}>{t(kind === "api_key" ? "settings.agentAccounts.replaceKey" : "settings.agentAccounts.replaceToken")}</Button> : null}
 				{resets > 0 ? <Tooltip><TooltipTrigger asChild><Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onUseReset}>{busy === `reset:${account.id}` ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <RotateCcw aria-hidden="true" />}{t("settings.codexAccounts.useReset")}</Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.resetCount", { count: resets })}</TooltipContent></Tooltip> : null}

@@ -15349,6 +15349,13 @@ export interface components {
         };
         VerifyAgentAccountLoginResponse: {
             account?: components["schemas"]["AgentAccountResponse"];
+            /** @description Email of the refused sign-in when the status is mismatch. */
+            attemptedEmail?: string;
+            /**
+             * @description Why a sign-in again was refused: another email, or the same email in another workspace.
+             * @enum {string}
+             */
+            mismatchReason?: "email" | "workspace";
             /** @enum {string} */
             status: "waiting" | "complete" | "duplicate" | "mismatch" | "not_subscription";
         };
@@ -15391,6 +15398,7 @@ export interface components {
             expiresAt: string;
             id: string;
             loginUrl?: string;
+            signedInAgain?: boolean;
             /** @enum {string} */
             status: "running" | "succeeded" | "cancelled";
         };

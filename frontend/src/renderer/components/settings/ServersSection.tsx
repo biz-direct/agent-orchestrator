@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, ExternalLink, LoaderCircle, Plus, RefreshCw, WifiOff } from "@/components/app-icons";
+import { CircleAlert, CircleCheck, LoaderCircle, Plus, RefreshCw, WifiOff } from "@/components/app-icons";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -6,7 +6,6 @@ import type { TFunction } from "i18next";
 import type { components } from "../../../api/schema";
 import { apiClient, apiErrorCode, apiErrorDetails } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
-import { aoBridge } from "../../lib/bridge";
 import { CopyButton } from "../chat/CopyButton";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
@@ -26,6 +25,7 @@ import { Label } from "../ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
+import { OpenServerSignInPage, SERVER_SIGN_IN_POLL_MS, ServerSignInCode } from "./ServerSignInCode";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { workerHostCapacityText } from "../WorkerHostMark";
@@ -44,7 +44,6 @@ type WorkerHostSignIn = NonNullable<WorkerHost["signIns"]>[number];
 type ServerAgentSignIn = components["schemas"]["WorkerHostAgentSignIn"];
 
 const SIGN_IN_FROM_HERE = new Set(["codex"]);
-const SIGN_IN_POLL_MS = 2_000;
 
 export const serversQueryKey = ["worker-hosts"] as const;
 export const serverSettingsQueryKey = ["worker-host-settings"] as const;
@@ -1244,7 +1243,6 @@ function ServerSignInDialog({ host, signIn, onClose }: { host: WorkerHost; signI
 	const [started, setStarted] = useState<ServerAgentSignIn | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const startedOnce = useRef(false);
-	const openedFor = useRef<string | null>(null);
 	const path = { name: host.name, agent: signIn.id };
 
 	const start = useCallback(async () => {
@@ -1268,7 +1266,7 @@ function ServerSignInDialog({ host, signIn, onClose }: { host: WorkerHost; signI
 		queryKey: ["worker-host-sign-in", host.name, signIn.id, started?.id],
 		enabled: started?.status === "running",
 		refetchOnWindowFocus: false,
-		refetchInterval: (query) => (query.state.data && query.state.data.status !== "running" ? false : SIGN_IN_POLL_MS),
+		refetchInterval: (query) => (query.state.data && query.state.data.status !== "running" ? false : SERVER_SIGN_IN_POLL_MS),
 		queryFn: async () => {
 			const { data, error: failure } = await apiClient.GET("/api/v1/worker-hosts/{name}/agents/{agent}/sign-in/{operationId}", {
 				params: { path: { ...path, operationId: started!.id } },
@@ -1281,12 +1279,6 @@ function ServerSignInDialog({ host, signIn, onClose }: { host: WorkerHost; signI
 	const status = current?.status;
 	const server = current?.server;
 	const loginUrl = status === "running" ? current?.loginUrl : undefined;
-
-	useEffect(() => {
-		if (!loginUrl || !current || openedFor.current === current.id) return;
-		openedFor.current = current.id;
-		void aoBridge.app.openExternal(loginUrl).catch(() => undefined);
-	}, [current, loginUrl]);
 
 	useEffect(() => {
 		if (server) queryClient.setQueryData<WorkerHost[]>(serversQueryKey, (hosts) => mergeServers(hosts, [server]));
@@ -1318,23 +1310,8 @@ function ServerSignInDialog({ host, signIn, onClose }: { host: WorkerHost; signI
 							<CircleCheck aria-hidden="true" className="size-icon-sm text-status-ready" />
 							{t("settings.servers.signInDone", { name: host.name, label: signIn.label })}
 						</p>
-					) : current?.deviceCode ? (
-						<div className="grid gap-2">
-							<span className="flex items-center gap-2">
-								<code aria-label={t("settings.harness.loginUi.deviceCode")} className="font-mono text-subtitle font-medium tracking-wide text-foreground" data-testid="server-sign-in-code">
-									{current.deviceCode}
-								</code>
-								<CopyButton text={current.deviceCode} label={t("settings.harness.loginUi.copyCode")} copiedLabel={t("settings.servers.copied")} compact />
-							</span>
-							<p className="text-xs text-settings-muted" role="status">
-								{t("settings.harness.loginUi.waitingForCode")}
-							</p>
-						</div>
 					) : (
-						<p className="flex items-center gap-2 text-sm text-settings-muted" role="status">
-							<LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" />
-							{t("settings.servers.signInStarting")}
-						</p>
+						<ServerSignInCode operation={current} />
 					)}
 				</div>
 				<div className={settingsDialogFooterClass}>
@@ -1351,12 +1328,7 @@ function ServerSignInDialog({ host, signIn, onClose }: { host: WorkerHost; signI
 								<Button onClick={() => void start()} type="button" variant="primary">
 									{t("settings.servers.signInRetry")}
 								</Button>
-							) : current?.loginUrl ? (
-								<Button onClick={() => void aoBridge.app.openExternal(current.loginUrl!).catch(() => undefined)} type="button" variant="primary">
-									<ExternalLink aria-hidden="true" className="size-icon-sm" />
-									{t("settings.harness.loginUi.openBrowser")}
-								</Button>
-							) : null}
+							) : <OpenServerSignInPage loginUrl={loginUrl} />}
 						</>
 					)}
 				</div>

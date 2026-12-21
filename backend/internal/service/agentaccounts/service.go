@@ -310,6 +310,9 @@ type AccountView struct {
 	SameLoginAs     string
 	OrgID           string
 	OrgName         string
+	AttemptedEmail  string
+	// MismatchReason says why a sign-in again was refused: email or workspace.
+	MismatchReason string
 }
 
 type seenOrg struct{ id, name string }
@@ -1149,8 +1152,19 @@ func (s *Service) finishSignInAgain(ctx context.Context, op *login, identity dom
 	s.mu.Lock()
 	known := s.lastOrg[op.account.ID]
 	s.mu.Unlock()
-	if (op.account.Email != "" && !strings.EqualFold(op.account.Email, identity.Email)) || !sameOrg(known.id, identity.OrgID) {
+	otherEmail := op.account.Email != "" && !strings.EqualFold(op.account.Email, identity.Email)
+	if otherEmail || !sameOrg(known.id, identity.OrgID) {
 		s.endLogin(ctx, op, true)
+		if saved == nil {
+			saved = &AccountView{Account: *op.account}
+		}
+		// Only a different email is named; the same email in another
+		// workspace says so instead.
+		if otherEmail {
+			saved.AttemptedEmail, saved.MismatchReason = identity.Email, "email"
+		} else {
+			saved.MismatchReason = "workspace"
+		}
 		return LoginMismatch, saved, nil
 	}
 	s.endLogin(ctx, op, false)

@@ -5602,8 +5602,10 @@ type StartAgentAccountLoginResponse struct {
 // VerifyAgentAccountLoginResponse is how a sign-in stands. A duplicate login
 // is refused and its account names the existing one.
 type VerifyAgentAccountLoginResponse struct {
-	Status  agentaccounts.LoginStatus `json:"status" enum:"waiting,complete,duplicate,mismatch,not_subscription"`
-	Account *AgentAccountResponse     `json:"account,omitempty"`
+	Status         agentaccounts.LoginStatus `json:"status" enum:"waiting,complete,duplicate,mismatch,not_subscription"`
+	Account        *AgentAccountResponse     `json:"account,omitempty"`
+	AttemptedEmail string                    `json:"attemptedEmail,omitempty" description:"Email of the refused sign-in when the status is mismatch."`
+	MismatchReason string                    `json:"mismatchReason,omitempty" enum:"email,workspace" description:"Why a sign-in again was refused: another email, or the same email in another workspace."`
 }
 
 // ConsumeAgentAccountResetCreditRequest spends one Codex usage-limit reset.

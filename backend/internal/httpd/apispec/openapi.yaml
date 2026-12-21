@@ -44044,6 +44044,16 @@ components:
       properties:
         account:
           $ref: '#/components/schemas/AgentAccountResponse'
+        attemptedEmail:
+          description: Email of the refused sign-in when the status is mismatch.
+          type: string
+        mismatchReason:
+          description: 'Why a sign-in again was refused: another email, or the same
+            email in another workspace.'
+          enum:
+          - email
+          - workspace
+          type: string
         status:
           enum:
           - waiting
@@ -44132,6 +44142,8 @@ components:
           type: string
         loginUrl:
           type: string
+        signedInAgain:
+          type: boolean
         status:
           enum:
           - running
