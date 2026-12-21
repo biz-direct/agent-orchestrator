@@ -2334,13 +2334,32 @@ paths:
               schema:
                 $ref: '#/components/schemas/SessionAgentAccountsResponse'
           description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "501":
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Read the account a session uses per provider
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Read the account a session uses per provider; for a remote worker,
+        read from its server
       tags:
       - agents
     put:
@@ -2390,8 +2409,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
       summary: Start moving a session to another account through the durable controller
-        handoff
+        handoff; a remote worker moves to one of its server's accounts, and one the
+        server lacks is refused with WORKER_HOST_ACCOUNT_NOT_ON_SERVER
       tags:
       - agents
   /api/v1/agents/accounts/usage:
@@ -17637,6 +17663,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
       summary: Inspect TUI and Chat interface handoff support and progress
       tags:
       - sessions
