@@ -310,6 +310,7 @@ type AccountView struct {
 	SameLoginAs     string
 	OrgID           string
 	OrgName         string
+	AttemptedEmail  string
 }
 
 type seenOrg struct{ id, name string }
@@ -1151,6 +1152,10 @@ func (s *Service) finishSignInAgain(ctx context.Context, op *login, identity dom
 	s.mu.Unlock()
 	if (op.account.Email != "" && !strings.EqualFold(op.account.Email, identity.Email)) || !sameOrg(known.id, identity.OrgID) {
 		s.endLogin(ctx, op, true)
+		if saved == nil {
+			saved = &AccountView{Account: *op.account}
+		}
+		saved.AttemptedEmail = identity.Email
 		return LoginMismatch, saved, nil
 	}
 	s.endLogin(ctx, op, false)

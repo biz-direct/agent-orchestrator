@@ -170,6 +170,7 @@ func (c *AgentAccountsController) verifyLogin(w http.ResponseWriter, r *http.Req
 	if view != nil {
 		account := agentAccountResponse(*view)
 		out.Account = &account
+		out.AttemptedEmail = view.AttemptedEmail
 	}
 	envelope.WriteJSON(w, http.StatusOK, out)
 }

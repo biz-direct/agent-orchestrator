@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { AgentAccountsPanel, type CliLoginControls } from "./AgentAccountsSection";
@@ -35,9 +36,9 @@ const device = { id: "device-claude", provider: "claude", device: true, default:
 const saved = { id: "acct-b", provider: "claude", device: false, default: false, signedIn: false, loggedIn: false, email: "b@example.com", kind: "subscription" };
 const login = { operationId: "login-1", provider: "claude", shellTerminal: { handleId: "shellterm-1", title: "Sign in to Claude account", createdAt: "2026-10-18T10:00:00Z" } };
 
-function renderPanel(cliLogin?: CliLoginControls) {
+function renderPanel(cliLogin?: CliLoginControls, provider: "claude" | "codex" = "claude") {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	return render(<QueryClientProvider client={queryClient}><TooltipProvider><AgentAccountsPanel provider="claude" cliLogin={cliLogin} /></TooltipProvider></QueryClientProvider>);
+	return render(<QueryClientProvider client={queryClient}><TooltipProvider><AgentAccountsPanel provider={provider} cliLogin={cliLogin} /></TooltipProvider></QueryClientProvider>);
 }
 
 const findCliLoginRow = () => waitFor(() => {
@@ -48,6 +49,7 @@ const findCliLoginRow = () => waitFor(() => {
 
 beforeEach(() => {
 	patchMock.mockReset();
+	deleteMock.mockReset();
 	useUiStore.setState({ accountLogin: null });
 	getMock.mockReset().mockImplementation((path: string) => Promise.resolve({
 		data: path === "/api/v1/agents/accounts/usage" ? { days: 30, usage: [] } : { accounts: [device, saved] },
@@ -798,4 +800,80 @@ it("sends the chosen color when adding an API key account", async () => {
 	await user.type(screen.getByLabelText("API key"), "sk-ant-api03-secret");
 	await user.click(screen.getByRole("button", { name: "Save and verify" }));
 	await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/agents/accounts/api-keys", { body: { provider: "claude", name: "Work", apiKey: "sk-ant-api03-secret", color: "violet" } }));
+});
+
+const codexAccount = { ...saved, name: "Work", provider: "codex", signedIn: true, loggedIn: true };
+const devicePage = "https://auth.openai.com/codex/device";
+const startAccountAdd = "/api/v1/worker-hosts/{name}/accounts/add";
+const accountAdd = "/api/v1/worker-hosts/{name}/accounts/add/{operationId}";
+
+function pairedServers(poll: (name: string) => unknown) {
+	getMock.mockImplementation(async (path: string, input?: { params: { path: { name: string } } }) => {
+		if (path === "/api/v1/worker-hosts") return { data: { hosts: [{ name: "build-box" }, { name: "test-box" }] } };
+		if (path === accountAdd) return poll(input!.params.path.name);
+		if (path === "/api/v1/agents/accounts/usage") return { data: { usage: [] } };
+		return { data: { accounts: [codexAccount, { ...device, provider: "codex" }, { ...codexAccount, id: "metered", kind: "api_key" }] } };
+	});
+}
+
+async function chooseServers(user: ReturnType<typeof userEvent.setup>, names: string[]) {
+	await user.click(await screen.findByRole("button", { name: "Add to server…" }));
+	const dialog = within(screen.getByRole("dialog"));
+	for (const name of names) await user.click(dialog.getByRole("checkbox", { name }));
+	await user.click(dialog.getByRole("button", { name: "Start sign-in" }));
+	return dialog;
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+it("adds a Codex account to two paired servers in order and names both emails on mismatch", async () => {
+	const user = userEvent.setup();
+	const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+	const approved = new Set<string>();
+	postMock.mockImplementation(async (_path: string, input: { params: { path: { name: string } } }) => ({
+		data: { id: input.params.path.name, status: "running" },
+	}));
+	pairedServers((name) => {
+		if (!approved.has(name)) return { data: { id: name, status: "running", deviceCode: name === "build-box" ? "ABCD-1234" : "EFGH-5678", loginUrl: devicePage } };
+		if (name === "build-box") return { data: { id: name, status: "succeeded", signedInAgain: true, account: codexAccount } };
+		return { error: { code: "WORKER_HOST_ACCOUNT_MISMATCH", details: { expectedEmail: codexAccount.email, actualEmail: "wrong@example.test" } } };
+	});
+	renderPanel(undefined, "codex");
+	const dialog = await chooseServers(user, ["build-box", "test-box"]);
+
+	expect(dialog.getByText(/share its usage limits/)).toBeInTheDocument();
+	expect(await dialog.findByText("ABCD-1234")).toBeInTheDocument();
+	expect(postMock.mock.calls).toEqual([[startAccountAdd, { params: { path: { name: "build-box" } }, body: { account: codexAccount.id } }]]);
+	expect(openExternal).toHaveBeenCalledExactlyOnceWith(devicePage);
+	await user.click(dialog.getByRole("button", { name: "Open sign-in page" }));
+	expect(openExternal).toHaveBeenCalledTimes(2);
+
+	approved.add("build-box");
+	expect(await dialog.findByText("EFGH-5678", {}, { timeout: 4000 })).toBeInTheDocument();
+	const rows = dialog.getAllByRole("listitem");
+	expect(rows[0]).toHaveTextContent("build-boxSigned in again");
+	expect(rows[1]).toHaveTextContent("test-boxSigning in");
+	expect(openExternal).toHaveBeenCalledTimes(3);
+
+	approved.add("test-box");
+	await waitFor(() => expect(rows[1]).toHaveTextContent("Mismatch: expected b@example.com, but signed in as wrong@example.test."), { timeout: 4000 });
+	expect(openExternal).toHaveBeenCalledTimes(3);
+	expect(dialog.queryByRole("button", { name: "Open sign-in page" })).not.toBeInTheDocument();
+}, 10_000);
+
+it("cancels a late-starting sign-in without starting the next server", async () => {
+	const user = userEvent.setup();
+	let finishStart!: (value: unknown) => void;
+	postMock.mockReturnValue(new Promise((resolve) => { finishStart = resolve; }));
+	pairedServers(() => { throw new Error("cancelled sign-in should not be polled"); });
+	deleteMock.mockResolvedValue({ data: { id: "late-op", status: "cancelled" } });
+	renderPanel(undefined, "codex");
+	const dialog = await chooseServers(user, ["build-box", "test-box"]);
+	await user.click(dialog.getByRole("button", { name: "Cancel" }));
+	expect(dialog.getByText("Cancelling sign-in on the server…")).toBeInTheDocument();
+
+	finishStart({ data: { id: "late-op", status: "running" } });
+	await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+	expect(deleteMock).toHaveBeenCalledExactlyOnceWith(accountAdd, { params: { path: { name: "build-box", operationId: "late-op" } } });
+	expect(postMock).toHaveBeenCalledTimes(1);
 });

@@ -39,12 +39,13 @@ type CodexAccountView struct {
 
 // AccountAddView is a server sign-in and its verified result.
 type AccountAddView struct {
-	ID         string            `json:"id"`
-	Status     string            `json:"status" enum:"running,succeeded,cancelled"`
-	LoginURL   string            `json:"loginUrl,omitempty"`
-	DeviceCode string            `json:"deviceCode,omitempty"`
-	ExpiresAt  time.Time         `json:"expiresAt"`
-	Account    *CodexAccountView `json:"account,omitempty"`
+	ID            string            `json:"id"`
+	Status        string            `json:"status" enum:"running,succeeded,cancelled"`
+	LoginURL      string            `json:"loginUrl,omitempty"`
+	DeviceCode    string            `json:"deviceCode,omitempty"`
+	ExpiresAt     time.Time         `json:"expiresAt"`
+	Account       *CodexAccountView `json:"account,omitempty"`
+	SignedInAgain bool              `json:"signedInAgain,omitempty"`
 }
 
 type remoteCodexAccount struct {
@@ -190,7 +191,7 @@ func (s *Service) AccountAdd(ctx context.Context, name, id string, cancel bool) 
 
 func (s *Service) runAccountAdd(ctx context.Context, c *client, host string, op *accountAdd, local domain.AgentAccount) {
 	defer op.cancel()
-	account, err := s.addRemoteAccount(ctx, c, host, op, local)
+	account, signedInAgain, err := s.addRemoteAccount(ctx, c, host, op, local)
 	s.accountMu.Lock()
 	defer s.accountMu.Unlock()
 	op.view.LoginURL, op.view.DeviceCode = "", ""
@@ -204,17 +205,18 @@ func (s *Service) runAccountAdd(ctx context.Context, c *client, host string, op 
 		op.err = err
 	default:
 		op.view.Status = "succeeded"
+		op.view.SignedInAgain = signedInAgain
 	}
 	close(op.done)
 }
 
-func (s *Service) addRemoteAccount(ctx context.Context, c *client, host string, op *accountAdd, local domain.AgentAccount) (_ *CodexAccountView, err error) {
+func (s *Service) addRemoteAccount(ctx context.Context, c *client, host string, op *accountAdd, local domain.AgentAccount) (_ *CodexAccountView, _ bool, err error) {
 	accounts, err := listRemoteCodexAccounts(ctx, c, host)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		}
-		return nil, err
+		return nil, false, err
 	}
 	path := remoteAccountsPath + "/login"
 	body := map[string]string{"method": remoteSignInMethods[remoteCodex], "provider": remoteCodex, "name": local.Name}
@@ -229,24 +231,24 @@ func (s *Service) addRemoteAccount(ctx context.Context, c *client, host string, 
 			continue
 		}
 		if existing != "" {
-			return nil, apierr.Conflict("WORKER_HOST_ACCOUNT_AMBIGUOUS", "More than one saved account on server "+host+" has that email", nil)
+			return nil, false, apierr.Conflict("WORKER_HOST_ACCOUNT_AMBIGUOUS", "More than one saved account on server "+host+" has that email", nil)
 		}
 		existing = account.ID
 		path = remoteAccountsPath + "/" + url.PathEscape(existing) + "/login"
 		body = map[string]string{"method": remoteSignInMethods[remoteCodex]}
 	}
 	if existing == "" && deviceMatch {
-		return nil, apierr.Conflict("WORKER_HOST_ACCOUNT_IS_DEVICE", "That email belongs to the server's main Codex login; use ao worker-host sign-in "+host+" instead", nil)
+		return nil, false, apierr.Conflict("WORKER_HOST_ACCOUNT_IS_DEVICE", "That email belongs to the server's main Codex login; use ao worker-host sign-in "+host+" instead", nil)
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	}
 	var login remoteAccountLogin
 	if err := c.do(context.WithoutCancel(ctx), http.MethodPost, path, nil, body, &login); err != nil {
-		return nil, remoteAccountError(host, err)
+		return nil, false, remoteAccountError(host, err)
 	}
 	if login.OperationID == "" {
-		return nil, remoteAccountError(host, &RemoteError{Status: http.StatusNotImplemented})
+		return nil, false, remoteAccountError(host, &RemoteError{Status: http.StatusNotImplemented})
 	}
 	loginPath := remoteAccountsPath + "/login/" + url.PathEscape(login.OperationID)
 	defer func() {
@@ -266,12 +268,13 @@ func (s *Service) addRemoteAccount(ctx context.Context, c *client, host string, 
 		}
 	}()
 	if login.AuthOperationID == "" {
-		return nil, remoteAccountError(host, &RemoteError{Status: http.StatusNotImplemented})
+		return nil, false, remoteAccountError(host, &RemoteError{Status: http.StatusNotImplemented})
 	}
 	if err := s.waitForRemoteAccountAuth(ctx, c, host, op, login.AuthOperationID); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return verifyRemoteAccount(ctx, c, host, loginPath, login.OperationID, existing, local.Email)
+	account, err := verifyRemoteAccount(ctx, c, host, loginPath, login.OperationID, existing, local.Email)
+	return account, existing != "", err
 }
 
 func (s *Service) waitForRemoteAccountAuth(ctx context.Context, c *client, host string, op *accountAdd, id string) error {
@@ -315,8 +318,9 @@ func (s *Service) waitForRemoteAccountAuth(ctx context.Context, c *client, host 
 func verifyRemoteAccount(ctx context.Context, c *client, host, loginPath, loginID, existing, expected string) (*CodexAccountView, error) {
 	for ctx.Err() == nil {
 		var result struct {
-			Status  string             `json:"status"`
-			Account remoteCodexAccount `json:"account"`
+			Status         string             `json:"status"`
+			Account        remoteCodexAccount `json:"account"`
+			AttemptedEmail string             `json:"attemptedEmail"`
 		}
 		verify := *c
 		verify.timeout = requestTimeout
@@ -346,7 +350,11 @@ func verifyRemoteAccount(ctx context.Context, c *client, host, loginPath, loginI
 		case "complete", "duplicate", "mismatch":
 			actual := account.Email
 			if result.Status == "mismatch" {
-				return nil, apierr.Conflict("WORKER_HOST_ACCOUNT_MISMATCH", fmt.Sprintf("Server %s refused to sign in the existing account for %q with a different identity", host, expected), nil)
+				message := fmt.Sprintf("Server %s refused to sign in the existing account for %q with a different identity", host, expected)
+				if result.AttemptedEmail != "" {
+					message = fmt.Sprintf("Server %s refused to sign in the existing account for %q after verifying %q", host, expected, result.AttemptedEmail)
+				}
+				return nil, apierr.Conflict("WORKER_HOST_ACCOUNT_MISMATCH", message, map[string]any{"expectedEmail": expected, "actualEmail": result.AttemptedEmail})
 			}
 			if !sameAccountEmail(expected, actual) {
 				removed := true
@@ -360,7 +368,7 @@ func verifyRemoteAccount(ctx context.Context, c *client, host, loginPath, loginI
 				if !removed {
 					message += "; could not confirm removal of the new server account"
 				}
-				return nil, apierr.Conflict("WORKER_HOST_ACCOUNT_MISMATCH", message, map[string]any{"expectedEmail": expected, "actualEmail": actual})
+				return nil, apierr.Conflict("WORKER_HOST_ACCOUNT_MISMATCH", message, map[string]any{"expectedEmail": expected, "actualEmail": actual, "cleanupUnconfirmed": !removed})
 			}
 			if account.Provider == domain.AgentAccountProviderCodex && account.SignedIn &&
 				((existing == "" && (account.ID == loginID || result.Status == "duplicate")) || (existing != "" && account.ID == existing)) {

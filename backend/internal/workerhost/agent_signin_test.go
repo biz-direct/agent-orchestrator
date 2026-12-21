@@ -230,6 +230,10 @@ func (f *fakeHost) registerSavedAccounts(t *testing.T, mux *http.ServeMux, authe
 		for i := range a.rows {
 			row := &a.rows[i]
 			if a.existing != "" && row.ID == a.existing {
+				if !sameAccountEmail(row.Email, a.actualEmail) {
+					write(w, http.StatusOK, map[string]any{"status": "mismatch", "account": row, "attemptedEmail": a.actualEmail})
+					return
+				}
 				row.SignedIn = true
 				write(w, http.StatusOK, map[string]any{"status": "complete", "account": row})
 				return
@@ -272,6 +276,7 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 		{name: "new", status: "succeeded"},
 		{name: "sign in again", status: "succeeded", existing: true},
 		{name: "wrong email", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH"},
+		{name: "wrong email on sign in again", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH", existing: true},
 		{name: "wrong email, lost verify response", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH"},
 		{name: "cancel", status: "cancelled"},
 		{name: "expired", status: "timed_out", code: "WORKER_HOST_ACCOUNT_CODE_EXPIRED"},
@@ -363,7 +368,7 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 				if tc.existing {
 					id, name = "remote-id", "Existing"
 				}
-				if result.Status != "succeeded" || result.Account == nil || len(accounts) != 1 ||
+				if result.Status != "succeeded" || result.SignedInAgain != tc.existing || result.Account == nil || len(accounts) != 1 ||
 					accounts[0].ID != id || accounts[0].Name != name || !accounts[0].SignedIn {
 					t.Fatalf("wanted one signed-in account %s: %+v %+v", id, result, accounts)
 				}
@@ -371,8 +376,12 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 					t.Fatalf("missing account usage or default: %+v", accounts[0])
 				}
 			case tc.code == "WORKER_HOST_ACCOUNT_MISMATCH":
-				if len(accounts) != 0 || !strings.Contains(apiMessage(err), expected) || !strings.Contains(apiMessage(err), "wrong@example.test") {
-					t.Fatalf("mismatch must remove the new account and name both emails: %+v %v", accounts, err)
+				kept := 0
+				if tc.existing {
+					kept = 1
+				}
+				if len(accounts) != kept || (tc.existing && (accounts[0].ID != "remote-id" || accounts[0].SignedIn)) || !strings.Contains(apiMessage(err), expected) || !strings.Contains(apiMessage(err), "wrong@example.test") {
+					t.Fatalf("mismatch must keep existing accounts, remove a new mismatch, and name both emails: %+v %v", accounts, err)
 				}
 			case tc.status != "unsupported":
 				host.mu.Lock()
