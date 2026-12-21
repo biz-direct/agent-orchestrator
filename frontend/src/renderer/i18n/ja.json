@@ -2314,6 +2314,7 @@
 	"settings.serverAccountAdd.signedInAgain": "再サインイン済み",
 	"settings.serverAccountAdd.mismatch": "不一致：{{expected}} が必要ですが、{{actual}} でサインインしました。",
 	"settings.serverAccountAdd.mismatchUnknown": "不一致：サーバーは {{expected}} に対する別アカウントでのサインインを拒否しました。",
+	"settings.serverAccountAdd.workspaceMismatch": "不一致: {{expected}} が別の ChatGPT ワークスペースにサインインしました。サインインページでこのアカウントのワークスペースを選んで、もう一度お試しください。",
 	"settings.serverAccountAdd.cleanupUnconfirmed": "一致しないアカウントの削除を確認できませんでした。",
 	"settings.serverAccountAdd.failed": "失敗",
 	"settings.serverAccountAdd.needsUpdate": "失敗：このサーバーを更新してからもう一度お試しください。",

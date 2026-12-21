@@ -885,3 +885,32 @@ it("cancels a late-starting sign-in without starting the next server", async () 
 	expect(deleteMock).toHaveBeenCalledExactlyOnceWith(accountAdd, { params: { path: { name: "build-box", operationId: "late-op" } } });
 	expect(postMock).toHaveBeenCalledTimes(1);
 });
+
+it("names the workspace when the same email signs in to another ChatGPT workspace", async () => {
+	const user = userEvent.setup();
+	vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+	postMock.mockResolvedValue({ data: { id: "op", status: "running" } });
+	pairedServers(() => ({ error: { code: "WORKER_HOST_ACCOUNT_MISMATCH", details: { expectedEmail: codexAccount.email, workspaceMismatch: true } } }));
+	renderPanel(undefined, "codex");
+	const dialog = await chooseServers(user, ["build-box"]);
+	expect(await dialog.findByText("Mismatch: b@example.com signed in to a different ChatGPT workspace. Choose the account's workspace on the sign-in page and try again.")).toBeInTheDocument();
+	expect(dialog.queryByText(/signed in as b@example.com/)).not.toBeInTheDocument();
+});
+
+it("shows the server's result when Cancel arrives after the sign-in ended", async () => {
+	const user = userEvent.setup();
+	vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+	postMock.mockResolvedValue({ data: { id: "op", status: "running" } });
+	pairedServers(() => ({ data: { id: "op", status: "running", deviceCode: "ABCD-1234", loginUrl: devicePage } }));
+	deleteMock.mockResolvedValue({ error: { code: "WORKER_HOST_ACCOUNT_MISMATCH", details: { expectedEmail: codexAccount.email, actualEmail: "wrong@example.test" } } });
+	renderPanel(undefined, "codex");
+	const dialog = await chooseServers(user, ["build-box", "test-box"]);
+	await dialog.findByText("ABCD-1234");
+	await user.click(dialog.getByRole("button", { name: "Cancel" }));
+
+	expect(await dialog.findByText("Mismatch: expected b@example.com, but signed in as wrong@example.test.")).toBeInTheDocument();
+	expect(dialog.queryByText(/Could not confirm cancellation/)).not.toBeInTheDocument();
+	expect(dialog.getAllByRole("listitem")[1]).toHaveTextContent("test-boxNot started");
+	expect(postMock).toHaveBeenCalledTimes(1);
+	expect(dialog.getByRole("button", { name: "Close" })).toBeInTheDocument();
+});

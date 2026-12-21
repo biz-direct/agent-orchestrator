@@ -2314,6 +2314,7 @@
 	"settings.serverAccountAdd.signedInAgain": "Erneut angemeldet",
 	"settings.serverAccountAdd.mismatch": "Abweichung: {{expected}} erwartet, aber als {{actual}} angemeldet.",
 	"settings.serverAccountAdd.mismatchUnknown": "Abweichung: Der Server hat eine andere Anmeldung für {{expected}} abgelehnt.",
+	"settings.serverAccountAdd.workspaceMismatch": "Abweichung: {{expected}} wurde in einem anderen ChatGPT-Workspace angemeldet. Wähle auf der Anmeldeseite den Workspace des Kontos und versuche es erneut.",
 	"settings.serverAccountAdd.cleanupUnconfirmed": "Das Entfernen des abweichenden Kontos konnte nicht bestätigt werden.",
 	"settings.serverAccountAdd.failed": "Fehlgeschlagen",
 	"settings.serverAccountAdd.needsUpdate": "Fehlgeschlagen: Aktualisiere den Server und versuche es erneut.",

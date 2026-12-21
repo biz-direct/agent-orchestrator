@@ -2317,6 +2317,7 @@
 	"settings.serverAccountAdd.signedInAgain": "Yeniden oturum açıldı",
 	"settings.serverAccountAdd.mismatch": "Uyuşmazlık: {{expected}} bekleniyordu ancak {{actual}} ile oturum açıldı.",
 	"settings.serverAccountAdd.mismatchUnknown": "Uyuşmazlık: Sunucu, {{expected}} için farklı bir hesapla oturum açmayı reddetti.",
+	"settings.serverAccountAdd.workspaceMismatch": "Uyuşmazlık: {{expected}} farklı bir ChatGPT çalışma alanında oturum açtı. Oturum açma sayfasında hesabın çalışma alanını seçip yeniden deneyin.",
 	"settings.serverAccountAdd.cleanupUnconfirmed": "Eşleşmeyen hesabın kaldırıldığı doğrulanamadı.",
 	"settings.serverAccountAdd.failed": "Başarısız",
 	"settings.serverAccountAdd.needsUpdate": "Başarısız: Bu sunucuyu güncelleyip tekrar deneyin.",

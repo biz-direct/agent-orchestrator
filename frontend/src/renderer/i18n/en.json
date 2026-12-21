@@ -2317,6 +2317,7 @@
 	"settings.serverAccountAdd.signedInAgain": "Signed in again",
 	"settings.serverAccountAdd.mismatch": "Mismatch: expected {{expected}}, but signed in as {{actual}}.",
 	"settings.serverAccountAdd.mismatchUnknown": "Mismatch: the server refused a different sign-in for {{expected}}.",
+	"settings.serverAccountAdd.workspaceMismatch": "Mismatch: {{expected}} signed in to a different ChatGPT workspace. Choose the account's workspace on the sign-in page and try again.",
 	"settings.serverAccountAdd.cleanupUnconfirmed": "Could not confirm removal of the mismatched account.",
 	"settings.serverAccountAdd.failed": "Failed",
 	"settings.serverAccountAdd.needsUpdate": "Failed: update this server and try again.",

@@ -2365,6 +2365,7 @@
 	"settings.serverAccountAdd.signedInAgain": "Sesión iniciada de nuevo",
 	"settings.serverAccountAdd.mismatch": "No coincide: se esperaba {{expected}}, pero se inició sesión como {{actual}}.",
 	"settings.serverAccountAdd.mismatchUnknown": "No coincide: el servidor rechazó un inicio de sesión distinto para {{expected}}.",
+	"settings.serverAccountAdd.workspaceMismatch": "No coincide: {{expected}} inició sesión en otro espacio de trabajo de ChatGPT. Elige el espacio de trabajo de la cuenta en la página de inicio de sesión y vuelve a intentarlo.",
 	"settings.serverAccountAdd.cleanupUnconfirmed": "No se pudo confirmar la eliminación de la cuenta que no coincidía.",
 	"settings.serverAccountAdd.failed": "Error",
 	"settings.serverAccountAdd.needsUpdate": "Error: actualiza este servidor e inténtalo de nuevo.",

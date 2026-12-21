@@ -496,3 +496,23 @@ func TestSignInWithAnAPIKeyIsNotTakenAsWaiting(t *testing.T) {
 		t.Fatalf("the same sign-in, finished with a subscription = %q %+v %v", status, view, err)
 	}
 }
+
+func TestSignInAgainInAnotherWorkspaceNamesTheWorkspace(t *testing.T) {
+	ctx := context.Background()
+	svc, claude, _, root := newDuplicateFixture(t, "")
+	claude.orgOf = map[string]string{}
+	_, added := startAdd(t, svc, claude, root, "a@example.com", "org-personal")
+	if added == nil {
+		t.Fatal("setup: account not added")
+	}
+	start, err := svc.StartSignInAgain(ctx, added.Account.ID, LoginRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude.signedInAs[added.Account.Home] = "A@example.com"
+	claude.orgOf[added.Account.Home] = "org-team"
+	status, view, err := svc.VerifyLogin(ctx, start.OperationID)
+	if err != nil || status != LoginMismatch || view == nil || view.AttemptedEmail != "" || view.MismatchReason != "workspace" {
+		t.Fatalf("same email, other workspace = %q %+v %v; want a workspace mismatch without a second email", status, view, err)
+	}
+}

@@ -21,7 +21,8 @@ import { OpenServerSignInPage, SERVER_SIGN_IN_POLL_MS, ServerSignInCode } from "
 type Operation = components["schemas"]["WorkerHostAccountAdd"];
 type Result =
 	| { status: "added" | "signedInAgain" | "expired" | "failed"; reason?: "update" | "unreachable" }
-	| { status: "mismatch"; expected: string; actual: string; cleanupUnconfirmed: boolean };
+	| { status: "mismatch"; expected: string; actual: string; cleanupUnconfirmed: boolean }
+	| { status: "workspaceMismatch"; expected: string };
 type Run = { controller: AbortController; cancelRequested: boolean };
 const startPath = "/api/v1/worker-hosts/{name}/accounts/add";
 const operationPath = "/api/v1/worker-hosts/{name}/accounts/add/{operationId}";
@@ -31,9 +32,11 @@ function failedResult(error: unknown): Result {
 	if (code === "WORKER_HOST_ACCOUNT_CODE_EXPIRED") return { status: "expired" };
 	if (code === "WORKER_HOST_ACCOUNT_MISMATCH") {
 		const details = apiErrorDetails(error);
+		const expected = typeof details?.expectedEmail === "string" ? details.expectedEmail : "";
+		if (details?.workspaceMismatch === true) return { status: "workspaceMismatch", expected };
 		return {
 			status: "mismatch",
-			expected: typeof details?.expectedEmail === "string" ? details.expectedEmail : "",
+			expected,
 			actual: typeof details?.actualEmail === "string" ? details.actualEmail : "",
 			cleanupUnconfirmed: details?.cleanupUnconfirmed === true,
 		};
@@ -49,6 +52,7 @@ function resultLabel(result: Result, t: TFunction) {
 		case "added": return t("settings.serverAccountAdd.added");
 		case "signedInAgain": return t("settings.serverAccountAdd.signedInAgain");
 		case "expired": return t("settings.servers.signInExpired");
+		case "workspaceMismatch": return t("settings.serverAccountAdd.workspaceMismatch", { expected: result.expected });
 		case "mismatch":
 			return [
 				result.actual
@@ -96,9 +100,11 @@ export function AddAccountToServersDialog({ account, label, hosts, trigger, onCl
 
 	async function addOnServer(name: string, signal: AbortSignal): Promise<{ result?: Result; cleanupUnconfirmed?: boolean }> {
 		let operationId: string | undefined;
+		let startRefusal: unknown;
 		try {
 			const started = await apiClient.POST(startPath, { params: { path: { name } }, body: { account } });
 			operationId = started.data?.id;
+			if (!operationId) startRefusal = started.error ?? {};
 			signal.throwIfAborted();
 			if (!started.data || !operationId) return { result: failedResult(started.error) };
 			const params = { path: { name, operationId } };
@@ -122,10 +128,19 @@ export function AddAccountToServersDialog({ account, label, hosts, trigger, onCl
 			return { result: { status: operation.signedInAgain ? "signedInAgain" : "added" } };
 		} catch {
 			const result = signal.aborted ? undefined : { status: "failed" as const };
-			const cancelled = operationId ? await apiClient.DELETE(operationPath, { params: { path: { name, operationId } } }).catch(() => undefined) : undefined;
-			const confirmed = (cancelled?.data && cancelled.data.status !== "running") ||
-				apiErrorCode(cancelled?.error) === "WORKER_HOST_ACCOUNT_CODE_EXPIRED";
-			return { result, cleanupUnconfirmed: !confirmed };
+			// A refused start made no sign-in, so there is nothing to cancel.
+			if (startRefusal !== undefined) return { result: failedResult(startRefusal) };
+			if (!operationId) return { result, cleanupUnconfirmed: true };
+			const cancelled = await apiClient.DELETE(operationPath, { params: { path: { name, operationId } } }).catch(() => undefined);
+			const ended = cancelled?.data;
+			if (ended && ended.status !== "running") {
+				// It may have finished just before the cancel reached it.
+				return { result: ended.status === "succeeded" && ended.account ? { status: ended.signedInAgain ? "signedInAgain" : "added" } : result };
+			}
+			// Cancel answers with the sign-in's own error once it has ended.
+			const code = apiErrorCode(cancelled?.error);
+			if (code?.startsWith("WORKER_HOST_") && code !== "WORKER_HOST_ACCOUNT_ADD_NOT_FOUND") return { result: failedResult(cancelled!.error) };
+			return { result, cleanupUnconfirmed: true };
 		}
 	}
 
@@ -142,7 +157,7 @@ export function AddAccountToServersDialog({ account, label, hosts, trigger, onCl
 			const { result, cleanupUnconfirmed } = await addOnServer(name, signal);
 			if (signal.aborted) {
 				if (!run.cancelRequested) break;
-				if (!cleanupUnconfirmed) {
+				if (!cleanupUnconfirmed && !result) {
 					onClose();
 					break;
 				}
@@ -153,6 +168,8 @@ export function AddAccountToServersDialog({ account, label, hosts, trigger, onCl
 				setCancelUnconfirmed(true);
 				break;
 			}
+			// Cancelled after the server had already finished: show its result, start no more.
+			if (signal.aborted) break;
 			if (result?.status === "expired") {
 				setExpiredIndex(i);
 				break;

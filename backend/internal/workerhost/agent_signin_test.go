@@ -180,6 +180,7 @@ type fakeSavedAccounts struct {
 	cancelled       bool
 	pollUnreachable bool
 	dropVerify      bool
+	otherWorkspace  bool
 }
 
 func (f *fakeHost) registerSavedAccounts(t *testing.T, mux *http.ServeMux, authed func(http.HandlerFunc) http.HandlerFunc, write func(http.ResponseWriter, int, any)) {
@@ -230,6 +231,10 @@ func (f *fakeHost) registerSavedAccounts(t *testing.T, mux *http.ServeMux, authe
 		for i := range a.rows {
 			row := &a.rows[i]
 			if a.existing != "" && row.ID == a.existing {
+				if a.otherWorkspace {
+					write(w, http.StatusOK, map[string]any{"status": "mismatch", "account": row, "mismatchReason": "workspace"})
+					return
+				}
 				if !sameAccountEmail(row.Email, a.actualEmail) {
 					write(w, http.StatusOK, map[string]any{"status": "mismatch", "account": row, "attemptedEmail": a.actualEmail})
 					return
@@ -277,6 +282,7 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 		{name: "sign in again", status: "succeeded", existing: true},
 		{name: "wrong email", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH"},
 		{name: "wrong email on sign in again", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH", existing: true},
+		{name: "other workspace on sign in again", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH", existing: true},
 		{name: "wrong email, lost verify response", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH"},
 		{name: "cancel", status: "cancelled"},
 		{name: "expired", status: "timed_out", code: "WORKER_HOST_ACCOUNT_CODE_EXPIRED"},
@@ -302,7 +308,9 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 					h.savedAccounts.rows = append(h.savedAccounts.rows, remoteCodexAccount{Provider: domain.AgentAccountProviderCodex,
 						CodexAccountView: CodexAccountView{ID: "remote-id", Name: "Existing", Email: "PERSON@example.test"}})
 				}
-				if tc.code == "WORKER_HOST_ACCOUNT_MISMATCH" {
+				if strings.Contains(tc.name, "other workspace") {
+					h.savedAccounts.otherWorkspace = true
+				} else if tc.code == "WORKER_HOST_ACCOUNT_MISMATCH" {
 					h.savedAccounts.actualEmail = "wrong@example.test"
 					h.savedAccounts.dropVerify = strings.Contains(tc.name, "lost verify response")
 				}
@@ -380,7 +388,11 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 				if tc.existing {
 					kept = 1
 				}
-				if len(accounts) != kept || (tc.existing && (accounts[0].ID != "remote-id" || accounts[0].SignedIn)) || !strings.Contains(apiMessage(err), expected) || !strings.Contains(apiMessage(err), "wrong@example.test") {
+				second := "wrong@example.test"
+				if strings.Contains(tc.name, "other workspace") {
+					second = "different ChatGPT workspace"
+				}
+				if len(accounts) != kept || (tc.existing && (accounts[0].ID != "remote-id" || accounts[0].SignedIn)) || !strings.Contains(apiMessage(err), expected) || !strings.Contains(apiMessage(err), second) {
 					t.Fatalf("mismatch must keep existing accounts, remove a new mismatch, and name both emails: %+v %v", accounts, err)
 				}
 			case tc.status != "unsupported":

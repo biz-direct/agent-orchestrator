@@ -367,7 +367,7 @@ func TestSignInAgainKeepsTheAccountAndItsLogin(t *testing.T) {
 	// Another login in the folder is refused and signed out again.
 	again, _ = svc.StartSignInAgain(ctx, accountID, LoginRequest{})
 	claude.signedInAs[b] = "c@example.com"
-	if status, view, err := svc.VerifyLogin(ctx, again.OperationID); err != nil || status != LoginMismatch || view == nil || view.AttemptedEmail != "c@example.com" {
+	if status, view, err := svc.VerifyLogin(ctx, again.OperationID); err != nil || status != LoginMismatch || view == nil || view.AttemptedEmail != "c@example.com" || view.MismatchReason != "email" {
 		t.Fatalf("other login = %q, %v, %v", status, view, err)
 	}
 	if _, signedIn := claude.signedInAs[b]; signedIn {

@@ -321,6 +321,7 @@ func verifyRemoteAccount(ctx context.Context, c *client, host, loginPath, loginI
 			Status         string             `json:"status"`
 			Account        remoteCodexAccount `json:"account"`
 			AttemptedEmail string             `json:"attemptedEmail"`
+			MismatchReason string             `json:"mismatchReason"`
 		}
 		verify := *c
 		verify.timeout = requestTimeout
@@ -350,6 +351,11 @@ func verifyRemoteAccount(ctx context.Context, c *client, host, loginPath, loginI
 		case "complete", "duplicate", "mismatch":
 			actual := account.Email
 			if result.Status == "mismatch" {
+				// The same email in another ChatGPT workspace is not a second
+				// email: name the workspace as the cause.
+				if result.MismatchReason == "workspace" || sameAccountEmail(result.AttemptedEmail, expected) {
+					return nil, apierr.Conflict("WORKER_HOST_ACCOUNT_MISMATCH", fmt.Sprintf("Server %s signed in %q to a different ChatGPT workspace; choose the account's workspace on the sign-in page and try again", host, expected), map[string]any{"expectedEmail": expected, "workspaceMismatch": true})
+				}
 				message := fmt.Sprintf("Server %s refused to sign in the existing account for %q with a different identity", host, expected)
 				if result.AttemptedEmail != "" {
 					message = fmt.Sprintf("Server %s refused to sign in the existing account for %q after verifying %q", host, expected, result.AttemptedEmail)

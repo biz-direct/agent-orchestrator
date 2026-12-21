@@ -44047,6 +44047,13 @@ components:
         attemptedEmail:
           description: Email of the refused sign-in when the status is mismatch.
           type: string
+        mismatchReason:
+          description: 'Why a sign-in again was refused: another email, or the same
+            email in another workspace.'
+          enum:
+          - email
+          - workspace
+          type: string
         status:
           enum:
           - waiting
