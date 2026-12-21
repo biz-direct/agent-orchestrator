@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { components } from "../../../api/schema";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { apiClient, apiErrorCode, apiErrorDetails } from "../../lib/api-client";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -108,7 +109,7 @@ export function AddAccountToServersDialog({ account, label, hosts, trigger, onCl
 				signal.throwIfAborted();
 				if (!polled.data) {
 					if (apiErrorCode(polled.error)?.startsWith("WORKER_HOST_")) return { result: failedResult(polled.error) };
-					throw new Error();
+					throw new AoError("SERVER_ACCOUNT_ADD_POLL_FAILED", "Could not read the server sign-in.");
 				}
 				operation = polled.data;
 				if (operation.status === "running") {
