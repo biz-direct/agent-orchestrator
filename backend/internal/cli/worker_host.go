@@ -9,8 +9,10 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -371,23 +373,36 @@ func newWorkerHostSignInCommand(ctx *commandContext) *cobra.Command {
 				return usageError{fmt.Errorf("--agent must be %s: only Codex can be signed in on a server from here", workerHostRemoteSignInAgent)}
 			}
 			path := "worker-hosts/" + url.PathEscape(args[0]) + "/agents/" + url.PathEscape(agent) + "/sign-in"
+			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
 			var signIn workerHostAgentSignIn
-			if err := ctx.postJSON(cmd.Context(), path, struct{}{}, &signIn); err != nil {
+			if err := ctx.postJSON(runCtx, path, struct{}{}, &signIn); err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			if _, err := fmt.Fprintf(out, "Sign server %s in to Codex: open %s in a browser here and enter the code %s\nWaiting for the sign-in to finish (Ctrl-C to stop)...\n", args[0], signIn.LoginURL, signIn.DeviceCode); err != nil {
+			if _, err := fmt.Fprintf(out, "Starting the Codex sign-in on server %s (Ctrl-C to stop)...\n", args[0]); err != nil {
 				return err
 			}
+			shown := false
 			for signIn.Status == "running" {
+				if !shown && signIn.LoginURL != "" && signIn.DeviceCode != "" {
+					shown = true
+					if _, err := fmt.Fprintf(out, "Open %s in a browser here and enter the code %s\nWaiting for the sign-in to finish...\n", signIn.LoginURL, signIn.DeviceCode); err != nil {
+						return err
+					}
+				}
 				select {
-				case <-cmd.Context().Done():
-					_ = ctx.deleteJSON(context.WithoutCancel(cmd.Context()), path+"/"+url.PathEscape(signIn.ID), nil)
-					return cmd.Context().Err()
+				case <-runCtx.Done():
 				case <-time.After(workerHostSignInPoll):
 				}
-				if err := ctx.getJSON(cmd.Context(), path+"/"+url.PathEscape(signIn.ID), &signIn); err != nil {
-					return err
+				if runCtx.Err() == nil {
+					if err := ctx.getJSON(runCtx, path+"/"+url.PathEscape(signIn.ID), &signIn); err != nil && runCtx.Err() == nil {
+						return err
+					}
+				}
+				if runCtx.Err() != nil {
+					_ = ctx.deleteJSON(context.WithoutCancel(runCtx), path+"/"+url.PathEscape(signIn.ID), nil)
+					return runCtx.Err()
 				}
 			}
 			if signIn.Status != "succeeded" {

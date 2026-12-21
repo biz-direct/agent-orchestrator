@@ -17,6 +17,7 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 		body  map[string]any
 	}
 	var calls []call
+	signInPolls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := map[string]any{}
 		raw, _ := io.ReadAll(r.Body)
@@ -48,8 +49,14 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		case "POST /api/v1/worker-hosts/vm/agents/codex/sign-in":
 			w.WriteHeader(http.StatusAccepted)
-			_, _ = io.WriteString(w, `{"id":"op-1","host":"vm","agentId":"codex","status":"running","loginUrl":"https://auth.openai.com/codex/device","deviceCode":"ABCD-1234","expiresAt":"2026-12-21T18:00:00Z"}`)
+			signInPolls = 0
+			_, _ = io.WriteString(w, `{"id":"op-1","host":"vm","agentId":"codex","status":"running","expiresAt":"2026-12-21T18:00:00Z"}`)
 		case "GET /api/v1/worker-hosts/vm/agents/codex/sign-in/op-1":
+			signInPolls++
+			if signInPolls == 1 {
+				_, _ = io.WriteString(w, `{"id":"op-1","host":"vm","agentId":"codex","status":"running","loginUrl":"https://auth.openai.com/codex/device","deviceCode":"ABCD-1234","expiresAt":"2026-12-21T18:00:00Z"}`)
+				return
+			}
 			_, _ = io.WriteString(w, `{"id":"op-1","host":"vm","agentId":"codex","status":"succeeded","expiresAt":"2026-12-21T18:00:00Z","server":{"name":"vm","url":"http://10.0.0.5:3011","hostId":"h_remote","state":"connected","liveWorkers":0,"workerLimit":3,"retentionDays":30,"idleNoticeMinutes":120}}`)
 		case "POST /api/v1/sessions":
 			w.WriteHeader(http.StatusCreated)
@@ -87,7 +94,7 @@ func TestWorkerHostCLICallsDaemonRoutes(t *testing.T) {
 		{"sign-in", nil, []string{"worker-host", "sign-in", "vm", "--agent", "codex"},
 			"GET /api/v1/worker-hosts/vm/agents/codex/sign-in/op-1", nil, "Server vm is signed in to Codex."},
 		{"sign-in prints the code", nil, []string{"worker-host", "sign-in", "vm"},
-			"GET /api/v1/worker-hosts/vm/agents/codex/sign-in/op-1", nil, "open https://auth.openai.com/codex/device in a browser here and enter the code ABCD-1234"},
+			"GET /api/v1/worker-hosts/vm/agents/codex/sign-in/op-1", nil, "Open https://auth.openai.com/codex/device in a browser here and enter the code ABCD-1234"},
 		{"rm", nil, []string{"worker-host", "rm", "vm"}, "DELETE /api/v1/worker-hosts/vm", nil, "Removed worker host vm"},
 		{"remove --forget", nil, []string{"worker-host", "remove", "vm", "--forget"}, "DELETE /api/v1/worker-hosts/vm?forget=true", nil, "Forgot worker host vm"},
 		{"spawn", nil, []string{"worker-host", "spawn", "vm", "--project", "app", "--name", "task", "--prompt", "do it", "--agent", "claude-code"},

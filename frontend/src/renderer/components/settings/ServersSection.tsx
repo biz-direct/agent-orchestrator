@@ -1244,6 +1244,7 @@ function ServerSignInDialog({ host, signIn, onClose }: { host: WorkerHost; signI
 	const [started, setStarted] = useState<ServerAgentSignIn | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const startedOnce = useRef(false);
+	const openedFor = useRef<string | null>(null);
 	const path = { name: host.name, agent: signIn.id };
 
 	const start = useCallback(async () => {
@@ -1255,7 +1256,6 @@ function ServerSignInDialog({ host, signIn, onClose }: { host: WorkerHost; signI
 			return;
 		}
 		setStarted(data);
-		if (data.loginUrl) void aoBridge.app.openExternal(data.loginUrl).catch(() => undefined);
 	}, [host.name, signIn.id, t]);
 
 	useEffect(() => {
@@ -1280,6 +1280,13 @@ function ServerSignInDialog({ host, signIn, onClose }: { host: WorkerHost; signI
 	const current = poll.data ?? started;
 	const status = current?.status;
 	const server = current?.server;
+	const loginUrl = status === "running" ? current?.loginUrl : undefined;
+
+	useEffect(() => {
+		if (!loginUrl || !current || openedFor.current === current.id) return;
+		openedFor.current = current.id;
+		void aoBridge.app.openExternal(loginUrl).catch(() => undefined);
+	}, [current, loginUrl]);
 
 	useEffect(() => {
 		if (server) queryClient.setQueryData<WorkerHost[]>(serversQueryKey, (hosts) => mergeServers(hosts, [server]));

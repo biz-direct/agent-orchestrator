@@ -138,12 +138,12 @@ func TestServerSignsInToCodexFromThisComputer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if started.ID != "op-1" || started.Status != "running" || started.DeviceCode != "ABCD-1234" || started.LoginURL == "" {
-		t.Fatalf("started %+v", started)
+	if started.ID != "op-1" || started.Status != "running" || started.DeviceCode != "" {
+		t.Fatalf("a server answers the start before Codex prints its code: %+v", started)
 	}
 	running, err := svc.AgentSignIn(ctx, "vm", "codex", started.ID)
-	if err != nil || running.Status != "running" || running.Server != nil {
-		t.Fatalf("a running sign-in re-checks nothing: %+v %v", running, err)
+	if err != nil || running.Status != "running" || running.DeviceCode != "ABCD-1234" || running.LoginURL == "" || running.Server != nil {
+		t.Fatalf("a running sign-in carries the code and re-checks nothing: %+v %v", running, err)
 	}
 
 	host.set(func(h *fakeHost) { h.signInStatus, h.codexAuth = "succeeded", "authorized" })

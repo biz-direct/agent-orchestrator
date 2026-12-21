@@ -259,9 +259,9 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			codex,
 		}})
 	}))
-	signInSnapshot := func(agent, status string) map[string]any {
+	signInSnapshot := func(agent, status string, printed bool) map[string]any {
 		snapshot := map[string]any{"id": "op-1", "agentId": agent, "method": "device_code", "status": status, "expiresAt": "2026-12-21T18:00:00Z"}
-		if status == "running" {
+		if status == "running" && printed {
 			snapshot["loginUrl"], snapshot["deviceCode"] = "https://auth.openai.com/codex/device", "ABCD-1234"
 		}
 		return snapshot
@@ -274,7 +274,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.signInMethods = append(f.signInMethods, r.PathValue("agent")+":"+body.Method)
-		write(w, http.StatusAccepted, signInSnapshot(r.PathValue("agent"), "running"))
+		write(w, http.StatusAccepted, signInSnapshot(r.PathValue("agent"), "running", false))
 	}))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/auth/operations/{id}", authed(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -283,13 +283,13 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		if status == "" {
 			status = "running"
 		}
-		write(w, http.StatusOK, signInSnapshot(r.PathValue("agent"), status))
+		write(w, http.StatusOK, signInSnapshot(r.PathValue("agent"), status, true))
 	}))
 	mux.HandleFunc("DELETE /api/v1/agents/{agent}/auth/operations/{id}", authed(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.signInStatus = "cancelled"
-		write(w, http.StatusOK, signInSnapshot(r.PathValue("agent"), "cancelled"))
+		write(w, http.StatusOK, signInSnapshot(r.PathValue("agent"), "cancelled", true))
 	}))
 	mux.HandleFunc("POST /api/v1/agents/{agent}/probe", authed(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
