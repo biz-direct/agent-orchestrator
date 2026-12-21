@@ -104,8 +104,8 @@ func (f *FakeHost) SetSessionAccountRoutesMissing() {
 // account when apiKey is set, its own CLI login when device is.
 func (f *FakeHost) AddServerCodexAccount(id, email string, apiKey, device bool) {
 	f.host.set(func(h *fakeHost) {
-		row := remoteCodexAccount{Provider: domain.AgentAccountProviderCodex, Kind: domain.AgentAccountKindSubscription,
-			CodexAccountView: CodexAccountView{ID: id, Name: id, Email: email, SignedIn: true, Device: device}}
+		row := remoteCodexAccount{Provider: domain.AgentAccountProviderCodex,
+			CodexAccountView: CodexAccountView{Kind: domain.AgentAccountKindSubscription, ID: id, Name: id, Email: email, SignedIn: true, Device: device}}
 		if apiKey {
 			row.Kind = domain.AgentAccountKindAPIKey
 		}

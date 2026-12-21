@@ -10,7 +10,7 @@ import (
 )
 
 type WorkerHostAccountParam struct {
-	AccountID string `path:"accountId" description:"Codex account ID, name or email on the server."`
+	AccountID string `path:"accountId" description:"Server Codex account ID, or a unique name or email for a saved sign-in."`
 }
 
 func (c *WorkerHostsController) changeCodexAccount(w http.ResponseWriter, r *http.Request) {

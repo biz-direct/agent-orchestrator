@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -71,6 +72,9 @@ func selectServerCodexAccount(host, selector string, accounts []remoteCodexAccou
 	}
 	if match.ID == "" {
 		return CodexAccountView{}, apierr.NotFound("WORKER_HOST_ACCOUNT_NOT_FOUND", "No matching Codex account on server "+host)
+	}
+	if match.Device || match.Kind == domain.AgentAccountKindAPIKey || match.Kind == domain.AgentAccountKindMetered {
+		return CodexAccountView{}, apierr.Invalid("WORKER_HOST_ACCOUNT_ID_REQUIRED", "Use the server's account ID for its main CLI login or a per-token account (ao worker-host account ls "+host+")", nil)
 	}
 	return match, nil
 }

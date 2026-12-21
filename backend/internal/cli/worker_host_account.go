@@ -22,6 +22,9 @@ type workerHostCodexAccount struct {
 	ID       string                     `json:"id"`
 	Name     string                     `json:"name"`
 	Email    string                     `json:"email"`
+	Kind     domain.AgentAccountKind    `json:"kind"`
+	Device   bool                       `json:"device"`
+	LoggedIn bool                       `json:"loggedIn"`
 	SignedIn bool                       `json:"signedIn"`
 	Default  bool                       `json:"default"`
 	Limits   *domain.AgentAccountLimits `json:"limits"`
@@ -77,7 +80,7 @@ func newWorkerHostAccountChange(ctx *commandContext, name, description, method, 
 	return &cobra.Command{
 		Use:   name + " <server> <account>",
 		Short: description,
-		Long:  description + ". Choose an account on the server by ID, name or email.",
+		Long:  description + ". Use the server account ID. A unique name or email also works for saved sign-ins.",
 		Args:  usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(args[1]) == "" {
@@ -162,11 +165,21 @@ func printWorkerHostAccounts(out io.Writer, accounts []workerHostCodexAccount) e
 		return err
 	}
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ACCOUNT\tEMAIL\tSIGNED IN\tDEFAULT\tUSAGE REMAINING")
+	_, _ = fmt.Fprintln(tw, "ACCOUNT\tID\tEMAIL\tTYPE\tREADY\tDEFAULT\tUSAGE REMAINING")
 	for _, account := range accounts {
 		name := account.Name
 		if name == "" {
 			name = account.ID
+		}
+		kind, ready := "Saved sign-in", account.SignedIn
+		switch {
+		case account.Device:
+			kind = "CLI login"
+			ready = account.LoggedIn || account.SignedIn
+		case account.Kind == domain.AgentAccountKindAPIKey:
+			kind, ready = "API key", account.LoggedIn
+		case account.Kind == domain.AgentAccountKindMetered:
+			kind, ready = "Metered", account.LoggedIn
 		}
 		remaining := "—"
 		if account.SignedIn && account.Limits != nil && len(account.Limits.Windows) > 0 {
@@ -176,7 +189,7 @@ func printWorkerHostAccounts(out io.Writer, accounts []workerHostCodexAccount) e
 			}
 			remaining = strings.Join(windows, ", ")
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%t\t%t\t%s\n", domain.SanitizeControlChars(name), domain.SanitizeControlChars(account.Email), account.SignedIn, account.Default, remaining)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\t%t\t%s\n", domain.SanitizeControlChars(name), domain.SanitizeControlChars(account.ID), domain.SanitizeControlChars(account.Email), kind, ready, account.Default, remaining)
 	}
 	return tw.Flush()
 }

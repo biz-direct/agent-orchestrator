@@ -32,7 +32,9 @@ export async function refreshServerCodexAccounts(client: QueryClient, host: Serv
 }
 
 function outOfUsage(accounts: Account[]) {
-	const signedIn = accounts.filter((account) => account.signedIn);
+	if (accounts.some((account) => account.loggedIn &&
+		(agentAccountPerToken(account) || (account.device && !account.signedIn)))) return false;
+	const signedIn = accounts.filter((account) => !agentAccountPerToken(account) && account.signedIn);
 	const now = Date.now();
 	return signedIn.length > 0 && signedIn.every((account) => account.limits?.windows?.some(
 		(window) => window.id.startsWith("codex:") && window.usedPercent >= 100 && (!window.resetsAt || Date.parse(window.resetsAt) > now),
@@ -74,7 +76,22 @@ export function ServerCodexAccounts({ host, refreshing }: { host: Server; refres
 	if (!canListAccounts(host)) return null;
 	const rows = !accounts.isError && !refreshing ? accounts.data : undefined;
 	const percent = new Intl.NumberFormat(i18n.resolvedLanguage, { style: "percent", maximumFractionDigits: 1 });
-	const displayName = (account: Account) => account.name || account.email || (account.device ? t("settings.agentAccounts.cliLoginOf", { provider: "Codex" }) : account.id);
+	const cliLogin = t("settings.agentAccounts.cliLoginOf", { provider: "Codex" });
+	const title = (account: Account) => [
+		account.name || account.email || (account.device ? cliLogin : account.id), account.orgName,
+	].filter(Boolean).join(" · ");
+	const displayName = (account: Account) => rows?.some((peer) => peer.id !== account.id && title(peer) === title(account))
+		? `${title(account)} · ${account.id}` : title(account);
+	const accountStatus = (account: Account) => {
+		if (account.kind === "api_key") {
+			return [t("settings.agentAccounts.apiKeyBadge"), account.loggedIn
+				? t("settings.agentAccounts.apiKeyBilled") : t("settings.agentAccounts.apiKeyMissing")].join(" · ");
+		}
+		if (account.loggedIn && (agentAccountPerToken(account) || (account.device && !account.signedIn))) {
+			return t("settings.agentAccounts.apiKeyBilled");
+		}
+		return account.signedIn ? t("settings.serverCodexAccounts.signedIn") : t("settings.agentAccounts.signedOut");
+	};
 	return (
 		<section aria-labelledby={titleId} className="settings-content-row pb-2">
 			<h3 id={titleId} className="text-control font-medium text-foreground">{t("settings.serverCodexAccounts.title")}</h3>
@@ -95,10 +112,11 @@ export function ServerCodexAccounts({ host, refreshing }: { host: Server; refres
 								<p className="break-words text-control text-foreground">{displayName(account)}</p>
 								<p className="break-words text-xs text-muted-foreground">
 									{account.name && account.email && <>{account.email}{" · "}</>}
-									{account.signedIn ? t("settings.serverCodexAccounts.signedIn") : t("settings.agentAccounts.signedOut")}
+									{account.device && (account.name || account.email) && <>{cliLogin}{" · "}</>}
+									{accountStatus(account)}
 									{account.default && <>{" · "}{t("settings.agentAccounts.default")}</>}
 								</p>
-								{account.signedIn && (
+								{account.signedIn && !agentAccountPerToken(account) && (
 									<p className="text-xs tabular-nums text-muted-foreground">
 										{account.limits?.windows?.length ? account.limits.windows.map((window) => t("settings.serverCodexAccounts.remaining", {
 											label: window.label, value: percent.format(Math.min(100, Math.max(0, 100 - window.usedPercent)) / 100),

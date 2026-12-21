@@ -31,8 +31,11 @@ type CodexAccountView struct {
 	ID       string                     `json:"id"`
 	Name     string                     `json:"name"`
 	Email    string                     `json:"email"`
+	OrgName  string                     `json:"orgName,omitempty"`
+	Kind     domain.AgentAccountKind    `json:"kind,omitempty" enum:"subscription,setup_token,api_key,metered"`
 	Device   bool                       `json:"device"`
 	SignedIn bool                       `json:"signedIn"`
+	LoggedIn bool                       `json:"loggedIn,omitempty"`
 	Default  bool                       `json:"default"`
 	Limits   *domain.AgentAccountLimits `json:"limits,omitempty"`
 }
@@ -51,7 +54,6 @@ type AccountAddView struct {
 type remoteCodexAccount struct {
 	CodexAccountView
 	Provider domain.AgentAccountProvider `json:"provider"`
-	Kind     domain.AgentAccountKind     `json:"kind"`
 }
 
 type remoteAccountLogin struct {
@@ -231,7 +233,7 @@ func (s *Service) addRemoteAccount(ctx context.Context, c *client, host string, 
 	var existing string
 	var deviceMatch bool
 	for _, account := range accounts {
-		if account.ID == "" || !sameAccountEmail(account.Email, local.Email) || account.Kind == domain.AgentAccountKindAPIKey {
+		if account.ID == "" || !sameAccountEmail(account.Email, local.Email) || account.Kind == domain.AgentAccountKindAPIKey || account.Kind == domain.AgentAccountKindMetered {
 			continue
 		}
 		if account.Device {
@@ -245,7 +247,10 @@ func (s *Service) addRemoteAccount(ctx context.Context, c *client, host string, 
 		path = remoteAccountsPath + "/" + url.PathEscape(existing) + "/login"
 		body = map[string]string{"method": remoteSignInMethods[remoteCodex]}
 	}
-	if existing == "" && deviceMatch {
+	if existing != "" && deviceMatch {
+		return nil, false, apierr.Conflict("WORKER_HOST_ACCOUNT_AMBIGUOUS", "A saved account and the main Codex login on server "+host+" both have that email", nil)
+	}
+	if deviceMatch {
 		return nil, false, apierr.Conflict("WORKER_HOST_ACCOUNT_IS_DEVICE", "That email belongs to the server's main Codex login; use ao worker-host sign-in "+host+" instead", nil)
 	}
 	if ctx.Err() != nil {

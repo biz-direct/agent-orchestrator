@@ -291,6 +291,7 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 	}{
 		{name: "new", status: "succeeded"},
 		{name: "sign in again", status: "succeeded", existing: true},
+		{name: "main login shares email", status: "unsupported", code: "WORKER_HOST_ACCOUNT_AMBIGUOUS", existing: true},
 		{name: "wrong email", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH"},
 		{name: "wrong email on sign in again", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH", existing: true},
 		{name: "other workspace on sign in again", status: "succeeded", code: "WORKER_HOST_ACCOUNT_MISMATCH", existing: true},
@@ -325,7 +326,10 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 					h.savedAccounts.actualEmail = "wrong@example.test"
 					h.savedAccounts.dropVerify = strings.Contains(tc.name, "lost verify response")
 				}
-				if tc.status == "unsupported" {
+				if tc.code == "WORKER_HOST_ACCOUNT_AMBIGUOUS" {
+					h.savedAccounts.rows = append(h.savedAccounts.rows, remoteCodexAccount{Provider: domain.AgentAccountProviderCodex,
+						CodexAccountView: CodexAccountView{ID: "device-codex", Device: true, Email: expected}})
+				} else if tc.status == "unsupported" {
 					h.savedAccounts.startRefusal = "AGENT_ACCOUNT_METHOD_INVALID"
 					if tc.name == "missing route" {
 						h.savedAccounts.startRefusal = "ROUTE_NOT_FOUND"
@@ -406,6 +410,10 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 				if len(accounts) != kept || (tc.existing && (accounts[0].ID != "remote-id" || accounts[0].SignedIn)) || !strings.Contains(apiMessage(err), expected) || !strings.Contains(apiMessage(err), second) {
 					t.Fatalf("mismatch must keep existing accounts, remove a new mismatch, and name both emails: %+v %v", accounts, err)
 				}
+			case tc.code == "WORKER_HOST_ACCOUNT_AMBIGUOUS":
+				if len(accounts) != 2 || accounts[0].SignedIn {
+					t.Fatalf("ambiguous add must leave both accounts unchanged: %+v", accounts)
+				}
 			case tc.status != "unsupported":
 				host.mu.Lock()
 				cancelled := host.savedAccounts.cancelled
@@ -426,31 +434,44 @@ func TestWorkerHostManagesItsServersCodexAccounts(t *testing.T) {
 	}
 	host.set(func(h *fakeHost) {
 		h.savedAccounts.rows = []remoteCodexAccount{
-			{Provider: domain.AgentAccountProviderCodex, CodexAccountView: CodexAccountView{ID: "device-codex", Device: true, Default: true}},
-			{Provider: domain.AgentAccountProviderCodex, CodexAccountView: CodexAccountView{ID: "work-id", Name: "Work", Email: "person@example.test", SignedIn: true}},
+			{Provider: domain.AgentAccountProviderCodex, CodexAccountView: CodexAccountView{ID: "device-codex", Email: "main@example.test", Device: true, Default: true}},
+			{Provider: domain.AgentAccountProviderCodex, CodexAccountView: CodexAccountView{ID: "work-id", Name: "Work", Email: "person@example.test", OrgName: "Work", SignedIn: true}},
+			{Provider: domain.AgentAccountProviderCodex, CodexAccountView: CodexAccountView{ID: "research-id", Name: "Research", Email: "PERSON@example.test", OrgName: "Research", SignedIn: true}},
+			{Provider: domain.AgentAccountProviderCodex, CodexAccountView: CodexAccountView{ID: "api-id", Name: "Metered key", Kind: domain.AgentAccountKindAPIKey, LoggedIn: true}},
 			{Provider: domain.AgentAccountProviderClaude, CodexAccountView: CodexAccountView{ID: "claude-id", Name: "Claude"}},
 		}
 	})
 	if err := svc.SetDefaultCodexAccount(ctx, "vm", "work"); err != nil {
 		t.Fatal(err)
 	}
+	if err := svc.SetDefaultCodexAccount(ctx, "vm", "person@example.test"); apiCode(err) != "WORKER_HOST_ACCOUNT_AMBIGUOUS" {
+		t.Fatalf("default by shared email: %v", err)
+	}
 	rows, err := svc.CodexAccounts(ctx, "vm", false)
-	if err != nil || len(rows) != 2 || rows[0].Default || !rows[1].Default {
+	if err != nil || len(rows) != 4 || rows[0].Default || !rows[1].Default || rows[2].Default ||
+		rows[3].Kind != domain.AgentAccountKindAPIKey || !rows[3].LoggedIn || rows[3].SignedIn {
 		t.Fatalf("server accounts after default: %+v, %v", rows, err)
 	}
 	for _, tc := range []struct{ selector, code string }{
 		{"claude-id", "WORKER_HOST_ACCOUNT_NOT_FOUND"},
 		{"device-codex", "WORKER_HOST_ACCOUNT_IS_DEVICE"},
+		{"main@example.test", "WORKER_HOST_ACCOUNT_ID_REQUIRED"},
+		{"Metered key", "WORKER_HOST_ACCOUNT_ID_REQUIRED"},
+		{"PERSON@example.test", "WORKER_HOST_ACCOUNT_AMBIGUOUS"},
 	} {
 		if err := svc.RemoveCodexAccount(ctx, "vm", tc.selector); apiCode(err) != tc.code {
 			t.Fatalf("remove %s: %v; want %s", tc.selector, err, tc.code)
 		}
 	}
-	if err := svc.RemoveCodexAccount(ctx, "vm", "PERSON@example.test"); err != nil {
+	if err := svc.SetDefaultCodexAccount(ctx, "vm", "api-id"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RemoveCodexAccount(ctx, "vm", "work-id"); err != nil {
 		t.Fatal(err)
 	}
 	rows, err = svc.CodexAccounts(ctx, "vm", false)
-	if err != nil || len(rows) != 1 || rows[0].ID != "device-codex" {
+	if err != nil || len(rows) != 3 || rows[0].ID != "device-codex" || rows[1].ID != "research-id" ||
+		rows[2].ID != "api-id" || !rows[2].Default {
 		t.Fatalf("server accounts after removal: %+v, %v", rows, err)
 	}
 }

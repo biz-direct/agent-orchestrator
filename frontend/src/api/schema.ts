@@ -15505,8 +15505,12 @@ export interface components {
             device: boolean;
             email: string;
             id: string;
+            /** @enum {string} */
+            kind?: "subscription" | "setup_token" | "api_key" | "metered";
             limits?: components["schemas"]["AgentAccountLimits"];
+            loggedIn?: boolean;
             name: string;
+            orgName?: string;
             signedIn: boolean;
         };
         WorkerHostProjectReset: {
@@ -46510,7 +46514,7 @@ export interface operations {
             path: {
                 /** @description Name this computer saved the worker host under. */
                 name: string;
-                /** @description Codex account ID, name or email on the server. */
+                /** @description Server Codex account ID, or a unique name or email for a saved sign-in. */
                 accountId: string;
             };
             cookie?: never;
@@ -46587,7 +46591,7 @@ export interface operations {
             path: {
                 /** @description Name this computer saved the worker host under. */
                 name: string;
-                /** @description Codex account ID, name or email on the server. */
+                /** @description Server Codex account ID, or a unique name or email for a saved sign-in. */
                 accountId: string;
             };
             cookie?: never;

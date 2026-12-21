@@ -74,6 +74,7 @@ describe("ServersSection", () => {
 		let rows = [{ ...main, limits: limits(100) }, { ...saved, limits: {
 			windows: [...limits(25).windows, { id: "codex_spark:Weekly", label: "Spark · Weekly", usedPercent: 100 }],
 		} }];
+		const apiKey = { id: "api-work", name: "Work API key", email: "", signedIn: false, loggedIn: true, kind: "api_key", default: false, device: false, limits: limits(100) };
 		let server = host();
 		const get = vi.spyOn(apiClient, "GET").mockImplementation(((path: string) => Promise.resolve({
 			data: path === "/api/v1/worker-hosts" ? { hosts: [server] }
@@ -103,7 +104,13 @@ describe("ServersSection", () => {
 			params: { path: { name: "build-box", accountId: "server-work" } },
 		});
 
-		rows = rows.map((row) => ({ ...row, limits: limits(100) }));
+		rows = [...rows.map((row) => ({ ...row, limits: limits(100) })), apiKey];
+		fireEvent.click(screen.getByRole("button", { name: "Refresh build-box" }));
+		expect(await list.findByText("API key · Billed per token")).toBeInTheDocument();
+		expect(list.getByText(/Codex CLI login · Signed in/)).toBeInTheDocument();
+		expect(list.queryByRole("button", { name: "Add to server…" })).not.toBeInTheDocument();
+
+		rows = rows.filter((row) => row.id !== apiKey.id);
 		fireEvent.click(screen.getByRole("button", { name: "Refresh build-box" }));
 		const add = await list.findByRole("button", { name: "Add to server…" });
 		expect(list.getByText("All signed-in Codex accounts are out of usage.")).toBeInTheDocument();
