@@ -24665,6 +24665,14 @@ paths:
         schema:
           description: Name this computer saved the worker host under.
           type: string
+      - description: Read identity and limits again even when the last reading is
+          fresh.
+        in: query
+        name: refresh
+        schema:
+          description: Read identity and limits again even when the last reading is
+            fresh.
+          type: boolean
       responses:
         "200":
           content:

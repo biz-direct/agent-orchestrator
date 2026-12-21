@@ -377,7 +377,7 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 			if apiCode(err) != tc.code || (tc.code == "" && err != nil) || result.DeviceCode != "" {
 				t.Fatalf("final result: %+v %v, want code %s", result, err, tc.code)
 			}
-			accounts, listErr := svc.CodexAccounts(ctx, "vm")
+			accounts, listErr := svc.CodexAccounts(ctx, "vm", false)
 			if listErr != nil {
 				t.Fatal(listErr)
 			}
@@ -434,7 +434,7 @@ func TestWorkerHostManagesItsServersCodexAccounts(t *testing.T) {
 	if err := svc.SetDefaultCodexAccount(ctx, "vm", "work"); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := svc.CodexAccounts(ctx, "vm")
+	rows, err := svc.CodexAccounts(ctx, "vm", false)
 	if err != nil || len(rows) != 2 || rows[0].Default || !rows[1].Default {
 		t.Fatalf("server accounts after default: %+v, %v", rows, err)
 	}
@@ -449,7 +449,7 @@ func TestWorkerHostManagesItsServersCodexAccounts(t *testing.T) {
 	if err := svc.RemoveCodexAccount(ctx, "vm", "PERSON@example.test"); err != nil {
 		t.Fatal(err)
 	}
-	rows, err = svc.CodexAccounts(ctx, "vm")
+	rows, err = svc.CodexAccounts(ctx, "vm", false)
 	if err != nil || len(rows) != 1 || rows[0].ID != "device-codex" {
 		t.Fatalf("server accounts after removal: %+v, %v", rows, err)
 	}

@@ -22,7 +22,7 @@ func (s *Service) changeCodexAccount(ctx context.Context, name, selector, method
 	if err != nil {
 		return err
 	}
-	accounts, err := listRemoteCodexAccounts(ctx, c, host.Name)
+	accounts, err := listRemoteCodexAccounts(ctx, c, host.Name, false)
 	if err != nil {
 		return err
 	}

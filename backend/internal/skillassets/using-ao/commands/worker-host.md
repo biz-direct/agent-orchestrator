@@ -140,6 +140,12 @@ and approve as the selected account. A matching saved server account is signed
 in again rather than duplicated. For the server's main login, use
 `ao worker-host sign-in vm --agent codex`.
 
+Use `ao worker-host account default vm Work` to choose the default for new
+workers. `ao worker-host account rm vm Work` removes a saved account and stops
+any agents using it. Their sessions stay saved and continue on the server's
+default account when reopened. Both commands take the server account's ID, name,
+or email. The server's main CLI login cannot be removed here.
+
 The server creates its own login; the controller never sends its Codex token.
 If the wrong email was approved, the controller removes the newly saved server
 account and reports `WORKER_HOST_ACCOUNT_MISMATCH`. Ctrl-C cancels a pending

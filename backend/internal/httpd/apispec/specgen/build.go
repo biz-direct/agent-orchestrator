@@ -1602,7 +1602,7 @@ func workerHostOperations() []operation {
 		{
 			method: http.MethodGet, path: "/api/v1/worker-hosts/{name}/accounts", id: "listWorkerHostCodexAccounts", tag: "worker-hosts",
 			summary:    "List a paired server's Codex accounts with identity, sign-in state, default and usage limits. Loopback only",
-			pathParams: []any{controllers.WorkerHostNameParam{}},
+			pathParams: []any{controllers.WorkerHostNameParam{}, controllers.AgentAccountListQuery{}},
 			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostCodexAccountsResponse{}}),
 		},
 		{

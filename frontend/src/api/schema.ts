@@ -46425,7 +46425,10 @@ export interface operations {
     };
     listWorkerHostCodexAccounts: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Read identity and limits again even when the last reading is fresh. */
+                refresh?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Name this computer saved the worker host under. */
