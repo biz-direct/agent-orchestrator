@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
@@ -40,11 +41,57 @@ type AgentAccountSessionMover interface {
 	StartAccountTransition(context.Context, domain.SessionID, string, bool) (domain.SessionInterfaceTransition, error)
 }
 
+// RemoteSessionAccountRelay reads and moves the account of a session this
+// daemon placed on a worker server, through that server.
+type RemoteSessionAccountRelay interface {
+	OwnsSession(ctx context.Context, sessionID string) (bool, error)
+	RemoteSessionAccounts(ctx context.Context, sessionID string) (json.RawMessage, error)
+	SwitchRemoteSessionAccount(ctx context.Context, sessionID, account string, stopTurn bool) (json.RawMessage, error)
+}
+
+// LocalSessionRecords reports whether this computer runs a session.
+type LocalSessionRecords interface {
+	GetRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error)
+}
+
 // AgentAccountsController exposes accounts, sign-in, limits, usage, and the
 // account of each session.
 type AgentAccountsController struct {
 	Svc      AgentAccountService
 	Sessions AgentAccountSessionMover
+	// Remote relays the session-account routes for remote workers; Local,
+	// when set, keeps a session this computer runs local whatever its id.
+	Remote RemoteSessionAccountRelay
+	Local  LocalSessionRecords
+}
+
+// remoteSession reports whether the request's session runs on a worker
+// server. It writes the error and reports handled when that cannot be told.
+func (c *AgentAccountsController) remoteSession(w http.ResponseWriter, r *http.Request, id domain.SessionID) (remote, handled bool) {
+	if c.Remote == nil {
+		return false, false
+	}
+	if c.Local != nil {
+		if _, err := c.Local.GetRecord(r.Context(), id); err == nil {
+			return false, false
+		}
+	}
+	owned, err := c.Remote.OwnsSession(r.Context(), string(id))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return false, true
+	}
+	return owned, false
+}
+
+// writeRelayed writes a server's answer as this route's own response type, so
+// only its documented fields reach the caller.
+func writeRelayed[T any](w http.ResponseWriter, r *http.Request, status int, raw json.RawMessage, out *T) {
+	if err := json.Unmarshal(raw, out); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusServiceUnavailable, "unavailable", "WORKER_HOST_REQUEST_FAILED", "The server sent an answer this computer cannot read", nil)
+		return
+	}
+	envelope.WriteJSON(w, status, out)
 }
 
 // Register adds the account routes.
@@ -312,11 +359,23 @@ func (c *AgentAccountsController) usage(w http.ResponseWriter, r *http.Request) 
 }
 
 func (c *AgentAccountsController) sessionAccounts(w http.ResponseWriter, r *http.Request) {
+	id := domain.SessionID(strings.TrimSpace(chi.URLParam(r, "sessionId")))
+	if remote, handled := c.remoteSession(w, r, id); handled {
+		return
+	} else if remote {
+		raw, err := c.Remote.RemoteSessionAccounts(r.Context(), string(id))
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		writeRelayed(w, r, http.StatusOK, raw, &SessionAgentAccountsResponse{})
+		return
+	}
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/agents/accounts/sessions/{sessionId}")
 		return
 	}
-	accounts, err := c.Svc.SessionAccounts(r.Context(), domain.SessionID(strings.TrimSpace(chi.URLParam(r, "sessionId"))))
+	accounts, err := c.Svc.SessionAccounts(r.Context(), id)
 	if err != nil {
 		writeAgentAccountError(w, r, err)
 		return
@@ -329,7 +388,12 @@ func (c *AgentAccountsController) sessionAccounts(w http.ResponseWriter, r *http
 }
 
 func (c *AgentAccountsController) switchSession(w http.ResponseWriter, r *http.Request) {
-	if c.Sessions == nil {
+	id := domain.SessionID(strings.TrimSpace(chi.URLParam(r, "sessionId")))
+	remote, handled := c.remoteSession(w, r, id)
+	if handled {
+		return
+	}
+	if c.Sessions == nil && !remote {
 		apispec.NotImplemented(w, r, "PUT", "/api/v1/agents/accounts/sessions/{sessionId}")
 		return
 	}
@@ -338,7 +402,16 @@ func (c *AgentAccountsController) switchSession(w http.ResponseWriter, r *http.R
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "accountId is required", nil)
 		return
 	}
-	transition, err := c.Sessions.StartAccountTransition(r.Context(), domain.SessionID(strings.TrimSpace(chi.URLParam(r, "sessionId"))), strings.TrimSpace(in.AccountID), in.StopTurn)
+	if remote {
+		raw, err := c.Remote.SwitchRemoteSessionAccount(r.Context(), string(id), strings.TrimSpace(in.AccountID), in.StopTurn)
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		writeRelayed(w, r, http.StatusAccepted, raw, &StartSessionInterfaceTransitionResponse{})
+		return
+	}
+	transition, err := c.Sessions.StartAccountTransition(r.Context(), id, strings.TrimSpace(in.AccountID), in.StopTurn)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

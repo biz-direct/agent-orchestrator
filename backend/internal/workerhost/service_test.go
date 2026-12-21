@@ -88,10 +88,11 @@ type fakeHost struct {
 	// signInMethods records each agent sign-in started on the host, signInStatus
 	// is what reading it answers (running by default), and probed lists the
 	// agents re-checked.
-	signInMethods []string
-	signInStatus  string
-	savedAccounts fakeSavedAccounts
-	probed        []string
+	signInMethods   []string
+	signInStatus    string
+	savedAccounts   fakeSavedAccounts
+	sessionAccounts fakeSessionAccounts
+	probed          []string
 	// identityCalls counts identity probes, one per health check;
 	// identityHold, when set, holds each probe until it is closed.
 	identityCalls int
@@ -302,6 +303,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		write(w, http.StatusOK, map[string]any{})
 	}))
 	f.registerSavedAccounts(t, mux, authed, write)
+	f.registerSessionAccounts(mux, authed, write)
 	mux.HandleFunc("POST /api/v1/remote-host/account-token", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		refusal := f.tokenRefusal

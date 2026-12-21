@@ -726,6 +726,11 @@ func newAgentAccountsController(deps APIDeps) *controllers.AgentAccountsControll
 	if mover, ok := deps.Sessions.(controllers.AgentAccountSessionMover); ok {
 		c.Sessions = mover
 	}
+	// A remote worker's account is read and moved through its server.
+	if relay, ok := deps.RemoteSessions.(controllers.RemoteSessionAccountRelay); ok {
+		c.Remote = relay
+		c.Local, _ = deps.Sessions.(controllers.LocalSessionRecords)
+	}
 	return c
 }
 
