@@ -91,7 +91,11 @@ func (s *Service) RemoteInterfaceTransitionStatus(ctx context.Context, sessionID
 }
 
 // serverAccountFor resolves what the caller named to one of the server's
-// account ids.
+// account ids. An id picks any account. A name or email, or a saved account on
+// this computer (by its email), picks only the server's own Codex
+// subscription sign-ins, as adding an account does: never an API key account
+// nor the server's CLI login, and never one of two that match (such as two
+// workspaces of one login). Those are picked by id.
 func (s *Service) serverAccountFor(ctx context.Context, c *client, host, selector string) (string, error) {
 	selector = strings.TrimSpace(selector)
 	var result struct {
@@ -100,33 +104,57 @@ func (s *Service) serverAccountFor(ctx context.Context, c *client, host, selecto
 	if err := c.do(ctx, http.MethodGet, remoteAccountsPath, nil, nil, &result); err != nil {
 		return "", sessionAccountFailure(host, err)
 	}
-	var match string
 	for _, account := range result.Accounts {
 		if account.ID == selector {
 			return account.ID, nil
 		}
-		if account.Provider == domain.AgentAccountProviderCodex && selector != "" &&
-			(strings.EqualFold(selector, account.Name) || sameAccountEmail(selector, account.Email)) {
-			if match != "" {
-				return "", apierr.Invalid("WORKER_HOST_ACCOUNT_AMBIGUOUS", "More than one Codex account on server "+host+" matches "+selector+"; use its account ID", nil)
-			}
-			match = account.ID
-		}
 	}
-	if match != "" {
-		return match, nil
+	if selector == "" {
+		return "", apierr.Invalid("WORKER_HOST_ACCOUNT_REQUIRED", "Name one of server "+host+"'s accounts", nil)
+	}
+	byID := "; use the server's account ID (ao worker-host account ls " + host + ")"
+	// pick returns the one subscription sign-in that matches, and the
+	// server's CLI login when only that one does.
+	pick := func(matches func(remoteCodexAccount) bool) (id, login string, err error) {
+		for _, account := range result.Accounts {
+			if account.Provider != domain.AgentAccountProviderCodex || account.Kind == domain.AgentAccountKindAPIKey || !matches(account) {
+				continue
+			}
+			if account.Device {
+				login = account.ID
+				continue
+			}
+			if id != "" {
+				return "", "", apierr.Invalid("WORKER_HOST_ACCOUNT_AMBIGUOUS", "More than one Codex account on server "+host+" matches "+selector+byID, nil)
+			}
+			id = account.ID
+		}
+		return id, login, nil
+	}
+	id, login, err := pick(func(account remoteCodexAccount) bool {
+		return strings.EqualFold(selector, account.Name) || sameAccountEmail(selector, account.Email)
+	})
+	if err != nil || id != "" {
+		return id, err
 	}
 	name := selector
-	if local, err := s.localCodexAccount(ctx, selector); err == nil {
-		for _, account := range result.Accounts {
-			if account.Provider == domain.AgentAccountProviderCodex && sameAccountEmail(local.Email, account.Email) {
-				return account.ID, nil
-			}
+	if local, lerr := s.localCodexAccount(ctx, selector); lerr == nil {
+		var localLogin string
+		id, localLogin, err = pick(func(account remoteCodexAccount) bool { return sameAccountEmail(local.Email, account.Email) })
+		if err != nil || id != "" {
+			return id, err
+		}
+		if login == "" {
+			login = localLogin
 		}
 		name = local.Name
 		if name == "" {
 			name = local.Email
 		}
+	}
+	if login != "" {
+		return "", apierr.Invalid("WORKER_HOST_ACCOUNT_SERVER_LOGIN", "Only server "+host+"'s own Codex login matches "+selector+
+			". To move the worker to it, use its account ID: ao account switch <session> "+login, map[string]any{"server": host, "accountId": login})
 	}
 	return "", apierr.Conflict("WORKER_HOST_ACCOUNT_NOT_ON_SERVER",
 		"Server "+host+" has no account "+name+". Add it to the server first: ao worker-host account add "+host+" --account "+name+

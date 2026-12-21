@@ -99,3 +99,16 @@ func (f *FakeHost) SessionAccountMoves() []string {
 func (f *FakeHost) SetSessionAccountRoutesMissing() {
 	f.host.set(func(h *fakeHost) { h.sessionAccounts.stale = true })
 }
+
+// AddServerCodexAccount gives the server one more Codex account: an API key
+// account when apiKey is set, its own CLI login when device is.
+func (f *FakeHost) AddServerCodexAccount(id, email string, apiKey, device bool) {
+	f.host.set(func(h *fakeHost) {
+		row := remoteCodexAccount{Provider: domain.AgentAccountProviderCodex, Kind: domain.AgentAccountKindSubscription,
+			CodexAccountView: CodexAccountView{ID: id, Name: id, Email: email, SignedIn: true, Device: device}}
+		if apiKey {
+			row.Kind = domain.AgentAccountKindAPIKey
+		}
+		h.savedAccounts.rows = append(h.savedAccounts.rows, row)
+	})
+}

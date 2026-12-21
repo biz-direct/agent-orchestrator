@@ -164,7 +164,8 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
 		{error ? <p className="mt-2 text-xs text-muted-foreground" role="status">{error}</p> : null}
 		{status ? <p className="mt-2 text-xs text-muted-foreground" role="status">{status}</p> : null}
 		{account ? <AccountLimits account={account} /> : null}
-		{server ? <div className="mt-2 flex items-center justify-between gap-3">
+		{/* Adding an account to a server is Codex-only for now. */}
+		{server && agentAccountProviderFor(session.provider) === "codex" ? <div className="mt-2 flex items-center justify-between gap-3">
 			<p className="text-xs text-muted-foreground">{t("settings.agentAccounts.sessionServerAccounts", { server })}</p>
 			<Button type="button" size="sm" variant="secondary" className="shrink-0"
 				onClick={() => openSettings("harness", { focusAgentId: session.provider, harnessView: "local", preserveProject: true })}>

@@ -121,3 +121,52 @@ func TestAPIMovesARemoteWorkerToAnotherOfItsServersAccounts(t *testing.T) {
 		t.Fatalf("an unreachable server must fail fast, took %s", time.Since(start))
 	}
 }
+
+// A name, an email or a Mac account never guesses between two of the server's
+// accounts with one email (two workspaces of one login), and never lands on an
+// API key account or the server's own CLI login: those are picked by id.
+func TestAPIRemoteAccountSwitchNeverGuessesAnAccountByEmail(t *testing.T) {
+	fake := workerhost.StartFakeHost(t)
+	mac := []domain.AgentAccount{
+		{ID: "mac-work", Home: t.TempDir(), Name: "Work", Email: "work@example.test", Provider: domain.AgentAccountProviderCodex},
+		{ID: "mac-spare", Home: t.TempDir(), Name: "Spare", Email: "spare@example.test", Provider: domain.AgentAccountProviderCodex},
+		{ID: "mac-login", Home: t.TempDir(), Name: "Login", Email: "login@example.test", Provider: domain.AgentAccountProviderCodex},
+	}
+	api := newSessionsAPI(t, fake, func(d *workerhost.Deps) {
+		d.LocalAccounts = func(context.Context) ([]domain.AgentAccount, error) { return mac, nil }
+	})
+	api.pair(fake)
+	id := api.spawn().ID
+	fake.SetServerCodexAccounts(id, [2]string{"server-main", "main@example.test"}, [2]string{"workspace-a", "work@example.test"})
+	fake.AddServerCodexAccount("workspace-b", "WORK@example.test", false, false)
+	fake.AddServerCodexAccount("spare-key", "spare@example.test", true, false)
+	fake.AddServerCodexAccount("server-login", "login@example.test", false, true)
+	accounts := "/agents/accounts/sessions/" + id
+	refused := func(account, code, says string) {
+		t.Helper()
+		got := api.accountCall(http.MethodPut, accounts, map[string]any{"accountId": account})
+		if got.Code != code || !strings.Contains(got.Message, says) {
+			t.Fatalf("switch to %s: want %s saying %q, got %+v", account, code, says, got)
+		}
+	}
+
+	for _, account := range []string{"mac-work", "Work", "work@example.test"} {
+		refused(account, "WORKER_HOST_ACCOUNT_AMBIGUOUS", "use the server's account ID (ao worker-host account ls vm)")
+	}
+	// An API key account with the email is not the Mac's subscription account.
+	for _, account := range []string{"mac-spare", "spare@example.test"} {
+		refused(account, "WORKER_HOST_ACCOUNT_NOT_ON_SERVER", "ao worker-host account add vm --account Spare")
+	}
+	// The server's own login stays reachable, by the id the refusal names.
+	for _, account := range []string{"mac-login", "login@example.test"} {
+		refused(account, "WORKER_HOST_ACCOUNT_SERVER_LOGIN", "ao account switch <session> server-login")
+	}
+	if moves := fake.SessionAccountMoves(); len(moves) != 0 {
+		t.Fatalf("a refused switch must not reach the server: %v", moves)
+	}
+	for _, account := range []string{"workspace-b", "spare-key", "server-login"} {
+		if got := api.accountCall(http.MethodPut, accounts, map[string]any{"accountId": account}); got.Status != http.StatusAccepted || got.Transition.TargetAccountID != account {
+			t.Fatalf("an explicit id picks any account: %s %+v", account, got)
+		}
+	}
+}

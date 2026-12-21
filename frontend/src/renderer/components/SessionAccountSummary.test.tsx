@@ -244,9 +244,22 @@ it("lists and switches a remote worker between its server's accounts", async () 
 	expect(await view.findByText("Accounts on server vm. To use another, add it to the server first.")).toBeInTheDocument();
 	fireEvent.click(view.getByRole("button", { name: "Add to server…" }));
 	expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "harness", focusAgentId: "codex" });
+	view.unmount();
+
+	// Adding to a server is Codex-only: a Claude Code worker there gets no such hint.
+	getMock.mockImplementation((path: string) => Promise.resolve({ data:
+		path === "/api/v1/agents/accounts" ? { accounts: [
+			{ id: "claude-a", provider: "claude", email: "a@example.com", signedIn: true, default: true },
+			{ id: "claude-b", provider: "claude", email: "b@example.com", signedIn: true },
+		] }
+		: path === "/api/v1/agents/accounts/sessions/{sessionId}" ? { claude: "claude-a" }
+		: {} }));
+	const claude = render(<SessionAccountSummary session={{ ...remote, id: "vm-app-2", provider: "claude-code" }} hostId="h_vm" />, { wrapper });
+	expect(await claude.findByTestId("session-account-summary")).toBeInTheDocument();
+	expect(claude.queryByRole("button", { name: "Add to server…" })).toBeNull();
 
 	await waitFor(() => expect(queryClient.isFetching()).toBe(0));
-	view.unmount();
+	claude.unmount();
 	release();
 	queryClient.clear();
 	await new Promise((resolve) => setTimeout(resolve, 0));

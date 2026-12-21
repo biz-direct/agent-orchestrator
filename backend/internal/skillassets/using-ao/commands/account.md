@@ -48,10 +48,14 @@ your turn ends, so waiting for it in that turn never finishes.
 `show` and `switch` take a remote worker's id too, and act through its server:
 `show` names the server, and the account ids are the server's own (list them
 with `ao worker-host account ls <server>`). `switch` takes one of the server's
-Codex accounts by id, name or email, or a saved account on this computer that
-the server has under the same email. An account the server does not have is
-refused with `WORKER_HOST_ACCOUNT_NOT_ON_SERVER`; add it with
-`ao worker-host account add <server> --account <account>` first. An
+accounts by id, or a Codex account by name or email, or a saved account on this
+computer that the server has under the same email. A name or email matches only
+the server's own Codex subscription sign-ins: never an API key account or the
+server's CLI login (`WORKER_HOST_ACCOUNT_SERVER_LOGIN` names its id), and two
+matches, such as two workspaces of one login, are refused with
+`WORKER_HOST_ACCOUNT_AMBIGUOUS`. Use the server's account id then. An account
+the server does not have is refused with `WORKER_HOST_ACCOUNT_NOT_ON_SERVER`;
+add it with `ao worker-host account add <server> --account <account>` first. An
 unreachable server is refused at once with `WORKER_HOST_UNREACHABLE`, and one
 too old with `WORKER_HOST_NEEDS_UPDATE`. Use this to recover a stalled remote
 worker that hit its account's limit.
