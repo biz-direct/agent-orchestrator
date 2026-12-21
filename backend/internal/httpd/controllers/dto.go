@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systemcheck"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
@@ -6476,4 +6477,19 @@ func (n *AttentionNotifications) UnmarshalJSON(data []byte) error {
 	n.enabledPresent = wire.Enabled != nil
 	n.MutedKinds = wire.MutedKinds
 	return nil
+}
+
+// StartWorkerHostAccountAddRequest selects the local account.
+type StartWorkerHostAccountAddRequest struct {
+	Account string `json:"account" description:"ID, name or email of a saved local Codex subscription account."`
+}
+
+// WorkerHostCodexAccountsResponse lists server accounts.
+type WorkerHostCodexAccountsResponse struct {
+	Accounts []workerhost.CodexAccountView `json:"accounts"`
+}
+
+// WorkerHostAccountAddParam identifies the sign-in operation.
+type WorkerHostAccountAddParam struct {
+	OperationID string `path:"operationId" description:"Account add operation ID returned by startWorkerHostAccountAdd."`
 }

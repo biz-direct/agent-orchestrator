@@ -246,6 +246,7 @@ func newWorkerHostCommand(ctx *commandContext) *cobra.Command {
 	})
 	root.AddCommand(newWorkerHostRefreshCommand(ctx))
 	root.AddCommand(newWorkerHostSignInCommand(ctx))
+	root.AddCommand(newWorkerHostAccountCommand(ctx))
 	root.AddCommand(newWorkerHostSetCommand(ctx))
 	root.AddCommand(newWorkerHostAutoUpdateCommand(ctx))
 	root.AddCommand(newWorkerHostUpdateCommand(ctx))

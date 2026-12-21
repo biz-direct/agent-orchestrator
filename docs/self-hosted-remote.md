@@ -613,6 +613,28 @@ ao worker-host rm vm                  # forgets the host; its sessions keep runn
   listener only. The decision is recorded in
   [ADR 0009](adr/0009-controller-and-worker-host.md).
 
+### Add a saved Codex account to a server
+
+```bash
+ao worker-host account ls vm
+ao worker-host account add vm --account Work
+```
+
+The list shows each Codex account's email, whether it is signed in, whether it
+is the default, and remaining usage where available. For `add`, choose one of
+this computer's saved Codex subscription accounts by name, email, or ID. The
+server starts its own device sign-in and the terminal prints the link and
+one-time code when ready. Approve as the selected account in your browser.
+An existing saved account with that email is signed in again instead of
+duplicated. The server's main login is managed with `ao worker-host sign-in`.
+
+No Codex login or refresh token is sent. If the approved email differs, the
+controller removes the newly added account and reports
+`WORKER_HOST_ACCOUNT_MISMATCH` with both emails. Ctrl-C cancels a pending
+sign-in; an expired code requires a new attempt. If the server cannot be reached
+to cancel, its pending code still expires on the server. Usage is shared across
+machines signed in to the same OpenAI account.
+
 ## Security and limits
 
 - AO's unauthenticated listener stays on `127.0.0.1`. The opt-in remote

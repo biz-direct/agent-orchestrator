@@ -13,6 +13,8 @@ commits only on this computer are not visible to it.
 ao worker-host ls | show <name>
 ao worker-host refresh [name]
 ao worker-host sign-in <name> [--agent codex]
+ao worker-host account ls <name>
+ao worker-host account add <name> --account <saved-codex-account>
 ao worker-host placement [--json]
 ao worker-host placement set <local|<server>|pool <server>...|default> [--project <id>]
 ao worker-host spawn <server> [ao spawn flags]
@@ -125,3 +127,19 @@ unaffected. Details: "Reviving a remote worker" in [session.md](session.md).
 - `add` pairs a server and `rm` forgets one. `rm` is refused while the server
   has live workers; `rm --forget` is for a server gone for good. Both are the
   user's decision.
+
+### Saved Codex accounts
+
+Use `ao worker-host account ls vm` to see the server's Codex accounts, sign-in
+state, default, and remaining usage. To add a saved Codex subscription account,
+run `ao worker-host account add vm --account Work` (name, email, or account ID).
+Wait for the server's link and device code, then open the link in your browser
+and approve as the selected account. A matching saved server account is signed
+in again rather than duplicated. For the server's main login, use
+`ao worker-host sign-in vm --agent codex`.
+
+The server creates its own login; the controller never sends its Codex token.
+If the wrong email was approved, the controller removes the newly saved server
+account and reports `WORKER_HOST_ACCOUNT_MISMATCH`. Ctrl-C cancels a pending
+sign-in; on an older server, update it and retry. Machines signed in to the same
+OpenAI account share its usage.

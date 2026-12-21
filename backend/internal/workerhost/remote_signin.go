@@ -91,8 +91,8 @@ func (s *Service) agentSignInCall(ctx context.Context, name, agent, operationID,
 	if err != nil {
 		return AgentSignInView{}, err
 	}
-	var snapshot remoteLoginSnapshot
-	if err := c.do(ctx, method, agentAuthPath(agent, operationID), nil, nil, &snapshot); err != nil {
+	snapshot, err := c.readAgentSignIn(ctx, method, agent, operationID)
+	if err != nil {
 		return AgentSignInView{}, remoteFailure("WORKER_HOST_SIGN_IN_FAILED", "Server "+host.Name+" could not report the sign-in", err)
 	}
 	view := signInView(host.Name, agent, snapshot)
@@ -108,6 +108,12 @@ func (s *Service) agentSignInCall(ctx context.Context, name, agent, operationID,
 		s.log.Warn("worker hosts: refresh after sign-in", "host", host.Name, "error", err)
 	}
 	return view, nil
+}
+
+func (c *client) readAgentSignIn(ctx context.Context, method, agent, id string) (remoteLoginSnapshot, error) {
+	var snapshot remoteLoginSnapshot
+	err := c.do(ctx, method, agentAuthPath(agent, id), nil, nil, &snapshot)
+	return snapshot, err
 }
 
 func agentAuthPath(agent, operationID string) string {

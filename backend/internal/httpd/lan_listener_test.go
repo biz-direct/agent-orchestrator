@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
@@ -808,5 +809,92 @@ func TestLANServesOnlyTheRemoteComputerUseRoutes(t *testing.T) {
 		if got := recorder.Code == http.StatusNotFound && !reached; got != blocked {
 			t.Fatalf("POST %s: status %d, reached %v; want blocked=%v", path, recorder.Code, reached, blocked)
 		}
+	}
+}
+
+type lanWorkerHostAccountService struct {
+	controllers.AgentAccountService
+}
+
+func (lanWorkerHostAccountService) List(context.Context, bool) ([]agentaccounts.AccountView, error) {
+	return []agentaccounts.AccountView{{Account: domain.AgentAccount{ID: "saved", Email: "person@example.test", Provider: domain.AgentAccountProviderCodex}}}, nil
+}
+
+func (lanWorkerHostAccountService) StartLogin(context.Context, domain.AgentAccountProvider, agentaccounts.LoginRequest) (agentaccounts.LoginStart, error) {
+	return agentaccounts.LoginStart{OperationID: "account-op", AuthOperationID: "auth-op"}, nil
+}
+
+func (lanWorkerHostAccountService) StartSignInAgain(_ context.Context, _ string, _ agentaccounts.LoginRequest) (agentaccounts.LoginStart, error) {
+	return agentaccounts.LoginStart{OperationID: "account-op", AuthOperationID: "auth-op"}, nil
+}
+
+func (lanWorkerHostAccountService) VerifyLogin(context.Context, string) (agentaccounts.LoginStatus, *agentaccounts.AccountView, error) {
+	return agentaccounts.LoginWaiting, nil, nil
+}
+
+func (lanWorkerHostAccountService) CancelLogin(context.Context, string) error { return nil }
+func (lanWorkerHostAccountService) Remove(context.Context, string) error      { return nil }
+
+func TestWorkerHostPairingCredentialReachesAccountRoutes(t *testing.T) {
+	bridge := &controllers.BridgeService{ConfigPath: mobilebridge.Path(t.TempDir()), HostID: "h_server"}
+	if err := mobilebridge.Save(bridge.ConfigPath, mobilebridge.State{Enabled: true, Password: "secret12"}); err != nil {
+		t.Fatal(err)
+	}
+	deps := APIDeps{Mobile: &controllers.MobileController{Bridge: bridge}, AgentAccounts: lanWorkerHostAccountService{}}
+	router := NewRouterWithControl(config.Config{}, nil, nil, deps, ControlDeps{})
+	lan := NewMobileLAN(router, bridge.HostID, 0, nil, nil)
+	bridge.LAN = lan
+	lan.SetPasswordHash(mobilebridge.HashPassword("secret12"))
+	port, err := lan.StartLoopback(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lan.Stop(context.Background()) })
+	client := &http.Client{Timeout: 3 * time.Second}
+	do := func(method, path, bearer, body string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-AO-Expected-Host-ID", bridge.HostID)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		return resp
+	}
+	resp := do(http.MethodPost, "/api/v1/remote-host/account-token", "secret12", "")
+	var paired controllers.RemoteHostAccountTokenResponse
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&paired) != nil || paired.Token == "" {
+		t.Fatalf("pairing failed: status %d", resp.StatusCode)
+	}
+	for _, tc := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{http.MethodGet, "/agents/accounts", "", http.StatusOK},
+		{http.MethodPost, "/agents/accounts/login", `{"provider":"codex","method":"device_code","name":"Work"}`, http.StatusAccepted},
+		{http.MethodPost, "/agents/accounts/saved/login", `{"method":"device_code"}`, http.StatusAccepted},
+		{http.MethodPost, "/agents/accounts/login/account-op/verify", "", http.StatusOK},
+		{http.MethodPost, "/agents/accounts/login/account-op/cancel", "", http.StatusNoContent},
+		{http.MethodDelete, "/agents/accounts/saved", "", http.StatusOK},
+		{http.MethodGet, "/worker-hosts/vm/accounts", "", http.StatusNotFound},
+		{http.MethodPost, "/worker-hosts/vm/accounts/add", `{"account":"Work"}`, http.StatusNotFound},
+		{http.MethodGet, "/worker-hosts/vm/accounts/add/op", "", http.StatusNotFound},
+		{http.MethodDelete, "/worker-hosts/vm/accounts/add/op", "", http.StatusNotFound},
+	} {
+		got := do(tc.method, "/api/v1"+tc.path, paired.Token, tc.body)
+		if got.StatusCode != tc.want {
+			t.Errorf("%s %s: status %d, want %d", tc.method, tc.path, got.StatusCode, tc.want)
+		}
+	}
+	if resp := do(http.MethodGet, "/api/v1/agents/accounts", "", ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("account list without pairing: status %d", resp.StatusCode)
 	}
 }

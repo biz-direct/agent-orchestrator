@@ -1,0 +1,153 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+type workerHostCodexAccount struct {
+	ID       string                     `json:"id"`
+	Name     string                     `json:"name"`
+	Email    string                     `json:"email"`
+	SignedIn bool                       `json:"signedIn"`
+	Default  bool                       `json:"default"`
+	Limits   *domain.AgentAccountLimits `json:"limits"`
+}
+
+type workerHostAccountAdd struct {
+	ID         string                  `json:"id"`
+	Status     string                  `json:"status"`
+	LoginURL   string                  `json:"loginUrl"`
+	DeviceCode string                  `json:"deviceCode"`
+	Account    *workerHostCodexAccount `json:"account"`
+}
+
+func newWorkerHostAccountCommand(ctx *commandContext) *cobra.Command {
+	root := &cobra.Command{Use: "account", Short: "Manage saved Codex accounts on a paired server"}
+	root.AddCommand(&cobra.Command{
+		Use:   "ls <server>",
+		Short: "List the server's Codex accounts and remaining usage",
+		Args:  usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var result struct {
+				Accounts []workerHostCodexAccount `json:"accounts"`
+			}
+			if err := ctx.getJSON(cmd.Context(), workerHostAccountsPath(args[0]), &result); err != nil {
+				return err
+			}
+			return printWorkerHostAccounts(cmd.OutOrStdout(), result.Accounts)
+		},
+	})
+	var account string
+	add := &cobra.Command{
+		Use:   "add <server> --account <mac-account>",
+		Short: "Sign a paired server in to one of this computer's saved Codex accounts",
+		Long:  "Start the server's own Codex device sign-in and approve it in your browser. This computer's login is never sent. Ctrl-C cancels a pending sign-in.",
+		Args:  usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(account) == "" {
+				return usageError{fmt.Errorf("--account is required: choose a saved Codex account by ID, name or email")}
+			}
+			return runWorkerHostAccountAdd(cmd, ctx, args[0], account)
+		},
+	}
+	add.Flags().StringVar(&account, "account", "", "Saved local Codex account ID, name or email")
+	root.AddCommand(add)
+	return root
+}
+
+func workerHostAccountsPath(host string) string {
+	return "worker-hosts/" + url.PathEscape(host) + "/accounts"
+}
+
+func runWorkerHostAccountAdd(cmd *cobra.Command, ctx *commandContext, host, account string) (err error) {
+	runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if runCtx.Err() != nil {
+		return runCtx.Err()
+	}
+	path := workerHostAccountsPath(host) + "/add"
+	var op workerHostAccountAdd
+	if err := ctx.postJSON(context.WithoutCancel(runCtx), path, map[string]string{"account": account}, &op); err != nil {
+		return err
+	}
+	path += "/" + url.PathEscape(op.ID)
+	finished := false
+	defer func() {
+		if finished {
+			return
+		}
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 35*time.Second)
+		defer cancel()
+		if cancelErr := ctx.deleteJSON(cleanupCtx, path, nil); cancelErr != nil && runCtx.Err() != nil {
+			err = fmt.Errorf("sign-in interrupted; could not confirm cancellation: %w", cancelErr)
+		}
+	}()
+	out := cmd.OutOrStdout()
+	if _, err := fmt.Fprintf(out, "Starting the Codex account sign-in on server %s (Ctrl-C to stop)...\n", host); err != nil {
+		return err
+	}
+	shown := false
+	for op.Status == "running" {
+		if runCtx.Err() != nil {
+			return runCtx.Err()
+		}
+		if !shown && op.LoginURL != "" && op.DeviceCode != "" {
+			shown = true
+			if _, err := fmt.Fprintf(out, "Open %s in a browser here and enter the code %s\nWaiting for the sign-in to finish...\n", op.LoginURL, op.DeviceCode); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-runCtx.Done():
+			return runCtx.Err()
+		case <-time.After(workerHostSignInPoll):
+		}
+		op = workerHostAccountAdd{}
+		if err := ctx.getJSON(runCtx, path, &op); err != nil {
+			return err
+		}
+	}
+	finished = true
+	if op.Status != "succeeded" || op.Account == nil {
+		return fmt.Errorf("the Codex account sign-in on server %s did not finish: %s", host, op.Status)
+	}
+	return printWorkerHostAccounts(out, []workerHostCodexAccount{*op.Account})
+}
+
+func printWorkerHostAccounts(out io.Writer, accounts []workerHostCodexAccount) error {
+	if len(accounts) == 0 {
+		_, err := fmt.Fprintln(out, "No Codex accounts on this server.")
+		return err
+	}
+	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "ACCOUNT\tEMAIL\tSIGNED IN\tDEFAULT\tUSAGE REMAINING")
+	for _, account := range accounts {
+		name := account.Name
+		if name == "" {
+			name = account.ID
+		}
+		remaining := "—"
+		if account.SignedIn && account.Limits != nil && len(account.Limits.Windows) > 0 {
+			windows := make([]string, 0, len(account.Limits.Windows))
+			for _, window := range account.Limits.Windows {
+				windows = append(windows, fmt.Sprintf("%s: %g%%", domain.SanitizeControlChars(window.Label), max(0, min(100, 100-window.UsedPercent))))
+			}
+			remaining = strings.Join(windows, ", ")
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%t\t%t\t%s\n", domain.SanitizeControlChars(name), domain.SanitizeControlChars(account.Email), account.SignedIn, account.Default, remaining)
+	}
+	return tw.Flush()
+}

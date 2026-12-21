@@ -179,6 +179,8 @@ func schemaName(_ reflect.Type, defaultName string) string {
 // by projectOperations(). Add an entry when a new contract type is introduced;
 // the drift test fails until the spec is regenerated, which flags the gap.
 var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names include reset-credit contracts; no credential value is stored here.
+	"WorkerhostAccountAddView":                             "WorkerHostAccountAdd",
+	"WorkerhostCodexAccountView":                           "WorkerHostCodexAccount",
 	"DomainAutoSpawnPause":                                 "AutoSpawnPause",
 	"DomainChatExcerptSnapshot":                            "ChatExcerptSnapshot",
 	"DomainChatExcerptRange":                               "ChatExcerptRange",
@@ -1596,6 +1598,31 @@ func workerHostOperations() []operation {
 			summary:    "Remove a server's copy of a project (its registration and clone), so the next spawn there clones the project's current origin. Refused with WORKER_HOST_PROJECT_HAS_LIVE_WORKERS (listing them) while workers of the project run there, and with WORKER_HOST_NEEDS_UPDATE on a server from before worker-host protocol 2",
 			pathParams: []any{controllers.WorkerHostNameParam{}, controllers.WorkerHostProjectParam{}},
 			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostProjectReset{}}),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/worker-hosts/{name}/accounts", id: "listWorkerHostCodexAccounts", tag: "worker-hosts",
+			summary:    "List a paired server's Codex accounts with identity, sign-in state, default and usage limits. Loopback only",
+			pathParams: []any{controllers.WorkerHostNameParam{}},
+			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostCodexAccountsResponse{}}),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/accounts/add", id: "startWorkerHostAccountAdd", tag: "worker-hosts",
+			summary:    "Start the server's own device sign-in for a saved local Codex account. Does not send the local login or return a code yet. Loopback only",
+			pathParams: []any{controllers.WorkerHostNameParam{}},
+			reqBody:    controllers.StartWorkerHostAccountAddRequest{},
+			resps:      with(respUnit{http.StatusAccepted, workerhost.AccountAddView{}}),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/worker-hosts/{name}/accounts/add/{operationId}", id: "getWorkerHostAccountAdd", tag: "worker-hosts",
+			summary:    "Read a server account sign-in's device link and code when ready, then the verified account. A different email fails with WORKER_HOST_ACCOUNT_MISMATCH. Loopback only",
+			pathParams: []any{controllers.WorkerHostNameParam{}, controllers.WorkerHostAccountAddParam{}},
+			resps:      with(respUnit{http.StatusOK, workerhost.AccountAddView{}}),
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/worker-hosts/{name}/accounts/add/{operationId}", id: "cancelWorkerHostAccountAdd", tag: "worker-hosts",
+			summary:    "Cancel a pending server account sign-in. Loopback only",
+			pathParams: []any{controllers.WorkerHostNameParam{}, controllers.WorkerHostAccountAddParam{}},
+			resps:      with(respUnit{http.StatusOK, workerhost.AccountAddView{}}),
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/agents/{agent}/sign-in", id: "startWorkerHostAgentSignIn", tag: "worker-hosts",
