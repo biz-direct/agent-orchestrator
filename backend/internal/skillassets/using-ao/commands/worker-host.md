@@ -15,6 +15,8 @@ ao worker-host refresh [name]
 ao worker-host sign-in <name> [--agent codex]
 ao worker-host account ls <name>
 ao worker-host account add <name> --account <saved-codex-account>
+ao worker-host account default <name> <server-account>
+ao worker-host account rm <name> <server-account>
 ao worker-host placement [--json]
 ao worker-host placement set <local|<server>|pool <server>...|default> [--project <id>]
 ao worker-host spawn <server> [ao spawn flags]

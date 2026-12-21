@@ -16,6 +16,8 @@ import (
 
 // WorkerHostService is the controller-facing worker-host contract.
 type WorkerHostService interface {
+	SetDefaultCodexAccount(ctx context.Context, name, selector string) error
+	RemoveCodexAccount(ctx context.Context, name, selector string) error
 	CodexAccounts(context.Context, string) ([]workerhost.CodexAccountView, error)
 	StartAccountAdd(context.Context, string, string) (workerhost.AccountAddView, error)
 	AccountAdd(context.Context, string, string, bool) (workerhost.AccountAddView, error)
@@ -217,6 +219,8 @@ func (c *WorkerHostsController) Register(r chi.Router) {
 	r.Post("/worker-hosts/{name}/update", c.startUpdate)
 	r.Post("/worker-hosts/{name}/projects/{projectId}/reset", c.resetProject)
 	r.Get("/worker-hosts/{name}/accounts", c.codexAccounts)
+	r.Post("/worker-hosts/{name}/accounts/{accountId}/default", c.changeCodexAccount)
+	r.Delete("/worker-hosts/{name}/accounts/{accountId}", c.changeCodexAccount)
 	r.Post("/worker-hosts/{name}/accounts/add", c.startAccountAdd)
 	r.Get("/worker-hosts/{name}/accounts/add/{operationId}", c.accountAdd)
 	r.Delete("/worker-hosts/{name}/accounts/add/{operationId}", c.accountAdd)

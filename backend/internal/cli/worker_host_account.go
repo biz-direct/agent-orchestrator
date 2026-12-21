@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -64,8 +65,36 @@ func newWorkerHostAccountCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	add.Flags().StringVar(&account, "account", "", "Saved local Codex account ID, name or email")
-	root.AddCommand(add)
+	root.AddCommand(
+		add,
+		newWorkerHostAccountChange(ctx, "default", "Set the default Codex account for new workers on the server", http.MethodPost, "/default"),
+		newWorkerHostAccountChange(ctx, "rm", "Remove a saved Codex account and stop its running agents on the server", http.MethodDelete, ""),
+	)
 	return root
+}
+
+func newWorkerHostAccountChange(ctx *commandContext, name, description, method, suffix string) *cobra.Command {
+	return &cobra.Command{
+		Use:   name + " <server> <account>",
+		Short: description,
+		Long:  description + ". Choose an account on the server by ID, name or email.",
+		Args:  usageArgs(cobra.ExactArgs(2)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(args[1]) == "" {
+				return usageError{fmt.Errorf("choose a server Codex account by ID, name or email")}
+			}
+			path := workerHostAccountsPath(args[0]) + "/" + url.PathEscape(args[1]) + suffix
+			if err := ctx.doJSON(cmd.Context(), method, path, nil, nil); err != nil {
+				return err
+			}
+			if method == http.MethodDelete {
+				_, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed Codex account %s from server %s. Stopped workers can reopen on the server's default account.\n", args[1], args[0])
+				return err
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Set %s as the default Codex account on server %s.\n", args[1], args[0])
+			return err
+		},
+	}
 }
 
 func workerHostAccountsPath(host string) string {

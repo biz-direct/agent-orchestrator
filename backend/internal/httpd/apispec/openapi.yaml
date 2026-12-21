@@ -24712,6 +24712,128 @@ paths:
         default and usage limits. Loopback only
       tags:
       - worker-hosts
+  /api/v1/worker-hosts/{name}/accounts/{accountId}:
+    delete:
+      operationId: removeWorkerHostCodexAccount
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      - description: Codex account ID, name or email on the server.
+        in: path
+        name: accountId
+        required: true
+        schema:
+          description: Codex account ID, name or email on the server.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Remove a saved Codex account on the paired server after stopping agents
+        using it. The server's main CLI login cannot be removed. Loopback only
+      tags:
+      - worker-hosts
+  /api/v1/worker-hosts/{name}/accounts/{accountId}/default:
+    post:
+      operationId: setWorkerHostCodexAccountDefault
+      parameters:
+      - description: Name this computer saved the worker host under.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Name this computer saved the worker host under.
+          type: string
+      - description: Codex account ID, name or email on the server.
+        in: path
+        name: accountId
+        required: true
+        schema:
+          description: Codex account ID, name or email on the server.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Set the paired server's default Codex account for new workers. Loopback
+        only
+      tags:
+      - worker-hosts
   /api/v1/worker-hosts/{name}/accounts/add:
     post:
       operationId: startWorkerHostAccountAdd

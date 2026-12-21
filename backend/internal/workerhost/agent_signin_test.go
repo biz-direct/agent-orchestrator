@@ -255,6 +255,17 @@ func (f *fakeHost) registerSavedAccounts(t *testing.T, mux *http.ServeMux, authe
 		}
 		write(w, http.StatusOK, map[string]any{"status": "complete", "account": account})
 	}))
+	mux.HandleFunc("POST "+remoteAccountsPath+"/{account}/default", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for i := range f.savedAccounts.rows {
+			row := &f.savedAccounts.rows[i]
+			if row.Provider == domain.AgentAccountProviderCodex {
+				row.Default = row.ID == r.PathValue("account")
+			}
+		}
+		write(w, http.StatusOK, map[string]any{"accounts": f.savedAccounts.rows})
+	}))
 	mux.HandleFunc("DELETE "+remoteAccountsPath+"/{account}", authed(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -404,5 +415,42 @@ func TestWorkerHostSavedCodexAccount(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWorkerHostManagesItsServersCodexAccounts(t *testing.T) {
+	ctx := t.Context()
+	svc, host, _, address, _ := newTestService(t, "")
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: address, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	host.set(func(h *fakeHost) {
+		h.savedAccounts.rows = []remoteCodexAccount{
+			{Provider: domain.AgentAccountProviderCodex, CodexAccountView: CodexAccountView{ID: "device-codex", Device: true, Default: true}},
+			{Provider: domain.AgentAccountProviderCodex, CodexAccountView: CodexAccountView{ID: "work-id", Name: "Work", Email: "person@example.test", SignedIn: true}},
+			{Provider: domain.AgentAccountProviderClaude, CodexAccountView: CodexAccountView{ID: "claude-id", Name: "Claude"}},
+		}
+	})
+	if err := svc.SetDefaultCodexAccount(ctx, "vm", "work"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := svc.CodexAccounts(ctx, "vm")
+	if err != nil || len(rows) != 2 || rows[0].Default || !rows[1].Default {
+		t.Fatalf("server accounts after default: %+v, %v", rows, err)
+	}
+	for _, tc := range []struct{ selector, code string }{
+		{"claude-id", "WORKER_HOST_ACCOUNT_NOT_FOUND"},
+		{"device-codex", "WORKER_HOST_ACCOUNT_IS_DEVICE"},
+	} {
+		if err := svc.RemoveCodexAccount(ctx, "vm", tc.selector); apiCode(err) != tc.code {
+			t.Fatalf("remove %s: %v; want %s", tc.selector, err, tc.code)
+		}
+	}
+	if err := svc.RemoveCodexAccount(ctx, "vm", "PERSON@example.test"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = svc.CodexAccounts(ctx, "vm")
+	if err != nil || len(rows) != 1 || rows[0].ID != "device-codex" {
+		t.Fatalf("server accounts after removal: %+v, %v", rows, err)
 	}
 }

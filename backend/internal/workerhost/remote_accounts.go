@@ -85,10 +85,14 @@ func (s *Service) CodexAccounts(ctx context.Context, name string) ([]CodexAccoun
 
 func (s *Service) accountClient(ctx context.Context, name string) (*client, domain.WorkerHost, error) {
 	c, host, err := s.clientFor(ctx, name)
-	if err == nil {
-		c.timeout = remoteAccountTimeout
+	if err != nil {
+		return nil, host, err
 	}
-	return c, host, err
+	if hostState(host) == domain.WorkerHostStateUnreachable {
+		return nil, host, apierr.Unavailable("WORKER_HOST_UNREACHABLE", "Server "+host.Name+" is unreachable. Refresh it once it is back online.")
+	}
+	c.timeout = remoteAccountTimeout
+	return c, host, nil
 }
 
 func listRemoteCodexAccounts(ctx context.Context, c *client, host string) ([]remoteCodexAccount, error) {
