@@ -26,6 +26,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Switch } from "../ui/switch";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { OpenServerSignInPage, SERVER_SIGN_IN_POLL_MS, ServerSignInCode } from "./ServerSignInCode";
+import { refreshServerCodexAccounts, ServerCodexAccounts } from "./ServerCodexAccounts";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { workerHostCapacityText } from "../WorkerHostMark";
@@ -117,6 +118,7 @@ function useServerRefresh() {
 				const { data, error } = await apiClient.POST("/api/v1/worker-hosts/{name}/refresh", { params: { path: { name } } });
 				if (error || !data) throw apiErrorException(error);
 				queryClient.setQueryData<WorkerHost[]>(serversQueryKey, (current) => mergeServers(current, [data.host]));
+				await refreshServerCodexAccounts(queryClient, data.host);
 			} catch (caught) {
 				const reason = caught instanceof Error && caught.message ? caught.message : t("settings.servers.refreshFailedFallback");
 				setErrors((current) => ({ ...current, [name]: reason }));
@@ -137,6 +139,7 @@ function useServerRefresh() {
 				const { data, error } = await apiClient.POST("/api/v1/worker-hosts/refresh");
 				if (error || !data) throw apiErrorException(error);
 				queryClient.setQueryData<WorkerHost[]>(serversQueryKey, (current) => mergeServers(current, data.hosts));
+				await Promise.all(data.hosts.map((host) => refreshServerCodexAccounts(queryClient, host)));
 			} catch (caught) {
 				setAllError(caught instanceof Error && caught.message ? caught.message : t("settings.servers.refreshFailedFallback"));
 			} finally {
@@ -218,19 +221,21 @@ export function ServersSection({ titleHidden }: { titleHidden?: boolean }) {
 					<div className="settings-row-bar text-sm text-settings-muted" data-testid="servers-empty">{t("settings.servers.empty")}</div>
 				) : (
 					hosts.map((host) => (
-						<ServerRow
-							key={host.name}
-							host={host}
-							refreshing={refresher.refreshing.has(host.name)}
-							refreshError={refresher.errors[host.name]}
-							onRefresh={() => void refresher.refresh(host.name)}
-							onEdit={() => setEditing(host)}
-							onRemove={() => setRemoving(host)}
-							onForget={() => setForgetting(host)}
-							onUpdate={() => setUpdating(host)}
-							onResetProject={() => setResetting(host)}
-							onSignIn={(signIn) => setSigningIn({ host, signIn })}
-						/>
+						<div key={host.hostId + "/" + host.name}>
+							<ServerRow
+								host={host}
+								refreshing={refresher.refreshing.has(host.name)}
+								refreshError={refresher.errors[host.name]}
+								onRefresh={() => void refresher.refresh(host.name)}
+								onEdit={() => setEditing(host)}
+								onRemove={() => setRemoving(host)}
+								onForget={() => setForgetting(host)}
+								onUpdate={() => setUpdating(host)}
+								onResetProject={() => setResetting(host)}
+								onSignIn={(signIn) => setSigningIn({ host, signIn })}
+							/>
+							<ServerCodexAccounts host={host} refreshing={refresher.refreshing.has(host.name)} />
+						</div>
 					))
 				)}
 			</SettingsSection>

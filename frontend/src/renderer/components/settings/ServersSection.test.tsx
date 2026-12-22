@@ -66,6 +66,77 @@ describe("ServersSection", () => {
 		expect(get.mock.calls.map((call) => (call as unknown[])[0])).toEqual(["/api/v1/worker-hosts"]);
 	});
 
+
+	it("manages server Codex accounts and stops showing them when the server goes offline", async () => {
+		const saved = { id: "server-work", name: "Work", email: "work@example.test", signedIn: true, default: false, device: false };
+		const main = { id: "device-codex", name: "Main", email: "main@example.test", signedIn: true, default: true, device: true };
+		const limits = (usedPercent: number) => ({ windows: [{ id: "codex:Weekly", label: "Weekly", usedPercent }] });
+		let rows = [{ ...main, limits: limits(100) }, { ...saved, limits: {
+			windows: [...limits(25).windows, { id: "codex_spark:Weekly", label: "Spark · Weekly", usedPercent: 100 }],
+		} }];
+		const apiKey = { id: "api-work", name: "Work API key", email: "", signedIn: false, loggedIn: true, kind: "api_key", default: false, device: false, limits: limits(100) };
+		let server = host();
+		const get = vi.spyOn(apiClient, "GET").mockImplementation(((path: string) => Promise.resolve({
+			data: path === "/api/v1/worker-hosts" ? { hosts: [server] }
+				: path === "/api/v1/worker-hosts/{name}/accounts" ? { accounts: rows } : { accounts: [] },
+		})) as never);
+		const post = vi.spyOn(apiClient, "POST").mockImplementation(((path: string) => {
+			if (path.endsWith("/default")) {
+				rows = rows.map((row) => ({ ...row, default: row.id === saved.id }));
+				return Promise.resolve({ response: new Response(null, { status: 204 }) });
+			}
+			return Promise.resolve({ data: { host: server } });
+		}) as never);
+		const remove = vi.spyOn(apiClient, "DELETE").mockImplementation((() => {
+			rows = [{ ...main, limits: limits(100) }];
+			return Promise.resolve({ response: new Response(null, { status: 204 }) });
+		}) as never);
+		renderSection();
+		const list = within(await screen.findByRole("region", { name: "Codex accounts" }));
+		expect(await list.findByText(/work@example\.test · Signed in/)).toBeInTheDocument();
+		expect(list.getByText(/Weekly: 75% left/)).toBeInTheDocument();
+		expect(list.queryByRole("button", { name: "Add to server…" })).not.toBeInTheDocument();
+		expect(list.queryByRole("button", { name: "Remove Main" })).not.toBeInTheDocument();
+
+		fireEvent.click(list.getByRole("button", { name: "Make Work default" }));
+		expect(await list.findByText(/work@example\.test · Signed in · Default for new tasks/)).toBeInTheDocument();
+		expect(post).toHaveBeenCalledWith("/api/v1/worker-hosts/{name}/accounts/{accountId}/default", {
+			params: { path: { name: "build-box", accountId: "server-work" } },
+		});
+
+		rows = [...rows.map((row) => ({ ...row, limits: limits(100) })), apiKey];
+		fireEvent.click(screen.getByRole("button", { name: "Refresh build-box" }));
+		expect(await list.findByText("API key · Billed per token")).toBeInTheDocument();
+		expect(list.getByText(/Codex CLI login · Signed in/)).toBeInTheDocument();
+		expect(list.queryByRole("button", { name: "Add to server…" })).not.toBeInTheDocument();
+
+		rows = rows.filter((row) => row.id !== apiKey.id);
+		fireEvent.click(screen.getByRole("button", { name: "Refresh build-box" }));
+		const add = await list.findByRole("button", { name: "Add to server…" });
+		expect(list.getByText("All signed-in Codex accounts are out of usage.")).toBeInTheDocument();
+		expect(get).toHaveBeenCalledWith("/api/v1/worker-hosts/{name}/accounts", expect.objectContaining({
+			params: { path: { name: "build-box" }, query: { refresh: true } },
+		}));
+		fireEvent.click(add);
+		const picker = within(await screen.findByRole("dialog", { name: "Add a Codex account to build-box" }));
+		fireEvent.click(picker.getByRole("button", { name: "Cancel" }));
+
+		fireEvent.click(list.getByRole("button", { name: "Remove Work" }));
+		const dialog = within(await screen.findByRole("dialog", { name: "Remove Work from this server?" }));
+		expect(dialog.getByText(/Agents using this account on build-box will stop/)).toBeInTheDocument();
+		expect(remove).not.toHaveBeenCalled();
+		fireEvent.click(dialog.getByRole("button", { name: "Remove account" }));
+		await waitFor(() => expect(list.queryByText("Work")).not.toBeInTheDocument());
+		expect(remove).toHaveBeenCalledWith("/api/v1/worker-hosts/{name}/accounts/{accountId}", {
+			params: { path: { name: "build-box", accountId: "server-work" } },
+		});
+
+		server = host({ state: "unreachable" });
+		fireEvent.click(screen.getByRole("button", { name: "Refresh build-box" }));
+		await waitFor(() => expect(screen.getByTestId("server-state")).toHaveTextContent("Unreachable"));
+		expect(screen.queryByRole("region", { name: "Codex accounts" })).not.toBeInTheDocument();
+	});
+
 	it("lists each server with its address, state and slots in use", async () => {
 		listing([host({ liveWorkers: 2, workerLimit: 4 })]);
 		renderSection();

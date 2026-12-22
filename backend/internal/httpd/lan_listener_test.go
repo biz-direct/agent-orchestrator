@@ -834,6 +834,7 @@ func (lanWorkerHostAccountService) VerifyLogin(context.Context, string) (agentac
 
 func (lanWorkerHostAccountService) CancelLogin(context.Context, string) error { return nil }
 func (lanWorkerHostAccountService) Remove(context.Context, string) error      { return nil }
+func (lanWorkerHostAccountService) SetDefault(context.Context, string) error  { return nil }
 
 func TestWorkerHostPairingCredentialReachesAccountRoutes(t *testing.T) {
 	bridge := &controllers.BridgeService{ConfigPath: mobilebridge.Path(t.TempDir()), HostID: "h_server"}
@@ -884,7 +885,10 @@ func TestWorkerHostPairingCredentialReachesAccountRoutes(t *testing.T) {
 		{http.MethodPost, "/agents/accounts/login/account-op/verify", "", http.StatusOK},
 		{http.MethodPost, "/agents/accounts/login/account-op/cancel", "", http.StatusNoContent},
 		{http.MethodDelete, "/agents/accounts/saved", "", http.StatusOK},
+		{http.MethodPost, "/agents/accounts/saved/default", "", http.StatusOK},
 		{http.MethodGet, "/worker-hosts/vm/accounts", "", http.StatusNotFound},
+		{http.MethodPost, "/worker-hosts/vm/accounts/saved/default", "", http.StatusNotFound},
+		{http.MethodDelete, "/worker-hosts/vm/accounts/saved", "", http.StatusNotFound},
 		{http.MethodPost, "/worker-hosts/vm/accounts/add", `{"account":"Work"}`, http.StatusNotFound},
 		{http.MethodGet, "/worker-hosts/vm/accounts/add/op", "", http.StatusNotFound},
 		{http.MethodDelete, "/worker-hosts/vm/accounts/add/op", "", http.StatusNotFound},
