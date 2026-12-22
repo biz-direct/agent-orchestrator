@@ -166,10 +166,7 @@ func TestCodexAccountMoveWaitsForTheResumedComposerWithoutAStartupHook(t *testin
 		if accounts.boundTo(rec.ID) != "device-claude" {
 			t.Error("new account committed before Codex became input-ready")
 		}
-		if targetReads == 1 {
-			return draftTerminalOutput
-		}
-		return idleTerminalOutput
+		return draftTerminalOutput
 	}
 	transition, err := manager.StartAccountTransition(t.Context(), rec.ID, "acct-b", domain.SessionInterfaceTransitionDrain)
 	if err != nil {
@@ -182,6 +179,106 @@ func TestCodexAccountMoveWaitsForTheResumedComposerWithoutAStartupHook(t *testin
 	if got := store.sessions[rec.ID]; !got.FirstSignalAt.IsZero() || got.Metadata.AgentSessionID != rec.Metadata.AgentSessionID {
 		t.Fatalf("move depended on a startup hook or lost its native conversation: %+v", got.Metadata)
 	}
+}
+
+func TestCodexAccountMoveRollsBackWhenResumedTerminalIsNotReady(t *testing.T) {
+	for _, tc := range []struct {
+		name, target, restored, reason string
+		captureErr                     error
+		queued, historyLost            bool
+	}{
+		{name: "decision", target: decisionTerminalOutput, restored: idleTerminalOutput, reason: ErrAwaitingDecision.Error()},
+		{name: "viewport unavailable", restored: decisionTerminalOutput, reason: ports.ErrStyledTerminalOutputUnavailable.Error(),
+			captureErr: ports.ErrStyledTerminalOutputUnavailable, queued: true},
+		{name: "no recognizable composer", target: ambiguousTerminalOutput, restored: idleTerminalOutput, reason: context.DeadlineExceeded.Error()},
+		{name: "source history lost before rollback", target: decisionTerminalOutput, reason: "source restore:", queued: true, historyLost: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, store, runtime, _, accounts, log := newAccountTransitionManager(t, domain.SessionModeTUI)
+			manager.agents = singleAgent{agent: codexRollbackAgent{historyExists: func() bool {
+				return !tc.historyLost || runtime.created == 0 || runtime.runtimeOccupied
+			}}}
+			manager.lcm = passiveResumeLifecycle{fakeLCM: manager.lcm.(*fakeLCM)}
+			rec := store.sessions["session-1"]
+			rec.Harness = domain.HarnessCodex
+			store.sessions[rec.ID] = rec
+			accounts.homeKey = "CODEX_HOME"
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			now := time.Now()
+			move, created, err := store.CreateSessionInterfaceTransition(ctx, domain.SessionInterfaceTransition{
+				ID: "move", SessionID: rec.ID, SourceMode: rec.Mode, TargetMode: rec.Mode,
+				SourceAccountID: "device-claude", TargetAccountID: "acct-b",
+				NativeConversationID: rec.Metadata.AgentSessionID, Policy: domain.SessionInterfaceTransitionDrain,
+				HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict, Phase: domain.SessionInterfaceTransitionRequested,
+				CreatedAt: now, UpdatedAt: now,
+			})
+			if err != nil || !created {
+				t.Fatalf("create move: %v, created %v", err, created)
+			}
+			runtime.onCreate = func() {
+				runtime.styledOutputErr = nil
+				if runtime.created == 0 {
+					if err := manager.SendWithOptions(ctx, rec.ID, "queued during move", nil, ports.MessageDeliveryOptions{
+						AuthoredByUser: true, ClientMessageID: "queued-send",
+					}); err != nil {
+						t.Fatalf("queue during move: %v", err)
+					}
+					runtime.styledOutputErr = tc.captureErr
+				}
+			}
+			runtime.outputForCall = func(int) string {
+				switch runtime.created {
+				case 0:
+					return idleTerminalOutput
+				case 1:
+					return tc.target
+				default:
+					return tc.restored
+				}
+			}
+			manager.runInterfaceTransition(ctx, move, &interfaceTransitionRun{done: make(chan struct{})})
+			settled := awaitTransition(t, store, move.ID)
+			if tc.historyLost {
+				pending, err := store.ListPendingSessionInterfaceTransitionMessages(ctx, move.ID)
+				if settled.Phase != domain.SessionInterfaceTransitionRecovery || !strings.Contains(settled.ErrorDetail, tc.reason) ||
+					accounts.boundTo(rec.ID) != move.SourceAccountID || runtime.created != 1 || runtime.runtimeOccupied ||
+					err != nil || len(pending) != 1 || len(store.messenger.msgs) != 0 {
+					t.Fatalf("history loss must not launch fresh or consume the queued send: %s %s, starts=%d, pending=%v, err=%v",
+						settled.Phase, settled.ErrorDetail, runtime.created, pending, err)
+				}
+				return
+			}
+			if settled.Phase != domain.SessionInterfaceTransitionFailed || settled.ErrorCode != "TARGET_RESUME_FAILED" ||
+				!strings.Contains(settled.ErrorDetail, tc.reason) || !strings.Contains(settled.ErrorDetail, "restarted on its previous account") {
+				t.Fatalf("move outcome = %s %s: %s", settled.Phase, settled.ErrorCode, settled.ErrorDetail)
+			}
+			if got := fmt.Sprint(*log); got != "[stop:tui:runtime-1 start:tui stop:tui:h1 stop:tui:runtime-1 start:tui]" {
+				t.Fatalf("expected the uncommitted target stopped before restart, got %s", got)
+			}
+			current := store.sessions[rec.ID]
+			if accounts.boundTo(rec.ID) != move.SourceAccountID || manager.accountOverride(rec.ID) != "" ||
+				runtime.lastCfg.Env["CODEX_HOME"] != "" || !runtime.runtimeOccupied ||
+				current.Metadata.AgentSessionID != rec.Metadata.AgentSessionID || current.Activity.State != domain.ActivityIdle {
+				t.Fatal("previous account and conversation were not restored")
+			}
+			pending, err := store.ListPendingSessionInterfaceTransitionMessages(ctx, move.ID)
+			writes := store.messenger.msgs
+			if err != nil || tc.queued && (len(pending) != 1 || pending[0].Message != "queued during move" || len(writes) != 0) ||
+				!tc.queued && (len(pending) != 0 || len(writes) != 1 || writes[0] != "queued during move") {
+				t.Fatalf("queued input: pending=%v, writes=%v, err=%v", pending, writes, err)
+			}
+		})
+	}
+}
+
+type codexRollbackAgent struct {
+	transitionSurfaceAgent
+	historyExists func() bool
+}
+
+func (a codexRollbackAgent) NativeConversationExists(context.Context, ports.SessionRef, string, map[string]string) (bool, error) {
+	return a.historyExists(), nil
 }
 
 type passiveResumeLifecycle struct{ *fakeLCM }

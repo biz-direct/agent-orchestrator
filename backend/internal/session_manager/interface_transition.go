@@ -475,6 +475,7 @@ func (m *Manager) runInterfaceTransition(
 	// accountStarting marks an account move whose target may have started under
 	// the new account; rollback must stop it before restoring the source.
 	accountStarting := false
+	verifyCodexResume := false
 	var sourceRuntimeHandle ports.RuntimeHandle
 	fail := func(code string, cause error) {
 		var rulesErr *rulesfile.Error
@@ -491,7 +492,7 @@ func (m *Manager) runInterfaceTransition(
 		}
 		captureBackgroundFault(context.WithoutCancel(ctx), cause, "interface_transition", "")
 		if sourceStopped {
-			m.rollbackInterfaceTransition(transition, sourceRuntimeHandle, modeChanged, accountStarting, code, cause)
+			m.rollbackInterfaceTransition(transition, sourceRuntimeHandle, modeChanged, accountStarting, verifyCodexResume, code, cause)
 			return
 		}
 		_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionFailed, code,
@@ -594,6 +595,8 @@ func (m *Manager) runInterfaceTransition(
 		}
 		transition.NativeConversationID = resolvedID
 	}
+	verifyCodexResume = transition.AccountMove() && rec.Harness == domain.HarnessCodex &&
+		transition.TargetMode == domain.SessionModeTUI && transition.NativeConversationID != ""
 	if err := m.moveInterfaceTransitionWithNativeID(
 		transition.ID,
 		domain.SessionInterfaceTransitionSourceStopping,
@@ -672,16 +675,14 @@ func (m *Manager) runInterfaceTransition(
 		fail("TRANSITION_STATE_FAILED", err)
 		return
 	}
-	// Native-history replay is the TUI -> Chat barrier; an account move resumes
-	// the same controller kind, so ordinary context resume applies.
-	replayHistory := !transition.AccountMove()
+	requireNativeHistory := !transition.AccountMove()
 	// As in rollback: without an epoch commit (an account move) a Chat still owns
 	// its provider id durably, so it resumes, replacing a never-messaged provider
 	// in place. A fresh start would present an owner the database does not hold.
 	fresh := transition.NativeConversationID == "" &&
 		(modeChanged || transition.SourceMode != domain.SessionModeChat ||
 			!m.chatHoldsProviderConversation(ctx, rec.ID))
-	err = m.startTransitionTarget(ctx, rec.ID, fresh, replayHistory, transition.HistoryPolicy)
+	err = m.startTransitionTarget(ctx, rec.ID, fresh, requireNativeHistory, verifyCodexResume, transition.HistoryPolicy)
 	if errors.Is(err, ports.ErrChatHistoryUnsettled) &&
 		!errors.Is(err, ports.ErrChatRecoveryInconclusive) &&
 		!errors.Is(err, ports.ErrChatHistoryLoadFailed) &&
@@ -698,7 +699,7 @@ func (m *Manager) runInterfaceTransition(
 			_ = m.retainUnconfirmedTransitionTarget(transition, errors.Join(err, stopErr))
 			return
 		}
-		err = m.startTransitionTarget(ctx, rec.ID, fresh, replayHistory, transition.HistoryPolicy)
+		err = m.startTransitionTarget(ctx, rec.ID, fresh, requireNativeHistory, verifyCodexResume, transition.HistoryPolicy)
 	}
 	if err != nil {
 		code := "TARGET_RESUME_FAILED"
@@ -715,13 +716,12 @@ func (m *Manager) runInterfaceTransition(
 		fail(code, err)
 		return
 	}
-	if transition.AccountMove() && rec.Harness == domain.HarnessCodex &&
-		transition.TargetMode == domain.SessionModeTUI && !fresh {
+	if verifyCodexResume {
 		readyCtx, cancel := context.WithTimeout(ctx, interfaceTransitionStepLimit)
-		_, readyErr := m.waitForTransitionDeliveryReady(readyCtx, rec.ID, time.Time{}, true)
+		_, readyErr := m.waitForTransitionDeliveryReady(readyCtx, rec.ID, time.Time{}, transitionIdleComposer)
 		cancel()
 		if readyErr != nil {
-			fail("TARGET_RESUME_FAILED", errors.Errorf("resumed Codex did not reach an empty composer: %w", readyErr))
+			fail("TARGET_RESUME_FAILED", errors.Errorf("could not verify the resumed Codex terminal: %w", readyErr))
 			return
 		}
 	}
@@ -1518,7 +1518,7 @@ func (m *Manager) stopSourceControllerConclusive(rec domain.SessionRecord) error
 func (m *Manager) startTransitionTarget(
 	ctx context.Context,
 	id domain.SessionID,
-	fresh, requireNativeHistory bool,
+	fresh, requireNativeHistory, requireNativeCommand bool,
 	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
 ) error {
 	ctx, cancel := context.WithTimeout(ctx, ports.ChatStartLimit)
@@ -1550,10 +1550,20 @@ func (m *Manager) startTransitionTarget(
 		noPrompt := ""
 		promptOverride = &noPrompt
 	}
-	_, err = m.relaunchSessionWithPolicyAndGeneration(
+	if requireNativeCommand {
+		ctx = context.WithValue(ctx, nativeResumeCommandKey{}, true)
+	}
+	started, err := m.relaunchSessionWithPolicyAndGeneration(
 		ctx, "switch interface", rec, project, ws, nil,
 		fresh, requireNativeHistory && !fresh, "", historyPolicy, promptOverride,
 	)
+	if err == nil && requireNativeCommand {
+		metadata := started.Session.Metadata
+		alive, probeErr := m.waitForExactLaunch(ctx, runtimeHandle(metadata), rec.ID, metadata.RuntimeLaunchID)
+		if !alive {
+			return errors.Errorf("could not verify the resumed agent process: %w", errors.Join(ErrNotResumable, probeErr))
+		}
+	}
 	return err
 }
 
@@ -1579,7 +1589,7 @@ func (m *Manager) chatAcceptedWork(ctx context.Context, id domain.SessionID) boo
 func (m *Manager) rollbackInterfaceTransition(
 	transition domain.SessionInterfaceTransition,
 	sourceRuntimeHandle ports.RuntimeHandle,
-	modeChanged, accountStarting bool,
+	modeChanged, accountStarting, verifyCodexResume bool,
 	code string,
 	cause error,
 ) {
@@ -1643,6 +1653,7 @@ func (m *Manager) rollbackInterfaceTransition(
 		transition.SessionID,
 		fresh,
 		false,
+		verifyCodexResume,
 		domain.SessionInterfaceTransitionHistoryStrict,
 	); err != nil {
 		captureBackgroundFault(context.Background(), err, "interface_transition", "relaunch")
@@ -1650,7 +1661,11 @@ func (m *Manager) rollbackInterfaceTransition(
 			"RECOVERY_REQUIRED", cause.Error()+"; source restore: "+err.Error())
 		return
 	}
-	_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionFailed, code, cause.Error())
+	detail := cause.Error()
+	if transition.AccountMove() {
+		detail += "; the agent restarted on its previous account"
+	}
+	_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionFailed, code, detail)
 	m.deliverQueuedAfterAccountMove(transition)
 }
 
@@ -1796,8 +1811,11 @@ func (m *Manager) deliverTransitionMessages(
 	if len(messages) == 0 {
 		return nil
 	}
-	passiveResume := transition.AccountMove() && transition.NativeConversationID != ""
-	rec, err := m.waitForTransitionDeliveryReady(ctx, transition.SessionID, time.Time{}, passiveResume)
+	proof := transitionStartupHook
+	if transition.AccountMove() && transition.NativeConversationID != "" {
+		proof = transitionEmptyComposer
+	}
+	rec, err := m.waitForTransitionDeliveryReady(ctx, transition.SessionID, time.Time{}, proof)
 	if err != nil {
 		return errors.Errorf("wait to deliver transition %s messages: %w", transition.ID, err)
 	}
@@ -1806,7 +1824,7 @@ func (m *Manager) deliverTransitionMessages(
 		defer releaseTerminalInput()
 		// Closing the raw-input gate and rechecking readiness makes queued AO
 		// delivery the next instruction accepted by the TUI controller.
-		if _, err := m.waitForTransitionDeliveryReady(ctx, transition.SessionID, lastTerminalInputAt, passiveResume); err != nil {
+		if _, err := m.waitForTransitionDeliveryReady(ctx, transition.SessionID, lastTerminalInputAt, proof); err != nil {
 			return errors.Errorf("recheck transition %s delivery readiness: %w", transition.ID, err)
 		}
 	}
@@ -1861,11 +1879,19 @@ func (m *Manager) recordTransitionBoundary(ctx context.Context, transition domai
 	return recorder.RecordInterfaceTransitionBoundary(ctx, transition.SessionID, transition.ID, summary)
 }
 
+type transitionTerminalProof int
+
+const (
+	transitionStartupHook transitionTerminalProof = iota
+	transitionIdleComposer
+	transitionEmptyComposer
+)
+
 func (m *Manager) waitForTransitionDeliveryReady(
 	ctx context.Context,
 	id domain.SessionID,
 	lastTerminalInputAt time.Time,
-	passiveResume bool,
+	proof transitionTerminalProof,
 ) (domain.SessionRecord, error) {
 	ticker := time.NewTicker(m.interfaceTransition.pollInterval)
 	defer ticker.Stop()
@@ -1883,26 +1909,23 @@ func (m *Manager) waitForTransitionDeliveryReady(
 		}
 		ready := rec.Activity.State == domain.ActivityIdle
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
-			// MarkSpawned intentionally clears FirstSignalAt. Waiting for a signal
-			// prevents replaying a queued prompt into the TUI before its native
-			// initialization/resume sequence has reached an input-ready state.
 			ready = ready && tuiIdleAfterInput(rec, lastTerminalInputAt)
-			if ready && passiveResume && rec.Harness == domain.HarnessCodex {
-				agent, _ := m.agents.Agent(rec.Harness)
-				inspector, inspects := agent.(ports.TerminalSurfaceInspector)
-				reader, reads := m.runtime.(ports.StyledTerminalOutputReader)
-				if !inspects || !reads {
-					return domain.SessionRecord{}, ErrStartupPending
-				}
-				output, err := reader.GetStyledOutput(ctx, runtimeHandle(rec.Metadata), interfaceTransitionOutputLines)
-				if err != nil && errors.Is(err, ports.ErrStyledTerminalOutputUnavailable) {
-					return domain.SessionRecord{}, err
-				}
-				surface := inspector.InspectTerminalSurface(output)
-				if err == nil && (surface.Work == ports.TerminalSurfaceWorkBlocked || surface.Work == ports.TerminalSurfaceWorkWaitingInput) {
+			if proof != transitionStartupHook && rec.Harness == domain.HarnessCodex {
+				if rec.Activity.State.NeedsInput() {
 					return domain.SessionRecord{}, ErrAwaitingDecision
 				}
-				ready = err == nil && surface.Work == ports.TerminalSurfaceWorkIdle && surface.Composer == ports.TerminalComposerEmpty
+				if ready {
+					surface, err := m.resumedCodexSurface(ctx, rec)
+					if errors.Is(err, ports.ErrStyledTerminalOutputUnavailable) {
+						return domain.SessionRecord{}, err
+					}
+					if err == nil && (surface.Work == ports.TerminalSurfaceWorkBlocked || surface.Work == ports.TerminalSurfaceWorkWaitingInput) {
+						return domain.SessionRecord{}, ErrAwaitingDecision
+					}
+					ready = err == nil && surface.Work == ports.TerminalSurfaceWorkIdle &&
+						(surface.Composer == ports.TerminalComposerEmpty ||
+							proof == transitionIdleComposer && surface.Composer == ports.TerminalComposerDraft)
+				}
 			} else {
 				ready = ready && !rec.FirstSignalAt.IsZero()
 			}
@@ -1922,6 +1945,29 @@ func (m *Manager) waitForTransitionDeliveryReady(
 		case <-ticker.C:
 		}
 	}
+}
+
+func (m *Manager) resumedCodexSurface(ctx context.Context, rec domain.SessionRecord) (ports.TerminalSurfaceObservation, error) {
+	agent, _ := m.agents.Agent(rec.Harness)
+	inspector, ok := agent.(ports.TerminalSurfaceInspector)
+	if !ok {
+		return ports.TerminalSurfaceObservation{}, ports.ErrStyledTerminalOutputUnavailable
+	}
+	handle := runtimeHandle(rec.Metadata)
+	var output string
+	var err error
+	switch reader := m.runtime.(type) {
+	case ports.StyledTerminalViewportReader:
+		output, err = reader.GetStyledViewport(ctx, handle, interfaceTransitionOutputLines)
+	case ports.StyledTerminalOutputReader:
+		output, err = reader.GetStyledOutput(ctx, handle, interfaceTransitionOutputLines)
+	default:
+		return ports.TerminalSurfaceObservation{}, ports.ErrStyledTerminalOutputUnavailable
+	}
+	if err != nil {
+		return ports.TerminalSurfaceObservation{}, err
+	}
+	return inspector.InspectTerminalSurface(output), nil
 }
 
 func (m *Manager) queueDuringInterfaceTransition(
