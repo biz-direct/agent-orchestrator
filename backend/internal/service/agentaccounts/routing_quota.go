@@ -54,11 +54,13 @@ func (s *Service) SavedRoutingQuota(ctx context.Context, harness domain.AgentHar
 			return nil, "device credentials or endpoint override the subscription login"
 		}
 	}
+	// The reading and now are taken before the background re-read starts, so a
+	// read that finishes at once cannot look newer than now.
+	r := s.cachedReading(id)
 	now := s.now()
 	// Ordered routing does not wait: a stale used-up reading is re-read in the
 	// background for the next start.
 	s.startUsedUpRechecks(ctx, s.claimUsedUpRechecks([]domain.AgentAccount{account}, p, now))
-	r := s.cachedReading(id)
 	if r == nil || !freshRoutingReading(r.at, now) {
 		return routingLimitSnapshot(r, id, now), ""
 	}
@@ -91,13 +93,15 @@ func (s *Service) SavedReviewerRoutingQuota(ctx context.Context, harness domain.
 	if !known || override {
 		return nil, "the reviewer's device credentials could not be verified as a subscription"
 	}
+	// The reading and now are taken before the background re-read starts, so a
+	// read that finishes at once cannot look newer than now.
+	r := s.cachedReading(domain.DeviceAgentAccountID(p))
 	now := s.now()
 	if device, err := s.find(ctx, domain.DeviceAgentAccountID(p)); err == nil {
 		// Reviewer routing does not wait: a stale used-up reading is re-read in
 		// the background for the next review.
 		s.startUsedUpRechecks(ctx, s.claimUsedUpRechecks([]domain.AgentAccount{device}, p, now))
 	}
-	r := s.cachedReading(domain.DeviceAgentAccountID(p))
 	if r == nil {
 		return nil, ""
 	}
