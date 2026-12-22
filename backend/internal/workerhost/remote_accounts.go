@@ -31,8 +31,11 @@ type CodexAccountView struct {
 	ID       string                     `json:"id"`
 	Name     string                     `json:"name"`
 	Email    string                     `json:"email"`
+	OrgName  string                     `json:"orgName,omitempty"`
+	Kind     domain.AgentAccountKind    `json:"kind,omitempty" enum:"subscription,setup_token,api_key,metered"`
 	Device   bool                       `json:"device"`
 	SignedIn bool                       `json:"signedIn"`
+	LoggedIn bool                       `json:"loggedIn,omitempty"`
 	Default  bool                       `json:"default"`
 	Limits   *domain.AgentAccountLimits `json:"limits,omitempty"`
 }
@@ -51,7 +54,6 @@ type AccountAddView struct {
 type remoteCodexAccount struct {
 	CodexAccountView
 	Provider domain.AgentAccountProvider `json:"provider"`
-	Kind     domain.AgentAccountKind     `json:"kind"`
 }
 
 type remoteAccountLogin struct {
@@ -67,12 +69,12 @@ type accountAdd struct {
 }
 
 // CodexAccounts lists Codex accounts on a paired server.
-func (s *Service) CodexAccounts(ctx context.Context, name string) ([]CodexAccountView, error) {
+func (s *Service) CodexAccounts(ctx context.Context, name string, refresh bool) ([]CodexAccountView, error) {
 	c, host, err := s.accountClient(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	accounts, err := listRemoteCodexAccounts(ctx, c, host.Name)
+	accounts, err := listRemoteCodexAccounts(ctx, c, host.Name, refresh)
 	if err != nil {
 		return nil, err
 	}
@@ -85,17 +87,25 @@ func (s *Service) CodexAccounts(ctx context.Context, name string) ([]CodexAccoun
 
 func (s *Service) accountClient(ctx context.Context, name string) (*client, domain.WorkerHost, error) {
 	c, host, err := s.clientFor(ctx, name)
-	if err == nil {
-		c.timeout = remoteAccountTimeout
+	if err != nil {
+		return nil, host, err
 	}
-	return c, host, err
+	if hostState(host) == domain.WorkerHostStateUnreachable {
+		return nil, host, apierr.Unavailable("WORKER_HOST_UNREACHABLE", "Server "+host.Name+" is unreachable. Refresh it once it is back online.")
+	}
+	c.timeout = remoteAccountTimeout
+	return c, host, nil
 }
 
-func listRemoteCodexAccounts(ctx context.Context, c *client, host string) ([]remoteCodexAccount, error) {
+func listRemoteCodexAccounts(ctx context.Context, c *client, host string, refresh bool) ([]remoteCodexAccount, error) {
 	var result struct {
 		Accounts []remoteCodexAccount `json:"accounts"`
 	}
-	if err := c.do(ctx, http.MethodGet, remoteAccountsPath, nil, nil, &result); err != nil {
+	var query map[string]string
+	if refresh {
+		query = map[string]string{"refresh": "true"}
+	}
+	if err := c.do(ctx, http.MethodGet, remoteAccountsPath, query, nil, &result); err != nil {
 		return nil, remoteAccountError(host, err)
 	}
 	codex := result.Accounts[:0]
@@ -211,7 +221,7 @@ func (s *Service) runAccountAdd(ctx context.Context, c *client, host string, op 
 }
 
 func (s *Service) addRemoteAccount(ctx context.Context, c *client, host string, op *accountAdd, local domain.AgentAccount) (_ *CodexAccountView, _ bool, err error) {
-	accounts, err := listRemoteCodexAccounts(ctx, c, host)
+	accounts, err := listRemoteCodexAccounts(ctx, c, host, false)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, false, ctx.Err()
@@ -223,7 +233,7 @@ func (s *Service) addRemoteAccount(ctx context.Context, c *client, host string, 
 	var existing string
 	var deviceMatch bool
 	for _, account := range accounts {
-		if account.ID == "" || !sameAccountEmail(account.Email, local.Email) || account.Kind == domain.AgentAccountKindAPIKey {
+		if account.ID == "" || !sameAccountEmail(account.Email, local.Email) || account.Kind == domain.AgentAccountKindAPIKey || account.Kind == domain.AgentAccountKindMetered {
 			continue
 		}
 		if account.Device {
@@ -330,7 +340,7 @@ func verifyRemoteAccount(ctx context.Context, c *client, host, loginPath, loginI
 			if existing != "" || (errors.As(err, &refusal) && refusal.Status != http.StatusInternalServerError) {
 				return nil, remoteAccountError(host, err)
 			}
-			rows, listErr := listRemoteCodexAccounts(context.WithoutCancel(ctx), c, host)
+			rows, listErr := listRemoteCodexAccounts(context.WithoutCancel(ctx), c, host, false)
 			for _, row := range rows {
 				if row.ID == loginID && !row.Device {
 					result.Status, result.Account = "complete", row

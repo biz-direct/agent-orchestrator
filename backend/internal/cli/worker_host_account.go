@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -12,6 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -21,6 +23,9 @@ type workerHostCodexAccount struct {
 	ID       string                     `json:"id"`
 	Name     string                     `json:"name"`
 	Email    string                     `json:"email"`
+	Kind     domain.AgentAccountKind    `json:"kind"`
+	Device   bool                       `json:"device"`
+	LoggedIn bool                       `json:"loggedIn"`
 	SignedIn bool                       `json:"signedIn"`
 	Default  bool                       `json:"default"`
 	Limits   *domain.AgentAccountLimits `json:"limits"`
@@ -64,8 +69,60 @@ func newWorkerHostAccountCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	add.Flags().StringVar(&account, "account", "", "Saved local Codex account ID, name or email")
-	root.AddCommand(add)
+	root.AddCommand(
+		add,
+		newWorkerHostAccountChange(ctx, "default", "Set the default Codex account for new workers on the server", http.MethodPost, "/default"),
+		newWorkerHostAccountChange(ctx, "rm", "Remove a saved Codex account and stop its running agents on the server", http.MethodDelete, ""),
+	)
 	return root
+}
+
+var workerHostAccountStdinIsTerminal = func(in io.Reader) bool {
+	file, ok := in.(*os.File)
+	return ok && term.IsTerminal(file.Fd())
+}
+
+func newWorkerHostAccountChange(ctx *commandContext, name, description, method, suffix string) *cobra.Command {
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   name + " <server> <account>",
+		Short: description,
+		Long:  description + ". Use the server account ID. A unique name or email also works for saved sign-ins.",
+		Args:  usageArgs(cobra.ExactArgs(2)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(args[1]) == "" {
+				return usageError{fmt.Errorf("choose a server Codex account by ID, name or email")}
+			}
+			if method == http.MethodDelete && !yes {
+				if !workerHostAccountStdinIsTerminal(cmd.InOrStdin()) {
+					return usageError{fmt.Errorf("removing a server Codex account without a terminal requires --yes")}
+				}
+				confirmed, err := confirmTyped(cmd, fmt.Sprintf("Remove Codex account %q from server %q? Workers using it will stop. Type yes to confirm: ", args[1], args[0]))
+				if err != nil {
+					return err
+				}
+				if !confirmed {
+					_, err := fmt.Fprintln(cmd.OutOrStdout(), "aborted")
+					return err
+				}
+			}
+			path := workerHostAccountsPath(args[0]) + "/" + url.PathEscape(args[1]) + suffix
+			if err := ctx.doJSON(cmd.Context(), method, path, nil, nil); err != nil {
+				return err
+			}
+			if method == http.MethodDelete {
+				_, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed Codex account %s from server %s. Stopped workers can reopen on the server's default account.\n", args[1], args[0])
+				return err
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Set %s as the default Codex account on server %s.\n", args[1], args[0])
+			return err
+		},
+	}
+	if method == http.MethodDelete {
+		cmd.Long += " Workers using it will stop. Type yes at the prompt or pass --yes to remove without prompting."
+		cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Remove without asking (required without a terminal)")
+	}
+	return cmd
 }
 
 func workerHostAccountsPath(host string) string {
@@ -133,11 +190,21 @@ func printWorkerHostAccounts(out io.Writer, accounts []workerHostCodexAccount) e
 		return err
 	}
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ACCOUNT\tEMAIL\tSIGNED IN\tDEFAULT\tUSAGE REMAINING")
+	_, _ = fmt.Fprintln(tw, "ACCOUNT\tID\tEMAIL\tTYPE\tREADY\tDEFAULT\tUSAGE REMAINING")
 	for _, account := range accounts {
 		name := account.Name
 		if name == "" {
 			name = account.ID
+		}
+		kind, ready := "Saved sign-in", account.SignedIn
+		switch {
+		case account.Device:
+			kind = "CLI login"
+			ready = account.LoggedIn || account.SignedIn
+		case account.Kind == domain.AgentAccountKindAPIKey:
+			kind, ready = "API key", account.LoggedIn
+		case account.Kind == domain.AgentAccountKindMetered:
+			kind, ready = "Metered", account.LoggedIn
 		}
 		remaining := "—"
 		if account.SignedIn && account.Limits != nil && len(account.Limits.Windows) > 0 {
@@ -147,7 +214,7 @@ func printWorkerHostAccounts(out io.Writer, accounts []workerHostCodexAccount) e
 			}
 			remaining = strings.Join(windows, ", ")
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%t\t%t\t%s\n", domain.SanitizeControlChars(name), domain.SanitizeControlChars(account.Email), account.SignedIn, account.Default, remaining)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\t%t\t%s\n", domain.SanitizeControlChars(name), domain.SanitizeControlChars(account.ID), domain.SanitizeControlChars(account.Email), kind, ready, account.Default, remaining)
 	}
 	return tw.Flush()
 }

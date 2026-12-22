@@ -1602,8 +1602,20 @@ func workerHostOperations() []operation {
 		{
 			method: http.MethodGet, path: "/api/v1/worker-hosts/{name}/accounts", id: "listWorkerHostCodexAccounts", tag: "worker-hosts",
 			summary:    "List a paired server's Codex accounts with identity, sign-in state, default and usage limits. Loopback only",
-			pathParams: []any{controllers.WorkerHostNameParam{}},
+			pathParams: []any{controllers.WorkerHostNameParam{}, controllers.AgentAccountListQuery{}},
 			resps:      with(respUnit{http.StatusOK, controllers.WorkerHostCodexAccountsResponse{}}),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/accounts/{accountId}/default", id: "setWorkerHostCodexAccountDefault", tag: "worker-hosts",
+			summary:    "Set the paired server's default Codex account for new workers. Loopback only",
+			pathParams: []any{controllers.WorkerHostNameParam{}, controllers.WorkerHostAccountParam{}},
+			resps:      with(respUnit{http.StatusNoContent, nil}),
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/worker-hosts/{name}/accounts/{accountId}", id: "removeWorkerHostCodexAccount", tag: "worker-hosts",
+			summary:    "Remove a saved Codex account on the paired server after stopping agents using it. The server's main CLI login cannot be removed. Loopback only",
+			pathParams: []any{controllers.WorkerHostNameParam{}, controllers.WorkerHostAccountParam{}},
+			resps:      with(respUnit{http.StatusNoContent, nil}),
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/worker-hosts/{name}/accounts/add", id: "startWorkerHostAccountAdd", tag: "worker-hosts",

@@ -79,15 +79,16 @@ function waitForPoll(signal: AbortSignal): Promise<void> {
 	});
 }
 
-export function AddAccountToServersDialog({ account, label, hosts, trigger, onClose }: {
+export function AddAccountToServersDialog({ account, label, hosts, initialSelected = [], trigger, onClose }: {
 	account: string;
 	label: string;
 	hosts: string[];
+	initialSelected?: string[];
 	trigger: HTMLButtonElement;
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
-	const [selected, setSelected] = useState<string[]>([]);
+	const [selected, setSelected] = useState<string[]>(initialSelected);
 	const [queue, setQueue] = useState<string[]>([]);
 	const [results, setResults] = useState<Record<string, Result>>({});
 	const [active, setActive] = useState<{ name: string; operation?: Operation }>();

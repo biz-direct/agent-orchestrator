@@ -16,7 +16,9 @@ import (
 
 // WorkerHostService is the controller-facing worker-host contract.
 type WorkerHostService interface {
-	CodexAccounts(context.Context, string) ([]workerhost.CodexAccountView, error)
+	SetDefaultCodexAccount(ctx context.Context, name, selector string) error
+	RemoveCodexAccount(ctx context.Context, name, selector string) error
+	CodexAccounts(ctx context.Context, name string, refresh bool) ([]workerhost.CodexAccountView, error)
 	StartAccountAdd(context.Context, string, string) (workerhost.AccountAddView, error)
 	AccountAdd(context.Context, string, string, bool) (workerhost.AccountAddView, error)
 	Pair(context.Context, workerhost.PairInput) (workerhost.HostView, error)
@@ -217,6 +219,8 @@ func (c *WorkerHostsController) Register(r chi.Router) {
 	r.Post("/worker-hosts/{name}/update", c.startUpdate)
 	r.Post("/worker-hosts/{name}/projects/{projectId}/reset", c.resetProject)
 	r.Get("/worker-hosts/{name}/accounts", c.codexAccounts)
+	r.Post("/worker-hosts/{name}/accounts/{accountId}/default", c.changeCodexAccount)
+	r.Delete("/worker-hosts/{name}/accounts/{accountId}", c.changeCodexAccount)
 	r.Post("/worker-hosts/{name}/accounts/add", c.startAccountAdd)
 	r.Get("/worker-hosts/{name}/accounts/add/{operationId}", c.accountAdd)
 	r.Delete("/worker-hosts/{name}/accounts/add/{operationId}", c.accountAdd)
@@ -498,7 +502,7 @@ func (c *WorkerHostsController) codexAccounts(w http.ResponseWriter, r *http.Req
 	if c.unavailable(w, r, http.MethodGet, "/api/v1/worker-hosts/{name}/accounts") {
 		return
 	}
-	accounts, err := c.Svc.CodexAccounts(r.Context(), chi.URLParam(r, "name"))
+	accounts, err := c.Svc.CodexAccounts(r.Context(), chi.URLParam(r, "name"), r.URL.Query().Get("refresh") == "true")
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
