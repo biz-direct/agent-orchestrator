@@ -310,3 +310,32 @@ func TestReserveYieldsToAnAccountWithRoom(t *testing.T) {
 		t.Fatalf("preview = %+v (%v), want the healthy account", got, err)
 	}
 }
+
+func TestPreviewScoresReadingsTakenWhileTheAccountsWereRead(t *testing.T) {
+	// The account source re-read the account two seconds after the preview's
+	// time: scored at Now alone, the reading would look newer than now and
+	// read as unknown.
+	readAt := resetTestNow.Add(2 * time.Second)
+	limits := &domain.AgentAccountLimits{FetchedAt: readAt, Windows: []domain.AgentAccountLimitWindow{window(100, time.Hour, fiveHours)}}
+	choices := []Choice{{Harness: domain.HarnessCodex, Model: "sol"}}
+	sources := snapshotSources(map[domain.AgentHarness][]RoutingAccount{domain.HarnessCodex: {{ID: "team", Limits: limits}}})
+	sources.Quota = func(context.Context, domain.AgentHarness) (*domain.AgentAccountLimits, string) { return limits, "" }
+	for _, clock := range []func() time.Time{nil, func() time.Time { return readAt }} {
+		sources.Clock = clock
+		balanced, err := balanceChoices(t.Context(), PreviewResult{}, choices, false, sources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ordered, err := previewChoices(t.Context(), PreviewResult{}, choices, false, sources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		usedUp := len(balanced.Candidates) == 1 && balanced.Candidates[0].Weight == 0
+		// Ordered routing keeps its only choice, but says it is constrained
+		// rather than that its quota is unknown.
+		orderedUsedUp := strings.Contains(ordered.Detail, "is constrained")
+		if clock == nil && (usedUp || orderedUsedUp) || clock != nil && (!usedUp || !orderedUsedUp) {
+			t.Fatalf("clock set %v: balanced %+v, ordered %+v", clock != nil, balanced.Candidates, ordered)
+		}
+	}
+}

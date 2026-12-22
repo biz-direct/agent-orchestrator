@@ -27,6 +27,9 @@ type RoutingAccount struct {
 
 func balanceChoices(ctx context.Context, out PreviewResult, choices []Choice, higher bool, sources PreviewSources) (PreviewResult, error) {
 	accounts := make(map[domain.AgentHarness][]RoutingAccount)
+	// scoredAt is when each harness's readings are scored: after its accounts
+	// were read, which may have read some of them again.
+	scoredAt := make(map[domain.AgentHarness]time.Time)
 	catalogs := make(map[domain.AgentHarness]previewCatalog)
 	unavailable := make(map[domain.AgentHarness]string)
 	type accountKey struct {
@@ -46,7 +49,11 @@ func balanceChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 		if !sources.captureLog {
 			return -1
 		}
-		row := logCandidate(choice, effort, account, sources.Now)
+		now, ok := scoredAt[choice.Harness]
+		if !ok {
+			now = sources.Now
+		}
+		row := logCandidate(choice, effort, account, now)
 		row.Skipped = reason
 		if usage != nil {
 			row.LiveWorkers, row.Weight = &usage.LiveWorkers, &usage.Weight
@@ -71,6 +78,7 @@ func balanceChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 					return PreviewResult{}, err
 				}
 				accounts[choice.Harness], unavailable[choice.Harness] = rows, reason
+				scoredAt[choice.Harness] = sources.afterRead()
 			}
 			reason = unavailable[choice.Harness]
 		}
@@ -89,7 +97,7 @@ func balanceChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 				record(choice, effort, account, nil, "an earlier model is eligible for this account")
 				continue
 			}
-			usage := balanceUsage(choice, account, sources.Now)
+			usage := balanceUsage(choice, account, scoredAt[choice.Harness])
 			reason := ""
 			if usage.Weight == 0 {
 				reason = "the subscription window is exhausted"

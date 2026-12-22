@@ -22,6 +22,8 @@ const (
 type savedQuota struct {
 	limits      *domain.AgentAccountLimits
 	unavailable string
+	// at is when the limits are assessed: after they were read.
+	at time.Time
 }
 
 type quotaAssessment struct {

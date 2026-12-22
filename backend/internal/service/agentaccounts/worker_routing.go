@@ -43,8 +43,9 @@ func (s *Service) SavedWorkerRoutingAccounts(ctx context.Context, harness domain
 		copy(accounts[1:i+1], accounts[:i])
 		accounts[0] = account
 	}
+	s.recheckUsedUp(ctx, accounts, p, s.now())
+	// After the re-reads: a reading they took must not look newer than now.
 	now := s.now()
-	s.recheckUsedUp(ctx, accounts, p, now)
 	var available []smartrouting.RoutingAccount
 	for _, account := range accounts {
 		if account.Provider != p || account.PerToken() || s.beingRemoved(account.ID) {
@@ -92,13 +93,31 @@ const usedUpRecheckEvery = 2 * time.Minute
 const usedUpRecheckWait = 3 * time.Second
 
 // recheckUsedUp re-reads each of provider's accounts whose cached reading is
-// stale and shows a window used up. Usage can come back before that window's
-// reset (a Codex reset credit, spent here, on another computer or on the
-// provider's site), and a stale used-up reading would keep such an account
-// out of routing until the old reset. A read that fails keeps it used up.
+// stale and shows a window used up, and waits up to usedUpRecheckWait for the
+// reads. Usage can come back before that window's reset (a Codex reset
+// credit, spent here, on another computer or on the provider's site), and a
+// stale used-up reading would keep such an account out of routing until the
+// old reset. A read that fails keeps it used up.
 func (s *Service) recheckUsedUp(ctx context.Context, accounts []domain.AgentAccount, provider domain.AgentAccountProvider, now time.Time) {
+	done := s.startUsedUpRechecks(ctx, s.claimUsedUpRechecks(accounts, provider, now))
+	if done == nil {
+		return
+	}
+	wait := time.NewTimer(usedUpRecheckWait)
+	defer wait.Stop()
+	select {
+	case <-done:
+	case <-wait.C:
+	case <-ctx.Done():
+	}
+}
+
+// claimUsedUpRechecks picks the accounts due a re-read for a stale used-up
+// reading, at most once every usedUpRecheckEvery each.
+func (s *Service) claimUsedUpRechecks(accounts []domain.AgentAccount, provider domain.AgentAccountProvider, now time.Time) []domain.AgentAccount {
 	var due []domain.AgentAccount
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, account := range accounts {
 		if account.Provider != provider || account.PerToken() || s.removing[account.ID] {
 			continue
@@ -113,26 +132,25 @@ func (s *Service) recheckUsedUp(ctx context.Context, accounts []domain.AgentAcco
 		s.usedUpRechecks[account.ID] = now
 		due = append(due, account)
 	}
-	s.mu.Unlock()
+	return due
+}
+
+// startUsedUpRechecks reads due in the background; the channel closes when
+// every read is done. Nil when there is nothing to read.
+func (s *Service) startUsedUpRechecks(ctx context.Context, due []domain.AgentAccount) <-chan struct{} {
 	if len(due) == 0 {
-		return
+		return nil
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		var wg sync.WaitGroup
 		for _, account := range due {
-			// Not the start's context: a start that stops waiting must not
-			// cancel the read, or its result would not be cached.
+			// Not the caller's context: one that stops waiting must not cancel
+			// the read, or its result would not be cached.
 			wg.Go(func() { s.read(context.WithoutCancel(ctx), account) })
 		}
 		wg.Wait()
 	}()
-	wait := time.NewTimer(usedUpRecheckWait)
-	defer wait.Stop()
-	select {
-	case <-done:
-	case <-wait.C:
-	case <-ctx.Done():
-	}
+	return done
 }

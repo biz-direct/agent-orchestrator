@@ -183,7 +183,7 @@ func TestSavedReviewerRoutingQuotaUsesTheDeviceLogin(t *testing.T) {
 		return ports.AgentModelCatalog{AgentID: "codex", Models: []ports.AgentModelInfo{{ID: "fixture-model"}}}, true, nil
 	}, func(ctx context.Context, harness domain.AgentHarness) (*domain.AgentAccountLimits, string) {
 		return svc.SavedReviewerRoutingQuota(ctx, harness, nil, dataDir)
-	}, now, func(domain.ReviewerHarness) string { return "" })
+	}, func() time.Time { return now }, func(domain.ReviewerHarness) string { return "" })
 	// A window last read at 100% stays used up until its reset, however old.
 	if decision.Candidate != nil || !strings.Contains(decision.Detail, "exhausted") {
 		t.Fatalf("primary reviewer with a stale used-up reading = %+v", decision)

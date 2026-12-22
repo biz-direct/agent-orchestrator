@@ -1,6 +1,7 @@
 package smartrouting
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -25,7 +26,21 @@ type PreviewSources struct {
 	Accounts        func(context.Context, domain.AgentHarness) ([]RoutingAccount, string, error)
 	ValidateAccount func(context.Context, domain.AgentHarness, string) error
 	Now             time.Time
-	WorkerDefault   func(context.Context) Choice
+	// Clock, when set, is read again after Accounts returns: a reading the
+	// account source took on the way (a re-read of a used-up account) must not
+	// look newer than the time it is scored at. Scoring itself never reads it.
+	Clock         func() time.Time
+	WorkerDefault func(context.Context) Choice
+}
+
+// afterRead is the time to score readings at once an account source returned.
+func (s PreviewSources) afterRead() time.Time {
+	if s.Clock != nil {
+		if now := s.Clock(); now.After(s.Now) {
+			return now
+		}
+	}
+	return s.Now
 }
 
 // PreviewInput separates manual pins from category and effort recommendations.
@@ -90,9 +105,10 @@ func Preview(ctx context.Context, projectRoot string, input PreviewInput, source
 			if ctx.Err() != nil {
 				return PreviewResult{}, ctx.Err()
 			}
-			pressure := assessQuota(limits, worker, sources.Now)
+			now := sources.afterRead()
+			pressure := assessQuota(limits, worker, now)
 			if sources.captureLog {
-				row := logCandidate(worker, worker.Effort, (savedQuota{limits: limits}).logAccount(), sources.Now)
+				row := logCandidate(worker, worker.Effort, (savedQuota{limits: limits}).logAccount(), now)
 				row.Skipped = unavailable
 				if row.Skipped == "" && pressure.state != quotaHealthy {
 					row.Skipped = pressure.detail()
@@ -168,7 +184,7 @@ func previewChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 			if !sources.captureLog {
 				return -1
 			}
-			row := logCandidate(choice, effort, quota.logAccount(), sources.Now)
+			row := logCandidate(choice, effort, quota.logAccount(), cmp.Or(quota.at, sources.Now))
 			row.Skipped = skipped
 			out.LogCandidates = append(out.LogCandidates, row)
 			return len(out.LogCandidates) - 1
@@ -184,6 +200,7 @@ func previewChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 			if ctx.Err() != nil {
 				return PreviewResult{}, ctx.Err()
 			}
+			quota.at = sources.afterRead()
 			quotas[choice.Harness] = quota
 		}
 		if quota.unavailable != "" {
@@ -191,7 +208,7 @@ func previewChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 			rejected = append(rejected, label+": "+quota.unavailable)
 			continue
 		}
-		pressure := assessQuota(quota.limits, choice, sources.Now)
+		pressure := assessQuota(quota.limits, choice, cmp.Or(quota.at, sources.Now))
 		if out.Candidate == nil {
 			out.Candidate = &PreviewCandidate{Harness: choice.Harness, Model: choice.Model}
 			out.EffectiveEffort = effort

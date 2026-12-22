@@ -9,8 +9,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// SelectReviewer chooses one eligible native reviewer using saved subscription headroom.
-func SelectReviewer(ctx context.Context, choices []domain.ReviewerRoutingChoice, firstPosition int, catalog CatalogLookup, quota QuotaLookup, now time.Time, preflight func(domain.ReviewerHarness) string) (decision PreviewResult) {
+// SelectReviewer chooses one eligible native reviewer using saved subscription
+// headroom. clock is read after each quota read, so a reading taken on the way
+// is never newer than the time it is assessed at.
+func SelectReviewer(ctx context.Context, choices []domain.ReviewerRoutingChoice, firstPosition int, catalog CatalogLookup, quota QuotaLookup, clock func() time.Time, preflight func(domain.ReviewerHarness) string) (decision PreviewResult) {
+	now := clock()
 	var rows []domain.RoutingLogCandidate
 	defer func() {
 		decision.LogSelection = SelectionOrdered
@@ -39,6 +42,9 @@ func SelectReviewer(ctx context.Context, choices []domain.ReviewerRoutingChoice,
 			continue
 		}
 		limits, why := quota(ctx, choice.Harness)
+		if after := clock(); after.After(now) {
+			now = after
+		}
 		pressure := assessQuota(limits, choice, now)
 		if why == "" {
 			switch {
