@@ -1154,6 +1154,10 @@ func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command,
 	if err != nil {
 		return err
 	}
+	if !sess.IsTerminated && (picks.AccountID != "" || picks.AllowExhaustedAccount) {
+		// The daemon's SESSION_RESTORE_ACCOUNT_LIVE refusal, said before asking.
+		return usageError{fmt.Errorf("usage: session %s is running: --account and --allow-exhausted-account apply only when restoring a stopped session. Move a running session to another account with ao account switch %s <account-id>", id, id)}
+	}
 	if picks != (restorePicks{}) && !sess.IsTerminated {
 		return usageError{fmt.Errorf("usage: --model and --effort restore a terminated session; %s is not terminated, so run ao session switch %s --model <model>", id, id)}
 	}

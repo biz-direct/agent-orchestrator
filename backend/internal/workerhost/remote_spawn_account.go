@@ -529,6 +529,18 @@ func (s *Service) checkServerRestoreAccount(ctx context.Context, c *client, host
 // computer's could not read the usage): its accounts and alternatives are
 // the server's, so callers must keep the start on that server.
 func serverUsageFailure(host string, err error) error {
+	return relayServerUsageFailure(host, err, false)
+}
+
+// serverRestoreUsageFailure is serverUsageFailure for a restore. A session on
+// a server restores on the account it has (this computer refuses --account
+// for it), so the server's hint to start on another account is left out and
+// what does work is named instead.
+func serverRestoreUsageFailure(host string, err error) error {
+	return relayServerUsageFailure(host, err, true)
+}
+
+func relayServerUsageFailure(host string, err error, restore bool) error {
 	var api *apierr.Error
 	if !errors.As(err, &api) || api.Code != accountusage.Code {
 		return err
@@ -541,8 +553,21 @@ func serverUsageFailure(host string, err error) error {
 		details["server"] = host
 	}
 	message := api.Message
+	if restore {
+		// The server's own refusal ends with what to start on instead.
+		if i := strings.Index(message, ". Start "); i >= 0 {
+			message = message[:i+1]
+		}
+		message = strings.TrimSpace(message)
+		if !strings.HasSuffix(message, ".") {
+			message += "."
+		}
+		message += " A session on a server restores on the account it has: restore it anyway with " + accountusage.OverrideFlag + ", or wait for the reset."
+	} else if !strings.Contains(message, "server "+host) {
+		message += " Accounts there are named with --worker-host " + host + " --account <id>."
+	}
 	if !strings.Contains(message, "server "+host) {
-		message = "On server " + host + ": " + message + " Accounts there are named with --worker-host " + host + " --account <id>."
+		message = "On server " + host + ": " + message
 	}
 	return apierr.Conflict(api.Code, message, details)
 }

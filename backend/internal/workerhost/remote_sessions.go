@@ -485,7 +485,7 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		if remoteSessionNotFound(err) {
 			return RemoteSession{}, "", goneRefusal(host, s.recordGone(ctx, worker))
 		}
-		return RemoteSession{}, "", serverUsageFailure(host.Name, forwardFailure(err))
+		return RemoteSession{}, "", serverRestoreUsageFailure(host.Name, forwardFailure(err))
 	}
 	worker = s.recordSnapshot(ctx, worker, restored.Session)
 	s.recount(ctx, c, host.Name, sessionID, !factsOf(restored.Session).IsTerminated)

@@ -319,13 +319,23 @@ func TestRemoteSpawnSaysWhenUsageCouldNotBeChecked(t *testing.T) {
 func TestServerRaisedUsageRefusalNamesTheServer(t *testing.T) {
 	ctx := context.Background()
 	svc, host := roomyServer(t)
-	usedUp := &RemoteError{Status: http.StatusConflict, Code: accountusage.Code, Message: "Account Work has no usage left in its weekly window."}
+	usedUp := &RemoteError{Status: http.StatusConflict, Code: accountusage.Code,
+		Message: "Account Work has no usage left in its weekly window. Start on another account with --account spare (Spare, 54% left), or start anyway with --allow-exhausted-account."}
 	assertNamed := func(what string, err error) {
 		t.Helper()
 		var api *apierr.Error
-		if !errors.As(err, &api) || api.Code != accountusage.Code || api.Details["server"] != "vm" || !strings.HasPrefix(api.Message, "On server vm: ") ||
-			!strings.Contains(api.Message, "--worker-host vm --account") {
+		if !errors.As(err, &api) || api.Code != accountusage.Code || api.Details["server"] != "vm" || !strings.HasPrefix(api.Message, "On server vm: Account Work has no usage left") {
 			t.Fatalf("%s: err = %#v", what, err)
+		}
+		if what == "restore" {
+			// --account is refused for a session on a server: say what works.
+			if strings.Contains(api.Message, "--account") || !strings.Contains(api.Message, "restores on the account it has: restore it anyway with --allow-exhausted-account, or wait for the reset.") {
+				t.Fatalf("restore message = %q", api.Message)
+			}
+			return
+		}
+		if !strings.Contains(api.Message, "--worker-host vm --account") {
+			t.Fatalf("spawn message = %q", api.Message)
 		}
 	}
 
