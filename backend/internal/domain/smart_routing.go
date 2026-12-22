@@ -32,8 +32,15 @@ type RoutePreviewResult struct {
 	EffectiveEffort string                 `json:"effectiveEffort,omitempty"`
 	Reason          string                 `json:"reason" enum:"manual_override,unknown_explicit_category,project_defaults,no_eligible_choice,approved_choice,subscription_headroom,balanced_choice"`
 	Detail          string                 `json:"detail"`
-	Pins            []string               `json:"pins,omitempty"`
-	Applied         bool                   `json:"applied,omitempty"`
+	// EarliestResetAt is when the first used-up approved account has room
+	// again; set only when no choice was picked because every one is used up.
+	EarliestResetAt *time.Time `json:"earliestResetAt,omitempty"`
+	// RoomInCategories names the policy's other categories that would pick a
+	// choice now; set only when this one picked none. Routing suggests them
+	// and never switches category by itself.
+	RoomInCategories []string `json:"roomInCategories,omitempty"`
+	Pins             []string `json:"pins,omitempty"`
+	Applied          bool     `json:"applied,omitempty"`
 }
 
 // RoutePreviewCandidate names an approved harness and model.
@@ -52,4 +59,11 @@ type RouteCandidateUsage struct {
 	RemainingPercent *float64   `json:"remainingPercent,omitempty"`
 	LiveWorkers      int        `json:"liveWorkers"`
 	Weight           float64    `json:"weight"`
+	// Reserve marks an account with under a tenth of a window left. It is
+	// picked only when no account with more room, or unknown usage, remains.
+	Reserve bool `json:"reserve,omitempty"`
+	// PlanSize is the account's plan as a multiple of the provider's base
+	// plan, an estimate; set only when it differs from 1 and so changed the
+	// weight.
+	PlanSize float64 `json:"planSize,omitempty" minimum:"0"`
 }

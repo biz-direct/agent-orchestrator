@@ -54,8 +54,13 @@ func (s *Service) SavedRoutingQuota(ctx context.Context, harness domain.AgentHar
 			return nil, "device credentials or endpoint override the subscription login"
 		}
 	}
+	// The reading and now are taken before the background re-read starts, so a
+	// read that finishes at once cannot look newer than now.
 	r := s.cachedReading(id)
 	now := s.now()
+	// Ordered routing does not wait: a stale used-up reading is re-read in the
+	// background for the next start.
+	s.startUsedUpRechecks(ctx, s.claimUsedUpRechecks([]domain.AgentAccount{account}, p, now))
 	if r == nil || !freshRoutingReading(r.at, now) {
 		return routingLimitSnapshot(r, id, now), ""
 	}
@@ -88,7 +93,15 @@ func (s *Service) SavedReviewerRoutingQuota(ctx context.Context, harness domain.
 	if !known || override {
 		return nil, "the reviewer's device credentials could not be verified as a subscription"
 	}
+	// The reading and now are taken before the background re-read starts, so a
+	// read that finishes at once cannot look newer than now.
 	r := s.cachedReading(domain.DeviceAgentAccountID(p))
+	now := s.now()
+	if device, err := s.find(ctx, domain.DeviceAgentAccountID(p)); err == nil {
+		// Reviewer routing does not wait: a stale used-up reading is re-read in
+		// the background for the next review.
+		s.startUsedUpRechecks(ctx, s.claimUsedUpRechecks([]domain.AgentAccount{device}, p, now))
+	}
 	if r == nil {
 		return nil, ""
 	}
@@ -99,17 +112,20 @@ func (s *Service) SavedReviewerRoutingQuota(ctx context.Context, harness domain.
 	if r.mismatch || (identity != nil && !identity.SignedIn) {
 		return nil, "the reviewer's device login is unavailable or is not a subscription"
 	}
-	return routingLimitSnapshot(r, domain.DeviceAgentAccountID(p), s.now()), ""
+	return routingLimitSnapshot(r, domain.DeviceAgentAccountID(p), now), ""
 }
 
 func routingLimitSnapshot(r *reading, accountID string, now time.Time) *domain.AgentAccountLimits {
-	if r == nil || r.mismatch || r.identityErr != "" || !r.identity.SignedIn || r.limitsErr != "" || r.limits == nil ||
+	if r == nil || r.mismatch || !r.identity.SignedIn || r.limits == nil ||
 		r.at.IsZero() || r.at.After(now) || r.limits.FetchedAt.IsZero() || r.limits.FetchedAt.After(now) {
 		return &domain.AgentAccountLimits{RoutingAccountID: accountID}
 	}
 	limits := *r.limits
 	limits.RoutingAccountID = accountID
-	limits.RoutingStale = !freshRoutingReading(r.at, now) || !freshRoutingReading(limits.FetchedAt, now)
+	// A failed check keeps the last good limits. Routing reads them as stale:
+	// they show no room, only a window that stays used up until its reset.
+	limits.RoutingStale = r.identityErr != "" || r.limitsErr != "" ||
+		!freshRoutingReading(r.at, now) || !freshRoutingReading(limits.FetchedAt, now)
 	return &limits
 }
 

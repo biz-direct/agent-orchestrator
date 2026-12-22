@@ -117,12 +117,12 @@ func (e *Engine) planRoutedReview(ctx context.Context, worker domain.SessionReco
 			if original.RoutingDecision != nil && original.RoutingDecision.Reason == "subscription_headroom" {
 				position = max(position, 1)
 			}
-			decision = smartrouting.SelectReviewer(ctx, []domain.ReviewerRoutingChoice{choice}, position, e.routingCatalog, quota, e.clock(), preflight)
+			decision = smartrouting.SelectReviewer(ctx, []domain.ReviewerRoutingChoice{choice}, position, e.routingCatalog, quota, e.clock, preflight)
 			if decision.Candidate != nil {
 				decision.Detail = "Retrying this PR head with its original reviewer. " + decision.Detail
 			}
 		case decision.Reason == "":
-			decision = smartrouting.SelectReviewer(ctx, pair, 0, e.routingCatalog, quota, e.clock(), preflight)
+			decision = smartrouting.SelectReviewer(ctx, pair, 0, e.routingCatalog, quota, e.clock, preflight)
 			defaultDecision = decision
 		}
 		if err := ctx.Err(); err != nil {

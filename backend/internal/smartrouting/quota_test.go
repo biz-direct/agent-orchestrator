@@ -69,7 +69,9 @@ func TestAssessQuotaHonorsFreshCodexExhaustion(t *testing.T) {
 		{"reported overall exhaustion", "", "account-wide subscription limit", now, reset, 42, quotaConstrained, false},
 		{"reported active weekly exhaustion", "", "weekly window", now, reset, 100, quotaConstrained, false},
 		{"expired window does not clear a current same-scope limit", "", "account-wide subscription limit", now, reset, 42, quotaConstrained, true},
-		{"stale report", "", "", now.Add(-6 * time.Minute), reset, 100, quotaUnknown, false},
+		// A known 0% left stays 0% until its reset, however old the reading.
+		{"stale report", "", "weekly window", now.Add(-6 * time.Minute), reset, 100, quotaConstrained, false},
+		{"stale report with room", "", "", now.Add(-6 * time.Minute), reset, 90, quotaUnknown, false},
 		{"exhausted window reset", "", "", now, now, 100, quotaUnknown, false},
 		{"different model exhausted", "spark", "", now, reset, 100, quotaUnknown, false},
 	} {
@@ -338,7 +340,9 @@ func TestBalancedQuotaUsesConstrainingApplicableWindow(t *testing.T) {
 	choice := Choice{Harness: domain.HarnessClaudeCode, Model: "claude-opus"}
 	account := RoutingAccount{ID: "account", Limits: &limits, LiveWorkers: 1}
 	usage := balanceUsage(choice, account, now)
-	if usage.Weight != 0.1875 || usage.RemainingPercent == nil || *usage.RemainingPercent != 25 ||
+	// The weekly Opus window is half-way through its week with a quarter left:
+	// pace 0.5, the lowest, over two (one live worker).
+	if usage.Weight != 0.25 || usage.RemainingPercent == nil || *usage.RemainingPercent != 25 ||
 		usage.Window != "model-specific weekly window" || !weeklyReset.Equal(*usage.ResetsAt) {
 		t.Fatalf("limiting window = %+v", usage)
 	}
