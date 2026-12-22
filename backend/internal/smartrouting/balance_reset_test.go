@@ -123,11 +123,26 @@ func TestBalanceUsageScoresEveryWindowAgainstItsReset(t *testing.T) {
 	}
 }
 
-func TestBalanceUsageUsedUpReportsWhenAllItsFullWindowsReset(t *testing.T) {
-	limits := freshLimits(window(100, time.Hour, fiveHours), window(100, 30*time.Hour, oneWeek))
-	got := balanceUsage(Choice{Harness: domain.HarnessCodex, Model: "sol"}, RoutingAccount{Limits: limits}, resetTestNow)
-	if got.Weight != 0 || got.ResetsAt == nil || !got.ResetsAt.Equal(resetTestNow.Add(30*time.Hour)) {
-		t.Fatalf("usage = %+v, want weight 0 until the weekly reset", got)
+func TestBalanceUsageUsedUpNamesTheWindowThatResetsLast(t *testing.T) {
+	codex := Choice{Harness: domain.HarnessCodex, Model: "sol"}
+	for _, tc := range []struct {
+		name    string
+		windows []domain.AgentAccountLimitWindow
+		window  string
+		after   time.Duration
+	}{
+		{"5h listed first", []domain.AgentAccountLimitWindow{window(100, time.Hour, fiveHours), window(100, 30*time.Hour, oneWeek)}, "weekly window", 30 * time.Hour},
+		{"weekly listed first", []domain.AgentAccountLimitWindow{window(100, 30*time.Hour, oneWeek), window(100, time.Hour, fiveHours)}, "weekly window", 30 * time.Hour},
+		{"5h resets last", []domain.AgentAccountLimitWindow{window(100, time.Hour, oneWeek), window(100, 3*time.Hour, fiveHours)}, "session (5h) window", 3 * time.Hour},
+		{"only 5h used up", []domain.AgentAccountLimitWindow{window(40, 30*time.Hour, oneWeek), window(100, time.Hour, fiveHours)}, "session (5h) window", time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := balanceUsage(codex, RoutingAccount{Limits: freshLimits(tc.windows...)}, resetTestNow)
+			if got.Weight != 0 || got.Window != tc.window || got.ResetsAt == nil || !got.ResetsAt.Equal(resetTestNow.Add(tc.after)) ||
+				got.RemainingPercent == nil || *got.RemainingPercent != 0 {
+				t.Fatalf("usage = %+v, want %s until it resets in %s", got, tc.window, tc.after)
+			}
+		})
 	}
 }
 

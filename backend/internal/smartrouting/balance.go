@@ -245,9 +245,9 @@ func balanceUsage(choice Choice, account RoutingAccount, now time.Time) domain.R
 	if limits == nil || limits.RoutingStale || limits.FetchedAt.IsZero() || limits.FetchedAt.After(now) || now.Sub(limits.FetchedAt) > domain.AgentAccountReadingTTL {
 		return usage
 	}
-	var limiting, tightest *scoredWindow
-	var exhaustedUntil *time.Time
-	exhausted := false
+	// usedUp is the used-up window that resets last: the account has no room
+	// for the model until then.
+	var limiting, tightest, usedUp *scoredWindow
 	accountWide, incomplete := false, limits.Incomplete
 	for i := range limits.Windows {
 		window := &limits.Windows[i]
@@ -279,25 +279,22 @@ func balanceUsage(choice Choice, account RoutingAccount, now time.Time) domain.R
 		scored.pace = min(scored.room/timeLeft, maxPace)
 		accountWide = accountWide || strings.TrimSpace(window.Scope) == ""
 		if scored.room == 0 {
-			exhausted = true
-			if scored.resetsAt != nil && (exhaustedUntil == nil || scored.resetsAt.After(*exhaustedUntil)) {
-				exhaustedUntil = scored.resetsAt
-			}
-			if limiting == nil || limiting.room > 0 {
-				limiting = &scored
+			// Only a window with a future reset can read 0 room here.
+			if usedUp == nil || scored.resetsAt.After(*usedUp.resetsAt) {
+				usedUp = &scored
 			}
 			continue
 		}
-		if limiting == nil || limiting.room > 0 && (scored.pace < limiting.pace || scored.pace == limiting.pace && scored.room < limiting.room) {
+		if limiting == nil || scored.pace < limiting.pace || scored.pace == limiting.pace && scored.room < limiting.room {
 			limiting = &scored
 		}
 		if tightest == nil || scored.room < tightest.room {
 			tightest = &scored
 		}
 	}
-	if exhausted {
+	if usedUp != nil {
 		remaining := 0.0
-		usage.Window, usage.ResetsAt, usage.RemainingPercent, usage.Weight = quotaWindowName(*limiting.window), exhaustedUntil, &remaining, 0
+		usage.Window, usage.ResetsAt, usage.RemainingPercent, usage.Weight = quotaWindowName(*usedUp.window), usedUp.resetsAt, &remaining, 0
 		return usage
 	}
 	if reached := reachedQuotaWindow(limits, provider, choice.Model, now); reached != "" {
