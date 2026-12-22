@@ -7861,5 +7861,6 @@
 	"queuedStart.cancel": "Cancel",
 	"queuedStart.dismiss": "Dismiss",
 	"queuedStart.ended.cancelled": "Cancelled: {{reason}}",
-	"queuedStart.ended.notStarted": "Not started: {{reason}}"
+	"queuedStart.ended.notStarted": "Not started: {{reason}}",
+	"queuedStart.delayed": "Waiting longer: {{reason}}"
 }

@@ -7863,5 +7863,6 @@
 	"queuedStart.cancel": "取消",
 	"queuedStart.dismiss": "关闭",
 	"queuedStart.ended.cancelled": "已取消：{{reason}}",
-	"queuedStart.ended.notStarted": "未开始：{{reason}}"
+	"queuedStart.ended.notStarted": "未开始：{{reason}}",
+	"queuedStart.delayed": "等待时间较长：{{reason}}"
 }

@@ -5,13 +5,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -29,6 +29,7 @@ type QueuedStartsService interface {
 	List(ctx context.Context, project domain.ProjectID) ([]domain.QueuedStart, error)
 	Cancel(ctx context.Context, id string) (domain.QueuedStart, error)
 	Dismiss(ctx context.Context, id string) error
+	ForClientRequest(ctx context.Context, clientRequestID, hash string) (domain.QueuedStart, bool, error)
 }
 
 // QueuedStartResponse answers a start that was queued instead of made: 202.
@@ -112,11 +113,56 @@ func queueableTarget(workerHost, accountID string) bool {
 	return (host == "" || host == "local") && strings.TrimSpace(accountID) == ""
 }
 
-// shownQueuedStart leaves out what only the daemon uses: the held upload ids
-// and the caller's request id.
+// shownQueuedStart leaves out what only the daemon uses: the held upload ids,
+// the caller's request id and its fingerprint, and the calling session.
 func shownQueuedStart(q domain.QueuedStart) domain.QueuedStart {
-	q.Uploads, q.ClientRequestID = nil, ""
+	q.Uploads, q.ClientRequestID, q.ClientRequestHash, q.CallerSessionID = nil, "", "", ""
 	return q
+}
+
+// answerQueuedRequest answers a repeated request whose id a queued start
+// holds, so a client that lost the 202 never makes a second worker: the
+// queued start while it waits or after it ended, its session once it
+// started. It returns false when no queued start holds the id.
+func (c *SessionsController) answerQueuedRequest(w http.ResponseWriter, r *http.Request, kind domain.QueuedStartKind, clientRequestID, hash string) bool {
+	if c.QueuedStarts == nil || clientRequestID == "" {
+		return false
+	}
+	q, found, err := c.QueuedStarts.ForClientRequest(r.Context(), clientRequestID, hash)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return true
+	}
+	if !found {
+		return false
+	}
+	if q.State == domain.QueuedStartStarted && q.SessionID != "" {
+		if kind == domain.QueuedStartDelegate {
+			envelope.WriteJSON(w, http.StatusAccepted, DelegateTaskResponse{OK: true, WorkerID: q.SessionID})
+			return true
+		}
+		sess, err := c.Svc.Get(r.Context(), q.SessionID)
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return true
+		}
+		envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: sessionView(r, c.HostID, sess)})
+		return true
+	}
+	writeQueuedStart(w, kind, q)
+	return true
+}
+
+// writeQueuedStart answers 202 with a queued start.
+func writeQueuedStart(w http.ResponseWriter, kind domain.QueuedStartKind, q domain.QueuedStart) {
+	q = shownQueuedStart(q)
+	if kind == domain.QueuedStartDelegate {
+		// The desktop's new task already answers 202: it says the task was
+		// queued instead of naming a worker.
+		envelope.WriteJSON(w, http.StatusAccepted, DelegateTaskResponse{OK: true, QueuedStart: &q})
+		return
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, QueuedStartResponse{QueuedStart: q})
 }
 
 // queuedRequest is what a refused start needs to be kept.
@@ -124,12 +170,17 @@ type queuedRequest struct {
 	kind            domain.QueuedStartKind
 	project         domain.ProjectID
 	clientRequestID string
-	parent          domain.SessionID
-	issue           domain.IssueID
-	tracker         domain.TrackerProvider
-	displayName     string
-	category        string
-	brief           string
+	// hash fingerprints the request, without its id and queueUntilReset.
+	hash   string
+	parent domain.SessionID
+	// admit, when set, refuses a request its caller could not start: routing
+	// refused it before the spawn's own approval checks ran.
+	admit       func(context.Context) error
+	issue       domain.IssueID
+	tracker     domain.TrackerProvider
+	displayName string
+	category    string
+	brief       string
 	// kindOK is false for a start that may not wait: not a worker's, on a
 	// server, or on an account chosen by hand.
 	kindOK      bool
@@ -153,6 +204,27 @@ func (c *SessionsController) queueRefusedStart(w http.ResponseWriter, r *http.Re
 	if !ok || !decision.AllUsedUp() || in.project == "" || !in.kindOK {
 		return false
 	}
+	// A caller with a grant cannot list or cancel queued starts (those
+	// routes are not in the grant catalog), so it may not leave one waiting.
+	who := access.CallerFrom(r.Context())
+	if who.Grant != nil {
+		envelope.WriteError(w, r, apierr.Conflict("QUEUED_START_NOT_ALLOWED",
+			"A caller with a grant cannot queue a start, because it could not see or cancel it. Start the task from the desktop, or with a harness, model or account of your choice.", nil))
+		return true
+	}
+	if in.admit != nil {
+		if err := in.admit(r.Context()); err != nil {
+			envelope.WriteError(w, r, err)
+			return true
+		}
+	}
+	parent, callerSession := in.parent, domain.SessionID("")
+	if who.Kind == access.CallerSession {
+		callerSession = domain.SessionID(who.ID)
+		if parent == "" {
+			parent = callerSession
+		}
+	}
 	if referencesStagedAttachments(in.brief) {
 		envelope.WriteError(w, r, apierr.Conflict("QUEUED_START_STAGED_FILES",
 			"This task's brief points at files staged in a prepared worktree, which a start that waits cannot keep. Attach the files instead, or start it now with a harness, model or account of your choice.", nil))
@@ -171,7 +243,8 @@ func (c *SessionsController) queueRefusedStart(w http.ResponseWriter, r *http.Re
 	}
 	q, err := c.QueuedStarts.Queue(r.Context(), queuedstartsvc.QueueInput{
 		Start: domain.QueuedStart{
-			ProjectID: in.project, Kind: in.kind, ClientRequestID: in.clientRequestID, ParentSessionID: in.parent,
+			ProjectID: in.project, Kind: in.kind, ClientRequestID: in.clientRequestID, ClientRequestHash: in.hash,
+			CallerSessionID: callerSession, ParentSessionID: parent,
 			IssueID: in.issue, TrackerProvider: in.tracker, DisplayName: in.displayName, Category: in.category, Uploads: uploads,
 		},
 		Request: request, Decision: decision,
@@ -180,14 +253,7 @@ func (c *SessionsController) queueRefusedStart(w http.ResponseWriter, r *http.Re
 		envelope.WriteError(w, r, err)
 		return true
 	}
-	q = shownQueuedStart(q)
-	if in.kind == domain.QueuedStartDelegate {
-		// The desktop's new task already answers 202: it says the task was
-		// queued instead of naming a worker.
-		envelope.WriteJSON(w, http.StatusAccepted, DelegateTaskResponse{OK: true, QueuedStart: &q})
-		return true
-	}
-	envelope.WriteJSON(w, http.StatusAccepted, QueuedStartResponse{QueuedStart: q})
+	writeQueuedStart(w, in.kind, q)
 	return true
 }
 
@@ -303,6 +369,10 @@ func (s QueuedStarter) Preview(ctx context.Context, q domain.QueuedStart, reques
 // id returns the session already made, so a repeat never makes a second.
 func (s QueuedStarter) Start(ctx context.Context, q domain.QueuedStart, request []byte) (domain.SessionID, error) {
 	c := s.C
+	if q.CallerSessionID != "" {
+		// Routing reads the calling session, as for the live request.
+		ctx = access.WithCaller(ctx, access.Caller{Kind: access.CallerSession, ID: string(q.CallerSessionID)})
+	}
 	switch q.Kind {
 	case domain.QueuedStartSpawn:
 		var in SpawnSessionRequest
@@ -318,14 +388,12 @@ func (s QueuedStarter) Start(ctx context.Context, q domain.QueuedStart, request 
 		keyless.ClientRequestID, keyless.Attachments = "", nil
 		hash := clientRequestFingerprint("session", keyless, attachments)
 		displayName := strings.TrimSpace(in.DisplayName)
-		// The routing the live request had: a queued start is never
-		// controller-placed.
-		routing := &ports.WorkerRoutingInput{Source: "ui", Category: in.Category, SuggestedCategory: in.SuggestedCategory, EffortHint: in.EffortHint, Pipeline: in.Pipeline}
-		sess, _, _, err := c.Svc.Spawn(ctx, spawnConfigFor(in, displayName, attachments, hash, false, routing))
+		// The routing the live request had (spawnRouting): a queued start is
+		// never controller-placed.
+		sess, _, _, err := c.Svc.Spawn(ctx, spawnConfigFor(in, displayName, attachments, hash, false, spawnRouting(in.WorkerRoutingRequest, in.Pipeline, in.DefaultHarness)))
 		if err != nil {
 			return "", err
 		}
-		c.recordQueuedPipeline(ctx, sess.ID, in.ProjectID, in.Pipeline, in.ParentSessionID != "")
 		return sess.ID, nil
 	case domain.QueuedStartDelegate:
 		var in DelegateTaskRequest
@@ -340,28 +408,35 @@ func (s QueuedStarter) Start(ctx context.Context, q domain.QueuedStart, request 
 		keyless := in
 		keyless.ClientRequestID, keyless.TaskPreparation, keyless.Attachments = "", "", nil
 		hash := clientRequestFingerprint("delegate", keyless, attachments)
-		routing := &ports.WorkerRoutingInput{Source: "ui", Category: in.Category, SuggestedCategory: in.SuggestedCategory, EffortHint: in.EffortHint, Pipeline: in.Pipeline}
-		out, err := c.Svc.DelegateTask(ctx, delegateInputFor(in, routing, attachments, hash))
+		out, err := c.Svc.DelegateTask(ctx, delegateInputFor(in, delegateRouting(in.WorkerRoutingRequest, in.Pipeline), attachments, hash))
 		if err != nil {
 			return "", err
 		}
-		c.recordQueuedPipeline(ctx, out.WorkerID, in.ProjectID, in.Pipeline, false)
 		return out.WorkerID, nil
 	}
 	return "", apierr.Invalid("QUEUED_START_KIND_UNKNOWN", "Unknown queued start kind", nil)
 }
 
-func (c *SessionsController) recordQueuedPipeline(ctx context.Context, session domain.SessionID, project domain.ProjectID, sel *domain.PipelineSelection, byOrchestrator bool) {
-	if c.Pipelines == nil || session == "" || project == "" {
-		return
+// RecordPipeline records the workflow q's request asked its worker to run,
+// as the live request does after its start; recording it again is a no-op.
+func (s QueuedStarter) RecordPipeline(ctx context.Context, q domain.QueuedStart, request []byte, session domain.SessionID) error {
+	c := s.C
+	if c.Pipelines == nil || session == "" || q.ProjectID == "" {
+		return nil
+	}
+	var in struct {
+		ParentSessionID domain.SessionID          `json:"parentSessionId,omitempty"`
+		Pipeline        *domain.PipelineSelection `json:"pipeline,omitempty"`
+	}
+	if err := json.Unmarshal(request, &in); err != nil {
+		return errors.Errorf("decode queued %s: %w", q.Kind, err)
 	}
 	requester := domain.PipelineRequestedByUser
-	if byOrchestrator {
+	if q.Kind == domain.QueuedStartSpawn && in.ParentSessionID != "" {
 		requester = domain.PipelineRequestedByOrchestrator
 	}
-	if _, err := c.Pipelines.RecordIntent(ctx, pipelineruns.IntentInput{SessionID: session, ProjectID: project, Explicit: sel, RequestedBy: requester}); err != nil {
-		slog.Default().Error("queued start: record pipeline selection failed", "session_id", session, "err", err)
-	}
+	_, err := c.Pipelines.RecordIntent(ctx, pipelineruns.IntentInput{SessionID: session, ProjectID: q.ProjectID, Explicit: in.Pipeline, RequestedBy: requester})
+	return err
 }
 
 // storedRouting reads the routing hints of a stored request.

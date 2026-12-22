@@ -15,13 +15,15 @@ func TestQueuedStartCompareAndSetAndRequestLifetime(t *testing.T) {
 	reset := now.Add(time.Hour)
 	q := domain.QueuedStart{
 		ID: "qs-1", ProjectID: "mer", Kind: domain.QueuedStartDelegate, ClientRequestID: "req-1",
+		ClientRequestHash: "hash-1", CallerSessionID: "orch-1", StartTries: 1, LookFailures: 2,
 		State: domain.QueuedStartQueued, ResetsAt: &reset, NextCheckAt: reset, ExpiresAt: now.Add(48 * time.Hour), CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.InsertQueuedStart(ctx, q, []byte(`{"brief":"x"}`)); err != nil {
 		t.Fatal(err)
 	}
 	got, found, err := s.GetQueuedStart(ctx, "qs-1")
-	if err != nil || !found || got.Revision != 1 || !got.ResetsAt.Equal(reset) {
+	if err != nil || !found || got.Revision != 1 || !got.ResetsAt.Equal(reset) ||
+		got.ClientRequestHash != "hash-1" || got.CallerSessionID != "orch-1" || got.StartTries != 1 || got.LookFailures != 2 {
 		t.Fatalf("got = %+v, %v, %v", got, found, err)
 	}
 	if byReq, found, _ := s.GetQueuedStartByClientRequest(ctx, "req-1"); !found || byReq.ID != "qs-1" {

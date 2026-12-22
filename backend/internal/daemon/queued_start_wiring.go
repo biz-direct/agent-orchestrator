@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
@@ -51,6 +52,11 @@ func wireQueuedStarts(
 	})
 	go func() {
 		defer sentryobs.RecoverBackground()
+		// Files kept for a start that never got stored, or not released when
+		// one ended, are removed once at startup.
+		if err := svc.ReleaseOrphanHolds(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("queued starts: remove files no queued start keeps", "err", err)
+		}
 		// The first pass settles starts a crash left half-made.
 		timer := time.NewTimer(queuedStartSweepActive)
 		defer timer.Stop()
@@ -93,10 +99,14 @@ func queuedStartNotifier(notifications notificationSink, log *slog.Logger) func(
 func queuedStartIntent(o queuedstartsvc.Outcome, now time.Time) ports.NotificationIntent {
 	q := o.Start
 	if q.State == domain.QueuedStartStarted {
-		reason := ""
+		var reasons []string
 		if q.ParentEnded {
-			reason = "the session that asked for it had ended"
+			reasons = append(reasons, "the session that asked for it had ended")
 		}
+		if o.PipelineError != "" {
+			reasons = append(reasons, "its workflow could not be recorded ("+o.PipelineError+"), so it runs as an ordinary worker")
+		}
+		reason := strings.Join(reasons, "; ")
 		session := o.Session.ID
 		if session == "" {
 			session = q.SessionID

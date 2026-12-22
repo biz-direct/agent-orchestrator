@@ -84,6 +84,7 @@ func Expired(q domain.QueuedStart, now time.Time) bool {
 func StillUsedUp(q domain.QueuedStart, resetsAt *time.Time, now time.Time) domain.QueuedStart {
 	q.ResetsAt = future(resetsAt, now)
 	q.NextCheckAt, q.Reason, q.UpdatedAt = NextCheck(q.ResetsAt, now), Waiting(q.ResetsAt), now
+	q.LookFailures = 0
 	return q
 }
 
@@ -152,7 +153,7 @@ func Check(q domain.QueuedStart, f Facts) (domain.QueuedStart, Verdict, string) 
 
 // Claim marks q as being started at now.
 func Claim(q domain.QueuedStart, now time.Time) domain.QueuedStart {
-	q.State, q.UpdatedAt = domain.QueuedStartStarting, now
+	q.State, q.UpdatedAt, q.LookFailures = domain.QueuedStartStarting, now, 0
 	return q
 }
 
@@ -179,6 +180,74 @@ func StartFailed(q domain.QueuedStart, reason string, transient bool, now time.T
 		return Requeue(q, now.Add(StartRetry), now)
 	}
 	return End(q, domain.QueuedStartFailed, reason, now)
+}
+
+// Attempt is what the session a start attempt left says about it.
+type Attempt int
+
+// Attempts.
+const (
+	// NotMade: no session holds the attempt's request id; it waits again.
+	NotMade Attempt = iota
+	// Made: the session runs, or is still being set up: it started.
+	Made
+	// Dead: the session failed to start or ended before the start was
+	// confirmed; it is not reported as started.
+	Dead
+)
+
+// AttemptOf classifies the session found under an attempt's request id.
+func AttemptOf(rec domain.SessionRecord, found bool) Attempt {
+	switch {
+	case !found:
+		return NotMade
+	case rec.IsTerminated || rec.ProvisionState.WithDefault() == domain.SessionProvisionFailed:
+		return Dead
+	}
+	return Made
+}
+
+// DeadReason says why an attempt's session does not count as started.
+func DeadReason(rec domain.SessionRecord) string {
+	if rec.ClientRequestCommitted {
+		return "the worker it started (" + string(rec.ID) + ") ended before its start was confirmed"
+	}
+	return "the worker it started (" + string(rec.ID) + ") stopped before it was ready"
+}
+
+// Looked is a look that asked Smart Routing: failures before it are
+// forgotten, and the reason they showed with them.
+func Looked(q domain.QueuedStart) domain.QueuedStart {
+	if q.LookFailures >= LookFailuresShown {
+		q.Reason = Waiting(q.ResetsAt)
+	}
+	q.LookFailures = 0
+	return q
+}
+
+// OrphanHoldAge is how old kept files must be before a startup sweep may
+// remove them as no queued start's: younger ones may be a start being
+// queued now.
+const OrphanHoldAge = 10 * time.Minute
+
+// OrphanHold reports kept files to remove: no active queued start names
+// them, and they are older than OrphanHoldAge.
+func OrphanHold(active bool, writtenAt, now time.Time) bool {
+	return !active && now.Sub(writtenAt) >= OrphanHoldAge
+}
+
+// LookFailuresShown is how many looks in a row may fail before the start
+// says why it waits longer.
+const LookFailuresShown = 3
+
+// LookFailed is a look that could not ask Smart Routing: it tries again
+// StartRetry later, and after LookFailuresShown in a row says why.
+func LookFailed(q domain.QueuedStart, reason string, now time.Time) domain.QueuedStart {
+	q.LookFailures++
+	if q.LookFailures >= LookFailuresShown {
+		q.Reason = "Smart Routing could not be asked whether an account has room (" + strings.TrimSpace(reason) + "); it keeps trying"
+	}
+	return Later(q, now.Add(StartRetry), now)
 }
 
 // End finishes q in state with reason.

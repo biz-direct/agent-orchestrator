@@ -47,6 +47,10 @@ type Starter interface {
 	// Start makes the start under q.StartRequestID(), so a repeat after a
 	// crash returns the session it already made.
 	Start(ctx context.Context, q domain.QueuedStart, request []byte) (domain.SessionID, error)
+	// RecordPipeline records the workflow the request asked session to
+	// run. Recording it again is a no-op, so a start settled after a crash
+	// records it too.
+	RecordPipeline(ctx context.Context, q domain.QueuedStart, request []byte, session domain.SessionID) error
 }
 
 // Checker reads what a start checks just before it is made.
@@ -60,6 +64,8 @@ type Files interface {
 	RestoreHeldUploads(ctx context.Context, hold string, uploads []string) error
 	HeldUploadsPresent(hold string, uploads []string) bool
 	ReleaseHold(hold string) error
+	// ListHolds names every hold kept, with when it was last written.
+	ListHolds() (map[string]time.Time, error)
 }
 
 // Outcome is a queued start that ended, for the notification and the session
@@ -68,6 +74,9 @@ type Outcome struct {
 	Start domain.QueuedStart
 	// Session is the session it made, when it started.
 	Session domain.SessionRecord
+	// PipelineError says the workflow it asked for could not be recorded:
+	// the worker runs as an ordinary one.
+	PipelineError string
 }
 
 // Config wires the service.
@@ -155,10 +164,8 @@ func (s *Service) Queue(ctx context.Context, in QueueInput) (domain.QueuedStart,
 	if !in.Decision.AllUsedUp() {
 		return domain.QueuedStart{}, apierr.Conflict("QUEUED_START_NOT_USED_UP", "Only a start refused because every eligible account is used up can wait for one to have room.", nil)
 	}
-	if existing, found, err := s.cfg.Store.GetQueuedStartByClientRequest(ctx, in.Start.ClientRequestID); err != nil {
-		return domain.QueuedStart{}, err
-	} else if found {
-		return existing, nil
+	if existing, found, err := s.ForClientRequest(ctx, in.Start.ClientRequestID, in.Start.ClientRequestHash); err != nil || found {
+		return existing, err
 	}
 	count, err := s.cfg.Store.CountActiveQueuedStarts(ctx, in.Start.ProjectID)
 	if err != nil {
@@ -189,6 +196,11 @@ func (s *Service) Queue(ctx context.Context, in QueueInput) (domain.QueuedStart,
 		if q.Files {
 			_ = s.cfg.Files.ReleaseHold(q.ID)
 		}
+		// The same request, queued by another call between the look above
+		// and this insert, is that queued start.
+		if existing, found, ferr := s.ForClientRequest(ctx, in.Start.ClientRequestID, in.Start.ClientRequestHash); ferr != nil || found {
+			return existing, ferr
+		}
 		return domain.QueuedStart{}, err
 	}
 	stored, _, err := s.cfg.Store.GetQueuedStart(ctx, q.ID)
@@ -198,6 +210,62 @@ func (s *Service) Queue(ctx context.Context, in QueueInput) (domain.QueuedStart,
 	s.cfg.Logger.Info("queued start: waiting for an account with room", "id", q.ID, "project", q.ProjectID, "resets_at", q.ResetsAt)
 	s.signal()
 	return stored, nil
+}
+
+// ForClientRequest is the queued start asked for under a client's request
+// id, so a repeated request is answered with it (and, once it started, its
+// session) instead of making another worker. The same id with another
+// request is refused.
+func (s *Service) ForClientRequest(ctx context.Context, clientRequestID, hash string) (domain.QueuedStart, bool, error) {
+	if clientRequestID == "" {
+		return domain.QueuedStart{}, false, nil
+	}
+	q, found, err := s.cfg.Store.GetQueuedStartByClientRequest(ctx, clientRequestID)
+	if err != nil || !found {
+		return domain.QueuedStart{}, false, err
+	}
+	if q.ClientRequestHash != hash {
+		return domain.QueuedStart{}, false, apierr.Conflict("CLIENT_REQUEST_CONFLICT", "clientRequestId belongs to a different task", nil)
+	}
+	return q, true, nil
+}
+
+// ReleaseOrphanHolds removes kept files no active queued start names: a
+// crash between holding them and storing the start, or a release that
+// failed. A hold written in the last OrphanHoldAge may belong to a start
+// being queued now, and is kept.
+func (s *Service) ReleaseOrphanHolds(ctx context.Context) error {
+	if s.cfg.Files == nil {
+		return nil
+	}
+	holds, err := s.cfg.Files.ListHolds()
+	if err != nil {
+		return err
+	}
+	if len(holds) == 0 {
+		return nil
+	}
+	active, err := s.cfg.Store.ListActiveQueuedStarts(ctx)
+	if err != nil {
+		return err
+	}
+	keep := make(map[string]bool, len(active))
+	for _, q := range active {
+		keep[q.ID] = true
+	}
+	now := s.cfg.Clock()
+	var errs []error
+	for hold, at := range holds {
+		if !rules.OrphanHold(keep[hold], at, now) {
+			continue
+		}
+		if err := s.cfg.Files.ReleaseHold(hold); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		s.cfg.Logger.Info("queued start: removed files no queued start keeps", "hold", hold)
+	}
+	return errors.Join(errs...)
 }
 
 // List returns the queued starts people see, for project when it is set.
@@ -319,7 +387,7 @@ func (s *Service) step(ctx context.Context, starter Starter, q domain.QueuedStar
 	now := s.cfg.Clock()
 	switch {
 	case q.State == domain.QueuedStartStarting:
-		return s.settle(ctx, q)
+		return s.settle(ctx, starter, q)
 	case rules.Expired(q, now):
 		return s.end(ctx, q, domain.QueuedStartExpired, "no eligible account had room within 8 days")
 	case !rules.Due(q, now):
@@ -348,8 +416,10 @@ func (s *Service) step(ctx context.Context, starter Starter, q domain.QueuedStar
 	}
 	decision, err := starter.Preview(ctx, q, request)
 	if err != nil {
-		return s.save(ctx, rules.Later(q, now.Add(rules.StartRetry), now))
+		s.cfg.Logger.Warn("queued start: could not ask Smart Routing; trying again", "id", q.ID, "failures", q.LookFailures+1, "err", err)
+		return s.save(ctx, rules.LookFailed(q, errorText(err), now))
 	}
+	q = rules.Looked(q)
 	if decision.Candidate == nil {
 		if decision.AllUsedUp() {
 			return s.save(ctx, rules.StillUsedUp(q, decision.EarliestResetAt, now))
@@ -379,39 +449,65 @@ func (s *Service) step(ctx context.Context, starter Starter, q domain.QueuedStar
 	if err != nil {
 		return s.startFailed(ctx, claimed, err)
 	}
-	return s.started(ctx, claimed, session)
+	rec, found, err := s.cfg.Store.GetSession(ctx, session)
+	if err != nil {
+		return err
+	}
+	return s.attempt(ctx, starter, claimed, request, rec, found)
+}
+
+// attempt acts on the session an attempt left: one that runs or is being
+// set up started; one that failed or ended is tried again with a fresh
+// request id, or fails with why; none means it waits again.
+func (s *Service) attempt(ctx context.Context, starter Starter, q domain.QueuedStart, request []byte, rec domain.SessionRecord, found bool) error {
+	switch rules.AttemptOf(rec, found) {
+	case rules.Made:
+		return s.started(ctx, starter, q, request, rec)
+	case rules.Dead:
+		reason := rules.DeadReason(rec)
+		s.cfg.Logger.Warn("queued start: its worker did not start", "id", q.ID, "session", rec.ID, "reason", reason)
+		return s.failedAttempt(ctx, q, reason, !rec.ClientRequestCommitted)
+	}
+	now := s.cfg.Clock()
+	return s.save(ctx, rules.Requeue(q, now, now))
 }
 
 // settle resolves a start a crash left claimed: the request id says whether
 // its session was made.
-func (s *Service) settle(ctx context.Context, q domain.QueuedStart) error {
+func (s *Service) settle(ctx context.Context, starter Starter, q domain.QueuedStart) error {
 	rec, found, err := s.cfg.Store.GetSessionByClientRequestID(ctx, q.StartRequestID())
 	if err != nil {
 		return err
 	}
-	if found {
-		s.cfg.Logger.Info("queued start: made before a restart", "id", q.ID, "session", rec.ID)
-		return s.started(ctx, q, rec.ID)
+	request, err := s.cfg.Store.GetQueuedStartRequest(ctx, q.ID)
+	if err != nil {
+		return err
 	}
-	now := s.cfg.Clock()
-	s.cfg.Logger.Info("queued start: not made before a restart; waiting again", "id", q.ID)
-	return s.save(ctx, rules.Requeue(q, now, now))
+	s.cfg.Logger.Info("queued start: settling a start a restart interrupted", "id", q.ID, "session", rec.ID, "found", found)
+	return s.attempt(ctx, starter, q, request, rec, found)
 }
 
-func (s *Service) started(ctx context.Context, q domain.QueuedStart, session domain.SessionID) error {
-	done := rules.Started(q, session, s.cfg.Clock())
+// started records the session q made, after the workflow it asked for: a
+// start settled after a crash records it too, and one that could not be
+// recorded is told, not hidden.
+func (s *Service) started(ctx context.Context, starter Starter, q domain.QueuedStart, request []byte, rec domain.SessionRecord) error {
+	pipelineErr := ""
+	if err := starter.RecordPipeline(ctx, q, request, rec.ID); err != nil {
+		pipelineErr = errorText(err)
+		s.cfg.Logger.Error("queued start: record its workflow", "id", q.ID, "session", rec.ID, "err", err)
+	}
+	done := rules.Started(q, rec.ID, s.cfg.Clock())
 	if err := s.save(ctx, done); err != nil {
 		return err
 	}
 	s.release(done)
-	rec, _, err := s.cfg.Store.GetSession(ctx, session)
-	if err != nil {
-		s.cfg.Logger.Warn("queued start: read the started session", "id", q.ID, "err", err)
-	}
-	s.cfg.Logger.Info("queued start: started", "id", q.ID, "session", session, "parent_ended", done.ParentEnded)
-	s.notify(ctx, Outcome{Start: done, Session: rec})
+	s.cfg.Logger.Info("queued start: started", "id", q.ID, "session", rec.ID, "parent_ended", done.ParentEnded)
+	s.notify(ctx, Outcome{Start: done, Session: rec, PipelineError: pipelineErr})
 	if done.ParentSessionID != "" && !done.ParentEnded && s.cfg.Tell != nil {
-		text := "Queued start " + done.ID + " (" + cmp.Or(done.DisplayName, "a worker") + ") started as " + string(session) + " now that an account has room."
+		text := "Queued start " + done.ID + " (" + cmp.Or(done.DisplayName, "a worker") + ") started as " + string(rec.ID) + " now that an account has room."
+		if pipelineErr != "" {
+			text += " Its workflow could not be recorded (" + pipelineErr + "), so it runs as an ordinary worker."
+		}
 		if err := s.cfg.Tell(ctx, done.ParentSessionID, "queued-start:"+done.ID+":started", text); err != nil {
 			s.cfg.Logger.Warn("queued start: tell the session that asked", "id", q.ID, "err", err)
 		}
@@ -432,12 +528,18 @@ func (s *Service) startFailed(ctx context.Context, q domain.QueuedStart, err err
 		}
 	}
 	transient := !errors.As(err, &api) || api.Kind == apierr.KindInternal || api.Kind == apierr.KindUnavailable || api.Kind == apierr.KindTooManyRequests
-	next := rules.StartFailed(q, errorText(err), transient, now)
+	s.cfg.Logger.Warn("queued start: start failed", "id", q.ID, "transient", transient, "err", err)
+	return s.failedAttempt(ctx, q, "the start failed: "+errorText(err), transient)
+}
+
+// failedAttempt tries a start that did not happen again, under its next
+// request id, while it may; otherwise it fails with reason.
+func (s *Service) failedAttempt(ctx context.Context, q domain.QueuedStart, reason string, transient bool) error {
+	next := rules.StartFailed(q, reason, transient, s.cfg.Clock())
 	if next.State.Active() {
-		s.cfg.Logger.Warn("queued start: start failed; trying again", "id", q.ID, "err", err)
 		return s.save(ctx, next)
 	}
-	return s.end(ctx, q, domain.QueuedStartFailed, "the start failed: "+errorText(err))
+	return s.end(ctx, q, domain.QueuedStartFailed, reason)
 }
 
 // end finishes q, drops what it kept and tells the people concerned.

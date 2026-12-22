@@ -7881,5 +7881,6 @@
 	"queuedStart.cancel": "キャンセル",
 	"queuedStart.dismiss": "閉じる",
 	"queuedStart.ended.cancelled": "キャンセル済み: {{reason}}",
-	"queuedStart.ended.notStarted": "開始されませんでした: {{reason}}"
+	"queuedStart.ended.notStarted": "開始されませんでした: {{reason}}",
+	"queuedStart.delayed": "待機が長引いています: {{reason}}"
 }

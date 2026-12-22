@@ -7881,5 +7881,6 @@
 	"queuedStart.cancel": "취소",
 	"queuedStart.dismiss": "닫기",
 	"queuedStart.ended.cancelled": "취소됨: {{reason}}",
-	"queuedStart.ended.notStarted": "시작되지 않음: {{reason}}"
+	"queuedStart.ended.notStarted": "시작되지 않음: {{reason}}",
+	"queuedStart.delayed": "대기가 길어지는 중: {{reason}}"
 }

@@ -8121,5 +8121,6 @@
 	"queuedStart.cancel": "Cancelar",
 	"queuedStart.dismiss": "Dispensar",
 	"queuedStart.ended.cancelled": "Cancelada: {{reason}}",
-	"queuedStart.ended.notStarted": "Não iniciada: {{reason}}"
+	"queuedStart.ended.notStarted": "Não iniciada: {{reason}}",
+	"queuedStart.delayed": "Aguardando mais: {{reason}}"
 }

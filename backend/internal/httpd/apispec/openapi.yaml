@@ -38772,7 +38772,11 @@ components:
       type: object
     QueuedStart:
       properties:
+        callerSessionId:
+          type: string
         category:
+          type: string
+        clientRequestHash:
           type: string
         clientRequestId:
           type: string
@@ -38792,6 +38796,8 @@ components:
           type: string
         kind:
           type: string
+        lookFailures:
+          type: integer
         nextCheckAt:
           format: date-time
           type: string

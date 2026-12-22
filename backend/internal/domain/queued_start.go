@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"strconv"
+	"time"
+)
 
 // QueuedStartState is where a start that waits for an account with room is.
 type QueuedStartState string
@@ -59,7 +62,13 @@ type QueuedStart struct {
 	Kind      QueuedStartKind `json:"kind"`
 	// ClientRequestID is the asking client's id: asking again with it
 	// returns this queued start instead of a second one.
-	ClientRequestID string           `json:"clientRequestId,omitempty"`
+	ClientRequestID string `json:"clientRequestId,omitempty"`
+	// ClientRequestHash fingerprints the asking request: the same id with
+	// another request is refused, as a spawn's replay refuses it.
+	ClientRequestHash string `json:"clientRequestHash,omitempty"`
+	// CallerSessionID is the session that made the request, which routing
+	// reads as the caller when the start is made.
+	CallerSessionID SessionID        `json:"callerSessionId,omitempty"`
 	ParentSessionID SessionID        `json:"parentSessionId,omitempty"`
 	IssueID         IssueID          `json:"issueId,omitempty"`
 	TrackerProvider TrackerProvider  `json:"trackerProvider,omitempty"`
@@ -83,6 +92,8 @@ type QueuedStart struct {
 	SessionID SessionID `json:"sessionId,omitempty"`
 	// StartTries counts starts that failed with a transient error.
 	StartTries int `json:"startTries,omitempty"`
+	// LookFailures counts looks in a row that could not ask Smart Routing.
+	LookFailures int `json:"lookFailures,omitempty"`
 	// ParentEnded says the session that asked for it had ended when it
 	// started: the user is told instead.
 	ParentEnded bool      `json:"parentEnded,omitempty"`
@@ -95,9 +106,14 @@ type QueuedStart struct {
 
 // StartRequestID is the client request id the replayed start uses: the
 // spawn's own replay of it returns the session it already made, so a start
-// repeated after a crash never makes a second one.
+// repeated after a crash never makes a second one. Each attempt after a
+// failed one has its own id, so a retry is not answered with the session the
+// failed attempt left.
 func (q QueuedStart) StartRequestID() string {
-	return "queued:" + q.ID
+	if q.StartTries == 0 {
+		return "queued:" + q.ID
+	}
+	return "queued:" + q.ID + ":" + strconv.Itoa(q.StartTries+1)
 }
 
 // QueuedStartCancelledByPerson is the reason of a start a person cancelled.

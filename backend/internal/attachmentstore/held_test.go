@@ -69,3 +69,36 @@ func TestHoldUploadsRefusesMissingOrBadInput(t *testing.T) {
 		t.Fatal("a bad upload id counts as present")
 	}
 }
+
+// ListHolds names each kept hold with when it was written; files outside a
+// hold's folder are not holds.
+func TestListHoldsNamesEachHold(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	s := New(dataDir)
+	if holds, err := s.ListHolds(); err != nil || len(holds) != 0 {
+		t.Fatalf("no holds yet: %v, %v", holds, err)
+	}
+	upload, _, err := s.Upload(ctx, strings.NewReader("file bytes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hold := range []string{"qs-1", "qs-2"} {
+		if err := s.HoldUploads(ctx, hold, []string{upload}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, heldDir, "stray"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	holds, err := s.ListHolds()
+	if err != nil || len(holds) != 2 || holds["qs-1"].IsZero() || holds["qs-2"].IsZero() {
+		t.Fatalf("holds = %v, err = %v", holds, err)
+	}
+	if err := s.ReleaseHold("qs-1"); err != nil {
+		t.Fatal(err)
+	}
+	if holds, _ := s.ListHolds(); len(holds) != 1 {
+		t.Fatalf("after release: %v", holds)
+	}
+}

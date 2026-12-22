@@ -7881,5 +7881,6 @@
 	"queuedStart.cancel": "Abbrechen",
 	"queuedStart.dismiss": "Ausblenden",
 	"queuedStart.ended.cancelled": "Abgebrochen: {{reason}}",
-	"queuedStart.ended.notStarted": "Nicht gestartet: {{reason}}"
+	"queuedStart.ended.notStarted": "Nicht gestartet: {{reason}}",
+	"queuedStart.delayed": "Wartet länger: {{reason}}"
 }

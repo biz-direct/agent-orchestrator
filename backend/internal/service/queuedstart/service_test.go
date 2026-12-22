@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +26,8 @@ type fakeStore struct {
 	sessions map[string]domain.SessionRecord // by client request id
 	// onUpdate runs before each update is applied, to race a writer in.
 	onUpdate func(q domain.QueuedStart)
+	// beforeInsert runs before each insert, to race an identical request in.
+	beforeInsert func()
 }
 
 func newFakeStore() *fakeStore {
@@ -32,8 +35,17 @@ func newFakeStore() *fakeStore {
 }
 
 func (f *fakeStore) InsertQueuedStart(_ context.Context, q domain.QueuedStart, request []byte) error {
+	if hook := f.beforeInsert; hook != nil {
+		f.beforeInsert = nil
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	for _, row := range f.rows {
+		if q.ClientRequestID != "" && row.ClientRequestID == q.ClientRequestID {
+			return errors.New("UNIQUE constraint failed: queued_starts.client_request_id")
+		}
+	}
 	q.Revision = 1
 	f.rows[q.ID] = q
 	f.requests[q.ID] = slices.Clone(request)
@@ -154,7 +166,16 @@ type fakeStarter struct {
 	startErr error
 	// beforePreview runs inside Preview, to race a cancel in.
 	beforePreview func(q domain.QueuedStart)
-	starts        []string
+	// start, when set, makes each start instead of the default.
+	start       func(q domain.QueuedStart) (domain.SessionID, error)
+	starts      []string
+	pipelineErr error
+	pipelines   []domain.SessionID
+}
+
+func (f *fakeStarter) RecordPipeline(_ context.Context, _ domain.QueuedStart, _ []byte, session domain.SessionID) error {
+	f.pipelines = append(f.pipelines, session)
+	return f.pipelineErr
 }
 
 func (f *fakeStarter) Preview(_ context.Context, q domain.QueuedStart, _ []byte) (domain.RoutePreviewResult, error) {
@@ -166,6 +187,9 @@ func (f *fakeStarter) Preview(_ context.Context, q domain.QueuedStart, _ []byte)
 
 func (f *fakeStarter) Start(_ context.Context, q domain.QueuedStart, _ []byte) (domain.SessionID, error) {
 	f.starts = append(f.starts, q.StartRequestID())
+	if f.start != nil {
+		return f.start(q)
+	}
 	if f.startErr != nil {
 		return "", f.startErr
 	}
@@ -190,7 +214,12 @@ type fakeFiles struct {
 	holdErr error
 	present bool
 	held    map[string]bool
+	// holds is what ListHolds names, with when each was written.
+	holds    map[string]time.Time
+	released []string
 }
+
+func (f *fakeFiles) ListHolds() (map[string]time.Time, error) { return maps.Clone(f.holds), nil }
 
 func (f *fakeFiles) HoldUploads(_ context.Context, hold string, _ []string) error {
 	if f.holdErr != nil {
@@ -203,6 +232,8 @@ func (f *fakeFiles) RestoreHeldUploads(context.Context, string, []string) error 
 func (f *fakeFiles) HeldUploadsPresent(string, []string) bool                   { return f.present }
 func (f *fakeFiles) ReleaseHold(hold string) error {
 	delete(f.held, hold)
+	delete(f.holds, hold)
+	f.released = append(f.released, hold)
 	return nil
 }
 
@@ -650,5 +681,247 @@ func TestSweepNotifiesAFailureWithNoParent(t *testing.T) {
 	h.sweepAt(t, h.now.Add(time.Hour))
 	if len(h.notified) != 1 {
 		t.Fatalf("notified again: %d", len(h.notified))
+	}
+}
+
+// claim puts q in the state a crash leaves it in: being started.
+func (h *harness) claim(t *testing.T, q domain.QueuedStart) domain.QueuedStart {
+	t.Helper()
+	claimed := rules.Claim(q, h.now)
+	if ok, _ := h.store.UpdateQueuedStart(context.Background(), claimed, q.Revision); !ok {
+		t.Fatal("claim")
+	}
+	return h.store.row(t, q.ID)
+}
+
+// S1: a start that failed after its session row existed is tried again under
+// a fresh request id, so the retry is not answered with the dead session.
+func TestSweepRetriesAFailedStartUnderAFreshRequestID(t *testing.T) {
+	h := newHarness(t)
+	q := h.queue(t, domain.QueuedStart{}, nil)
+	h.starter.start = func(q domain.QueuedStart) (domain.SessionID, error) {
+		h.store.mu.Lock()
+		defer h.store.mu.Unlock()
+		id := domain.SessionID("w-" + q.StartRequestID())
+		if q.StartTries == 0 {
+			// The first attempt's row is left failed, never committed.
+			h.store.sessions[q.StartRequestID()] = domain.SessionRecord{ID: id, IsTerminated: true, ProvisionState: domain.SessionProvisionFailed}
+			return "", apierr.Internal("SPAWN_INTERNAL", "the agent did not start")
+		}
+		h.store.sessions[q.StartRequestID()] = domain.SessionRecord{ID: id, ClientRequestCommitted: true}
+		return id, nil
+	}
+	h.sweepAt(t, q.NextCheckAt)
+	if got := h.store.row(t, q.ID); got.State != domain.QueuedStartQueued || got.StartTries != 1 {
+		t.Fatalf("after the failed attempt: %+v", got)
+	}
+	h.sweepAt(t, h.now.Add(rules.StartRetry+rules.Stagger))
+	got := h.store.row(t, q.ID)
+	want := []string{"queued:" + q.ID, "queued:" + q.ID + ":2"}
+	if !slices.Equal(h.starter.starts, want) {
+		t.Fatalf("starts = %v, want %v", h.starter.starts, want)
+	}
+	if got.State != domain.QueuedStartStarted || got.SessionID != domain.SessionID("w-queued:"+q.ID+":2") {
+		t.Fatalf("row = %+v", got)
+	}
+	if len(h.notified) != 1 || h.notified[0].Session.ID != got.SessionID {
+		t.Fatalf("notified = %+v", h.notified)
+	}
+}
+
+// S1: a start a crash left half-made is settled by the session its request id
+// names: one that runs or is still being set up started; one that failed is
+// tried again under a fresh id, then fails with why; one that ended before
+// its start was confirmed fails at once.
+func TestSweepSettlesACrashMidProvisioning(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rec     domain.SessionRecord
+		state   domain.QueuedStartState
+		tries   int
+		started bool
+	}{
+		{name: "still provisioning", rec: domain.SessionRecord{ID: "w-1", ProvisionState: domain.SessionProvisionProvisioning}, state: domain.QueuedStartStarted, started: true},
+		{name: "running, not yet committed", rec: domain.SessionRecord{ID: "w-1"}, state: domain.QueuedStartStarted, started: true},
+		{name: "provisioning failed", rec: domain.SessionRecord{ID: "w-1", ProvisionState: domain.SessionProvisionFailed}, state: domain.QueuedStartQueued, tries: 1},
+		{name: "rolled back and terminated", rec: domain.SessionRecord{ID: "w-1", IsTerminated: true}, state: domain.QueuedStartQueued, tries: 1},
+		{name: "committed, then ended", rec: domain.SessionRecord{ID: "w-1", IsTerminated: true, ClientRequestCommitted: true}, state: domain.QueuedStartFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			q := h.claim(t, h.queue(t, domain.QueuedStart{}, nil))
+			h.store.sessions[q.StartRequestID()] = tc.rec
+			h.sweepAt(t, h.now)
+			got := h.store.row(t, q.ID)
+			if got.State != tc.state || got.StartTries != tc.tries || len(h.starter.starts) != 0 {
+				t.Fatalf("row = %+v, starts = %v", got, h.starter.starts)
+			}
+			if tc.started != (got.SessionID == "w-1") {
+				t.Fatalf("session = %q", got.SessionID)
+			}
+			if tc.state == domain.QueuedStartFailed && (len(h.notified) != 1 || h.notified[0].Start.Reason != rules.DeadReason(tc.rec)) {
+				t.Fatalf("notified = %+v", h.notified)
+			}
+			if tc.state == domain.QueuedStartQueued {
+				if next := got.StartRequestID(); next != "queued:"+q.ID+":2" {
+					t.Fatalf("next attempt id = %s", next)
+				}
+			}
+		})
+	}
+	t.Run("a second dead attempt fails it, with the reason and a notification", func(t *testing.T) {
+		h := newHarness(t)
+		q := h.claim(t, h.queue(t, domain.QueuedStart{}, nil))
+		dead := domain.SessionRecord{ID: "w-1", IsTerminated: true, ProvisionState: domain.SessionProvisionFailed}
+		h.store.sessions[q.StartRequestID()] = dead
+		h.sweepAt(t, h.now)
+		retried := h.claim(t, h.store.row(t, q.ID))
+		h.store.sessions[retried.StartRequestID()] = domain.SessionRecord{ID: "w-2", IsTerminated: true}
+		h.sweepAt(t, h.now)
+		got := h.store.row(t, q.ID)
+		if got.State != domain.QueuedStartFailed || len(h.notified) != 1 || h.notified[0].Start.Reason != rules.DeadReason(domain.SessionRecord{ID: "w-2"}) {
+			t.Fatalf("row = %+v, notified = %+v", got, h.notified)
+		}
+	})
+}
+
+// S1: a start whose spawn answered with a session that already ended is not
+// reported as started.
+func TestSweepDoesNotReportADeadSessionAsStarted(t *testing.T) {
+	h := newHarness(t)
+	q := h.queue(t, domain.QueuedStart{}, nil)
+	h.starter.start = func(q domain.QueuedStart) (domain.SessionID, error) {
+		h.store.mu.Lock()
+		defer h.store.mu.Unlock()
+		h.store.sessions[q.StartRequestID()] = domain.SessionRecord{ID: "w-gone", IsTerminated: true, ClientRequestCommitted: true}
+		return "w-gone", nil
+	}
+	h.sweepAt(t, q.NextCheckAt)
+	if got := h.store.row(t, q.ID); got.State != domain.QueuedStartFailed || got.SessionID != "" {
+		t.Fatalf("row = %+v", got)
+	}
+}
+
+// S2: the workflow is recorded on the path that settles a crash, as on a
+// normal start; one that cannot be recorded is told to the user and to the
+// session that asked.
+func TestStartedRecordsTheWorkflowAndTellsWhenItCannot(t *testing.T) {
+	t.Run("settled after a crash", func(t *testing.T) {
+		h := newHarness(t)
+		q := h.claim(t, h.queue(t, domain.QueuedStart{}, nil))
+		h.store.sessions[q.StartRequestID()] = domain.SessionRecord{ID: "w-made", ClientRequestCommitted: true}
+		h.sweepAt(t, h.now)
+		if !slices.Equal(h.starter.pipelines, []domain.SessionID{"w-made"}) {
+			t.Fatalf("pipelines = %v", h.starter.pipelines)
+		}
+	})
+	t.Run("recording fails", func(t *testing.T) {
+		h := newHarness(t)
+		h.starter.pipelineErr = apierr.Internal("PIPELINE_INTENT_FAILED", "Failed to record the task's pipeline selection")
+		q := h.queue(t, domain.QueuedStart{ParentSessionID: "orch-1"}, nil)
+		h.sweepAt(t, q.NextCheckAt)
+		got := h.store.row(t, q.ID)
+		if got.State != domain.QueuedStartStarted {
+			t.Fatalf("row = %+v", got)
+		}
+		if len(h.notified) != 1 || h.notified[0].PipelineError != "Failed to record the task's pipeline selection" {
+			t.Fatalf("notified = %+v", h.notified)
+		}
+		if len(h.told) != 1 || !strings.Contains(h.told[0].text, "workflow could not be recorded") {
+			t.Fatalf("told = %+v", h.told)
+		}
+	})
+}
+
+// S3: a request id names its queued start, and another request under it is
+// refused; two identical requests racing at the insert get one queued start.
+func TestQueueAnswersTheSameRequestOnce(t *testing.T) {
+	h := newHarness(t)
+	q := h.queue(t, domain.QueuedStart{ClientRequestID: "req-1", ClientRequestHash: "h1"}, nil)
+	got, found, err := h.svc.ForClientRequest(context.Background(), "req-1", "h1")
+	if err != nil || !found || got.ID != q.ID {
+		t.Fatalf("ForClientRequest = %+v, %v, %v", got, found, err)
+	}
+	if _, _, err := h.svc.ForClientRequest(context.Background(), "req-1", "other"); apiCode(err) != "CLIENT_REQUEST_CONFLICT" {
+		t.Fatalf("another request under the id: err = %v", err)
+	}
+	if _, found, _ := h.svc.ForClientRequest(context.Background(), "", ""); found {
+		t.Fatal("an empty id matched")
+	}
+
+	race := newHarness(t)
+	var first domain.QueuedStart
+	race.store.beforeInsert = func() {
+		first = race.queue(t, domain.QueuedStart{ClientRequestID: "req-2", ClientRequestHash: "h2"}, nil)
+	}
+	second, err := race.svc.Queue(context.Background(), QueueInput{
+		Start:   domain.QueuedStart{ProjectID: "proj", ClientRequestID: "req-2", ClientRequestHash: "h2", Uploads: []string{"up-1"}},
+		Request: []byte(`{}`), Decision: usedUp(nil),
+	})
+	if err != nil || second.ID != first.ID {
+		t.Fatalf("racing request: %+v, %v; first %s", second, err, first.ID)
+	}
+	if active, _ := race.store.ListActiveQueuedStarts(context.Background()); len(active) != 1 {
+		t.Fatalf("active = %+v", active)
+	}
+	if len(race.files.held) != 0 {
+		t.Fatalf("the losing request kept its files: %v", race.files.held)
+	}
+}
+
+// S4: a look that cannot ask Smart Routing is logged and tried again; after
+// three in a row the row says why, and a look that works clears it.
+func TestSweepShowsWhyAfterRepeatedPreviewFailures(t *testing.T) {
+	h := newHarness(t)
+	q := h.queue(t, domain.QueuedStart{}, nil)
+	failing := true
+	h.starter.preview = func(domain.QueuedStart) (domain.RoutePreviewResult, error) {
+		if failing {
+			return domain.RoutePreviewResult{}, errors.New("agent catalog unavailable")
+		}
+		return usedUp(nil), nil
+	}
+	at := q.NextCheckAt
+	for i := 1; i <= rules.LookFailuresShown; i++ {
+		h.sweepAt(t, at)
+		got := h.store.row(t, q.ID)
+		shown := strings.Contains(got.Reason, "agent catalog unavailable")
+		if got.LookFailures != i || shown != (i == rules.LookFailuresShown) || !got.NextCheckAt.Equal(at.Add(rules.StartRetry)) {
+			t.Fatalf("after %d failures: %+v", i, got)
+		}
+		at = got.NextCheckAt
+	}
+	failing = false
+	h.sweepAt(t, at)
+	if got := h.store.row(t, q.ID); got.LookFailures != 0 || got.Reason != rules.Waiting(nil) {
+		t.Fatalf("after a look that worked: %+v", got)
+	}
+}
+
+// S5: at startup, kept files no active queued start names are removed; those
+// of an active one, and fresh ones that may be a start being queued, stay.
+func TestReleaseOrphanHolds(t *testing.T) {
+	h := newHarness(t)
+	q := h.queue(t, domain.QueuedStart{Uploads: []string{"up-1"}}, nil)
+	old := h.now.Add(-time.Hour)
+	ended := h.queue(t, domain.QueuedStart{Uploads: []string{"up-2"}}, nil)
+	if ok, _ := h.store.UpdateQueuedStart(context.Background(), rules.End(ended, domain.QueuedStartFailed, "x", h.now), ended.Revision); !ok {
+		t.Fatal("end")
+	}
+	h.files.holds = map[string]time.Time{
+		q.ID:         old,
+		ended.ID:     old,
+		"qs-orphan":  old,
+		"qs-queuing": h.now.Add(-time.Minute),
+	}
+	if err := h.svc.ReleaseOrphanHolds(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	released := slices.Sorted(slices.Values(h.files.released))
+	if want := slices.Sorted(slices.Values([]string{ended.ID, "qs-orphan"})); !slices.Equal(released, want) {
+		t.Fatalf("released = %v, want %v", released, want)
+	}
+	if _, kept := h.files.holds[q.ID]; !kept {
+		t.Fatal("an active queued start's files were removed")
 	}
 }

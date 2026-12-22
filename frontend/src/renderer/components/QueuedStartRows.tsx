@@ -10,6 +10,8 @@ import { queuedStartWhen, type QueuedStart } from "./TaskComposer";
 
 /** How often the list is read while a start waits; the daemon decides when it starts. */
 const QUEUED_STARTS_POLL_MS = 30_000;
+/** Failed looks in a row after which a waiting start shows why (rules.LookFailuresShown). */
+const LOOK_FAILURES_SHOWN = 3;
 
 /** Every local project's queued starts, read once and shared by the project rows. */
 export function useQueuedStarts() {
@@ -56,8 +58,10 @@ export function QueuedStartRows({ projectId, className }: { projectId: string; c
 			{starts.map((start) => {
 				const waiting = start.state === "queued" || start.state === "starting";
 				const name = start.displayName || t("queuedStart.untitled");
+				const delayed = start.state === "queued" && (start.lookFailures ?? 0) >= LOOK_FAILURES_SHOWN && Boolean(start.reason);
 				const detail = waiting
-					? start.state === "starting" ? t("queuedStart.starting") : queuedStartWhen(t, start.resetsAt)
+					? start.state === "starting" ? t("queuedStart.starting")
+						: delayed ? t("queuedStart.delayed", { reason: start.reason ?? "" }) : queuedStartWhen(t, start.resetsAt)
 					: start.state === "cancelled"
 						? t("queuedStart.ended.cancelled", { reason: start.reason ?? "" })
 						: t("queuedStart.ended.notStarted", { reason: start.reason ?? "" });

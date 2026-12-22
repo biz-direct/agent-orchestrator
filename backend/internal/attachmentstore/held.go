@@ -123,6 +123,39 @@ func (s *Store) ReleaseHold(hold string) error {
 	return nil
 }
 
+// ListHolds names every hold kept, with when its folder was last written.
+func (s *Store) ListHolds() (map[string]time.Time, error) {
+	dataRoot, err := s.openDataRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dataRoot.Close() }()
+	dir, err := dataRoot.Open(heldDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]time.Time{}, nil
+	}
+	if err != nil {
+		return nil, errors.Errorf("open attachment holds: %w", err)
+	}
+	defer func() { _ = dir.Close() }()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return nil, errors.Errorf("list attachment holds: %w", err)
+	}
+	holds := make(map[string]time.Time, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() || !holdIDShape.MatchString(entry.Name()) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		holds[entry.Name()] = info.ModTime()
+	}
+	return holds, nil
+}
+
 func (s *Store) openDataRoot() (*os.Root, error) {
 	if s.dataDir == "" {
 		return nil, errors.New("attachment data directory is empty")

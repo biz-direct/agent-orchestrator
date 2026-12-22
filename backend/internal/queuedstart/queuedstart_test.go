@@ -128,3 +128,64 @@ func TestStaggerIsShared(t *testing.T) {
 		t.Fatalf("Stagger = %v, limitrecovery.Stagger = %v", Stagger, limitrecovery.Stagger)
 	}
 }
+
+func TestAttemptOf(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		rec   domain.SessionRecord
+		found bool
+		want  Attempt
+	}{
+		{name: "no session", want: NotMade},
+		{name: "running", rec: domain.SessionRecord{ClientRequestCommitted: true}, found: true, want: Made},
+		{name: "still provisioning", rec: domain.SessionRecord{ProvisionState: domain.SessionProvisionProvisioning}, found: true, want: Made},
+		{name: "launched, commit lost to a crash", rec: domain.SessionRecord{}, found: true, want: Made},
+		{name: "provisioning failed", rec: domain.SessionRecord{ProvisionState: domain.SessionProvisionFailed}, found: true, want: Dead},
+		{name: "terminated", rec: domain.SessionRecord{IsTerminated: true}, found: true, want: Dead},
+		{name: "committed, then ended", rec: domain.SessionRecord{IsTerminated: true, ClientRequestCommitted: true}, found: true, want: Dead},
+	} {
+		if got := AttemptOf(tc.rec, tc.found); got != tc.want {
+			t.Errorf("%s: AttemptOf = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestStartRequestIDChangesWithEachAttempt(t *testing.T) {
+	q := domain.QueuedStart{ID: "qs-1"}
+	if got := q.StartRequestID(); got != "queued:qs-1" {
+		t.Fatalf("first attempt = %s", got)
+	}
+	q = StartFailed(q, "busy", true, t0)
+	if got := q.StartRequestID(); got != "queued:qs-1:2" {
+		t.Fatalf("second attempt = %s", got)
+	}
+}
+
+func TestLookFailedShowsWhyAfterSomeAndLookedClearsIt(t *testing.T) {
+	q := New(domain.QueuedStart{ID: "qs-1"}, nil, t0)
+	for i := 1; i < LookFailuresShown; i++ {
+		q = LookFailed(q, "catalog down", t0)
+		if q.Reason != Waiting(nil) {
+			t.Fatalf("after %d: reason = %q", i, q.Reason)
+		}
+	}
+	q = LookFailed(q, "catalog down", t0)
+	if q.Reason == Waiting(nil) || !q.NextCheckAt.Equal(t0.Add(StartRetry)) {
+		t.Fatalf("after %d: %+v", LookFailuresShown, q)
+	}
+	if q = Looked(q); q.LookFailures != 0 || q.Reason != Waiting(nil) {
+		t.Fatalf("Looked = %+v", q)
+	}
+}
+
+func TestOrphanHold(t *testing.T) {
+	if OrphanHold(true, t0.Add(-time.Hour), t0) {
+		t.Fatal("an active start's files are orphaned")
+	}
+	if OrphanHold(false, t0.Add(-OrphanHoldAge+time.Second), t0) {
+		t.Fatal("fresh files may be a start being queued")
+	}
+	if !OrphanHold(false, t0.Add(-OrphanHoldAge), t0) {
+		t.Fatal("old files no start keeps stay")
+	}
+}

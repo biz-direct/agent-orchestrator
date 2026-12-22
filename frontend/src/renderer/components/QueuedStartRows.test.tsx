@@ -27,6 +27,7 @@ describe("QueuedStartRows", () => {
 			start({ id: "qs-room", displayName: "Write docs", state: "queued" }),
 			start({ id: "qs-failed", displayName: "Old task", state: "failed", reason: "its project was archived" }),
 			start({ id: "qs-other", displayName: "Elsewhere", state: "queued", projectId: "proj-2" }),
+			start({ id: "qs-slow", displayName: "Slow look", state: "queued", lookFailures: 3, reason: "Smart Routing could not be asked whether an account has room (catalog down); it keeps trying" }),
 		] } });
 		mocks.post.mockResolvedValue({ data: {} });
 		mocks.del.mockResolvedValue({ data: undefined });
@@ -36,10 +37,11 @@ describe("QueuedStartRows", () => {
 		render(<Wrap><QueuedStartRows projectId="proj-1" /></Wrap>);
 		const list = await screen.findByRole("list", { name: "Queued tasks" });
 		const rows = within(list).getAllByRole("listitem");
-		expect(rows).toHaveLength(3);
+		expect(rows).toHaveLength(4);
 		expect(rows[0]).toHaveTextContent(/^Fix login · Starts at .+Cancel$/);
 		expect(rows[1]).toHaveTextContent("Write docs · Starts when an account has room");
 		expect(rows[2]).toHaveTextContent("Old task · Not started: its project was archived");
+		expect(rows[3]).toHaveTextContent("Slow look · Waiting longer: Smart Routing could not be asked whether an account has room (catalog down); it keeps trying");
 		expect(screen.queryByText("Elsewhere")).not.toBeInTheDocument();
 	});
 

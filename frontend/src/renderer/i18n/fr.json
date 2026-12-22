@@ -8121,5 +8121,6 @@
 	"queuedStart.cancel": "Annuler",
 	"queuedStart.dismiss": "Masquer",
 	"queuedStart.ended.cancelled": "Annulée : {{reason}}",
-	"queuedStart.ended.notStarted": "Non démarrée : {{reason}}"
+	"queuedStart.ended.notStarted": "Non démarrée : {{reason}}",
+	"queuedStart.delayed": "Attend plus longtemps : {{reason}}"
 }

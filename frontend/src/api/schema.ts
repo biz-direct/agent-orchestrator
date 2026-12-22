@@ -13242,7 +13242,9 @@ export interface components {
             url: string;
         };
         QueuedStart: {
+            callerSessionId?: string;
             category?: string;
+            clientRequestHash?: string;
             clientRequestId?: string;
             /** Format: date-time */
             createdAt: string;
@@ -13253,6 +13255,7 @@ export interface components {
             id: string;
             issueId?: string;
             kind: string;
+            lookFailures?: number;
             /** Format: date-time */
             nextCheckAt: string;
             parentEnded?: boolean;
