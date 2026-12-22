@@ -26,7 +26,8 @@ func serverAccountBy(id string, used float64, isDefault bool, skew time.Duration
 		CodexAccountView: CodexAccountView{ID: id, Name: "Name " + id, Email: id + "@example.test", SignedIn: true, Default: isDefault, Kind: domain.AgentAccountKindSubscription}}
 	if used >= 0 {
 		serverNow := time.Now().Add(skew)
-		resets := serverNow.Add(30 * time.Hour)
+		// The provider's reset is absolute: the server's clock does not move it.
+		resets := time.Now().Add(30 * time.Hour).Truncate(time.Second)
 		fetched := serverNow.Add(-time.Minute)
 		if skew != 0 {
 			fetched = serverNow
@@ -264,6 +265,13 @@ func TestRemoteSpawnCorrectsTheServersClock(t *testing.T) {
 			if id, _ := spawnedAccount(t, host, 0); id != "spare" || rs.Account == nil || rs.Account.Source != SpawnAccountMostUsage ||
 				rs.Account.RemainingPercent == nil || *rs.Account.RemainingPercent != 60 {
 				t.Fatalf("accountId=%q account=%+v, want spare with 60%% left", id, rs.Account)
+			}
+			// The reset shown is the provider's, uncorrected by the server's clock.
+			host.mu.Lock()
+			want := *host.savedAccounts.rows[1].Limits.Windows[0].ResetsAt
+			host.mu.Unlock()
+			if rs.Account.ResetsAt == nil || !rs.Account.ResetsAt.Equal(want) {
+				t.Fatalf("resets at %v, want the provider's %v", rs.Account.ResetsAt, want)
 			}
 			// Named explicitly, the used-up default is refused, not taken as unknown.
 			_, err = svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: "codex", Account: "work", AccountUsage: domain.AccountUsageGuard})

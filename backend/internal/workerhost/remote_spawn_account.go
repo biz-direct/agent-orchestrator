@@ -389,18 +389,16 @@ func serverLimits(p domain.AgentAccountProvider, limits *domain.AgentAccountLimi
 	}
 	out.Windows = make([]domain.AgentAccountLimitWindow, len(limits.Windows))
 	for i, w := range limits.Windows {
+		// Reset times are the provider's own absolute times (Claude's
+		// resets_at, Codex's resetsAt), not the server's clock: they stay.
 		w.Scope = serverWindowScope(p, w)
-		if w.ResetsAt != nil {
-			resets := clock.local(*w.ResetsAt)
-			w.ResetsAt = &resets
-		}
 		out.Windows[i] = w
 	}
 	return &out
 }
 
-// serverClock turns times a server wrote by its own clock into this
-// computer's: a server clock a second ahead would otherwise make every fresh
+// serverClock turns times a server stamped by its own clock (a reading's
+// FetchedAt) into this computer's: a server clock a second ahead would otherwise make every fresh
 // reading look as if it came from the future (unknown usage), and one minutes
 // behind would make it look stale, leaving the server's default to win even
 // at 0%.
