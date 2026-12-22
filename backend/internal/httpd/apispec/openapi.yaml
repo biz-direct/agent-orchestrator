@@ -31972,6 +31972,16 @@ components:
       type: object
     ControllersRestoreSessionRequest:
       properties:
+        accountId:
+          description: Subscription account to restore on, for a session on this computer;
+            empty keeps the session's own.
+          maxLength: 128
+          type: string
+        allowExhaustedAccount:
+          description: Restore even when the session's account has no usage left in
+            a window that applies to its model. Without it such a restore is refused
+            with 409 AGENT_ACCOUNT_USAGE_EXHAUSTED before the agent starts.
+          type: boolean
         effort:
           description: Reasoning effort to restore on; empty keeps the saved one when
             the model offers it. Control characters are removed and surrounding whitespace
@@ -34241,6 +34251,11 @@ components:
           - tau
           - fake
           type: string
+        allowExhaustedAccount:
+          description: Start even when the account has no usage left in a window that
+            applies to the model. Without it such a start is refused with 409 AGENT_ACCOUNT_USAGE_EXHAUSTED
+            before anything starts.
+          type: boolean
         approvalMode:
           enum:
           - default
@@ -34312,6 +34327,8 @@ components:
       type: object
     DelegateTaskResponse:
       properties:
+        account:
+          $ref: '#/components/schemas/WorkerhostSpawnAccount'
         ok:
           type: boolean
         orchestratorId:
@@ -36596,6 +36613,7 @@ components:
           - review_completed
           - review_changes_requested
           - browser_approval
+          - account_usage_exhausted
           type: string
       required:
       - id
@@ -42564,6 +42582,11 @@ components:
         accountId:
           maxLength: 128
           type: string
+        allowExhaustedAccount:
+          description: Start even when the account has no usage left in a window that
+            applies to the model. Without it such a start is refused with 409 AGENT_ACCOUNT_USAGE_EXHAUSTED
+            before anything starts.
+          type: boolean
         approvalMode:
           enum:
           - default
@@ -42708,6 +42731,8 @@ components:
       type: object
     SpawnSessionResponse:
       properties:
+        account:
+          $ref: '#/components/schemas/WorkerhostSpawnAccount'
         pipeline:
           $ref: '#/components/schemas/PipelineIntentView'
         placement:
@@ -44527,6 +44552,8 @@ components:
           type: string
         orgName:
           type: string
+        plan:
+          type: string
         signedIn:
           type: boolean
       required:
@@ -44757,6 +44784,39 @@ components:
       required:
       - default
       - projects
+      type: object
+    WorkerhostSpawnAccount:
+      properties:
+        accountId:
+          type: string
+        accountName:
+          type: string
+        liveWorkers:
+          type: integer
+        remainingPercent:
+          type:
+          - "null"
+          - number
+        resetsAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        server:
+          type: string
+        source:
+          enum:
+          - requested
+          - most_usage
+          - server_default
+          - unchecked
+          type: string
+        window:
+          type: string
+      required:
+      - server
+      - source
+      - liveWorkers
       type: object
     WorkspaceBranchResponse:
       properties:

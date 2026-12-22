@@ -10683,6 +10683,10 @@ export interface components {
             ok: boolean;
         };
         ControllersRestoreSessionRequest: {
+            /** @description Subscription account to restore on, for a session on this computer; empty keeps the session's own. */
+            accountId?: string;
+            /** @description Restore even when the session's account has no usage left in a window that applies to its model. Without it such a restore is refused with 409 AGENT_ACCOUNT_USAGE_EXHAUSTED before the agent starts. */
+            allowExhaustedAccount?: boolean;
             /** @description Reasoning effort to restore on; empty keeps the saved one when the model offers it. Control characters are removed and surrounding whitespace trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG. */
             effort?: string;
             /** @description Model to restore on; empty keeps the saved one. Control characters are removed and surrounding whitespace trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG. */
@@ -11520,6 +11524,8 @@ export interface components {
             accountId?: string;
             /** @enum {string} */
             agent?: "claude-code" | "codex" | "aider" | "opencode" | "opencode-v2" | "grok" | "droid" | "amp" | "agy" | "crush" | "cursor" | "qwen" | "gemini" | "copilot" | "goose" | "auggie" | "continue" | "devin" | "cline" | "kimi" | "muse" | "kiro" | "kilocode" | "vibe" | "pi" | "kimchi" | "omp" | "fx" | "prime-agent" | "autohand" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "mastra-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "open-interpreter" | "tau" | "fake";
+            /** @description Start even when the account has no usage left in a window that applies to the model. Without it such a start is refused with 409 AGENT_ACCOUNT_USAGE_EXHAUSTED before anything starts. */
+            allowExhaustedAccount?: boolean;
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             attachments?: components["schemas"]["AttachmentInput"][];
@@ -11544,6 +11550,7 @@ export interface components {
             workerHost?: string;
         };
         DelegateTaskResponse: {
+            account?: components["schemas"]["WorkerhostSpawnAccount"];
             ok: boolean;
             orchestratorId?: string;
             pipeline?: components["schemas"]["PipelineIntentView"];
@@ -12413,7 +12420,7 @@ export interface components {
             target: components["schemas"]["NotificationTarget"];
             title: string;
             /** @enum {string} */
-            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "browser_approval";
+            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "browser_approval" | "account_usage_exhausted";
         };
         NotificationTarget: {
             /** @enum {string} */
@@ -14759,6 +14766,8 @@ export interface components {
         };
         SpawnSessionRequest: {
             accountId?: string;
+            /** @description Start even when the account has no usage left in a window that applies to the model. Without it such a start is refused with 409 AGENT_ACCOUNT_USAGE_EXHAUSTED before anything starts. */
+            allowExhaustedAccount?: boolean;
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             async?: boolean;
@@ -14798,6 +14807,7 @@ export interface components {
             workerHost?: string;
         };
         SpawnSessionResponse: {
+            account?: components["schemas"]["WorkerhostSpawnAccount"];
             pipeline?: components["schemas"]["PipelineIntentView"];
             placement?: components["schemas"]["SpawnPlacement"];
             pressure?: components["schemas"]["SpawnPressure"];
@@ -15517,6 +15527,7 @@ export interface components {
             loggedIn?: boolean;
             name: string;
             orgName?: string;
+            plan?: string;
             signedIn: boolean;
         };
         WorkerHostProjectReset: {
@@ -15616,6 +15627,18 @@ export interface components {
             /** @description The servers of the global pool, when default is "pool". */
             defaultPool?: string[];
             projects: components["schemas"]["ProjectWorkerPlacement"][];
+        };
+        WorkerhostSpawnAccount: {
+            accountId?: string;
+            accountName?: string;
+            liveWorkers: number;
+            remainingPercent?: null | number;
+            /** Format: date-time */
+            resetsAt?: null | string;
+            server: string;
+            /** @enum {string} */
+            source: "requested" | "most_usage" | "server_default" | "unchecked";
+            window?: string;
         };
         WorkspaceBranchResponse: {
             checkedOut: boolean;

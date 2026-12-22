@@ -19,6 +19,10 @@ var ErrActivityProjectionContention = errors.New("activity projection contention
 // SpawnConfig is the request to start a new session: which project/issue, which
 // agent harness, and the branch/prompt the agent launches with.
 type SpawnConfig struct {
+	// AccountUsage says what a start on an account with no usage left in a
+	// window that applies to its model does. The zero value is for starts
+	// nobody waits on (automations): see domain.AccountUsageAuto.
+	AccountUsage    domain.AccountUsagePolicy
 	WorkerRouting   *WorkerRoutingInput
 	RoutingDecision *domain.RoutePreviewResult
 	OnRoutingPrompt func(domain.SessionRecord, domain.RoutingLogChoice, string)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/accountusage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -60,6 +61,9 @@ type RemoteSession struct {
 	// PoolChoice is how the server was picked, for a worker placed from a
 	// pool.
 	PoolChoice *domain.WorkerPoolChoice
+	// Account is the server account this computer chose for the worker;
+	// nil when the server used its own default.
+	Account *SpawnAccount
 }
 
 // sessionFacts are the fields of a host's session view this package reads.
@@ -449,6 +453,8 @@ func (s *Service) UpdateRemoteSession(ctx context.Context, sessionID, method, ac
 type RestoreInput struct {
 	Model  string
 	Effort string
+	// AccountUsage guards a restore on a server account with no usage left.
+	AccountUsage domain.AccountUsagePolicy
 }
 
 // RestoreRemoteSession brings a terminated remote worker back on the host it
@@ -468,6 +474,11 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 	if err := s.refuseRevival(ctx, c, host, worker); err != nil {
 		return RemoteSession{}, "", err
 	}
+	if in.AccountUsage == domain.AccountUsageGuard {
+		if err := s.checkServerRestoreAccount(ctx, c, host.Name, worker, in.Model); err != nil {
+			return RemoteSession{}, "", err
+		}
+	}
 	release, err := s.claimSlot(ctx, c, host, sessionID)
 	if err != nil {
 		return RemoteSession{}, "", err
@@ -478,6 +489,9 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		return RemoteSession{}, "", err
 	}
 	body := map[string]any{}
+	if in.AccountUsage != domain.AccountUsageGuard {
+		body["allowExhaustedAccount"] = true
+	}
 	if in.Model != "" {
 		body["model"] = in.Model
 	}
@@ -492,7 +506,7 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		if remoteSessionNotFound(err) {
 			return RemoteSession{}, "", goneRefusal(host, s.recordGone(ctx, worker))
 		}
-		return RemoteSession{}, "", forwardFailure(err)
+		return RemoteSession{}, "", serverRestoreUsageFailure(host.Name, forwardFailure(err))
 	}
 	worker = s.recordSnapshot(ctx, worker, restored.Session)
 	s.recount(ctx, c, host.Name, sessionID, !factsOf(restored.Session).IsTerminated)
@@ -590,6 +604,11 @@ type SpawnInput struct {
 	TerminateOnPRMerge *bool
 	FastMode           bool
 	AutoCompactWindow  string
+	// Account names a server account by id, name or email; empty lets this
+	// computer pick the one with the most usage left.
+	Account string
+	// AccountUsage says what a start on an account with no usage left does.
+	AccountUsage domain.AccountUsagePolicy
 }
 
 // SpawnRemoteSession starts a worker on the host. On first use for a project
@@ -618,6 +637,13 @@ func (s *Service) SpawnRemoteSession(ctx context.Context, in SpawnInput) (Remote
 func (s *Service) startWorker(ctx context.Context, c *client, host domain.WorkerHost, release func(string), choice *domain.WorkerPoolChoice, in SpawnInput, sending func()) (rs RemoteSession, retryable bool, err error) {
 	started := ""
 	defer func() { release(started) }()
+	// The account is chosen, and a start on one with no usage left refused,
+	// before anything is cloned or started on the server.
+	account, settleAccount, err := s.chooseServerAccount(ctx, c, host, in)
+	if err != nil {
+		return RemoteSession{}, true, err
+	}
+	defer func() { settleAccount(started) }()
 	remoteProjectID, err := s.ensureRemoteProject(ctx, c, host, in.LocalProjectID)
 	if err != nil {
 		return RemoteSession{}, true, err
@@ -652,6 +678,14 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 	if in.FastMode {
 		request["fastMode"] = true
 	}
+	if account != nil && account.ID != "" {
+		request["accountId"] = account.ID
+	}
+	// The caller chose to start on a used-up account: a server that checks
+	// usage itself must not refuse it again. An older server ignores the field.
+	if in.AccountUsage != domain.AccountUsageGuard {
+		request["allowExhaustedAccount"] = true
+	}
 	// A pipeline never runs on a server, so the host's default pipeline must not take the worker over.
 	request["pipeline"] = domain.PipelineSelection{Mode: domain.PipelineModeNormalWorker}
 	var spawned struct {
@@ -664,7 +698,7 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 		if translated, refusal := hostAccountRefusal(host.Name, in.Harness, err); translated {
 			return RemoteSession{}, true, refusal
 		}
-		return RemoteSession{}, refusedBeforeStart(err), forwardFailure(err)
+		return RemoteSession{}, refusedBeforeStart(err), serverUsageFailure(host.Name, forwardFailure(err))
 	}
 	facts := factsOf(spawned.Session)
 	if facts.ID == "" {
@@ -682,7 +716,9 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 	worker = s.recordSnapshot(ctx, worker, spawned.Session)
 	s.watchSession(host.Name, facts.ID)
 	s.recount(ctx, c, host.Name, facts.ID, !facts.IsTerminated)
-	return s.remoteSessionOf(worker, host), false, nil
+	rs = s.remoteSessionOf(worker, host)
+	rs.Account = account
+	return rs, false, nil
 }
 
 // refusedBeforeStart reports a session request the server answered with a
@@ -700,7 +736,9 @@ func refusedBeforeStart(err error) bool {
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests:
 		return true
 	case http.StatusConflict:
-		return remote.Code == "WORKSPACE_CREATE_FAILED" || remote.Code == "WORKSPACE_PROVISION_FAILED"
+		// The server's own refusal for an account with no usage left comes
+		// before anything starts there; another pool server may have room.
+		return remote.Code == "WORKSPACE_CREATE_FAILED" || remote.Code == "WORKSPACE_PROVISION_FAILED" || remote.Code == accountusage.Code
 	}
 	return false
 }

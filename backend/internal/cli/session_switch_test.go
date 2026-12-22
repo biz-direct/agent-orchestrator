@@ -441,6 +441,24 @@ func TestSessionRestoreWithModelRefusesLiveSession(t *testing.T) {
 	}
 }
 
+// Account flags on a running session name those flags and what moves a
+// running session, not the --model and --effort usage.
+func TestSessionRestoreWithAccountFlagsRefusesLiveSession(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, calls := switchCommandServer(t, 0, "")
+	writeRunFileFor(t, cfg, srv)
+	for _, flags := range [][]string{{"--account", "spare"}, {"--allow-exhausted-account"}} {
+		_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"session", "restore", "demo-1"}, flags...)...)
+		if err == nil || !strings.Contains(err.Error(), "session demo-1 is running: --account and --allow-exhausted-account apply only when restoring a stopped session") ||
+			!strings.Contains(err.Error(), "ao account switch demo-1 <account-id>") || strings.Contains(err.Error(), "--model") {
+			t.Fatalf("%v: err = %v", flags, err)
+		}
+	}
+	if len(calls.restores) != 0 {
+		t.Fatalf("restores = %v", calls.restores)
+	}
+}
+
 func TestSessionSwitchToOwnAgentWithoutPicksDoesNotRestore(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv, calls := switchCommandServer(t, 0, "")

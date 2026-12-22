@@ -796,8 +796,14 @@ type SpawnSessionRequest struct {
 	// Effort is the optional reasoning level for the selected model.
 	Effort string `json:"effort,omitempty" maxLength:"32"`
 	// AccountID is the subscription account the agent starts on. Empty uses the
-	// provider's default account.
+	// provider's default account. With workerHost naming a server, it names one
+	// of the server's accounts by id, name or email; empty there picks the
+	// server account with the most usage left.
 	AccountID string `json:"accountId,omitempty" maxLength:"128"`
+	// AllowExhaustedAccount starts even when the account has no usage left in
+	// a window that applies to the model. Without it such a start is refused
+	// with 409 AGENT_ACCOUNT_USAGE_EXHAUSTED before anything starts.
+	AllowExhaustedAccount bool `json:"allowExhaustedAccount,omitempty" description:"Start even when the account has no usage left in a window that applies to the model. Without it such a start is refused with 409 AGENT_ACCOUNT_USAGE_EXHAUSTED before anything starts."`
 	// FastMode and AutoCompactWindow are a Chat session's starting Fast mode
 	// and auto-compaction, saved with its new conversation. A terminal session
 	// ignores them.
@@ -892,6 +898,10 @@ type SpawnSessionResponse struct {
 	// Pressure says what the spawn did first because the machine's memory
 	// pressure was critical. Absent when pressure was not critical.
 	Pressure *SpawnPressure `json:"pressure,omitempty"`
+	// Account is the server account a worker on a server starts on, as this
+	// computer chose it. Absent on this computer, or when the server uses its
+	// own default.
+	Account *workerhost.SpawnAccount `json:"account,omitempty"`
 }
 
 // SpawnPressure is what a spawn under critical memory pressure did first.
@@ -1488,8 +1498,10 @@ type SetSessionAutoInjectCIResponse struct {
 // /api/v1/sessions/{sessionId}/restore: a model and effort to relaunch on in
 // place of the saved ones, for a session whose model hit its usage limit.
 type RestoreSessionRequest struct {
-	Model  string `json:"model,omitempty" description:"Model to restore on; empty keeps the saved one. Control characters are removed and surrounding whitespace trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG."`
-	Effort string `json:"effort,omitempty" description:"Reasoning effort to restore on; empty keeps the saved one when the model offers it. Control characters are removed and surrounding whitespace trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG."`
+	Model                 string `json:"model,omitempty" description:"Model to restore on; empty keeps the saved one. Control characters are removed and surrounding whitespace trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG."`
+	Effort                string `json:"effort,omitempty" description:"Reasoning effort to restore on; empty keeps the saved one when the model offers it. Control characters are removed and surrounding whitespace trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG."`
+	AccountID             string `json:"accountId,omitempty" maxLength:"128" description:"Subscription account to restore on, for a session on this computer; empty keeps the session's own."`
+	AllowExhaustedAccount bool   `json:"allowExhaustedAccount,omitempty" description:"Restore even when the session's account has no usage left in a window that applies to its model. Without it such a restore is refused with 409 AGENT_ACCOUNT_USAGE_EXHAUSTED before the agent starts."`
 }
 
 // RestoreSessionResponse is the body of POST /api/v1/sessions/{sessionId}/restore.
@@ -1753,6 +1765,10 @@ type DelegateTaskRequest struct {
 	// AccountID is the subscription account the worker starts on. Empty uses
 	// the provider's default account.
 	AccountID string `json:"accountId,omitempty" maxLength:"128"`
+	// AllowExhaustedAccount starts even when the account has no usage left in
+	// a window that applies to the model. Without it such a start is refused
+	// with 409 AGENT_ACCOUNT_USAGE_EXHAUSTED before anything starts.
+	AllowExhaustedAccount bool `json:"allowExhaustedAccount,omitempty" description:"Start even when the account has no usage left in a window that applies to the model. Without it such a start is refused with 409 AGENT_ACCOUNT_USAGE_EXHAUSTED before anything starts."`
 	// FastMode and AutoCompactWindow are a Chat session's starting Fast mode
 	// and auto-compaction, saved with its new conversation. A terminal session
 	// ignores them.
@@ -1795,6 +1811,10 @@ type DelegateTaskResponse struct {
 	// Placement says where the task runs and why. Absent when this daemon
 	// does not place sessions.
 	Placement *SpawnPlacement `json:"placement,omitempty"`
+	// Account is the server account a task on a server starts on, as this
+	// computer chose it. Absent on this computer, or when the server uses its
+	// own default.
+	Account *workerhost.SpawnAccount `json:"account,omitempty"`
 }
 
 // SessionPRFacts is the pull-request read shape returned under session PR routes.
@@ -3217,7 +3237,7 @@ type NotificationResponse struct {
 	SessionID string    `json:"sessionId"`
 	ProjectID string    `json:"projectId"`
 	PRURL     string    `json:"prUrl"`
-	Type      string    `json:"type" enum:"needs_input,ready_to_merge,pr_merged,pr_closed_unmerged,review_completed,review_changes_requested,browser_approval"`
+	Type      string    `json:"type" enum:"needs_input,ready_to_merge,pr_merged,pr_closed_unmerged,review_completed,review_changes_requested,browser_approval,account_usage_exhausted"`
 	Title     string    `json:"title"`
 	Body      string    `json:"body"`
 	Status    string    `json:"status" enum:"unread,read" description:"Seen state. unread means the user has not opened the notification panel since it arrived."`

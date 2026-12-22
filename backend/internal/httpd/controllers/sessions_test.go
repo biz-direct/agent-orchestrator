@@ -1481,12 +1481,17 @@ func TestSessionsAPI_ListSpawnGetAndActions(t *testing.T) {
 	if restored.SessionID != "ao-2" || restored.RestoreMode != "native" {
 		t.Fatalf("restore response = %#v", restored)
 	}
-	if svc.restorePicks != (sessionsvc.RestoreSettings{}) {
+	// A restore someone asked for is checked for account usage unless started anyway.
+	if svc.restorePicks != (sessionsvc.RestoreSettings{AccountUsage: domain.AccountUsageGuard}) {
 		t.Fatalf("an empty restore body picked %+v", svc.restorePicks)
 	}
 	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":" opus ","effort":"high"}`)
-	if status != http.StatusOK || svc.restorePicks != (sessionsvc.RestoreSettings{Model: "opus", Effort: "high"}) {
+	if status != http.StatusOK || svc.restorePicks != (sessionsvc.RestoreSettings{Model: "opus", Effort: "high", AccountUsage: domain.AccountUsageGuard}) {
 		t.Fatalf("restore on a model = %d picks=%+v body=%s", status, svc.restorePicks, body)
+	}
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"accountId":" spare ","allowExhaustedAccount":true}`)
+	if status != http.StatusOK || svc.restorePicks != (sessionsvc.RestoreSettings{AccountID: "spare", AccountUsage: domain.AccountUsageAllow}) {
+		t.Fatalf("restore on an account = %d picks=%+v body=%s", status, svc.restorePicks, body)
 	}
 	svc.restorePicks = sessionsvc.RestoreSettings{}
 	if _, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":"`+strings.Repeat("m", 257)+`"}`); status != http.StatusBadRequest || svc.restorePicks != (sessionsvc.RestoreSettings{}) {

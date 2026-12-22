@@ -116,7 +116,9 @@ type fakeHost struct {
 	cloneRefusals map[string]string
 	cloneAttempts []string
 	// spawnRefusal, when set, is how the host answers a session request.
-	spawnRefusal         *RemoteError
+	spawnRefusal *RemoteError
+	// restoreRefusal, when set, is how the host answers a restore.
+	restoreRefusal       *RemoteError
 	sessionRouteNotFound bool
 	// expired are the sessions the host holds past retention; expireKeep
 	// names those whose delete it refuses, with the reason. expireDays records
@@ -562,6 +564,10 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			session["isTerminated"], session["status"] = true, "terminated"
 			write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": session["id"]})
 		case "restore":
+			if refusal := f.restoreRefusal; refusal != nil {
+				write(w, refusal.Status, map[string]any{"code": refusal.Code, "message": refusal.Message})
+				return
+			}
 			session["isTerminated"], session["status"] = false, "working"
 			write(w, http.StatusOK, map[string]any{"ok": true, "sessionId": session["id"], "restoreMode": "resumed", "session": session})
 		case "park":

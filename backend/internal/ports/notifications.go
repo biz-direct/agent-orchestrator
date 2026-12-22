@@ -34,6 +34,12 @@ type NotificationIntent struct {
 	ApprovalCategory string
 	// ApprovalSite is the origin the approval acts on.
 	ApprovalSite string
+
+	// AccountName, AccountWindow and AccountResetsAt name the used-up account
+	// a session started on, its used-up window, and when that window resets.
+	AccountName     string
+	AccountWindow   string
+	AccountResetsAt *time.Time
 }
 
 // NotificationResolution is the lifecycle-to-notification-producer contract for
