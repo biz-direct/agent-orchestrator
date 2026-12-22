@@ -79,7 +79,11 @@ type LimitWait struct {
 	// says whether that continue reached it, so it is never typed twice.
 	ContinuingAt *time.Time `json:"continuingAt,omitempty"`
 	// Checks counts the re-reads of an account still used up after ResumeAt.
-	Checks    int       `json:"checks,omitempty"`
+	Checks int `json:"checks,omitempty"`
+	// Revision is the stored row's revision when it was read. Every write
+	// raises it; the sweep writes only the revision it read, so a limit
+	// recorded meanwhile is never overwritten. Not part of the stored state.
+	Revision  int64     `json:"-"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 

@@ -10,33 +10,43 @@ import (
 )
 
 const getLimitWait = `-- name: GetLimitWait :one
-SELECT state_json FROM limit_waits WHERE session_id = ?
+SELECT state_json, revision FROM limit_waits WHERE session_id = ?
 `
 
-func (q *Queries) GetLimitWait(ctx context.Context, sessionID string) (string, error) {
+type GetLimitWaitRow struct {
+	StateJson string
+	Revision  int64
+}
+
+func (q *Queries) GetLimitWait(ctx context.Context, sessionID string) (GetLimitWaitRow, error) {
 	row := q.db.QueryRowContext(ctx, getLimitWait, sessionID)
-	var state_json string
-	err := row.Scan(&state_json)
-	return state_json, err
+	var i GetLimitWaitRow
+	err := row.Scan(&i.StateJson, &i.Revision)
+	return i, err
 }
 
 const listActiveLimitWaits = `-- name: ListActiveLimitWaits :many
-SELECT state_json FROM limit_waits WHERE active = 1 ORDER BY session_id
+SELECT state_json, revision FROM limit_waits WHERE active = 1 ORDER BY session_id
 `
 
-func (q *Queries) ListActiveLimitWaits(ctx context.Context) ([]string, error) {
+type ListActiveLimitWaitsRow struct {
+	StateJson string
+	Revision  int64
+}
+
+func (q *Queries) ListActiveLimitWaits(ctx context.Context) ([]ListActiveLimitWaitsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listActiveLimitWaits)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ListActiveLimitWaitsRow{}
 	for rows.Next() {
-		var state_json string
-		if err := rows.Scan(&state_json); err != nil {
+		var i ListActiveLimitWaitsRow
+		if err := rows.Scan(&i.StateJson, &i.Revision); err != nil {
 			return nil, err
 		}
-		items = append(items, state_json)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -48,22 +58,27 @@ func (q *Queries) ListActiveLimitWaits(ctx context.Context) ([]string, error) {
 }
 
 const listLimitWaits = `-- name: ListLimitWaits :many
-SELECT state_json FROM limit_waits ORDER BY session_id
+SELECT state_json, revision FROM limit_waits ORDER BY session_id
 `
 
-func (q *Queries) ListLimitWaits(ctx context.Context) ([]string, error) {
+type ListLimitWaitsRow struct {
+	StateJson string
+	Revision  int64
+}
+
+func (q *Queries) ListLimitWaits(ctx context.Context) ([]ListLimitWaitsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listLimitWaits)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ListLimitWaitsRow{}
 	for rows.Next() {
-		var state_json string
-		if err := rows.Scan(&state_json); err != nil {
+		var i ListLimitWaitsRow
+		if err := rows.Scan(&i.StateJson, &i.Revision); err != nil {
 			return nil, err
 		}
-		items = append(items, state_json)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -74,9 +89,35 @@ func (q *Queries) ListLimitWaits(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const updateLimitWaitAtRevision = `-- name: UpdateLimitWaitAtRevision :execrows
+UPDATE limit_waits SET active = ?, state_json = ?, revision = revision + 1
+WHERE session_id = ? AND revision = ?
+`
+
+type UpdateLimitWaitAtRevisionParams struct {
+	Active    bool
+	StateJson string
+	SessionID string
+	Revision  int64
+}
+
+func (q *Queries) UpdateLimitWaitAtRevision(ctx context.Context, arg UpdateLimitWaitAtRevisionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateLimitWaitAtRevision,
+		arg.Active,
+		arg.StateJson,
+		arg.SessionID,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const upsertLimitWait = `-- name: UpsertLimitWait :exec
-INSERT INTO limit_waits (session_id, active, state_json) VALUES (?, ?, ?)
-ON CONFLICT (session_id) DO UPDATE SET active = excluded.active, state_json = excluded.state_json
+INSERT INTO limit_waits (session_id, active, state_json, revision) VALUES (?, ?, ?, 1)
+ON CONFLICT (session_id) DO UPDATE SET
+    active = excluded.active, state_json = excluded.state_json, revision = limit_waits.revision + 1
 `
 
 type UpsertLimitWaitParams struct {

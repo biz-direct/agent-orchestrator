@@ -48,3 +48,41 @@ func TestLimitWaitRoundTripsAndListsOnlyActive(t *testing.T) {
 		t.Fatalf("all = %+v, %v", all, err)
 	}
 }
+
+// The sweep writes only the row it read: a limit recorded meanwhile wins.
+func TestLimitWaitUpdateWritesOnlyTheRevisionItRead(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	rec, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	if err := s.PutLimitWait(ctx, domain.LimitWait{SessionID: rec.ID, Phase: domain.LimitWaitPending, FailedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	read, _, err := s.GetLimitWait(ctx, rec.ID)
+	if err != nil || read.Revision != 1 {
+		t.Fatalf("read = %+v, %v; want revision 1", read, err)
+	}
+	waiting := read
+	waiting.Phase = domain.LimitWaitWaiting
+	if ok, err := s.UpdateLimitWait(ctx, waiting, read.Revision); err != nil || !ok {
+		t.Fatalf("update at the read revision = %v, %v", ok, err)
+	}
+	// A new limit lands; the sweep's next write of its stale copy is refused.
+	later := now.Add(time.Hour)
+	if err := s.PutLimitWait(ctx, domain.LimitWait{SessionID: rec.ID, Phase: domain.LimitWaitPending, FailedAt: later, UpdatedAt: later}); err != nil {
+		t.Fatal(err)
+	}
+	stale := waiting
+	stale.Phase = domain.LimitWaitContinued
+	if ok, err := s.UpdateLimitWait(ctx, stale, read.Revision+1); err != nil || ok {
+		t.Fatalf("stale update = %v, %v; want refused", ok, err)
+	}
+	got, _, err := s.GetLimitWait(ctx, rec.ID)
+	if err != nil || got.Phase != domain.LimitWaitPending || !got.FailedAt.Equal(later) || got.Revision != 3 {
+		t.Fatalf("after the refused write: %+v, %v; want the new limit at revision 3", got, err)
+	}
+}

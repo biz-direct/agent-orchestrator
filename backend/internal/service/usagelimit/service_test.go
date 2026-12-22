@@ -40,8 +40,24 @@ func (f *fakeStore) PutLimitWait(_ context.Context, w domain.LimitWait) error {
 	if f.failPut {
 		return errors.New("daemon stopped")
 	}
+	w.Revision = f.waits[w.SessionID].Revision + 1
 	f.waits[w.SessionID] = w
 	return nil
+}
+
+// UpdateLimitWait writes w only at the revision it was read, as the store does.
+func (f *fakeStore) UpdateLimitWait(_ context.Context, w domain.LimitWait, revision int64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failPut {
+		return false, errors.New("daemon stopped")
+	}
+	if stored, ok := f.waits[w.SessionID]; !ok || stored.Revision != revision {
+		return false, nil
+	}
+	w.Revision = revision + 1
+	f.waits[w.SessionID] = w
+	return true, nil
 }
 
 func (f *fakeStore) GetLimitWait(_ context.Context, id domain.SessionID) (domain.LimitWait, bool, error) {
@@ -121,11 +137,13 @@ type fakeAccounts struct {
 	clock func() time.Time
 	reset time.Time
 	// resets overrides reset for one account.
-	resets  map[string]time.Time
-	bound   map[domain.SessionID]string
-	used    map[string]float64
-	fail    bool
-	looks   int
+	resets map[string]time.Time
+	bound  map[domain.SessionID]string
+	used   map[string]float64
+	fail   bool
+	looks  int
+	// onRead runs during a read of the session's own account.
+	onRead  func()
 	avoided [][]string
 	extra   []map[string]int
 }
@@ -144,6 +162,12 @@ func (f *fakeAccounts) SessionAccountID(_ context.Context, id domain.SessionID, 
 }
 
 func (f *fakeAccounts) SessionLimits(_ context.Context, id domain.SessionID, _ domain.AgentHarness, _ bool) (string, domain.AgentAccountLimits, error) {
+	f.mu.Lock()
+	hook := f.onRead
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail {
@@ -911,5 +935,78 @@ func TestARestartDuringAContinueNeverSendsItTwice(t *testing.T) {
 				t.Fatalf("%+v, sends %d; want %d", w, len(h.sessions.sends), tc.sends)
 			}
 		})
+	}
+}
+
+// A limit that comes while the continue is being typed is the latest state:
+// the sweep's write of its older copy is refused, the in-flight continue
+// counts as the one the limit came straight back after, and one notice says so.
+func TestALimitDuringTheContinueStopsWithOneNotice(t *testing.T) {
+	h := newHarness(t)
+	h.accounts.used = map[string]float64{"a": 100}
+	h.worker("w1", "a")
+	h.limit("w1")
+	h.sweep()
+	h.advance(3 * time.Hour)
+	h.accounts.used["a"] = 0
+	h.sessions.onSend = func() { h.advance(time.Second); h.limit("w1") }
+	h.sweep()
+	h.sessions.onSend = nil
+	w := h.store.wait("w1")
+	if w.Phase != domain.LimitWaitStopped || !strings.Contains(w.StopReason, "10 minutes") || len(w.Continues) != 1 {
+		t.Fatalf("after a limit during the continue: %+v; want stopped by the quick return, the continue counted", w)
+	}
+	if len(h.notices) != 1 || !strings.Contains(h.notices[0].Reason, "10 minutes") {
+		t.Fatalf("notices = %+v, want one", h.notices)
+	}
+	h.advance(time.Hour)
+	h.sweep()
+	if len(h.sessions.sends) != 1 || len(h.notices) != 1 || h.store.wait("w1").Phase != domain.LimitWaitStopped {
+		t.Fatalf("later pass: sends %v, notices %+v, wait %+v", h.sessions.sends, h.notices, h.store.wait("w1"))
+	}
+}
+
+// A limit recorded while the sweep reads the account is not overwritten by
+// the step that read it; the next pass acts on the new limit.
+func TestALimitRecordedDuringAnAccountReadIsKept(t *testing.T) {
+	h := newHarness(t)
+	h.accounts.used = map[string]float64{"a": 100}
+	h.worker("w1", "a")
+	h.limit("w1")
+	h.advance(time.Minute)
+	newer := h.now
+	h.accounts.onRead = func() { h.accounts.onRead = nil; h.limit("w1") }
+	h.sweep()
+	if w := h.store.wait("w1"); !w.FailedAt.Equal(newer) || w.Phase != domain.LimitWaitPending {
+		t.Fatalf("after the read: %+v; want the limit recorded at %v, still pending", w, newer)
+	}
+	h.sweep()
+	if w := h.store.wait("w1"); !w.FailedAt.Equal(newer) || w.Phase != domain.LimitWaitWaiting || w.ResumeAt == nil {
+		t.Fatalf("next pass: %+v; want the new limit waiting for the reset", w)
+	}
+}
+
+// The daily cap counts a continue that a new limit interrupted as made.
+func TestTheCapCountsAContinueALimitInterrupted(t *testing.T) {
+	h := newHarness(t)
+	h.accounts.used = map[string]float64{"a": 100}
+	h.worker("w1", "a")
+	for i := range limitrecovery.MaxContinuesPerDay {
+		h.accounts.used["a"] = 100
+		h.accounts.reset = h.now.Add(2 * time.Hour)
+		h.limit("w1")
+		h.sweep()
+		h.advance(2*time.Hour + 2*time.Minute)
+		h.accounts.used["a"] = 0
+		if i == limitrecovery.MaxContinuesPerDay-1 {
+			h.sessions.onSend = func() { h.advance(time.Second); h.limit("w1") }
+		}
+		h.sweep()
+		h.advance(20 * time.Minute)
+		h.store.update("w1", func(r *domain.SessionRecord) { r.Activity.LastActivityAt = h.now })
+	}
+	w := h.store.wait("w1")
+	if len(w.Continues) != limitrecovery.MaxContinuesPerDay || !limitrecovery.CapReached(w, h.now) {
+		t.Fatalf("continues = %v; want %d counted, the interrupted one too", w.Continues, limitrecovery.MaxContinuesPerDay)
 	}
 }

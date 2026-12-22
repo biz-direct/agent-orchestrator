@@ -579,6 +579,7 @@ type LimitWait struct {
 	SessionID string
 	Active    bool
 	StateJson string
+	Revision  int64
 }
 
 type ManagedHarnessRelease struct {

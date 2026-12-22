@@ -145,7 +145,17 @@ func Record(prev *domain.LimitWait, session domain.SessionID, harness domain.Age
 		until = new(prev.FailedAt.Add(UnknownResetAvoid))
 	}
 	w.Left = left(append(slices.Clone(prev.Left), domain.LimitWaitAccount{ID: prev.AccountID, ResetsAt: until}), accountID, now)
-	if prev.Phase == domain.LimitWaitContinued && prev.ContinuedAt != nil && failedAt.Sub(*prev.ContinuedAt) < QuickReturn {
+	// A continue still being typed when this limit came counts as made: for
+	// the cap, and as the continue the limit came straight back after.
+	last := prev.ContinuingAt
+	if last != nil {
+		if !slices.ContainsFunc(w.Continues, last.Equal) && now.Sub(*last) < ContinueWindow {
+			w.Continues = append(w.Continues, *last)
+		}
+	} else if prev.Phase == domain.LimitWaitContinued {
+		last = prev.ContinuedAt
+	}
+	if last != nil && failedAt.Sub(*last) < QuickReturn {
 		w.Phase = domain.LimitWaitStopped
 		w.StopReason = "the usage limit came back within 10 minutes of the last automatic continue"
 	}

@@ -34,7 +34,11 @@ const (
 
 // Store is the durable state the recovery reads and writes.
 type Store interface {
+	// PutLimitWait stores a newly recorded limit, whatever is stored.
 	PutLimitWait(context.Context, domain.LimitWait) error
+	// UpdateLimitWait stores w only while the row is still at revision;
+	// false when it changed and nothing was written.
+	UpdateLimitWait(ctx context.Context, w domain.LimitWait, revision int64) (bool, error)
 	GetLimitWait(context.Context, domain.SessionID) (domain.LimitWait, bool, error)
 	ListActiveLimitWaits(context.Context) ([]domain.LimitWait, error)
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
@@ -136,27 +140,42 @@ func (s *Service) RecordUsageLimit(ctx context.Context, rec domain.SessionRecord
 	if _, ok := domain.AgentAccountProviderFor(rec.Harness); !ok {
 		return
 	}
-	prev, found, err := s.cfg.Store.GetLimitWait(ctx, rec.ID)
-	if err != nil {
-		s.cfg.Logger.Warn("usage limit: read wait", "session", rec.ID, "err", err)
-		return
-	}
-	var previous *domain.LimitWait
-	if found {
-		if prev.LaunchID == rec.Metadata.RuntimeLaunchID && !at.After(prev.FailedAt) {
-			return // the same failure seen again
+	// Read, decide and write in one revision: a sweep step writing the same
+	// row meanwhile (a continue being typed) makes it read again, so the
+	// decision always sees the latest attempt.
+	var w domain.LimitWait
+	for attempt := 0; ; attempt++ {
+		prev, found, err := s.cfg.Store.GetLimitWait(ctx, rec.ID)
+		if err != nil {
+			s.cfg.Logger.Warn("usage limit: read wait", "session", rec.ID, "err", err)
+			return
 		}
-		previous = &prev
-	}
-	now := s.cfg.Clock()
-	var reset *time.Time
-	if limit := domain.ParseConversationUsageLimit(message, &at); limit != nil && limit.ResetsAt != nil && limit.ResetsAt.After(now) {
-		reset = limit.ResetsAt
-	}
-	w := limitrecovery.Record(previous, rec.ID, rec.Harness, rec.Metadata.RuntimeLaunchID, "", message, at, reset, now)
-	if err := s.cfg.Store.PutLimitWait(ctx, w); err != nil {
-		s.cfg.Logger.Warn("usage limit: record wait", "session", rec.ID, "err", err)
-		return
+		var previous *domain.LimitWait
+		if found {
+			if prev.LaunchID == rec.Metadata.RuntimeLaunchID && !at.After(prev.FailedAt) {
+				return // the same failure seen again
+			}
+			previous = &prev
+		}
+		now := s.cfg.Clock()
+		var reset *time.Time
+		if limit := domain.ParseConversationUsageLimit(message, &at); limit != nil && limit.ResetsAt != nil && limit.ResetsAt.After(now) {
+			reset = limit.ResetsAt
+		}
+		w = limitrecovery.Record(previous, rec.ID, rec.Harness, rec.Metadata.RuntimeLaunchID, "", message, at, reset, now)
+		written := true
+		if found && attempt < recordAttempts-1 {
+			written, err = s.cfg.Store.UpdateLimitWait(ctx, w, prev.Revision)
+		} else {
+			err = s.cfg.Store.PutLimitWait(ctx, w)
+		}
+		if err != nil {
+			s.cfg.Logger.Warn("usage limit: record wait", "session", rec.ID, "err", err)
+			return
+		}
+		if written {
+			break
+		}
 	}
 	if w.Phase == domain.LimitWaitStopped {
 		s.notify(ctx, rec, w)
@@ -212,6 +231,10 @@ func (s *Service) Sweep(ctx context.Context) error {
 		stepCtx, cancel := context.WithTimeout(ctx, stepBudget)
 		err := s.step(stepCtx, w, pass)
 		cancel()
+		if errors.Is(err, errRowChanged) {
+			s.cfg.Logger.Info("usage limit: a new limit was recorded during the step; the next pass reads it", "session", w.SessionID)
+			continue
+		}
 		if err != nil {
 			errs = append(errs, errors.Errorf("usage limit %s: %w", w.SessionID, err))
 		}
@@ -244,7 +267,8 @@ func (s *Service) step(ctx context.Context, w domain.LimitWait, p *pass) error {
 		}
 		if limitrecovery.Delivered(w, facts) {
 			s.cfg.Logger.Info("usage limit: continue delivered before a restart", "session", w.SessionID)
-			return s.cfg.Store.PutLimitWait(ctx, limitrecovery.Continued(w, *w.ContinuingAt))
+			done := limitrecovery.Continued(w, *w.ContinuingAt)
+			return s.save(ctx, &done)
 		}
 		w.ContinuingAt = nil
 	}
@@ -383,7 +407,7 @@ func (s *Service) look(ctx context.Context, w domain.LimitWait, rec domain.Sessi
 		return err
 	}
 	w.LookAt, w.UpdatedAt = look, s.cfg.Clock()
-	return s.cfg.Store.PutLimitWait(ctx, w)
+	return s.save(ctx, &w)
 }
 
 // read reads the session's account now, for the windows its model draws on.
@@ -463,7 +487,7 @@ func (s *Service) tryMove(ctx context.Context, w *domain.LimitWait, rec domain.S
 	w.Phase, w.TransitionID, w.TargetAccountID, w.Automatic = domain.LimitWaitMoving, transition.ID, outlook.Target, true
 	w.ResumeAt, w.LookAt, w.UpdatedAt = nil, nil, s.cfg.Clock()
 	s.cfg.Logger.Info("usage limit: moving", "session", rec.ID, "from", w.AccountID, "to", outlook.Target)
-	return moveStarted, nil, s.cfg.Store.PutLimitWait(ctx, *w)
+	return moveStarted, nil, s.save(ctx, w)
 }
 
 // failedMove counts a move that did not start and says when to try again:
@@ -575,14 +599,25 @@ func (s *Service) continueSession(ctx context.Context, w domain.LimitWait, rec d
 	s.mu.Lock()
 	s.lastContinue[account] = now
 	s.mu.Unlock()
+	done := limitrecovery.Continued(w, now)
+	if err := s.save(ctx, &done); err != nil {
+		if errors.Is(err, errRowChanged) {
+			// A new limit was recorded while the continue was typed. It
+			// counted this continue (ContinuingAt) and stands; a quick
+			// return there stopped and notified.
+			s.cfg.Logger.Info("usage limit: a new limit came while continuing", "session", rec.ID)
+			return nil
+		}
+		return err
+	}
 	s.cfg.Logger.Info("usage limit: continued", "session", rec.ID, "moved", moved)
-	return s.cfg.Store.PutLimitWait(ctx, limitrecovery.Continued(w, now))
+	return nil
 }
 
 // markContinuing records the attempt before it is made.
 func (s *Service) markContinuing(ctx context.Context, w *domain.LimitWait, now time.Time) error {
 	w.ContinuingAt, w.UpdatedAt = &now, now
-	return s.cfg.Store.PutLimitWait(ctx, *w)
+	return s.save(ctx, w)
 }
 
 // retry tries a continue that was not delivered (a draft or a menu on screen,
@@ -614,7 +649,7 @@ func (s *Service) waitFor(ctx context.Context, w domain.LimitWait, reset, look *
 func (s *Service) waitAt(ctx context.Context, w domain.LimitWait, at, look *time.Time) error {
 	w.Phase, w.ResumeAt, w.LookAt, w.UpdatedAt = domain.LimitWaitWaiting, at, look, s.cfg.Clock()
 	w.Automatic = s.cfg.Enabled(ctx)
-	return s.cfg.Store.PutLimitWait(ctx, w)
+	return s.save(ctx, &w)
 }
 
 // stop ends the recovery for reason, telling the user when notify is set: a
@@ -622,12 +657,35 @@ func (s *Service) waitAt(ctx context.Context, w domain.LimitWait, at, look *time
 func (s *Service) stop(ctx context.Context, w domain.LimitWait, reason string, notify bool, rec domain.SessionRecord) error {
 	s.cfg.Logger.Info("usage limit: recovery stopped", "session", w.SessionID, "reason", reason)
 	w = limitrecovery.Stopped(w, reason, s.cfg.Clock())
-	if err := s.cfg.Store.PutLimitWait(ctx, w); err != nil {
+	if err := s.save(ctx, &w); err != nil {
 		return err
 	}
 	if notify {
 		s.notify(ctx, rec, w)
 	}
+	return nil
+}
+
+// recordAttempts bounds the reads RecordUsageLimit makes while the sweep
+// keeps writing the row; the last one writes whatever is stored.
+const recordAttempts = 3
+
+// errRowChanged is a sweep write refused because a new limit was recorded
+// since the sweep read the row. The step is dropped; the next pass reads
+// the new row.
+var errRowChanged = errors.New("usage limit: the wait changed since it was read")
+
+// save writes w only if its row is still the one the sweep read, and moves
+// w to the revision it wrote.
+func (s *Service) save(ctx context.Context, w *domain.LimitWait) error {
+	ok, err := s.cfg.Store.UpdateLimitWait(ctx, *w, w.Revision)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errRowChanged
+	}
+	w.Revision++
 	return nil
 }
 
