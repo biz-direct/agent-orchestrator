@@ -382,3 +382,52 @@ func TestHookSignalFromAPreviousAgentIsIgnored(t *testing.T) {
 		t.Fatalf("recorded %q, want only the running agent's turn %q", store.calls, want)
 	}
 }
+
+type usageLimitCalls struct{ calls []string }
+
+func (u *usageLimitCalls) RecordUsageLimit(_ context.Context, rec domain.SessionRecord, message string, _ time.Time) {
+	u.calls = append(u.calls, string(rec.ID)+":"+message)
+}
+
+// A terminal turn that ended on a usage limit reaches the recovery once,
+// from the main agent only; other failures, helper agents and chat do not.
+func TestTerminalUsageLimitIsHandedToTheRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mode   domain.SessionMode
+		signal ports.ActivitySignal
+		want   []string
+	}{
+		{name: "usage limit", mode: domain.SessionModeTUI, signal: ports.ActivitySignal{Event: "stop-failure", UsageLimitMessage: "You've hit your limit"}, want: []string{"s-1:You've hit your limit"}},
+		{name: "other error", mode: domain.SessionModeTUI, signal: ports.ActivitySignal{Event: "stop-failure"}},
+		{name: "helper agent", mode: domain.SessionModeTUI, signal: ports.ActivitySignal{Event: "stop-failure", SubagentID: "helper", UsageLimitMessage: "You've hit your limit"}},
+		{name: "not a failure", mode: domain.SessionModeTUI, signal: ports.ActivitySignal{Event: "stop", UsageLimitMessage: "You've hit your limit"}},
+		{name: "chat", mode: domain.SessionModeChat, signal: ports.ActivitySignal{Event: "stop-failure", UsageLimitMessage: "You've hit your limit"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &turnRecordingStore{fakeStore: newFakeStore()}
+			store.sessions["s-1"] = domain.SessionRecord{ID: "s-1", Harness: domain.HarnessClaudeCode, Mode: tc.mode,
+				Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch", ControllerGeneration: "generation", AgentSessionID: "c-1", AgentSessionIDLaunchID: "launch"}}
+			manager := New(store, nil)
+			limits := &usageLimitCalls{}
+			manager.SetUsageLimitRecorder(limits)
+			for _, signal := range []ports.ActivitySignal{{Event: "user-prompt-submit", State: domain.ActivityActive, TurnUserRequest: "fix it"}, tc.signal} {
+				signal.Valid = true
+				if signal.State == "" {
+					signal.State = domain.ActivityIdle
+				}
+				if tc.mode == domain.SessionModeChat {
+					signal.ControllerGeneration = "generation"
+				} else {
+					signal.LaunchID = "launch"
+				}
+				if err := manager.ApplyActivitySignal(context.Background(), "s-1", signal); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !reflect.DeepEqual(limits.calls, tc.want) {
+				t.Fatalf("recovery got %q, want %q", limits.calls, tc.want)
+			}
+		})
+	}
+}

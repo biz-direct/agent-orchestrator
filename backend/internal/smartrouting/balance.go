@@ -264,6 +264,15 @@ type scoredWindow struct {
 	resetsAt *time.Time
 }
 
+// HandoffScore scores account for moving a running session of harness on
+// model to it, exactly as a new start is scored. Unlike AccountScore, an
+// empty model counts every window, model-specific ones too: a move must not
+// land on an account whose window for the session's unknown model is used
+// up, while a start must not be refused for it.
+func HandoffScore(harness domain.AgentHarness, model string, account RoutingAccount, now time.Time) domain.RouteCandidateUsage {
+	return balanceUsage(Choice{Harness: harness, Model: model}, account, now)
+}
+
 // balanceUsage scores starting choice on account at now. Each window that
 // applies to the model gets a pace: the share of it left divided by the
 // share of its time left before it resets, capped at maxPace. Pace 1 means

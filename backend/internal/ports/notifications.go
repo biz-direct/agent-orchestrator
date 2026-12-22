@@ -40,6 +40,10 @@ type NotificationIntent struct {
 	AccountName     string
 	AccountWindow   string
 	AccountResetsAt *time.Time
+
+	// UsageLimitReason is why Orchestrator stopped continuing a session that
+	// hit its usage limit. Orchestrator's own wording, never the agent's.
+	UsageLimitReason string
 }
 
 // NotificationResolution is the lifecycle-to-notification-producer contract for

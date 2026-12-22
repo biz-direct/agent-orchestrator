@@ -5808,7 +5808,7 @@
 	"settings.agentAccounts.sessionServerAccounts": "Comptes du serveur {{server}}. Pour en utiliser un autre, ajoutez-le d’abord au serveur.",
 	"settings.agentAccounts.sessionAddToServer": "Ajouter au serveur…",
 	"settings.agentAccounts.handoff": "Passer à un autre compte en cas de limite d'utilisation",
-	"settings.agentAccounts.handoffDescription": "S'applique à Claude Code et Codex. Quand une session Chat atteint une limite d'utilisation, Orchestrator la déplace vers un autre compte connecté qui a de la marge et relance l'invite une fois. Si aucun compte n'a de marge, Orchestrator reprend la session à la réinitialisation quand le fournisseur l'indique. Les comptes à clé d'API n'ont pas de limite d'utilisation : les sessions ne sont jamais déplacées vers eux ni depuis eux. Les sessions ne sont jamais déplacées vers la connexion de la CLI Claude Code ou Codex.",
+	"settings.agentAccounts.handoffDescription": "S'applique à Claude Code et Codex, dans les sessions Chat et terminal. Quand une session atteint une limite d'utilisation, Orchestrator la déplace vers un autre compte connecté du même agent qui a de la marge, y compris la connexion Claude Code ou Codex propre à cet ordinateur, en gardant la conversation. Une session Chat relance l'invite une fois ; une session terminal reçoit la consigne de reprendre et de vérifier d'abord ce que son dernier tour a déjà fait. Si aucun compte n'a de marge, Orchestrator reprend la session après la réinitialisation. Les comptes à clé d'API et facturés à l'usage ne sont jamais utilisés.",
 	"settings.agentAccounts.moved": "Déplacé de {{from}} vers {{to}}",
 	"settings.agentAccounts.loading": "Chargement des comptes…",
 	"settings.agentAccounts.stopAndMoveTitle": "Arrêter le tour et déplacer ?",
@@ -8097,5 +8097,16 @@
 	"parking.refused.resume": "Sa conversation ne peut pas reprendre à l'identique ; la mettre en pause la perdrait.",
 	"parking.refused.kind": "Seules les sessions de travail peuvent être mises en pause.",
 	"parking.alreadyParked": "Il est déjà en pause.",
-	"parking.requestFailed": "La requête a échoué."
+	"parking.requestFailed": "La requête a échoué.",
+	"usageLimit.title": "Limite d’utilisation atteinte",
+	"usageLimit.checking": "vérification du compte",
+	"usageLimit.moving": "passage à un autre compte disposant de marge",
+	"usageLimit.resumesAt": "reprend automatiquement à {{time}}",
+	"usageLimit.resumesAfterReset": "reprend automatiquement après la réinitialisation",
+	"usageLimit.resetsAt": "réinitialisation à {{time}}",
+	"usageLimit.resetUnknown": "heure de réinitialisation inconnue",
+	"usageLimit.stopped": "ne reprend pas automatiquement",
+	"usageLimit.automaticHelp": "Orchestrator reprend cette session de lui-même et lui demande de vérifier ce que son dernier tour a déjà fait avant de répéter quoi que ce soit.",
+	"usageLimit.manualHelp": "Le transfert automatique de compte est désactivé. Envoyez un message pour reprendre après la réinitialisation.",
+	"usageLimit.stoppedHelp": "Envoyez un message pour reprendre quand le compte a de la marge."
 }

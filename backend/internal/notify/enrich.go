@@ -23,7 +23,8 @@ func enrich(intent Intent) (domain.NotificationRecord, error) {
 	if !intent.Type.Valid() {
 		return domain.NotificationRecord{}, domain.ErrInvalidNotificationType
 	}
-	if intent.Type == domain.NotificationBrowserApproval || intent.Type == domain.NotificationAccountUsageExhausted {
+	if intent.Type == domain.NotificationBrowserApproval || intent.Type == domain.NotificationAccountUsageExhausted ||
+		intent.Type == domain.NotificationUsageLimitStopped {
 		if rec.SourceKey == "" {
 			return domain.NotificationRecord{}, domain.ErrInvalidNotificationRecord
 		}
@@ -62,6 +63,8 @@ func titleForIntent(intent Intent) string {
 		return "Approval needed"
 	case domain.NotificationAccountUsageExhausted:
 		return "Started on an account with no usage left"
+	case domain.NotificationUsageLimitStopped:
+		return "Not continued after a usage limit"
 	default:
 		return "Notification"
 	}
@@ -98,6 +101,8 @@ func bodyForIntent(intent Intent) string {
 		return approvalBody(intent)
 	case domain.NotificationAccountUsageExhausted:
 		return accountUsageBody(intent)
+	case domain.NotificationUsageLimitStopped:
+		return usageLimitStoppedBody(intent)
 	default:
 		return ""
 	}
@@ -189,4 +194,17 @@ func accountUsageBody(intent Intent) string {
 		body += ". It resets " + at.Local().Format("Mon Jan 2, 3:04 PM MST")
 	}
 	return body + ". It may not respond until then."
+}
+
+// usageLimitStoppedBody names the session, why Orchestrator stopped
+// continuing it, and when its account resets, in this computer's time zone.
+func usageLimitStoppedBody(intent Intent) string {
+	body := sessionLabel(intent) + " hit its account's usage limit, and Orchestrator stopped continuing it on its own"
+	if reason := strings.TrimSpace(intent.UsageLimitReason); reason != "" {
+		body += ": " + reason
+	}
+	if at := intent.AccountResetsAt; at != nil && !at.IsZero() {
+		body += ". Its account resets " + at.Local().Format("Mon Jan 2, 3:04 PM MST")
+	}
+	return body + ". Send it a message to continue."
 }

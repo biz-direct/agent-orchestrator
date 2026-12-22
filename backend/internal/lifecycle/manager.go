@@ -276,11 +276,14 @@ type Manager struct {
 	// for normal source discovery.
 	usageFinalizer   sessionUsageFinalizer
 	usageReactivator sessionUsageReactivator
-	containers       ports.ContainerReaper
-	pipelines        ports.PipelineGuard
-	projects         projectConfigLoader
-	operationGateMu  sync.RWMutex
-	operationGate    sessionOperationGate
+	// usageLimits is late-bound: it records a terminal turn that ended on a
+	// usage limit for the recovery sweep. Nil records nothing.
+	usageLimits     UsageLimitRecorder
+	containers      ports.ContainerReaper
+	pipelines       ports.PipelineGuard
+	projects        projectConfigLoader
+	operationGateMu sync.RWMutex
+	operationGate   sessionOperationGate
 	// parked is late-bound to Session Manager, which wakes parked workers.
 	// Nil leaves every exited session undeliverable.
 	parkedMu    sync.RWMutex
@@ -384,6 +387,19 @@ func (m *Manager) SetUsageFinalizer(finalizer sessionUsageFinalizer) {
 	defer m.mu.Unlock()
 	m.usageFinalizer = finalizer
 	m.usageReactivator, _ = finalizer.(sessionUsageReactivator)
+}
+
+// UsageLimitRecorder hears a terminal turn that ended on its account's usage
+// limit. It must return quickly: lifecycle calls it while it holds its lock.
+type UsageLimitRecorder interface {
+	RecordUsageLimit(ctx context.Context, rec domain.SessionRecord, message string, at time.Time)
+}
+
+// SetUsageLimitRecorder wires the usage-limit recovery.
+func (m *Manager) SetUsageLimitRecorder(r UsageLimitRecorder) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.usageLimits = r
 }
 
 // SetSessionOperationGate prevents observation-driven terminal facts from
@@ -852,6 +868,7 @@ retryProjection:
 	if !terminalTurnRecorded && mode == domain.SessionModeTUI {
 		terminalTurnRecorded = true
 		m.recordTerminalTurn(ctx, rec, s, now)
+		m.recordUsageLimit(ctx, rec, s, now)
 		if kimiChild.endsFailedTurn {
 			m.closeFailedTerminalTurn(ctx, rec, s, now)
 		}

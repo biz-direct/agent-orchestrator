@@ -5659,7 +5659,7 @@
 	"settings.agentAccounts.sessionServerAccounts": "Konten auf Server {{server}}. Um ein anderes zu nutzen, füge es zuerst dem Server hinzu.",
 	"settings.agentAccounts.sessionAddToServer": "Zum Server hinzufügen…",
 	"settings.agentAccounts.handoff": "Bei einem Nutzungslimit zu einem anderen Konto wechseln",
-	"settings.agentAccounts.handoffDescription": "Gilt für Claude Code und Codex. Erreicht eine Chat-Sitzung ein Nutzungslimit, verschiebt Orchestrator sie zu einem anderen angemeldeten Konto mit Spielraum und sendet den Prompt einmal erneut. Hat kein Konto Spielraum, setzt Orchestrator die Sitzung beim Zurücksetzen fort, wenn der Anbieter den Zeitpunkt meldet. API-Schlüssel-Konten haben kein Nutzungslimit, daher wechseln Sitzungen nie zu ihnen oder von ihnen weg. Sitzungen wechseln nie zur CLI-Anmeldung von Claude Code oder Codex.",
+	"settings.agentAccounts.handoffDescription": "Gilt für Claude Code und Codex, in Chat- und Terminal-Sitzungen. Erreicht eine Sitzung ein Nutzungslimit, verschiebt Orchestrator sie zu einem anderen angemeldeten Konto desselben Agenten mit Spielraum, auch zur eigenen Claude-Code- oder Codex-Anmeldung dieses Computers, und behält die Unterhaltung. Eine Chat-Sitzung sendet den Prompt einmal erneut; eine Terminal-Sitzung wird aufgefordert fortzufahren und zuerst zu prüfen, was ihr letzter Durchgang schon erledigt hat. Hat kein Konto Spielraum, setzt Orchestrator die Sitzung nach dem Zurücksetzen fort. API-Schlüssel- und nutzungsabhängig abgerechnete Konten werden nie verwendet.",
 	"settings.agentAccounts.moved": "Von {{from}} zu {{to}} verschoben",
 	"settings.agentAccounts.loading": "Konten werden geladen…",
 	"settings.agentAccounts.stopAndMoveTitle": "Durchgang beenden und verschieben?",
@@ -7857,5 +7857,16 @@
 	"parking.refused.resume": "Die Unterhaltung lässt sich nicht exakt fortsetzen; Parken würde sie verlieren.",
 	"parking.refused.kind": "Nur Worker-Sitzungen lassen sich parken.",
 	"parking.alreadyParked": "Er ist bereits geparkt.",
-	"parking.requestFailed": "Die Anfrage ist fehlgeschlagen."
+	"parking.requestFailed": "Die Anfrage ist fehlgeschlagen.",
+	"usageLimit.title": "Nutzungslimit erreicht",
+	"usageLimit.checking": "Konto wird geprüft",
+	"usageLimit.moving": "Wechsel zu einem anderen Konto mit freiem Kontingent",
+	"usageLimit.resumesAt": "wird um {{time}} automatisch fortgesetzt",
+	"usageLimit.resumesAfterReset": "wird nach dem Zurücksetzen automatisch fortgesetzt",
+	"usageLimit.resetsAt": "wird um {{time}} zurückgesetzt",
+	"usageLimit.resetUnknown": "Zeitpunkt des Zurücksetzens unbekannt",
+	"usageLimit.stopped": "wird nicht automatisch fortgesetzt",
+	"usageLimit.automaticHelp": "Orchestrator setzt diese Sitzung selbst fort und lässt sie zuerst prüfen, was ihr letzter Durchgang schon erledigt hat, bevor sie etwas wiederholt.",
+	"usageLimit.manualHelp": "Die automatische Kontoübergabe ist aus. Sende nach dem Zurücksetzen eine Nachricht, um fortzufahren.",
+	"usageLimit.stoppedHelp": "Sende eine Nachricht, um fortzufahren, sobald das Konto wieder Kontingent hat."
 }

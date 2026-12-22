@@ -5642,7 +5642,7 @@
 	"settings.agentAccounts.sessionServerAccounts": "{{server}} sunucusundaki hesaplar. Başka bir hesap kullanmak için önce sunucuya ekleyin.",
 	"settings.agentAccounts.sessionAddToServer": "Sunucuya ekle…",
 	"settings.agentAccounts.handoff": "Kullanım sınırına ulaşınca başka hesaba taşı",
-	"settings.agentAccounts.handoffDescription": "Claude Code ve Codex için geçerlidir. Bir Sohbet oturumu kullanım sınırına ulaştığında Orchestrator, oturumu kullanım hakkı kalan başka bir açık hesaba taşır ve istemi bir kez yeniden dener. Hiçbir hesapta kullanım hakkı kalmadıysa sağlayıcı bir sıfırlama zamanı bildirdiğinde Orchestrator oturumu o zaman devam ettirir. API anahtarı hesaplarının kullanım sınırı yoktur, bu yüzden oturumlar asla onlara veya onlardan taşınmaz. Oturumlar asla Claude Code veya Codex CLI oturumuna taşınmaz.",
+	"settings.agentAccounts.handoffDescription": "Claude Code ve Codex için, Sohbet ve terminal oturumlarında geçerlidir. Bir oturum kullanım sınırına ulaştığında Orchestrator, konuşmayı koruyarak oturumu aynı ajanın kullanım hakkı kalan başka bir açık hesabına taşır; bu bilgisayarın kendi Claude Code veya Codex girişi de olabilir. Sohbet oturumu istemi bir kez yeniden dener; terminal oturumundan devam etmesi ve önce son turun neyi yaptığını denetlemesi istenir. Hiçbir hesapta kullanım hakkı kalmadıysa Orchestrator oturumu sıfırlamadan sonra sürdürür. API anahtarı ve kullanıma göre ücretlendirilen hesaplar hiç kullanılmaz.",
 	"settings.agentAccounts.moved": "{{from}} hesabından {{to}} hesabına taşındı",
 	"settings.agentAccounts.loading": "Hesaplar yükleniyor…",
 	"settings.agentAccounts.stopAndMoveTitle": "Turu durdurup taşımak istiyor musunuz?",
@@ -7837,5 +7837,16 @@
 	"parking.refused.resume": "Konuşması birebir sürdürülemez, park etmek onu kaybettirir.",
 	"parking.refused.kind": "Yalnızca çalışan oturumları park edilebilir.",
 	"parking.alreadyParked": "Zaten park edilmiş.",
-	"parking.requestFailed": "İstek başarısız oldu."
+	"parking.requestFailed": "İstek başarısız oldu.",
+	"usageLimit.title": "Kullanım sınırına ulaşıldı",
+	"usageLimit.checking": "hesap denetleniyor",
+	"usageLimit.moving": "payı olan başka bir hesaba geçiliyor",
+	"usageLimit.resumesAt": "{{time}} saatinde otomatik olarak devam eder",
+	"usageLimit.resumesAfterReset": "sıfırlamadan sonra otomatik olarak devam eder",
+	"usageLimit.resetsAt": "{{time}} saatinde sıfırlanır",
+	"usageLimit.resetUnknown": "sıfırlama zamanı bilinmiyor",
+	"usageLimit.stopped": "otomatik olarak devam etmez",
+	"usageLimit.automaticHelp": "Orchestrator bu oturumu kendisi sürdürür ve bir şeyi tekrarlamadan önce son turun zaten neyi yaptığını denetlemesini ister.",
+	"usageLimit.manualHelp": "Otomatik hesap devri kapalı. Sıfırlamadan sonra devam etmek için bir mesaj gönderin.",
+	"usageLimit.stoppedHelp": "Hesapta pay olduğunda devam etmek için bir mesaj gönderin."
 }

@@ -21,6 +21,7 @@ import type { TFunction } from "i18next";
 import { terminalTargetBelongsToSession, type TerminalTarget } from "../types/terminal";
 import { sessionAgentExited, sessionIsActive, sessionParked, type WorkspaceSession } from "../types/workspace";
 import { ParkedSessionNotice } from "./ParkedSessionNotice";
+import { UsageLimitNotice } from "./UsageLimitNotice";
 import { ResumeAgentControl } from "./ResumeAgentControl";
 import { useUiStore, type Theme } from "../stores/ui-store";
 import {
@@ -1504,6 +1505,7 @@ function AttachedTerminal({
 
 	return (
 		<div className="terminal-surface flex h-full min-h-0 flex-col" data-telemetry-surface="terminal" data-testid="session-terminal">
+			{terminalTarget?.kind === "worker" && session && !session.cloud ? <UsageLimitNotice session={session} /> : null}
 			{showParked && session ? <ParkedSessionNotice placement="terminal" session={session} /> : null}
 			{showEndedState && (
 				<TerminalEndedStrip

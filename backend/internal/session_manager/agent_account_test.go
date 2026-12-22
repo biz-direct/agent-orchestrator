@@ -955,3 +955,40 @@ func TestAccountTransitionKeepsTheStepLimitForTerminalStarts(t *testing.T) {
 		}
 	}
 }
+
+// A usage-limit move can now go to the computer's own sign-in. Its env names
+// no account folder, so the agent reads the computer's own history, which
+// every account folder links to, and resumes the same conversation, in both
+// modes.
+func TestAccountTransitionToTheComputersOwnSignInKeepsTheConversation(t *testing.T) {
+	for _, mode := range []domain.SessionMode{domain.SessionModeTUI, domain.SessionModeChat} {
+		t.Run(string(mode), func(t *testing.T) {
+			manager, store, runtime, chat, accounts, _ := newAccountTransitionManager(t, mode)
+			accounts.bound["session-1"] = "acct-b"
+			transition, err := manager.StartAccountTransition(context.Background(), "session-1", "device-claude", domain.SessionInterfaceTransitionDrain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if transition.NativeConversationID != "native-1" || transition.SourceAccountID != "acct-b" {
+				t.Fatalf("transition = %+v, want acct-b's native-1", transition)
+			}
+			settled := awaitTransition(t, store, transition.ID)
+			if settled.Phase != domain.SessionInterfaceTransitionCompleted {
+				t.Fatalf("phase = %s, error = %s %s", settled.Phase, settled.ErrorCode, settled.ErrorDetail)
+			}
+			env := runtime.lastCfg.Env
+			if mode == domain.SessionModeChat {
+				if chat.start.ProviderConversationID != "native-1" {
+					t.Fatalf("provider conversation = %q, want the same native-1", chat.start.ProviderConversationID)
+				}
+				env = chat.start.Env
+			}
+			if dir, set := env["CLAUDE_CONFIG_DIR"]; set {
+				t.Fatalf("started with CLAUDE_CONFIG_DIR=%q, want the computer's own folder", dir)
+			}
+			if accounts.boundTo("session-1") != "device-claude" {
+				t.Fatal("binding did not move to the computer's own sign-in")
+			}
+		})
+	}
+}

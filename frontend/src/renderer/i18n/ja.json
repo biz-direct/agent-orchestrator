@@ -5659,7 +5659,7 @@
 	"settings.agentAccounts.sessionServerAccounts": "サーバー {{server}} のアカウントです。別のアカウントを使うには、先にサーバーに追加してください。",
 	"settings.agentAccounts.sessionAddToServer": "サーバーに追加…",
 	"settings.agentAccounts.handoff": "使用上限に達したら別のアカウントに移動",
-	"settings.agentAccounts.handoffDescription": "Claude Code と Codex に適用されます。Chat セッションが使用上限に達すると、Orchestrator は余裕のある別のサインイン済みアカウントに移動し、プロンプトを 1 回だけ再試行します。余裕のあるアカウントがない場合、プロバイダーがリセット時刻を報告していれば、Orchestrator はその時刻にセッションを再開します。API キーのアカウントには使用上限がないため、セッションがそこへ移動したり、そこから移動したりすることはありません。セッションが Claude Code または Codex の CLI のログインに移動することはありません。",
+	"settings.agentAccounts.handoffDescription": "Claude Code と Codex の Chat セッションとターミナルセッションに適用されます。セッションが使用上限に達すると、Orchestrator は会話を保ったまま、同じエージェントの余裕のある別のサインイン済みアカウントに移動します。このコンピューター自身の Claude Code または Codex のログインも移動先になります。Chat セッションはプロンプトを 1 回だけ再試行し、ターミナルセッションには続行し、直前のターンで済んだことを先に確認するよう伝えます。余裕のあるアカウントがない場合は、リセット後にセッションを続行します。API キーのアカウントと従量課金のアカウントは使用しません。",
 	"settings.agentAccounts.moved": "{{from}} から {{to}} に移動しました",
 	"settings.agentAccounts.loading": "アカウントを読み込み中…",
 	"settings.agentAccounts.stopAndMoveTitle": "ターンを止めて移動しますか？",
@@ -7857,5 +7857,16 @@
 	"parking.refused.resume": "会話を正確に再開できないため、待機させると失われます。",
 	"parking.refused.kind": "待機させられるのはワーカーセッションだけです。",
 	"parking.alreadyParked": "すでに待機中です。",
-	"parking.requestFailed": "リクエストに失敗しました。"
+	"parking.requestFailed": "リクエストに失敗しました。",
+	"usageLimit.title": "使用量の上限に達しました",
+	"usageLimit.checking": "アカウントを確認中",
+	"usageLimit.moving": "余裕のある別のアカウントへ移動中",
+	"usageLimit.resumesAt": "{{time}} に自動で再開します",
+	"usageLimit.resumesAfterReset": "リセット後に自動で再開します",
+	"usageLimit.resetsAt": "{{time}} にリセットされます",
+	"usageLimit.resetUnknown": "リセット時刻は不明です",
+	"usageLimit.stopped": "自動では再開しません",
+	"usageLimit.automaticHelp": "Orchestrator がこのセッションを自動で再開し、何かを繰り返す前に直前のターンで済んだことを確認するよう伝えます。",
+	"usageLimit.manualHelp": "アカウントの自動引き継ぎはオフです。リセット後にメッセージを送ると再開します。",
+	"usageLimit.stoppedHelp": "アカウントに余裕ができたら、メッセージを送って再開してください。"
 }

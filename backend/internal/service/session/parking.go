@@ -158,3 +158,41 @@ func (s *Service) RelievePressureForSpawn(ctx context.Context) ([]domain.Session
 	}
 	return relief.Parked, relief.Warning
 }
+
+// limitWaitReader is the optional store read behind the usage-limit read model.
+type limitWaitReader interface {
+	GetLimitWait(ctx context.Context, id domain.SessionID) (domain.LimitWait, bool, error)
+	ListLimitWaits(ctx context.Context) ([]domain.LimitWait, error)
+}
+
+// sessionUsageLimit is what rec shows of its usage-limit wait. Best effort:
+// a failed read shows none.
+func (s *Service) sessionUsageLimit(ctx context.Context, rec domain.SessionRecord) *domain.SessionUsageLimit {
+	reader, ok := s.store.(limitWaitReader)
+	if !ok {
+		return nil
+	}
+	w, found, err := reader.GetLimitWait(ctx, rec.ID)
+	if err != nil || !found {
+		return nil
+	}
+	return w.View(rec)
+}
+
+// listUsageLimits returns every session's usage-limit wait. Best effort.
+func (s *Service) listUsageLimits(ctx context.Context) map[domain.SessionID]domain.LimitWait {
+	reader, ok := s.store.(limitWaitReader)
+	if !ok {
+		return nil
+	}
+	waits, err := reader.ListLimitWaits(ctx)
+	if err != nil {
+		slog.Default().Warn("list usage-limit waits", "err", err)
+		return nil
+	}
+	out := make(map[domain.SessionID]domain.LimitWait, len(waits))
+	for _, w := range waits {
+		out[w.SessionID] = w
+	}
+	return out
+}

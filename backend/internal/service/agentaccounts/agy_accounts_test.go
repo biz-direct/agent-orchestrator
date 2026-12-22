@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -30,7 +31,9 @@ func (f *fakeAgy) Limits(_ context.Context, home string) (domain.AgentAccountLim
 	if !ok {
 		return domain.AgentAccountLimits{}, errors.New("agy /usage failed")
 	}
-	return domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{{ID: "gemini-5h", Label: "Session (5h)", UsedPercent: used, DurationMinutes: 300}}}, nil
+	now := time.Now().UTC()
+	reset := now.Add(2 * time.Hour)
+	return domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{{ID: "gemini-5h", Label: "Session (5h)", UsedPercent: used, ResetsAt: &reset, DurationMinutes: 300}}}, nil
 }
 func (*fakeAgy) LoginArgv(context.Context) ([]string, error) { return []string{"agy"}, nil }
 func (*fakeAgy) HomeArgs(home string) []string               { return []string{"--gemini_dir=" + home} }

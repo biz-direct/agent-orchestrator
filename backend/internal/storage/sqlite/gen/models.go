@@ -575,6 +575,13 @@ type KeptArtifactSession struct {
 	KeptAt    time.Time
 }
 
+type LimitWait struct {
+	SessionID string
+	Active    bool
+	StateJson string
+	Revision  int64
+}
+
 type ManagedHarnessRelease struct {
 	Harness   string
 	Release   string

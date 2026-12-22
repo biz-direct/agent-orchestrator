@@ -203,6 +203,7 @@ export function toWorkspaceSession(
 		branchNaming: session.branchNaming,
 		staleBinary: session.staleBinary ? { version: session.staleBinary.version, since: session.staleBinary.since, switchFailedAt: session.staleBinary.switchFailedAt ?? undefined } : undefined,
 		...toParkedField(session.parked),
+		...toUsageLimitField(session.usageLimit),
 		isTerminated: session.isTerminated,
 		workspaceCleanup: session.workspaceCleanup,
 		workspaceCleanupReportOnly: session.workspaceCleanupReportOnly,
@@ -231,6 +232,20 @@ export function toWorkspaceSession(
 }
 
 type ApiSessionParking = components["schemas"]["SessionParking"] & { wakeAt?: string | null };
+
+/** The usage-limit wait as the session carries it; absent when there is none. */
+export function toUsageLimitField(limit: components["schemas"]["SessionUsageLimit"] | undefined): Pick<WorkspaceSession, "usageLimit"> {
+	if (!limit) return {};
+	return {
+		usageLimit: {
+			phase: limit.phase,
+			automatic: limit.automatic,
+			...(limit.resetsAt ? { resetsAt: limit.resetsAt } : {}),
+			...(limit.resumeAt ? { resumeAt: limit.resumeAt } : {}),
+			...(limit.stopReason ? { stopReason: limit.stopReason } : {}),
+		},
+	};
+}
 
 /** The parked fact as the session carries it; absent when the worker is not parked. */
 export function toParkedField(parked: ApiSessionParking | undefined): Pick<WorkspaceSession, "parked"> {

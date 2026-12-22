@@ -60,6 +60,17 @@ func (m *Manager) recordTerminalTurn(ctx context.Context, rec domain.SessionReco
 	}
 }
 
+// recordUsageLimit hands a main terminal turn that ended on a usage limit to
+// the recovery, which moves the session or resumes it after the reset. A
+// stop that belongs to an earlier turn is not the session's limit now. The
+// caller holds m.mu, so m.usageLimits is read directly.
+func (m *Manager) recordUsageLimit(ctx context.Context, rec domain.SessionRecord, s ports.ActivitySignal, now time.Time) {
+	if m.usageLimits == nil || s.Event != "stop-failure" || s.UsageLimitMessage == "" || s.SubagentID != "" || staleTerminalStop(rec, s) {
+		return
+	}
+	m.usageLimits.RecordUsageLimit(ctx, rec, s.UsageLimitMessage, timeOr(s.Timestamp, now))
+}
+
 // closeFailedTerminalTurn closes the open terminal turn unanswered once the
 // screen proves a StopFailure, taken for a child's when it arrived, ended the
 // parent's turn instead. Without it the user's retry would join the failed

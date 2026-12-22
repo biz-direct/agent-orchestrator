@@ -73,6 +73,7 @@ type setActivityAPIRequest struct {
 	LatestAssistantUpdate        string                              `json:"latestAssistantUpdate,omitempty"`
 	FinalAssistantMessage        string                              `json:"finalAssistantMessage,omitempty"`
 	TurnUserRequest              string                              `json:"turnUserRequest,omitempty"`
+	UsageLimitMessage            string                              `json:"usageLimitMessage,omitempty"`
 	Harness                      string                              `json:"harness,omitempty"`
 	ConversationCheckpointOrigin domain.ConversationCheckpointOrigin `json:"conversationCheckpointOrigin,omitempty"`
 	CoordinationID               string                              `json:"coordinationId,omitempty"`
@@ -1143,6 +1144,9 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	if hasActivity {
 		req.State = string(state)
 	}
+	if domain.AgentHarness(agent) == domain.HarnessClaudeCode && event == "stop-failure" {
+		req.UsageLimitMessage = claudeUsageLimitMessage(payload)
+	}
 	if domain.AgentHarness(agent) == domain.HarnessClaudeCode {
 		// Claude exports its process kind to hook children. It lets the daemon
 		// tell AO's interactive runtime from a side `claude -p` in the same
@@ -1473,4 +1477,25 @@ func appendHooksLog(dataDir, line string) {
 	}
 	defer func() { _ = f.Close() }()
 	_, _ = f.WriteString(line)
+}
+
+// claudeUsageLimitMessage returns the message of a Claude Code StopFailure
+// that is a known account usage limit, or "". Only Claude's own limit texts
+// count (domain.ParseConversationUsageLimit), never a rate limit or other
+// API error, so AO acts only on a real usage limit.
+func claudeUsageLimitMessage(payload []byte) string {
+	var p struct {
+		LastAssistantMessage string `json:"last_assistant_message"`
+		ErrorDetails         string `json:"error_details"`
+	}
+	if json.Unmarshal(payload, &p) != nil {
+		return ""
+	}
+	for _, text := range []string{p.LastAssistantMessage, p.ErrorDetails} {
+		text = strings.TrimSpace(text)
+		if domain.ParseConversationUsageLimit(text, nil) != nil {
+			return capHookText(text, 512)
+		}
+	}
+	return ""
 }

@@ -5641,7 +5641,7 @@
 	"settings.agentAccounts.sessionServerAccounts": "服务器 {{server}} 上的账号。要使用其他账号，请先将其添加到服务器。",
 	"settings.agentAccounts.sessionAddToServer": "添加到服务器…",
 	"settings.agentAccounts.handoff": "达到用量上限时切换到其他账户",
-	"settings.agentAccounts.handoffDescription": "适用于 Claude Code 和 Codex。当 Chat 会话达到用量上限时，Orchestrator 会将其移至另一个仍有余量的已登录账户，并重试提示一次。若没有账户有余量，且提供方报告了重置时间，Orchestrator 会在重置时恢复会话。API 密钥账户没有用量上限，因此会话不会移到这些账户，也不会从这些账户移出。会话不会移到 Claude Code 或 Codex 的 CLI 登录。",
+	"settings.agentAccounts.handoffDescription": "适用于 Claude Code 和 Codex 的 Chat 会话和终端会话。当会话达到用量上限时，Orchestrator 会保留对话，将其移至同一代理下另一个仍有余量的已登录账户，也可以是这台计算机自己的 Claude Code 或 Codex 登录。Chat 会话会重试提示一次；终端会话会被要求继续，并先检查上一轮已经完成了什么。若没有账户有余量，Orchestrator 会在重置后继续该会话。从不使用 API 密钥账户和按用量计费的账户。",
 	"settings.agentAccounts.moved": "已从 {{from}} 移至 {{to}}",
 	"settings.agentAccounts.loading": "正在加载账户…",
 	"settings.agentAccounts.stopAndMoveTitle": "停止本轮并移动？",
@@ -7839,5 +7839,16 @@
 	"parking.refused.resume": "其对话无法精确恢复，暂停会导致对话丢失。",
 	"parking.refused.kind": "只能暂停工作会话。",
 	"parking.alreadyParked": "它已暂停。",
-	"parking.requestFailed": "请求失败。"
+	"parking.requestFailed": "请求失败。",
+	"usageLimit.title": "已达到用量上限",
+	"usageLimit.checking": "正在检查账户",
+	"usageLimit.moving": "正在切换到另一个仍有余量的账户",
+	"usageLimit.resumesAt": "将于 {{time}} 自动继续",
+	"usageLimit.resumesAfterReset": "重置后将自动继续",
+	"usageLimit.resetsAt": "将于 {{time}} 重置",
+	"usageLimit.resetUnknown": "重置时间未知",
+	"usageLimit.stopped": "不会自动继续",
+	"usageLimit.automaticHelp": "Orchestrator 会自行继续此会话，并要求它在重复任何操作之前先检查上一轮已经完成了什么。",
+	"usageLimit.manualHelp": "自动账户切换已关闭。重置后发送消息即可继续。",
+	"usageLimit.stoppedHelp": "账户有余量后，发送消息即可继续。"
 }

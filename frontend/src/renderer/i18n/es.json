@@ -5808,7 +5808,7 @@
 	"settings.agentAccounts.sessionServerAccounts": "Cuentas en el servidor {{server}}. Para usar otra, añádela primero al servidor.",
 	"settings.agentAccounts.sessionAddToServer": "Añadir al servidor…",
 	"settings.agentAccounts.handoff": "Pasar a otra cuenta al llegar a un límite de uso",
-	"settings.agentAccounts.handoffDescription": "Se aplica a Claude Code y Codex. Cuando una sesión de Chat llega a un límite de uso, Orchestrator la mueve a otra cuenta iniciada con margen y reintenta la indicación una vez. Si ninguna cuenta tiene margen, Orchestrator reanuda la sesión en el restablecimiento cuando el proveedor lo indica. Las cuentas con clave de API no tienen límite de uso, así que las sesiones nunca se mueven a ellas ni desde ellas. Las sesiones nunca se mueven al inicio de sesión de la CLI de Claude Code o Codex.",
+	"settings.agentAccounts.handoffDescription": "Se aplica a Claude Code y Codex, en sesiones de Chat y de terminal. Cuando una sesión llega a un límite de uso, Orchestrator la mueve a otra cuenta iniciada del mismo agente con margen, que puede ser el inicio de sesión de Claude Code o Codex de este equipo, y conserva la conversación. Una sesión de Chat reintenta la indicación una vez; a una sesión de terminal se le pide que continúe y que compruebe lo que ya hizo su último turno. Si ninguna cuenta tiene margen, Orchestrator continúa la sesión tras el restablecimiento. Nunca se usan cuentas con clave de API ni de pago por uso.",
 	"settings.agentAccounts.moved": "Se movió de {{from}} a {{to}}",
 	"settings.agentAccounts.loading": "Cargando cuentas…",
 	"settings.agentAccounts.stopAndMoveTitle": "¿Detener el turno y mover?",
@@ -8097,5 +8097,16 @@
 	"parking.refused.resume": "Su conversación no se puede reanudar con exactitud, así que aparcarlo la perdería.",
 	"parking.refused.kind": "Solo se pueden aparcar las sesiones de trabajadores.",
 	"parking.alreadyParked": "Ya está aparcado.",
-	"parking.requestFailed": "La solicitud falló."
+	"parking.requestFailed": "La solicitud falló.",
+	"usageLimit.title": "Límite de uso alcanzado",
+	"usageLimit.checking": "comprobando la cuenta",
+	"usageLimit.moving": "pasando a otra cuenta con margen",
+	"usageLimit.resumesAt": "continúa automáticamente a las {{time}}",
+	"usageLimit.resumesAfterReset": "continúa automáticamente tras el reinicio",
+	"usageLimit.resetsAt": "se reinicia a las {{time}}",
+	"usageLimit.resetUnknown": "hora de reinicio desconocida",
+	"usageLimit.stopped": "no continúa automáticamente",
+	"usageLimit.automaticHelp": "Orchestrator continúa esta sesión por su cuenta y le pide que compruebe lo que ya hizo su último turno antes de repetir nada.",
+	"usageLimit.manualHelp": "El traspaso automático de cuenta está desactivado. Envía un mensaje para continuar tras el reinicio.",
+	"usageLimit.stoppedHelp": "Envía un mensaje para continuar cuando la cuenta tenga margen."
 }
