@@ -7824,5 +7824,16 @@
 	"parking.refused.resume": "Its conversation can't be resumed exactly, so parking would lose it.",
 	"parking.refused.kind": "Only worker sessions can be parked.",
 	"parking.alreadyParked": "It is already parked.",
-	"parking.requestFailed": "The request failed."
+	"parking.requestFailed": "The request failed.",
+	"usageLimit.title": "Usage limit reached",
+	"usageLimit.checking": "checking the account",
+	"usageLimit.moving": "moving to another account with room",
+	"usageLimit.resumesAt": "continues automatically at {{time}}",
+	"usageLimit.resumesAfterReset": "continues automatically after the reset",
+	"usageLimit.resetsAt": "resets at {{time}}",
+	"usageLimit.resetUnknown": "reset time unknown",
+	"usageLimit.stopped": "not continued automatically",
+	"usageLimit.automaticHelp": "Orchestrator continues this session on its own and asks it to check what its last turn already did before repeating anything.",
+	"usageLimit.manualHelp": "Automatic account handoff is off. Send a message to continue after the reset.",
+	"usageLimit.stoppedHelp": "Send a message to continue when the account has room."
 }

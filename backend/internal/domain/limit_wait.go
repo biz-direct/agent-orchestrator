@@ -43,7 +43,7 @@ type LimitWait struct {
 	AccountID string `json:"accountId,omitempty"`
 	// ResetsAt is when that account should have room again: the reset of its
 	// used-up window, or the time the limit message named.
-	ResetsAt *time.Time    `json:"resetsAt,omitempty"`
+	ResetsAt *time.Time     `json:"resetsAt,omitempty"`
 	Phase    LimitWaitPhase `json:"phase"`
 	// ResumeAt is when the sweep next acts on a waiting row.
 	ResumeAt *time.Time `json:"resumeAt,omitempty"`
@@ -61,6 +61,9 @@ type LimitWait struct {
 	// Left are accounts the session left at an earlier limit, kept until
 	// their reset so a move never goes back to one of them.
 	Left []LimitWaitAccount `json:"left,omitempty"`
+	// Automatic is true when the sweep last wrote the wait with the handoff
+	// setting on, so AO will move or continue the session itself.
+	Automatic bool `json:"automatic,omitempty"`
 	// Checks counts the re-reads of an account still used up after ResumeAt.
 	Checks    int       `json:"checks,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
@@ -70,4 +73,43 @@ type LimitWait struct {
 type LimitWaitAccount struct {
 	ID       string     `json:"id"`
 	ResetsAt *time.Time `json:"resetsAt,omitempty"`
+}
+
+// SessionUsageLimit is what a session shows about its usage-limit wait.
+type SessionUsageLimit struct {
+	Phase LimitWaitPhase `json:"phase" enum:"pending,moving,waiting,stopped" description:"pending: checking the account; moving: moving to another account with room; waiting: waiting for the reset; stopped: AO will not continue it automatically."`
+	// ResetsAt is when the account the session hit its limit on has room again.
+	ResetsAt *time.Time `json:"resetsAt,omitempty"`
+	// ResumeAt is when AO continues the session, while it does so automatically.
+	ResumeAt *time.Time `json:"resumeAt,omitempty"`
+	// Automatic is true while AO will move or continue the session itself.
+	Automatic  bool   `json:"automatic"`
+	StopReason string `json:"stopReason,omitempty"`
+}
+
+// View is what rec shows of w now: an active wait, or a stopped one that
+// nothing has happened to since (the same launch, no input after it). A
+// continued wait, or one the session has moved on from, shows nothing.
+func (w LimitWait) View(rec SessionRecord) *SessionUsageLimit {
+	if rec.IsTerminated || w.SessionID != rec.ID {
+		return nil
+	}
+	switch {
+	case w.Phase.Active():
+	case w.Phase == LimitWaitStopped:
+		input := rec.Metadata.LatestUserPromptAt
+		if rec.Metadata.LatestInteractionAt.After(input) {
+			input = rec.Metadata.LatestInteractionAt
+		}
+		if w.LaunchID != rec.Metadata.RuntimeLaunchID || input.After(w.UpdatedAt) || rec.Activity.State == ActivityActive {
+			return nil
+		}
+	default:
+		return nil
+	}
+	view := &SessionUsageLimit{Phase: w.Phase, ResetsAt: w.ResetsAt, Automatic: w.Automatic && w.Phase.Active(), StopReason: w.StopReason}
+	if view.Automatic && w.Phase == LimitWaitWaiting {
+		view.ResumeAt = w.ResumeAt
+	}
+	return view
 }

@@ -7824,5 +7824,16 @@
 	"parking.refused.resume": "Konuşması birebir sürdürülemez, park etmek onu kaybettirir.",
 	"parking.refused.kind": "Yalnızca çalışan oturumları park edilebilir.",
 	"parking.alreadyParked": "Zaten park edilmiş.",
-	"parking.requestFailed": "İstek başarısız oldu."
+	"parking.requestFailed": "İstek başarısız oldu.",
+	"usageLimit.title": "Kullanım sınırına ulaşıldı",
+	"usageLimit.checking": "hesap denetleniyor",
+	"usageLimit.moving": "payı olan başka bir hesaba geçiliyor",
+	"usageLimit.resumesAt": "{{time}} saatinde otomatik olarak devam eder",
+	"usageLimit.resumesAfterReset": "sıfırlamadan sonra otomatik olarak devam eder",
+	"usageLimit.resetsAt": "{{time}} saatinde sıfırlanır",
+	"usageLimit.resetUnknown": "sıfırlama zamanı bilinmiyor",
+	"usageLimit.stopped": "otomatik olarak devam etmez",
+	"usageLimit.automaticHelp": "Orchestrator bu oturumu kendisi sürdürür ve bir şeyi tekrarlamadan önce son turun zaten neyi yaptığını denetlemesini ister.",
+	"usageLimit.manualHelp": "Otomatik hesap devri kapalı. Sıfırlamadan sonra devam etmek için bir mesaj gönderin.",
+	"usageLimit.stoppedHelp": "Hesapta pay olduğunda devam etmek için bir mesaj gönderin."
 }

@@ -718,6 +718,31 @@ func TestHooks_ClaudeStopFailureReportsIdle(t *testing.T) {
 	if req.LatestAssistantUpdate != "" || req.LatestUserPrompt != "" {
 		t.Fatalf("stop-failure reported conversation facts: %#v", req)
 	}
+	// A generic API error is not one of Claude's usage-limit texts.
+	if req.UsageLimitMessage != "" {
+		t.Fatalf("rate-limit error reported as a usage limit: %q", req.UsageLimitMessage)
+	}
+}
+
+// Claude's own usage-limit text on a StopFailure reaches the daemon, so AO can
+// move the terminal session to an account with room or resume it later.
+func TestHooks_ClaudeStopFailureReportsAUsageLimit(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	cfg := setConfigEnv(t)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+
+	payload := `{"session_id":"native-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your limit · resets 4pm (America/Edmonton)"}`
+	if _, _, err := executeCLI(t, Deps{In: strings.NewReader(payload), ProcessAlive: func(int) bool { return true }}, "hooks", "claude-code", "stop-failure"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var req setActivityAPIRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.Event != "stop-failure" || req.UsageLimitMessage != "You've hit your limit · resets 4pm (America/Edmonton)" {
+		t.Fatalf("request = %#v, want the usage-limit message", req)
+	}
 }
 
 // Kimi fires StopFailure, not Stop, when a provider error such as an invalid

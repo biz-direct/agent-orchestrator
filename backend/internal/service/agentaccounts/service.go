@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -99,9 +100,12 @@ type Service struct {
 	terminals Terminals
 	// stopAgents stops every running agent on an account before it is removed.
 	stopAgents func(context.Context, string) error
-	limitLog   ports.AgentLimitReadingStore
-	log        *slog.Logger
-	now        func() time.Time
+	// liveWorkers counts the live workers on each account of a harness, for
+	// scoring a move. Nil counts none.
+	liveWorkers func(context.Context, domain.AgentHarness) (map[string]int, error)
+	limitLog    ports.AgentLimitReadingStore
+	log         *slog.Logger
+	now         func() time.Time
 
 	mu       sync.Mutex
 	readings map[string]*reading
@@ -240,6 +244,14 @@ func (s *Service) SetAgentStopper(stop func(ctx context.Context, accountID strin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stopAgents = stop
+}
+
+// SetLiveWorkers late-binds the count of live workers per account, which a
+// move's target is scored with.
+func (s *Service) SetLiveWorkers(count func(context.Context, domain.AgentHarness) (map[string]int, error)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.liveWorkers = count
 }
 
 // SetLimitLog late-binds where each limits read is kept.
@@ -1519,10 +1531,18 @@ func (s *Service) SessionLimits(ctx context.Context, id domain.SessionID, harnes
 	return account.ID, *r.limits, nil
 }
 
-// HandoffTarget picks the account with the most verified room for a
-// usage-limited session, or "" when none has room. Per-token accounts have no
-// usage limits: a session never moves to one, nor away from one.
+// HandoffTarget picks the account a usage-limited session moves to: another
+// subscription account of the same agent with room, scored like a new start
+// (smartrouting.HandoffScore). It returns "" when none has room above the
+// reserve. API keys and metered plans are never picked.
 func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, model string) (string, error) {
+	return s.HandoffTargetAvoiding(ctx, id, harness, model, nil, nil)
+}
+
+// HandoffTargetAvoiding is HandoffTarget that also skips the accounts in
+// avoid (ones the session left at a limit whose reset has not come) and adds
+// extra live workers per account (moves made in the same pass).
+func (s *Service) HandoffTargetAvoiding(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, model string, avoid []string, extra map[string]int) (string, error) {
 	p, ok := domain.AgentAccountProviderFor(harness)
 	if !ok || s.providers[p] == nil {
 		return "", ports.ErrAgentAccountProviderMismatch
@@ -1539,17 +1559,14 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	if err != nil {
 		return "", err
 	}
-	headroom := make([]float64, len(accounts))
+	readings := make([]*reading, len(accounts))
 	var wg sync.WaitGroup
 	for i, account := range accounts {
-		if account.Provider != p || account.ID == current.ID || account.Device() || account.PerToken() || smartrouting.MeteredPlan(account.Plan) || s.beingRemoved(account.ID) {
+		if account.Provider != p || account.ID == current.ID || slices.Contains(avoid, account.ID) || account.PerToken() ||
+			smartrouting.MeteredPlan(account.Plan) || s.beingRemoved(account.ID) {
 			continue
 		}
-		wg.Go(func() {
-			if r := s.read(ctx, account); r != nil && r.identityErr == "" && r.identity.SignedIn && r.limitsErr == "" && r.limits != nil {
-				headroom[i], _ = r.limits.HandoffHeadroom(p, model)
-			}
-		})
+		wg.Go(func() { readings[i] = s.read(ctx, account) })
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
@@ -1560,17 +1577,51 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	} else if after.ID != current.ID {
 		return "", ports.ErrAgentAccountChanged
 	}
+	s.mu.Lock()
+	count := s.liveWorkers
+	s.mu.Unlock()
+	var loads map[string]int
+	if count != nil {
+		loads, _ = count(ctx, harness)
+	}
+	// After the reads: a reading they took must not look newer than now.
+	now := s.now()
 	best := -1
-	for i, room := range headroom {
-		if room > 0 && (best < 0 || room > headroom[best]) {
-			best = i
+	var bestUsage domain.RouteCandidateUsage
+	for i, r := range readings {
+		// The device's own sign-in counts only when it is a subscription, and
+		// no account is a target when it is the session's own login under
+		// another name: it shares the usage that ran out.
+		if r == nil || r.identityErr != "" || !r.identity.SignedIn || r.limitsErr != "" || r.limits == nil ||
+			current.Email != "" && strings.EqualFold(strings.TrimSpace(r.identity.Email), strings.TrimSpace(current.Email)) {
+			continue
+		}
+		account := accounts[i]
+		plan := account.Plan
+		if r.identity.Plan != "" {
+			plan = r.identity.Plan
+		}
+		if smartrouting.MeteredPlan(plan) {
+			continue
+		}
+		usage := smartrouting.HandoffScore(harness, model, smartrouting.RoutingAccount{
+			ID: account.ID, Plan: plan, Limits: routingLimitSnapshot(r, account.ID, now),
+			LiveWorkers: loads[account.ID] + extra[account.ID],
+		}, now)
+		// Unknown usage is no proof of room, and a nearly empty account would
+		// hit the limit again: neither is a target.
+		if usage.Weight <= 0 || usage.Reserve || usage.RemainingPercent == nil {
+			continue
+		}
+		if best < 0 || smartrouting.CompareUsage(usage, bestUsage) < 0 {
+			best, bestUsage = i, usage
 		}
 	}
 	if best < 0 {
 		s.log.Info("account handoff: no target", "session", id, "model", model)
 		return "", nil
 	}
-	s.log.Info("account handoff: target", "session", id, "model", model, "target", accounts[best].ID)
+	s.log.Info("account handoff: target", "session", id, "model", model, "target", accounts[best].ID, "weight", bestUsage.Weight)
 	return accounts[best].ID, nil
 }
 

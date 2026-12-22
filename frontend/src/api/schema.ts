@@ -10822,6 +10822,7 @@ export interface components {
             updatedAt: string;
             /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
             url?: string;
+            usageLimit?: components["schemas"]["SessionUsageLimit"];
             workerHost?: components["schemas"]["SessionWorkerHost"];
             /** @enum {string} */
             workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
@@ -14247,6 +14248,19 @@ export interface components {
             startedAt: string;
             tool: string;
         };
+        SessionUsageLimit: {
+            automatic: boolean;
+            /**
+             * @description pending: checking the account; moving: moving to another account with room; waiting: waiting for the reset; stopped: AO will not continue it automatically.
+             * @enum {string}
+             */
+            phase: "pending" | "moving" | "waiting" | "stopped";
+            /** Format: date-time */
+            resetsAt?: null | string;
+            /** Format: date-time */
+            resumeAt?: null | string;
+            stopReason?: string;
+        };
         SessionWait: {
             /** @enum {string} */
             reason: "working" | "command" | "approval" | "starting" | "reviewer" | "resume";
@@ -14322,6 +14336,8 @@ export interface components {
             turnUserRequest?: string;
             /** @description Provider transcript metadata used by the local usage pipeline. */
             usage?: components["schemas"]["UsageHookMetadata"];
+            /** @description On a stop-failure, the agent's own message when the turn ended on its account's usage limit. */
+            usageLimitMessage?: string;
         };
         SetActivityResponse: {
             ok: boolean;

@@ -272,11 +272,14 @@ func (o *TurnFailureObserver) reconcile(ctx context.Context, session domain.Turn
 		return
 	}
 	event, what := TurnFailureEvent, "ended on an error"
-	var terminalError string
+	var terminalError, usageLimit string
 	if watch.failure.Interrupted {
 		event, what = TurnInterruptEvent, "was interrupted"
-	} else if session.Harness == domain.HarnessCodex && domain.ParseConversationUsageLimit(watch.failure.Message, nil) != nil {
-		terminalError = "(turn failed: Codex account usage limit reached)"
+	} else if domain.ParseConversationUsageLimit(watch.failure.Message, nil) != nil {
+		usageLimit = watch.failure.Message
+		if session.Harness == domain.HarnessCodex {
+			terminalError = "(turn failed: Codex account usage limit reached)"
+		}
 	}
 	revision := session.Revision
 	err = o.sink.ApplyActivitySignal(ctx, session.ID, ports.ActivitySignal{
@@ -288,6 +291,7 @@ func (o *TurnFailureObserver) reconcile(ctx context.Context, session domain.Turn
 		Timestamp:         watch.failure.At,
 		ExpectedRevision:  &revision,
 		TerminalTurnError: terminalError,
+		UsageLimitMessage: usageLimit,
 		ExpectedHarness:   session.Harness,
 		Event:             event,
 		LaunchID:          session.RuntimeLaunchID,

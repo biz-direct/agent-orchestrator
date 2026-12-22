@@ -7826,5 +7826,16 @@
 	"parking.refused.resume": "其对话无法精确恢复，暂停会导致对话丢失。",
 	"parking.refused.kind": "只能暂停工作会话。",
 	"parking.alreadyParked": "它已暂停。",
-	"parking.requestFailed": "请求失败。"
+	"parking.requestFailed": "请求失败。",
+	"usageLimit.title": "已达到用量上限",
+	"usageLimit.checking": "正在检查账户",
+	"usageLimit.moving": "正在切换到另一个仍有余量的账户",
+	"usageLimit.resumesAt": "将于 {{time}} 自动继续",
+	"usageLimit.resumesAfterReset": "重置后将自动继续",
+	"usageLimit.resetsAt": "将于 {{time}} 重置",
+	"usageLimit.resetUnknown": "重置时间未知",
+	"usageLimit.stopped": "不会自动继续",
+	"usageLimit.automaticHelp": "Orchestrator 会自行继续此会话，并要求它在重复任何操作之前先检查上一轮已经完成了什么。",
+	"usageLimit.manualHelp": "自动账户切换已关闭。重置后发送消息即可继续。",
+	"usageLimit.stoppedHelp": "账户有余量后，发送消息即可继续。"
 }

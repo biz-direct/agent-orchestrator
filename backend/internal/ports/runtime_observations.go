@@ -107,6 +107,10 @@ type ActivitySignal struct {
 	FinalAssistantMessage string
 	TurnUserRequest       string
 	TerminalTurnError     string
+	// UsageLimitMessage is the harness's own message when a stop-failure is a
+	// known account usage limit (domain.ParseConversationUsageLimit), so AO can
+	// move the session to an account with room or resume it after the reset.
+	UsageLimitMessage string
 	// ConversationCheckpointOrigin distinguishes real human turns from AO's
 	// own coordination. Lifecycle persists coordination provenance across the
 	// prompt-submit/Stop boundary; an empty value is an older hook client.

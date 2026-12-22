@@ -32374,6 +32374,8 @@ components:
           description: Web address that opens this session in the Orchestrator app
             on a computer or phone, or offers to install it.
           type: string
+        usageLimit:
+          $ref: '#/components/schemas/SessionUsageLimit'
         workerHost:
           $ref: '#/components/schemas/SessionWorkerHost'
         workspaceCleanup:
@@ -41322,6 +41324,36 @@ components:
       - startedAt
       - failed
       type: object
+    SessionUsageLimit:
+      properties:
+        automatic:
+          type: boolean
+        phase:
+          description: 'pending: checking the account; moving: moving to another account
+            with room; waiting: waiting for the reset; stopped: AO will not continue
+            it automatically.'
+          enum:
+          - pending
+          - moving
+          - waiting
+          - stopped
+          type: string
+        resetsAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        resumeAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        stopReason:
+          type: string
+      required:
+      - phase
+      - automatic
+      type: object
     SessionWait:
       properties:
         reason:
@@ -41475,6 +41507,11 @@ components:
         usage:
           $ref: '#/components/schemas/UsageHookMetadata'
           description: Provider transcript metadata used by the local usage pipeline.
+        usageLimitMessage:
+          description: On a stop-failure, the agent's own message when the turn ended
+            on its account's usage limit.
+          maxLength: 512
+          type: string
       type: object
     SetActivityResponse:
       properties:

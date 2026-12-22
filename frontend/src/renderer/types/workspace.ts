@@ -164,6 +164,20 @@ export type SessionParking = {
 	wakeError?: string;
 };
 
+/**
+ * A terminal session whose last turn ended on its account's usage limit:
+ * AO is checking the account, moving it to another account with room, or
+ * waiting for the reset (`resumeAt` while it continues it on its own), or it
+ * stopped doing so for `stopReason`.
+ */
+export type SessionUsageLimit = {
+	phase: "pending" | "moving" | "waiting" | "stopped" | (string & {});
+	resetsAt?: string;
+	resumeAt?: string;
+	automatic: boolean;
+	stopReason?: string;
+};
+
 /** A paired server's health, as the daemon reports it for a remote worker's host. */
 export type WorkerHostState = "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
 
@@ -290,6 +304,8 @@ export type WorkspaceSession = {
 	staleBinary?: SessionStaleBinary;
 	/** Set while the worker is parked: its agent stopped on purpose, resumable exactly. */
 	parked?: SessionParking;
+	/** Set while the terminal session waits on its account's usage limit. */
+	usageLimit?: SessionUsageLimit;
 	/** Durable runtime fact from the daemon; independent of the derived SCM-aware status. */
 	isTerminated?: boolean;
 	/** Whether the cloud worker has a current control-plane connection. */

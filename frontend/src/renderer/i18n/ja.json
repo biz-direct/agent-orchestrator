@@ -7844,5 +7844,16 @@
 	"parking.refused.resume": "会話を正確に再開できないため、待機させると失われます。",
 	"parking.refused.kind": "待機させられるのはワーカーセッションだけです。",
 	"parking.alreadyParked": "すでに待機中です。",
-	"parking.requestFailed": "リクエストに失敗しました。"
+	"parking.requestFailed": "リクエストに失敗しました。",
+	"usageLimit.title": "使用量の上限に達しました",
+	"usageLimit.checking": "アカウントを確認中",
+	"usageLimit.moving": "余裕のある別のアカウントへ移動中",
+	"usageLimit.resumesAt": "{{time}} に自動で再開します",
+	"usageLimit.resumesAfterReset": "リセット後に自動で再開します",
+	"usageLimit.resetsAt": "{{time}} にリセットされます",
+	"usageLimit.resetUnknown": "リセット時刻は不明です",
+	"usageLimit.stopped": "自動では再開しません",
+	"usageLimit.automaticHelp": "Orchestrator がこのセッションを自動で再開し、何かを繰り返す前に直前のターンで済んだことを確認するよう伝えます。",
+	"usageLimit.manualHelp": "アカウントの自動引き継ぎはオフです。リセット後にメッセージを送ると再開します。",
+	"usageLimit.stoppedHelp": "アカウントに余裕ができたら、メッセージを送って再開してください。"
 }

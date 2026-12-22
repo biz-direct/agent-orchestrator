@@ -8084,5 +8084,16 @@
 	"parking.refused.resume": "Su conversación no se puede reanudar con exactitud, así que aparcarlo la perdería.",
 	"parking.refused.kind": "Solo se pueden aparcar las sesiones de trabajadores.",
 	"parking.alreadyParked": "Ya está aparcado.",
-	"parking.requestFailed": "La solicitud falló."
+	"parking.requestFailed": "La solicitud falló.",
+	"usageLimit.title": "Límite de uso alcanzado",
+	"usageLimit.checking": "comprobando la cuenta",
+	"usageLimit.moving": "pasando a otra cuenta con margen",
+	"usageLimit.resumesAt": "continúa automáticamente a las {{time}}",
+	"usageLimit.resumesAfterReset": "continúa automáticamente tras el reinicio",
+	"usageLimit.resetsAt": "se reinicia a las {{time}}",
+	"usageLimit.resetUnknown": "hora de reinicio desconocida",
+	"usageLimit.stopped": "no continúa automáticamente",
+	"usageLimit.automaticHelp": "Orchestrator continúa esta sesión por su cuenta y le pide que compruebe lo que ya hizo su último turno antes de repetir nada.",
+	"usageLimit.manualHelp": "El traspaso automático de cuenta está desactivado. Envía un mensaje para continuar tras el reinicio.",
+	"usageLimit.stoppedHelp": "Envía un mensaje para continuar cuando la cuenta tenga margen."
 }

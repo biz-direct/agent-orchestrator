@@ -8316,5 +8316,16 @@
 	"parking.refused.resume": "Разговор нельзя возобновить точно, поэтому приостановка его потеряет.",
 	"parking.refused.kind": "Приостановить можно только рабочие сессии.",
 	"parking.alreadyParked": "Он уже приостановлен.",
-	"parking.requestFailed": "Запрос не выполнен."
+	"parking.requestFailed": "Запрос не выполнен.",
+	"usageLimit.title": "Достигнут лимит использования",
+	"usageLimit.checking": "проверка аккаунта",
+	"usageLimit.moving": "переход на другой аккаунт с запасом",
+	"usageLimit.resumesAt": "продолжится автоматически в {{time}}",
+	"usageLimit.resumesAfterReset": "продолжится автоматически после сброса",
+	"usageLimit.resetsAt": "сброс в {{time}}",
+	"usageLimit.resetUnknown": "время сброса неизвестно",
+	"usageLimit.stopped": "не продолжится автоматически",
+	"usageLimit.automaticHelp": "Orchestrator сам продолжит этот сеанс и попросит его сначала проверить, что уже сделал последний ход, прежде чем что-либо повторять.",
+	"usageLimit.manualHelp": "Автоматическая передача аккаунта выключена. Отправьте сообщение, чтобы продолжить после сброса.",
+	"usageLimit.stoppedHelp": "Отправьте сообщение, чтобы продолжить, когда у аккаунта появится запас."
 }

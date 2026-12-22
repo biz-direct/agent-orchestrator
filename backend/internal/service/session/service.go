@@ -2056,6 +2056,7 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
 	turnErrors := s.failedLatestTurns(ctx, filtered)
+	usageLimits := s.listUsageLimits(ctx)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
 		parking, parked := parkings[rec.ID]
@@ -2067,6 +2068,9 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 		}
 		sess.TerminalTitle = presentedTerminalTitle(rec, titles[rec.ID])
 		sess.LastTurnError = turnErrors[rec.ID]
+		if w, ok := usageLimits[rec.ID]; ok {
+			sess.UsageLimit = w.View(rec)
+		}
 		out = append(out, sess)
 	}
 	if s.statusRecoveryRevision() != recoveryRevision {
@@ -2688,6 +2692,7 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 		return domain.Session{}, err
 	}
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
+	sess.UsageLimit = s.sessionUsageLimit(ctx, rec)
 	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionRecord{rec})[rec.ID]
 	return sess, nil
 }

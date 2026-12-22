@@ -273,6 +273,13 @@ type scoredWindow struct {
 // times its plan factor, divided by its live workers plus one. Unknown,
 // stale or incomplete usage weighs 0.5/(live+1); a used-up window weighs 0.
 // It reads no clock: now is passed in.
+// HandoffScore scores account for moving a running session of harness on
+// model to it, exactly as a new start is scored. An empty model scores the
+// account-wide windows only.
+func HandoffScore(harness domain.AgentHarness, model string, account RoutingAccount, now time.Time) domain.RouteCandidateUsage {
+	return balanceUsage(Choice{Harness: harness, Model: model}, account, now)
+}
+
 func balanceUsage(choice Choice, account RoutingAccount, now time.Time) domain.RouteCandidateUsage {
 	divisor := float64(account.LiveWorkers + 1)
 	usage := domain.RouteCandidateUsage{

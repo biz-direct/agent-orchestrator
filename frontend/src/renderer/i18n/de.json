@@ -7844,5 +7844,16 @@
 	"parking.refused.resume": "Die Unterhaltung lässt sich nicht exakt fortsetzen; Parken würde sie verlieren.",
 	"parking.refused.kind": "Nur Worker-Sitzungen lassen sich parken.",
 	"parking.alreadyParked": "Er ist bereits geparkt.",
-	"parking.requestFailed": "Die Anfrage ist fehlgeschlagen."
+	"parking.requestFailed": "Die Anfrage ist fehlgeschlagen.",
+	"usageLimit.title": "Nutzungslimit erreicht",
+	"usageLimit.checking": "Konto wird geprüft",
+	"usageLimit.moving": "Wechsel zu einem anderen Konto mit freiem Kontingent",
+	"usageLimit.resumesAt": "wird um {{time}} automatisch fortgesetzt",
+	"usageLimit.resumesAfterReset": "wird nach dem Zurücksetzen automatisch fortgesetzt",
+	"usageLimit.resetsAt": "wird um {{time}} zurückgesetzt",
+	"usageLimit.resetUnknown": "Zeitpunkt des Zurücksetzens unbekannt",
+	"usageLimit.stopped": "wird nicht automatisch fortgesetzt",
+	"usageLimit.automaticHelp": "Orchestrator setzt diese Sitzung selbst fort und lässt sie zuerst prüfen, was ihr letzter Durchgang schon erledigt hat, bevor sie etwas wiederholt.",
+	"usageLimit.manualHelp": "Die automatische Kontoübergabe ist aus. Sende nach dem Zurücksetzen eine Nachricht, um fortzufahren.",
+	"usageLimit.stoppedHelp": "Sende eine Nachricht, um fortzufahren, sobald das Konto wieder Kontingent hat."
 }

@@ -8084,5 +8084,16 @@
 	"parking.refused.resume": "Sa conversation ne peut pas reprendre à l'identique ; la mettre en pause la perdrait.",
 	"parking.refused.kind": "Seules les sessions de travail peuvent être mises en pause.",
 	"parking.alreadyParked": "Il est déjà en pause.",
-	"parking.requestFailed": "La requête a échoué."
+	"parking.requestFailed": "La requête a échoué.",
+	"usageLimit.title": "Limite d’utilisation atteinte",
+	"usageLimit.checking": "vérification du compte",
+	"usageLimit.moving": "passage à un autre compte disposant de marge",
+	"usageLimit.resumesAt": "reprend automatiquement à {{time}}",
+	"usageLimit.resumesAfterReset": "reprend automatiquement après la réinitialisation",
+	"usageLimit.resetsAt": "réinitialisation à {{time}}",
+	"usageLimit.resetUnknown": "heure de réinitialisation inconnue",
+	"usageLimit.stopped": "ne reprend pas automatiquement",
+	"usageLimit.automaticHelp": "Orchestrator reprend cette session de lui-même et lui demande de vérifier ce que son dernier tour a déjà fait avant de répéter quoi que ce soit.",
+	"usageLimit.manualHelp": "Le transfert automatique de compte est désactivé. Envoyez un message pour reprendre après la réinitialisation.",
+	"usageLimit.stoppedHelp": "Envoyez un message pour reprendre quand le compte a de la marge."
 }

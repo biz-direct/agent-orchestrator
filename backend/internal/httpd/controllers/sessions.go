@@ -3210,6 +3210,7 @@ func (c *SessionsController) activity(w http.ResponseWriter, r *http.Request) {
 		LatestAssistantUpdate:        capActivityText(domain.SanitizeControlChars(strings.TrimSpace(in.LatestAssistantUpdate)), 16<<10),
 		FinalAssistantMessage:        capActivityText(domain.SanitizeControlChars(strings.TrimSpace(in.FinalAssistantMessage)), 16<<10),
 		TurnUserRequest:              capActivityText(domain.SanitizeControlChars(strings.TrimSpace(in.TurnUserRequest)), 16<<10),
+		UsageLimitMessage:            activityUsageLimit(in.Event, in.UsageLimitMessage),
 		ExpectedHarness:              domain.AgentHarness(capActivityMeta(domain.SanitizeControlChars(strings.TrimSpace(in.Harness)))),
 		ConversationCheckpointOrigin: checkpointOrigin,
 		CoordinationID:               capActivityMeta(domain.SanitizeControlChars(strings.TrimSpace(in.CoordinationID))),
@@ -4323,4 +4324,15 @@ func (c *SessionsController) delegatedControllerAccount(r *http.Request) string 
 		return "unpaired"
 	}
 	return owner
+}
+
+// activityUsageLimit keeps a hook's usage-limit message only on a
+// stop-failure and only when it is one of the agents' known limit texts: the
+// hook client is not trusted to say a turn hit a usage limit.
+func activityUsageLimit(event, message string) string {
+	message = capActivityText(domain.SanitizeControlChars(strings.TrimSpace(message)), 512)
+	if event != "stop-failure" || domain.ParseConversationUsageLimit(message, nil) == nil {
+		return ""
+	}
+	return message
 }

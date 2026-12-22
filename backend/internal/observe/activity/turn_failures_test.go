@@ -386,3 +386,25 @@ func TestTurnFailureObserverRateLimitsTheErrorLog(t *testing.T) {
 		t.Fatalf("error logs = %d, want 1", got)
 	}
 }
+
+type recordedUsageLimits struct{ messages []string }
+
+func (r *recordedUsageLimits) RecordUsageLimit(_ context.Context, _ domain.SessionRecord, message string, _ time.Time) {
+	r.messages = append(r.messages, message)
+}
+
+// Codex fires no hook on a turn that ends on a usage limit, so the observer
+// is the only thing that sees it: the limit reaches the recovery once, with
+// Codex's own message, so the session can move or resume after the reset.
+func TestTurnFailureObserverHandsACodexUsageLimitToTheRecovery(t *testing.T) {
+	promptAt := time.Now().UTC().Add(-10 * time.Second).Truncate(time.Millisecond)
+	h := newTurnFailureHarness(t, promptAt)
+	limits := &recordedUsageLimits{}
+	h.manager.SetUsageLimitRecorder(limits)
+	h.appendRollout(t, startedTurn(promptAt.Add(100*time.Millisecond)), failedTurn(promptAt.Add(2*time.Second)))
+	h.poll(t)
+	h.poll(t)
+	if len(limits.messages) != 1 || domain.ParseConversationUsageLimit(limits.messages[0], nil) == nil {
+		t.Fatalf("recovery got %q, want the usage-limit message once", limits.messages)
+	}
+}

@@ -8084,5 +8084,16 @@
 	"parking.refused.resume": "A conversa não pode ser retomada exatamente, então estacionar a perderia.",
 	"parking.refused.kind": "Só sessões de trabalho podem ser estacionadas.",
 	"parking.alreadyParked": "Já está estacionado.",
-	"parking.requestFailed": "A solicitação falhou."
+	"parking.requestFailed": "A solicitação falhou.",
+	"usageLimit.title": "Limite de uso atingido",
+	"usageLimit.checking": "verificando a conta",
+	"usageLimit.moving": "mudando para outra conta com margem",
+	"usageLimit.resumesAt": "continua automaticamente às {{time}}",
+	"usageLimit.resumesAfterReset": "continua automaticamente após a redefinição",
+	"usageLimit.resetsAt": "redefine às {{time}}",
+	"usageLimit.resetUnknown": "horário de redefinição desconhecido",
+	"usageLimit.stopped": "não continua automaticamente",
+	"usageLimit.automaticHelp": "O Orchestrator continua esta sessão sozinho e pede que ela verifique o que o último turno já fez antes de repetir qualquer coisa.",
+	"usageLimit.manualHelp": "A transferência automática de conta está desligada. Envie uma mensagem para continuar após a redefinição.",
+	"usageLimit.stoppedHelp": "Envie uma mensagem para continuar quando a conta tiver margem."
 }
