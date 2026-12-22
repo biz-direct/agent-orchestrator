@@ -234,6 +234,9 @@ func WrapSessionDelivery(id, message string) string {
 	return fmt.Sprintf("<ao-session-delivery id=%q>\n%s\n</ao-session-delivery>", id, message)
 }
 
+// ExplicitSessionSendText returns the body of a wrapped session delivery when
+// it is an explicit session send (its body starts with "[from " or "[via "),
+// and "" for anything else.
 func ExplicitSessionSendText(message string) string {
 	message = strings.TrimSpace(message)
 	if _, ok := deliveryID(message, `<ao-session-delivery id="`); !ok {
@@ -241,7 +244,7 @@ func ExplicitSessionSendText(message string) string {
 	}
 	_, body, ok := strings.Cut(message, "\n")
 	body, closed := strings.CutSuffix(body, "\n</ao-session-delivery>")
-	if !ok || !closed || !(strings.HasPrefix(body, "[from ") || strings.HasPrefix(body, "[via ")) {
+	if !ok || !closed || (!strings.HasPrefix(body, "[from ") && !strings.HasPrefix(body, "[via ")) {
 		return ""
 	}
 	return body
