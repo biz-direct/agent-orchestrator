@@ -3240,6 +3240,22 @@ func TestHooksSessionDeliveryPreservesCoordinationOrigin(t *testing.T) {
 	}
 }
 
+func TestCodexExplicitSendKeepsHistoryWithoutReplacingHumanPrompt(t *testing.T) {
+	const prompt = "[from worker-1] reply with ready"
+	wrapped := domain.WrapSessionDelivery("send-1", prompt)
+	raw, err := json.Marshal(map[string]string{"prompt": wrapped, "last_assistant_message": "ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit := hookConversationFacts(domain.HarnessCodex, "user-prompt-submit", raw)
+	stop := hookConversationFacts(domain.HarnessCodex, "stop", raw)
+	if submit.TurnUserRequest != prompt || submit.LatestUserPrompt != "" ||
+		submit.CheckpointOrigin != domain.ConversationCheckpointOriginCoordination || submit.CoordinationID != "send-1" ||
+		stop.FinalAssistantMessage != "ready" || stop.LatestAssistantUpdate != "" {
+		t.Fatalf("submit = %+v, stop = %+v", submit, stop)
+	}
+}
+
 func TestClaudeHookDeniesFirstArtifactUseOnly(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "qa-1")
 	t.Setenv("AO_DATA_DIR", t.TempDir())

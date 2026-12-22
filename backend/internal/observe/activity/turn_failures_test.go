@@ -93,7 +93,8 @@ func newTurnFailureHarness(t *testing.T, promptAt time.Time) *turnFailureHarness
 	}
 	if err := manager.ApplyActivitySignal(ctx, session.ID, ports.ActivitySignal{
 		Valid: true, State: domain.ActivityActive, Timestamp: promptAt, Event: "user-prompt-submit",
-		LaunchID: "launch-1", AgentSessionID: "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", TranscriptPath: rollout,
+		TurnUserRequest: "reply with ready",
+		LaunchID:        "launch-1", AgentSessionID: "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", TranscriptPath: rollout,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +145,11 @@ func TestTurnFailureObserverIdlesAFailedCodexTurn(t *testing.T) {
 	// still outranks it for a Chat switch's idle proof.
 	if !got.Activity.LastActivityAt.Equal(failedAt) {
 		t.Fatalf("idle LastActivityAt = %v, want the failure time %v", got.Activity.LastActivityAt, failedAt)
+	}
+
+	turns, err := h.store.ListTerminalTurns(h.ctx, h.session.ID)
+	if err != nil || len(turns) != 1 || turns[0].AgentResponse != "(turn failed: Codex account usage limit reached)" {
+		t.Fatalf("failed first turn history = %+v, %v", turns, err)
 	}
 
 	// The next prompt starts a new turn; the old failure is not replayed.
