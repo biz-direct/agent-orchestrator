@@ -106,6 +106,13 @@ func queuedStartIntent(o queuedstartsvc.Outcome, now time.Time) ports.Notificati
 		if o.PipelineError != "" {
 			reasons = append(reasons, "its workflow could not be recorded ("+o.PipelineError+"), so it runs as an ordinary worker")
 		}
+		if len(o.KeptAttempts) > 0 {
+			ids := make([]string, len(o.KeptAttempts))
+			for i, id := range o.KeptAttempts {
+				ids[i] = string(id)
+			}
+			reasons = append(reasons, "an earlier attempt ("+strings.Join(ids, ", ")+") was kept because its worktree has work in it")
+		}
 		reason := strings.Join(reasons, "; ")
 		session := o.Session.ID
 		if session == "" {

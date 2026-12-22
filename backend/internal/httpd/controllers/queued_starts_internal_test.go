@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	queuedstartsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/queuedstart"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
 // spawnCapture records the starts the controller makes. Methods it does not
@@ -222,5 +223,46 @@ func TestQueuedReplayRoutesAsTheLiveRequest(t *testing.T) {
 	}
 	if svc.callers[1].Kind == access.CallerSession {
 		t.Fatalf("a start nobody's session asked for ran as %+v", svc.callers[1])
+	}
+}
+
+// poolPlacement sends every start to a server pool, counting how often it
+// was asked.
+type poolPlacement struct {
+	WorkerPlacementService
+	asked int
+}
+
+func (p *poolPlacement) Place(context.Context, workerhost.PlacementInput) (workerhost.Placement, error) {
+	p.asked++
+	return workerhost.Placement{Pool: []string{"pool-a"}}, nil
+}
+
+// A repeat of a request a queued start holds is answered before placement,
+// so automatic placement cannot send it to a server pool as a second worker;
+// for a spawn and for a new task.
+func TestRepeatedRequestIsAnsweredBeforePlacement(t *testing.T) {
+	queues := &queueCapture{byRequest: map[string]domain.QueuedStart{}}
+	placement := &poolPlacement{}
+	c := &SessionsController{Svc: &spawnCapture{}, QueuedStarts: queues, Placement: placement}
+
+	spawn := SpawnSessionRequest{ProjectID: "proj", Prompt: "fix it", ClientRequestID: "req-1", Kind: domain.KindWorker}
+	queues.byRequest["req-1"] = domain.QueuedStart{ID: "qs-1", State: domain.QueuedStartQueued, Kind: domain.QueuedStartSpawn,
+		ClientRequestID: "req-1", ClientRequestHash: queuedRequestFingerprint("session", spawn)}
+	if w := postSpawn(t, c, `{"projectId":"proj","prompt":"fix it","clientRequestId":"req-1"}`, nil); w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"id":"qs-1"`) {
+		t.Fatalf("spawn repeat: %d %s", w.Code, w.Body)
+	}
+
+	task := DelegateTaskRequest{ProjectID: "proj", Brief: "fix it", ClientRequestID: "req-2"}
+	queues.byRequest["req-2"] = domain.QueuedStart{ID: "qs-2", State: domain.QueuedStartStarted, SessionID: "w-2", Kind: domain.QueuedStartDelegate,
+		ClientRequestID: "req-2", ClientRequestHash: queuedRequestFingerprint("delegate", task)}
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/orchestrators/delegate", strings.NewReader(`{"projectId":"proj","brief":"fix it","clientRequestId":"req-2","queueUntilReset":true}`))
+	w := httptest.NewRecorder()
+	c.delegateTask(w, r)
+	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"workerId":"w-2"`) {
+		t.Fatalf("delegate repeat: %d %s", w.Code, w.Body)
+	}
+	if placement.asked != 0 {
+		t.Fatalf("placement was asked %d times", placement.asked)
 	}
 }

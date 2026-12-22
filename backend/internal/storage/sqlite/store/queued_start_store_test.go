@@ -2,6 +2,9 @@ package store_test
 
 import (
 	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,8 +21,8 @@ func TestQueuedStartCompareAndSetAndRequestLifetime(t *testing.T) {
 		ClientRequestHash: "hash-1", CallerSessionID: "orch-1", StartTries: 1, LookFailures: 2,
 		State: domain.QueuedStartQueued, ResetsAt: &reset, NextCheckAt: reset, ExpiresAt: now.Add(48 * time.Hour), CreatedAt: now, UpdatedAt: now,
 	}
-	if err := s.InsertQueuedStart(ctx, q, []byte(`{"brief":"x"}`)); err != nil {
-		t.Fatal(err)
+	if ok, err := s.InsertQueuedStart(ctx, q, []byte(`{"brief":"x"}`), 20); err != nil || !ok {
+		t.Fatal(ok, err)
 	}
 	got, found, err := s.GetQueuedStart(ctx, "qs-1")
 	if err != nil || !found || got.Revision != 1 || !got.ResetsAt.Equal(reset) ||
@@ -75,8 +78,8 @@ func TestQueuedStartFailedStaysVisibleUntilDismissed(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	q := domain.QueuedStart{ID: "qs-2", ProjectID: "mer", State: domain.QueuedStartQueued, NextCheckAt: now, ExpiresAt: now, CreatedAt: now, UpdatedAt: now}
-	if err := s.InsertQueuedStart(ctx, q, []byte(`{}`)); err != nil {
-		t.Fatal(err)
+	if ok, err := s.InsertQueuedStart(ctx, q, []byte(`{}`), 20); err != nil || !ok {
+		t.Fatal(ok, err)
 	}
 	if ok, _ := s.DismissQueuedStart(ctx, "qs-2"); ok {
 		t.Fatal("dismissed a start that still waits")
@@ -94,5 +97,38 @@ func TestQueuedStartFailedStaysVisibleUntilDismissed(t *testing.T) {
 	}
 	if visible, _ := s.ListVisibleQueuedStarts(ctx); len(visible) != 0 {
 		t.Fatalf("visible after dismiss = %+v", visible)
+	}
+}
+
+// The cap is checked in the insert itself: starts queued at once for one
+// project never pass it, and another project keeps its own room.
+func TestQueuedStartInsertHoldsTheCapUnderConcurrency(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	const limit = 5
+	var wg sync.WaitGroup
+	var inserted atomic.Int32
+	for i := range 12 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			q := domain.QueuedStart{ID: fmt.Sprintf("qs-%d", i), ProjectID: "mer", Kind: domain.QueuedStartDelegate, State: domain.QueuedStartQueued, CreatedAt: now, UpdatedAt: now}
+			ok, err := s.InsertQueuedStart(ctx, q, []byte(`{}`), limit)
+			if err != nil {
+				t.Errorf("insert %s: %v", q.ID, err)
+			}
+			if ok {
+				inserted.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if n, _ := s.CountActiveQueuedStarts(ctx, "mer"); inserted.Load() != limit || n != limit {
+		t.Fatalf("inserted %d, active %d; want %d", inserted.Load(), n, limit)
+	}
+	other := domain.QueuedStart{ID: "qs-other", ProjectID: "other", Kind: domain.QueuedStartDelegate, State: domain.QueuedStartQueued, CreatedAt: now, UpdatedAt: now}
+	if ok, err := s.InsertQueuedStart(ctx, other, []byte(`{}`), limit); err != nil || !ok {
+		t.Fatalf("another project: %v, %v", ok, err)
 	}
 }

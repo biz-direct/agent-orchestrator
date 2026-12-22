@@ -449,6 +449,12 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	if in.Kind == "" {
 		in.Kind = domain.KindWorker
 	}
+	// A repeat of a request a queued start holds is answered before
+	// placement, which could send it to a server pool as a second worker.
+	queuedHash := queuedRequestFingerprint("session", in)
+	if c.answerQueuedRequest(w, r, domain.QueuedStartSpawn, in.ClientRequestID, queuedHash) {
+		return
+	}
 	var placement *SpawnPlacement
 	if c.Placement != nil {
 		placed, err := c.Placement.Place(r.Context(), workerhost.PlacementInput{
@@ -506,9 +512,6 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		keyless.QueueUntilReset = false
 		requestHash = clientRequestFingerprint("session", keyless, attachments)
 	}
-	if c.answerQueuedRequest(w, r, domain.QueuedStartSpawn, in.ClientRequestID, requestHash) {
-		return
-	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
 	// Parking stops an agent and then records it as parked: a client that
@@ -525,7 +528,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(workerPlacementContext(r), cfg)
 	if err != nil {
 		if in.QueueUntilReset && !cfg.ControllerPlaced && c.queueRefusedStart(w, r, err, queuedRequest{
-			kind: domain.QueuedStartSpawn, project: in.ProjectID, clientRequestID: in.ClientRequestID, hash: requestHash, parent: in.ParentSessionID,
+			kind: domain.QueuedStartSpawn, project: in.ProjectID, clientRequestID: in.ClientRequestID, hash: queuedHash, parent: in.ParentSessionID,
 			// The parent's approval ceiling, as the spawn applies it.
 			admit: func(ctx context.Context) error {
 				_, err := c.remoteSpawnApproval(ctx, in)
@@ -3068,6 +3071,12 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_APPROVAL_MODE", "approvalMode is invalid", nil)
 		return
 	}
+	// A repeat of a request a queued start holds is answered before
+	// placement, which could send it to a server pool as a second worker.
+	queuedHash := queuedRequestFingerprint("delegate", in)
+	if c.answerQueuedRequest(w, r, domain.QueuedStartDelegate, in.ClientRequestID, queuedHash) {
+		return
+	}
 	in.Pipeline = withoutPipelines(c.Pipelines, in.Pipeline)
 	if in.Pipeline != nil {
 		if c.Pipelines == nil {
@@ -3115,14 +3124,11 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		keyless.QueueUntilReset = false
 		requestHash = clientRequestFingerprint("delegate", keyless, attachments)
 	}
-	if c.answerQueuedRequest(w, r, domain.QueuedStartDelegate, in.ClientRequestID, requestHash) {
-		return
-	}
 
 	out, err := c.Svc.DelegateTask(r.Context(), delegateInputFor(in, in.localWorkerRouting(in.Pipeline, r), attachments, requestHash))
 	if err != nil {
 		if in.QueueUntilReset && !controllerPlaced(r) && c.queueRefusedStart(w, r, err, queuedRequest{
-			kind: domain.QueuedStartDelegate, project: in.ProjectID, clientRequestID: in.ClientRequestID, hash: requestHash,
+			kind: domain.QueuedStartDelegate, project: in.ProjectID, clientRequestID: in.ClientRequestID, hash: queuedHash,
 			displayName: delegatedTaskName(in.Brief), category: in.Category, brief: in.Brief,
 			kindOK: queueableTarget(in.WorkerHost, in.AccountID), attachments: in.Attachments,
 			encode: func(files []AttachmentInput) ([]byte, error) {

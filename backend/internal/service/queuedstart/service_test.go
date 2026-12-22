@@ -34,22 +34,29 @@ func newFakeStore() *fakeStore {
 	return &fakeStore{rows: map[string]domain.QueuedStart{}, requests: map[string][]byte{}, sessions: map[string]domain.SessionRecord{}}
 }
 
-func (f *fakeStore) InsertQueuedStart(_ context.Context, q domain.QueuedStart, request []byte) error {
+func (f *fakeStore) InsertQueuedStart(_ context.Context, q domain.QueuedStart, request []byte, maxActive int) (bool, error) {
 	if hook := f.beforeInsert; hook != nil {
 		f.beforeInsert = nil
 		hook()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	active := 0
 	for _, row := range f.rows {
 		if q.ClientRequestID != "" && row.ClientRequestID == q.ClientRequestID {
-			return errors.New("UNIQUE constraint failed: queued_starts.client_request_id")
+			return false, errors.New("UNIQUE constraint failed: queued_starts.client_request_id")
 		}
+		if row.ProjectID == q.ProjectID && row.State.Active() {
+			active++
+		}
+	}
+	if active >= maxActive {
+		return false, nil
 	}
 	q.Revision = 1
 	f.rows[q.ID] = q
 	f.requests[q.ID] = slices.Clone(request)
-	return nil
+	return true, nil
 }
 
 func (f *fakeStore) UpdateQueuedStart(_ context.Context, q domain.QueuedStart, revision int64) (bool, error) {
@@ -204,10 +211,23 @@ func (f *fakeStarter) Start(_ context.Context, q domain.QueuedStart, _ []byte) (
 	return rec.ID, nil
 }
 
-type fakeChecker struct{ facts rules.Facts }
+type fakeChecker struct {
+	facts rules.Facts
+	// keep names sessions EndDeadQueuedAttempt keeps; the rest it ends.
+	keep  map[domain.SessionID]bool
+	ended []domain.SessionID
+}
 
 func (f *fakeChecker) QueuedStartFacts(context.Context, domain.QueuedStart) (rules.Facts, error) {
 	return f.facts, nil
+}
+
+func (f *fakeChecker) EndDeadQueuedAttempt(_ context.Context, id domain.SessionID) (bool, error) {
+	if f.keep[id] {
+		return true, nil
+	}
+	f.ended = append(f.ended, id)
+	return false, nil
 }
 
 type fakeFiles struct {
@@ -923,5 +943,89 @@ func TestReleaseOrphanHolds(t *testing.T) {
 	}
 	if _, kept := h.files.holds[q.ID]; !kept {
 		t.Fatal("an active queued start's files were removed")
+	}
+}
+
+// R4: when a later attempt starts, the session an earlier one left as a
+// failed start is ended, so it cannot be started again beside it; one with
+// work in its worktree is kept and named to the user and the asking session.
+func TestStartedEndsTheDeadAttemptsItLeft(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		h := newHarness(t)
+		q := h.claim(t, h.queue(t, domain.QueuedStart{ParentSessionID: "orch-1"}, nil))
+		dead := domain.SessionRecord{ID: "w-dead", ProvisionState: domain.SessionProvisionFailed}
+		h.store.sessions[q.StartRequestID()] = dead
+		h.checker.keep = map[domain.SessionID]bool{"w-dead": keep}
+		h.sweepAt(t, h.now) // the crash's attempt is dead: tried again
+		h.sweepAt(t, h.now.Add(rules.StartRetry+rules.Stagger))
+		got := h.store.row(t, q.ID)
+		if got.State != domain.QueuedStartStarted || got.SessionID == "w-dead" {
+			t.Fatalf("keep=%v: row = %+v", keep, got)
+		}
+		if ended := slices.Contains(h.checker.ended, "w-dead"); ended == keep {
+			t.Fatalf("keep=%v: ended = %v", keep, h.checker.ended)
+		}
+		wantKept := []domain.SessionID(nil)
+		if keep {
+			wantKept = []domain.SessionID{"w-dead"}
+		}
+		if len(h.notified) != 1 || !slices.Equal(h.notified[0].KeptAttempts, wantKept) {
+			t.Fatalf("keep=%v: notified = %+v", keep, h.notified)
+		}
+		if named := len(h.told) == 1 && strings.Contains(h.told[0].text, "w-dead"); named != keep {
+			t.Fatalf("keep=%v: told = %+v", keep, h.told)
+		}
+	}
+}
+
+// R3: starts queued at once for one project never pass its cap.
+func TestQueueAtTheCapConcurrently(t *testing.T) {
+	h := newHarness(t)
+	for i := 1; i < rules.MaxPerProject; i++ {
+		h.queue(t, domain.QueuedStart{}, nil)
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	queued, full := 0, 0
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := h.svc.Queue(context.Background(), QueueInput{Start: domain.QueuedStart{ProjectID: "proj"}, Request: []byte(`{}`), Decision: usedUp(nil)})
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				queued++
+			case apiCode(err) == "QUEUED_STARTS_FULL":
+				full++
+			default:
+				t.Errorf("Queue: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if queued != 1 || full != 7 {
+		t.Fatalf("queued %d, refused %d; want 1 and 7", queued, full)
+	}
+}
+
+// R4: a person who retries an earlier attempt's failed session before the
+// next attempt makes it the start: no second worker is made beside it.
+func TestARetriedEarlierAttemptIsTheStart(t *testing.T) {
+	h := newHarness(t)
+	q := h.claim(t, h.queue(t, domain.QueuedStart{}, nil))
+	first := q.StartRequestID()
+	h.store.sessions[first] = domain.SessionRecord{ID: "w-1", ProvisionState: domain.SessionProvisionFailed}
+	h.sweepAt(t, h.now)
+	if got := h.store.row(t, q.ID); got.State != domain.QueuedStartQueued {
+		t.Fatalf("row = %+v", got)
+	}
+	// The person pressed retry on w-1, and it runs.
+	h.store.sessions[first] = domain.SessionRecord{ID: "w-1", ProvisionState: domain.SessionProvisionReady}
+	h.sweepAt(t, h.now.Add(rules.StartRetry+rules.Stagger))
+	got := h.store.row(t, q.ID)
+	if got.State != domain.QueuedStartStarted || got.SessionID != "w-1" || len(h.starter.starts) != 0 || len(h.checker.ended) != 0 {
+		t.Fatalf("row = %+v, starts = %v, ended = %v", got, h.starter.starts, h.checker.ended)
 	}
 }

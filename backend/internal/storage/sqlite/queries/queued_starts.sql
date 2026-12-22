@@ -1,6 +1,8 @@
--- name: InsertQueuedStart :exec
+-- name: InsertQueuedStartWithinCap :execrows
+-- One statement, so two starts queued at once cannot both pass the cap.
 INSERT INTO queued_starts (id, project_id, client_request_id, active, dismissed, state_json, request_json, revision)
-VALUES (?, ?, ?, 1, 0, ?, ?, 1);
+SELECT sqlc.arg(id), sqlc.arg(project_id), sqlc.arg(client_request_id), 1, 0, sqlc.arg(state_json), sqlc.arg(request_json), 1
+WHERE (SELECT COUNT(*) FROM queued_starts WHERE project_id = sqlc.arg(project_id) AND active = 1) < CAST(sqlc.arg(max_active) AS INTEGER);
 
 -- name: UpdateQueuedStartAtRevision :execrows
 UPDATE queued_starts SET active = ?, dismissed = ?, state_json = ?, revision = revision + 1

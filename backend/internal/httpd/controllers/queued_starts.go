@@ -153,6 +153,28 @@ func (c *SessionsController) answerQueuedRequest(w http.ResponseWriter, r *http.
 	return true
 }
 
+// queuedRequestFingerprint is the fingerprint a queued start keeps of the
+// request as it was sent, before placement or pipeline checks change it:
+// without its id, the queueUntilReset flag, or (for a new task) the dialog's
+// prepared worktree, which a queued start never uses. Empty without an id.
+func queuedRequestFingerprint(route string, request any) string {
+	switch in := request.(type) {
+	case SpawnSessionRequest:
+		if in.ClientRequestID == "" {
+			return ""
+		}
+		in.ClientRequestID, in.QueueUntilReset = "", false
+		return clientRequestFingerprint("queued-"+route, in, nil)
+	case DelegateTaskRequest:
+		if in.ClientRequestID == "" {
+			return ""
+		}
+		in.ClientRequestID, in.QueueUntilReset, in.TaskPreparation = "", false, ""
+		return clientRequestFingerprint("queued-"+route, in, nil)
+	}
+	return ""
+}
+
 // writeQueuedStart answers 202 with a queued start.
 func writeQueuedStart(w http.ResponseWriter, kind domain.QueuedStartKind, q domain.QueuedStart) {
 	q = shownQueuedStart(q)

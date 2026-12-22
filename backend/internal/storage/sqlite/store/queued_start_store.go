@@ -11,20 +11,21 @@ import (
 )
 
 // InsertQueuedStart stores a new queued start and the request it replays.
-func (s *Store) InsertQueuedStart(ctx context.Context, q domain.QueuedStart, request []byte) error {
+func (s *Store) InsertQueuedStart(ctx context.Context, q domain.QueuedStart, request []byte, maxActive int) (bool, error) {
 	state, err := json.Marshal(q)
 	if err != nil {
-		return errors.Errorf("encode queued start %s: %w", q.ID, err)
+		return false, errors.Errorf("encode queued start %s: %w", q.ID, err)
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.InsertQueuedStart(ctx, gen.InsertQueuedStartParams{
+	n, err := s.qw.InsertQueuedStartWithinCap(ctx, gen.InsertQueuedStartWithinCapParams{
 		ID: q.ID, ProjectID: string(q.ProjectID), ClientRequestID: q.ClientRequestID,
-		StateJson: string(state), RequestJson: string(request),
-	}); err != nil {
-		return errors.Errorf("insert queued start %s: %w", q.ID, err)
+		StateJson: string(state), RequestJson: string(request), MaxActive: int64(maxActive),
+	})
+	if err != nil {
+		return false, errors.Errorf("insert queued start %s: %w", q.ID, err)
 	}
-	return nil
+	return n == 1, nil
 }
 
 // UpdateQueuedStart stores q only while its row is still at revision, the one

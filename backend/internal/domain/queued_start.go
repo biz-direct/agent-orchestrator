@@ -2,6 +2,7 @@ package domain
 
 import (
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -110,10 +111,21 @@ type QueuedStart struct {
 // failed one has its own id, so a retry is not answered with the session the
 // failed attempt left.
 func (q QueuedStart) StartRequestID() string {
-	if q.StartTries == 0 {
+	return q.AttemptRequestID(q.StartTries + 1)
+}
+
+// AttemptRequestID is the client request id of attempt n, counted from 1.
+func (q QueuedStart) AttemptRequestID(n int) string {
+	if n <= 1 {
 		return "queued:" + q.ID
 	}
-	return "queued:" + q.ID + ":" + strconv.Itoa(q.StartTries+1)
+	return "queued:" + q.ID + ":" + strconv.Itoa(n)
+}
+
+// MadeSession reports whether clientRequestID is one of q's own attempts.
+func (q QueuedStart) MadeSession(clientRequestID string) bool {
+	base := "queued:" + q.ID
+	return clientRequestID == base || strings.HasPrefix(clientRequestID, base+":")
 }
 
 // QueuedStartCancelledByPerson is the reason of a start a person cancelled.

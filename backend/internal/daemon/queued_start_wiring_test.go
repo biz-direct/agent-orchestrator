@@ -20,6 +20,7 @@ func TestQueuedStartIntentNotifiesEveryOutcome(t *testing.T) {
 		session domain.SessionRecord
 		// pipelineErr is a workflow that could not be recorded.
 		pipelineErr string
+		kept        []domain.SessionID
 		typ         domain.NotificationType
 		on          domain.SessionID
 		project     domain.ProjectID
@@ -43,6 +44,13 @@ func TestQueuedStartIntentNotifiesEveryOutcome(t *testing.T) {
 			reason: "its workflow could not be recorded (Failed to record the task's pipeline selection), so it runs as an ordinary worker",
 		},
 		{
+			name:  "started, an earlier attempt kept",
+			start: domain.QueuedStart{ID: "qs-7", ProjectID: "proj", State: domain.QueuedStartStarted, SessionID: "w-7"},
+			kept:  []domain.SessionID{"w-dead"},
+			typ:   domain.NotificationQueuedStartStarted, on: "w-7", project: "proj",
+			reason: "an earlier attempt (w-dead) was kept because its worktree has work in it",
+		},
+		{
 			name:  "failed for a parent",
 			start: domain.QueuedStart{ID: "qs-3", ProjectID: "proj", State: domain.QueuedStartFailed, ParentSessionID: "orch-1", Reason: "the files it was given are no longer there"},
 			typ:   domain.NotificationQueuedStartFailed, on: "orch-1", project: "proj", reason: "the files it was given are no longer there",
@@ -60,7 +68,7 @@ func TestQueuedStartIntentNotifiesEveryOutcome(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			intent := queuedStartIntent(queuedstartsvc.Outcome{Start: tc.start, Session: tc.session, PipelineError: tc.pipelineErr}, now)
+			intent := queuedStartIntent(queuedstartsvc.Outcome{Start: tc.start, Session: tc.session, PipelineError: tc.pipelineErr, KeptAttempts: tc.kept}, now)
 			if intent.Type != tc.typ || intent.SessionID != tc.on || intent.ProjectID != tc.project || intent.QueuedStartReason != tc.reason {
 				t.Fatalf("intent = %+v", intent)
 			}

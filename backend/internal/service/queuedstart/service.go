@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,7 +26,9 @@ import (
 
 // Store keeps queued starts.
 type Store interface {
-	InsertQueuedStart(ctx context.Context, q domain.QueuedStart, request []byte) error
+	// InsertQueuedStart stores q while its project has fewer than maxActive
+	// active queued starts, in one statement; false means the project was full.
+	InsertQueuedStart(ctx context.Context, q domain.QueuedStart, request []byte, maxActive int) (bool, error)
 	UpdateQueuedStart(ctx context.Context, q domain.QueuedStart, revision int64) (bool, error)
 	DismissQueuedStart(ctx context.Context, id string) (bool, error)
 	GetQueuedStart(ctx context.Context, id string) (domain.QueuedStart, bool, error)
@@ -56,6 +59,10 @@ type Starter interface {
 // Checker reads what a start checks just before it is made.
 type Checker interface {
 	QueuedStartFacts(ctx context.Context, q domain.QueuedStart) (rules.Facts, error)
+	// EndDeadQueuedAttempt ends a session an earlier attempt left failed, so
+	// it cannot be started again beside the attempt that runs. One with work
+	// in its worktree, or that is not a failed start, is kept: kept says so.
+	EndDeadQueuedAttempt(ctx context.Context, id domain.SessionID) (kept bool, err error)
 }
 
 // Files keeps the uploads of a queued start until it ends.
@@ -77,6 +84,9 @@ type Outcome struct {
 	// PipelineError says the workflow it asked for could not be recorded:
 	// the worker runs as an ordinary one.
 	PipelineError string
+	// KeptAttempts are sessions earlier attempts left that were not ended,
+	// because their worktree has work in it.
+	KeptAttempts []domain.SessionID
 }
 
 // Config wires the service.
@@ -167,14 +177,6 @@ func (s *Service) Queue(ctx context.Context, in QueueInput) (domain.QueuedStart,
 	if existing, found, err := s.ForClientRequest(ctx, in.Start.ClientRequestID, in.Start.ClientRequestHash); err != nil || found {
 		return existing, err
 	}
-	count, err := s.cfg.Store.CountActiveQueuedStarts(ctx, in.Start.ProjectID)
-	if err != nil {
-		return domain.QueuedStart{}, err
-	}
-	if count >= rules.MaxPerProject {
-		return domain.QueuedStart{}, apierr.Conflict("QUEUED_STARTS_FULL",
-			"This project already has 20 starts waiting for an account with room. Cancel one, or start this task with a harness, model or account of your choice.", nil)
-	}
 	id, err := newID()
 	if err != nil {
 		return domain.QueuedStart{}, err
@@ -192,7 +194,8 @@ func (s *Service) Queue(ctx context.Context, in QueueInput) (domain.QueuedStart,
 				"The task's files could not be kept until it starts, so it was not queued. Attach them again and retry.", nil)
 		}
 	}
-	if err := s.cfg.Store.InsertQueuedStart(ctx, q, in.Request); err != nil {
+	inserted, err := s.cfg.Store.InsertQueuedStart(ctx, q, in.Request, rules.MaxPerProject)
+	if err != nil || !inserted {
 		if q.Files {
 			_ = s.cfg.Files.ReleaseHold(q.ID)
 		}
@@ -201,7 +204,11 @@ func (s *Service) Queue(ctx context.Context, in QueueInput) (domain.QueuedStart,
 		if existing, found, ferr := s.ForClientRequest(ctx, in.Start.ClientRequestID, in.Start.ClientRequestHash); ferr != nil || found {
 			return existing, ferr
 		}
-		return domain.QueuedStart{}, err
+		if err != nil {
+			return domain.QueuedStart{}, err
+		}
+		return domain.QueuedStart{}, apierr.Conflict("QUEUED_STARTS_FULL",
+			"This project already has 20 starts waiting for an account with room. Cancel one, or start this task with a harness, model or account of your choice.", nil)
 	}
 	stored, _, err := s.cfg.Store.GetQueuedStart(ctx, q.ID)
 	if err != nil {
@@ -414,6 +421,11 @@ func (s *Service) step(ctx context.Context, starter Starter, q domain.QueuedStar
 	if len(request) == 0 {
 		return s.end(ctx, q, domain.QueuedStartFailed, "its request is no longer stored")
 	}
+	if rec, ok := s.revivedAttempt(ctx, q); ok {
+		// A person started an earlier attempt's failed session again: that
+		// is the start, and no second worker is made beside it.
+		return s.started(ctx, starter, q, request, rec)
+	}
 	decision, err := starter.Preview(ctx, q, request)
 	if err != nil {
 		s.cfg.Logger.Warn("queued start: could not ask Smart Routing; trying again", "id", q.ID, "failures", q.LookFailures+1, "err", err)
@@ -501,18 +513,70 @@ func (s *Service) started(ctx context.Context, starter Starter, q domain.QueuedS
 		return err
 	}
 	s.release(done)
-	s.cfg.Logger.Info("queued start: started", "id", q.ID, "session", rec.ID, "parent_ended", done.ParentEnded)
-	s.notify(ctx, Outcome{Start: done, Session: rec, PipelineError: pipelineErr})
+	kept := s.endDeadAttempts(ctx, q, rec.ID)
+	s.cfg.Logger.Info("queued start: started", "id", q.ID, "session", rec.ID, "parent_ended", done.ParentEnded, "kept_attempts", kept)
+	s.notify(ctx, Outcome{Start: done, Session: rec, PipelineError: pipelineErr, KeptAttempts: kept})
 	if done.ParentSessionID != "" && !done.ParentEnded && s.cfg.Tell != nil {
 		text := "Queued start " + done.ID + " (" + cmp.Or(done.DisplayName, "a worker") + ") started as " + string(rec.ID) + " now that an account has room."
 		if pipelineErr != "" {
 			text += " Its workflow could not be recorded (" + pipelineErr + "), so it runs as an ordinary worker."
+		}
+		if len(kept) > 0 {
+			text += " " + KeptAttemptsText(kept)
 		}
 		if err := s.cfg.Tell(ctx, done.ParentSessionID, "queued-start:"+done.ID+":started", text); err != nil {
 			s.cfg.Logger.Warn("queued start: tell the session that asked", "id", q.ID, "err", err)
 		}
 	}
 	return nil
+}
+
+// endDeadAttempts ends the sessions q's earlier attempts left behind, so
+// none of them can be started again beside started. It returns those kept
+// because their worktree has work in it.
+func (s *Service) endDeadAttempts(ctx context.Context, q domain.QueuedStart, started domain.SessionID) []domain.SessionID {
+	var kept []domain.SessionID
+	for n := 1; n <= q.StartTries; n++ {
+		prev, found, err := s.cfg.Store.GetSessionByClientRequestID(ctx, q.AttemptRequestID(n))
+		if err != nil {
+			s.cfg.Logger.Warn("queued start: read an earlier attempt", "id", q.ID, "attempt", n, "err", err)
+			continue
+		}
+		if !found || prev.ID == started || prev.IsTerminated {
+			continue
+		}
+		keep, err := s.cfg.Checker.EndDeadQueuedAttempt(ctx, prev.ID)
+		if err != nil {
+			s.cfg.Logger.Warn("queued start: end an earlier attempt", "id", q.ID, "session", prev.ID, "err", err)
+			keep = true
+		}
+		if keep {
+			kept = append(kept, prev.ID)
+		}
+	}
+	return kept
+}
+
+// revivedAttempt is a session one of q's earlier attempts left as a failed
+// start that runs again, because a person retried it.
+func (s *Service) revivedAttempt(ctx context.Context, q domain.QueuedStart) (domain.SessionRecord, bool) {
+	for n := 1; n <= q.StartTries; n++ {
+		rec, found, err := s.cfg.Store.GetSessionByClientRequestID(ctx, q.AttemptRequestID(n))
+		if err == nil && rules.AttemptOf(rec, found) == rules.Made {
+			return rec, true
+		}
+	}
+	return domain.SessionRecord{}, false
+}
+
+// KeptAttemptsText names the sessions earlier attempts left with work in
+// their worktree.
+func KeptAttemptsText(kept []domain.SessionID) string {
+	ids := make([]string, len(kept))
+	for i, id := range kept {
+		ids[i] = string(id)
+	}
+	return "An earlier attempt (" + strings.Join(ids, ", ") + ") was kept because its worktree has work in it; end it once you no longer need it."
 }
 
 func (s *Service) startFailed(ctx context.Context, q domain.QueuedStart, err error) error {

@@ -84,28 +84,35 @@ func (q *Queries) GetQueuedStartRequest(ctx context.Context, id string) (string,
 	return request_json, err
 }
 
-const insertQueuedStart = `-- name: InsertQueuedStart :exec
+const insertQueuedStartWithinCap = `-- name: InsertQueuedStartWithinCap :execrows
 INSERT INTO queued_starts (id, project_id, client_request_id, active, dismissed, state_json, request_json, revision)
-VALUES (?, ?, ?, 1, 0, ?, ?, 1)
+SELECT ?1, ?2, ?3, 1, 0, ?4, ?5, 1
+WHERE (SELECT COUNT(*) FROM queued_starts WHERE project_id = ?2 AND active = 1) < CAST(?6 AS INTEGER)
 `
 
-type InsertQueuedStartParams struct {
+type InsertQueuedStartWithinCapParams struct {
 	ID              string
 	ProjectID       string
 	ClientRequestID string
 	StateJson       string
 	RequestJson     string
+	MaxActive       int64
 }
 
-func (q *Queries) InsertQueuedStart(ctx context.Context, arg InsertQueuedStartParams) error {
-	_, err := q.db.ExecContext(ctx, insertQueuedStart,
+// One statement, so two starts queued at once cannot both pass the cap.
+func (q *Queries) InsertQueuedStartWithinCap(ctx context.Context, arg InsertQueuedStartWithinCapParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertQueuedStartWithinCap,
 		arg.ID,
 		arg.ProjectID,
 		arg.ClientRequestID,
 		arg.StateJson,
 		arg.RequestJson,
+		arg.MaxActive,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const listActiveQueuedStarts = `-- name: ListActiveQueuedStarts :many
