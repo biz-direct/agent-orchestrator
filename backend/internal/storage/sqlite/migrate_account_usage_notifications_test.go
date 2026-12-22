@@ -4,11 +4,15 @@ package sqlite
 
 import "testing"
 
+// beforeAccountUsageNotifications is the last migration v0.3.15 shipped: the
+// test upgrades a synthetic database at that version.
 const (
 	beforeAccountUsageNotifications = 20261217200322301
 	accountUsageNotifications       = 20261221210000000
 )
 
+// An upgrade from v0.3.15 keeps every notification and accepts the new type;
+// a rollback drops only rows of the new type.
 func TestMigrationAccountUsageNotificationsRoundTrip(t *testing.T) {
 	db := openMigratedDatabaseCopy(t, beforeAccountUsageNotifications)
 	const timestamp = "2026-12-21T08:00:00Z"
@@ -33,6 +37,13 @@ VALUES ('usage-1', 'standalone-1', 'account_usage_exhausted', 'Used up', 'Body',
 	upTo(t, db, accountUsageNotifications)
 	if err := insertUsedUp(); err != nil {
 		t.Fatalf("insert account_usage_exhausted after migration: %v", err)
+	}
+	var carried int
+	if err := db.QueryRow(`SELECT count(*) FROM notifications WHERE id = 'approval-1' AND type = 'browser_approval' AND status = 'unread' AND source_key = 'browser_approval:apr_1'`).Scan(&carried); err != nil {
+		t.Fatal(err)
+	}
+	if carried != 1 {
+		t.Fatal("a notification from v0.3.15 was lost in the upgrade")
 	}
 	for _, index := range []string{
 		"idx_notifications_status_history", "idx_notifications_history", "idx_notifications_unresolved",

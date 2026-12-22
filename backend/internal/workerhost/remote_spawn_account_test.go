@@ -13,8 +13,8 @@ import (
 // serverAccount is a signed-in Codex subscription account on the fake server
 // with a fresh weekly reading at used%; used < 0 leaves its usage unknown.
 func serverAccount(id string, used float64, isDefault bool) remoteCodexAccount {
-	row := remoteCodexAccount{Provider: domain.AgentAccountProviderCodex, Kind: domain.AgentAccountKindSubscription,
-		CodexAccountView: CodexAccountView{ID: id, Name: "Name " + id, Email: id + "@example.test", SignedIn: true, Default: isDefault}}
+	row := remoteCodexAccount{Provider: domain.AgentAccountProviderCodex,
+		CodexAccountView: CodexAccountView{ID: id, Name: "Name " + id, Email: id + "@example.test", SignedIn: true, Default: isDefault, Kind: domain.AgentAccountKindSubscription}}
 	if used >= 0 {
 		resets := time.Now().Add(30 * time.Hour)
 		row.Limits = &domain.AgentAccountLimits{FetchedAt: time.Now().Add(-time.Minute), Windows: []domain.AgentAccountLimitWindow{{
