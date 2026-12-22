@@ -41,6 +41,8 @@ type ConfirmDialogProps = {
 	onCloseAutoFocus?: (event: Event) => void;
 	confirmDisabled?: boolean;
 	error?: string | null;
+	/** A second, lesser action shown between Cancel and the confirm button. */
+	secondaryAction?: { label: string; onClick: () => void };
 	onConfirm: () => void;
 	onOpenChange: (open: boolean) => void;
 };
@@ -61,6 +63,7 @@ export function ConfirmDialog({
 	onCloseAutoFocus,
 	confirmDisabled,
 	error,
+	secondaryAction,
 	onConfirm,
 	onOpenChange,
 }: ConfirmDialogProps) {
@@ -125,6 +128,11 @@ export function ConfirmDialog({
 							{cancelLabel ?? t("confirm.cancel")}
 						</Button>
 					</DialogClose>
+					{secondaryAction ? (
+						<Button type="button" variant="secondary" disabled={busy} onClick={secondaryAction.onClick}>
+							{secondaryAction.label}
+						</Button>
+					) : null}
 					<Button
 						ref={confirmRef}
 						aria-label={confirmAriaLabel}

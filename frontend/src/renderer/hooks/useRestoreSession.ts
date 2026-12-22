@@ -14,6 +14,8 @@ import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useContentExpiredSessionsStore } from "../stores/content-expired-sessions-store";
 import type { WorkspaceSummary } from "../types/workspace";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
+import { accountLabel, accountUsageRefusal } from "../lib/account-usage-refusal";
+import { askAccountUsage } from "../stores/account-usage-prompt-store";
 
 export type RestoreSessionResult =
 	| { status: "success" }
@@ -103,9 +105,29 @@ export function useRestoreSession(): (sessionId: string, hostId?: string) => Pro
 			}
 
 			try {
-				const { data, error } = await lifecycleClientForHost(hostId).POST("/api/v1/sessions/{sessionId}/restore", {
+				let body: { accountId?: string; allowExhaustedAccount?: boolean } | undefined;
+				let { data, error } = await lifecycleClientForHost(hostId).POST("/api/v1/sessions/{sessionId}/restore", {
 					params: { path: { sessionId } },
 				});
+				// Its account has no usage left: the shell's dialog offers an account
+				// with usage (this computer only; a server session restores on its own
+				// account), starting anyway, or cancelling. Each choice asks again.
+				for (;;) {
+					const refused = error as { code?: string; details?: unknown } | undefined;
+					const refusal = refused && !body?.allowExhaustedAccount
+						? accountUsageRefusal(refused.code, refused.details, apiErrorMessage(error, ""))
+						: undefined;
+					if (!refusal) break;
+					const choice = await askAccountUsage(refusal.server ? { ...refusal, alternatives: [] } : refusal);
+					if (choice.kind === "cancel") {
+						return { status: "error", message: t("accountUsage.cancelled", { account: accountLabel(refusal.account) }), code: refused?.code };
+					}
+					body = choice.kind === "switch" ? { accountId: choice.accountId } : { allowExhaustedAccount: true };
+					({ data, error } = await lifecycleClientForHost(hostId).POST("/api/v1/sessions/{sessionId}/restore", {
+						params: { path: { sessionId } },
+						body,
+					}));
+				}
 				if (error) {
 					const code = (error as { code?: string }).code;
 					const message = apiErrorMessage(error, "Unable to restore session");

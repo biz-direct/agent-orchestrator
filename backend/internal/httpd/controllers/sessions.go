@@ -513,6 +513,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(workerPlacementContext(r), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, ControllerPlaced: controllerPlaced(r), TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
 		WorkerRouting:                routing,
+		AccountUsage:                 domain.AccountUsagePolicyFor(in.AllowExhaustedAccount),
 		DelegatedAutoParkIdleMinutes: delegatedAutoParkIdleMinutes(r),
 		DelegatedControllerAccount:   c.delegatedControllerAccount(r),
 	})
@@ -2563,8 +2564,10 @@ func (c *SessionsController) restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	picks := sessionsvc.RestoreSettings{
-		Model:  strings.TrimSpace(domain.SanitizeControlChars(in.Model)),
-		Effort: strings.TrimSpace(domain.SanitizeControlChars(in.Effort)),
+		Model:        strings.TrimSpace(domain.SanitizeControlChars(in.Model)),
+		Effort:       strings.TrimSpace(domain.SanitizeControlChars(in.Effort)),
+		AccountID:    strings.TrimSpace(in.AccountID),
+		AccountUsage: domain.AccountUsagePolicyFor(in.AllowExhaustedAccount),
 	}
 	// An oversized pick is refused, not dropped: dropping it would restore on the saved model.
 	if capActivityMeta(picks.Model) != picks.Model || capActivityMeta(picks.Effort) != picks.Effort {
@@ -2572,6 +2575,11 @@ func (c *SessionsController) restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if remote, handled := c.remoteSessionID(w, r); handled || remote {
+		if remote && picks.AccountID != "" {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_RESTORE_ACCOUNT_UNSUPPORTED",
+				"A worker on a server restores on its own account; move it with ao account switch once it runs", nil)
+			return
+		}
 		if remote {
 			c.restoreRemote(w, r, picks)
 		}
@@ -3084,6 +3092,7 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		ApprovalMode:      in.ApprovalMode,
 		RequestedMode:     in.Mode,
 		AccountID:         strings.TrimSpace(in.AccountID),
+		AccountUsage:      domain.AccountUsagePolicyFor(in.AllowExhaustedAccount),
 		Attachments:       attachments,
 		TaskPreparation:   domain.TaskPreparationToken(strings.TrimSpace(in.TaskPreparation)),
 		FastMode:          in.FastMode,

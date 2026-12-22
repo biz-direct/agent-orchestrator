@@ -21,7 +21,8 @@ ao spawn [flags]
 | `--model string` | Agent model override for this session only; overrides project/role config | - |
 | `--effort string` | Reasoning effort override for this session only (for example `low`, `medium`, `high`); overrides project/role config | - |
 | `--permission string` | Permission mode for this session only: `default`, `accept-edits`, `auto`, or `bypass-permissions`; a spawn from a session in the same project cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none | The project's role setting; when the project sets none, a worker spawned from an orchestrator takes the orchestrator's mode |
-| `--account string` | Claude Code, Codex or Antigravity (agy) account id to start on (from `ao account ls`); the account must be signed in | The agent's default account |
+| `--account string` | Claude Code, Codex or Antigravity (agy) account id to start on (from `ao account ls`); the account must be signed in. With `--worker-host`, one of the server's accounts by id, name or email (`ao worker-host account ls <server>`); a name or email that matches two accounts is refused, use the id | The agent's default account; on a server, its signed-in subscription account with the most usage left |
+| `--allow-exhausted-account` | Start even when the account has no usage left in a window that applies to the model | Refused with `AGENT_ACCOUNT_USAGE_EXHAUSTED` |
 | `--name string` | Display name shown in the sidebar (max 100 characters) | Required |
 | `--mode chat\|tui` | Initial session interface; Chat requires harness support (including Grok Build via native ACP) | Daemon default, otherwise Terminal UI |
 | `--pipeline string` | Run this repository workflow on the new task (see `ao pipeline ls`); overrides the project default for this task | - |
@@ -36,6 +37,10 @@ ao spawn [flags]
 | `--tracker-provider string` | Issue tracker provider: `github` or `gitlab` | `github` |
 
 `--agent` is an alias for `--harness`.
+
+**Accounts with no usage left.** A spawn on an account with 0% left in a window that applies to its model (the one you named, or the default) is refused before anything starts, with `AGENT_ACCOUNT_USAGE_EXHAUSTED`. The message names the account, when it resets, and an account that still has usage. Act on it: spawn again with `--account <id>` from the message, or wait for the reset. Use `--allow-exhausted-account` only when the user asked to start anyway. When every account is used up, the message says so and gives the earliest reset. Unknown or stale usage never blocks a spawn.
+
+**Accounts on a server.** A worker on a server (`--worker-host`, or placed by the project's settings) with no `--account` starts on that server's signed-in subscription account with the most usage left for its agent and model. Workers already running there are counted, so back-to-back spawns spread over the accounts. API key and metered accounts are never picked automatically. The spawn prints the account it chose (`account: … on <server>`).
 
 Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`, `grok`, `droid`, `amp`, `agy`, `crush`, `cursor`, `qwen`, `gemini`, `copilot`, `goose`, `auggie`, `continue`, `devin`, `cline`, `kimi`, `muse`, `kiro`, `kilocode`, `vibe`, `pi`, `kimchi`, `prime-agent`, `autohand`, `omp`, `fx`, `unreal-agent`, `mimo-code`, `minimax-code`, `deepseek-harness`, `openhands`, `command-code`. Check `ao agent ls --refresh` for readiness on the installed build. `unreal-agent` is Chat-only; Gemini, MiMo Code, MiniMax Code, and OpenHands are Terminal UI-only.
 

@@ -158,6 +158,9 @@ type Service struct {
 	localAccounts func(context.Context) ([]domain.AgentAccount, error)
 	accountMu     sync.Mutex
 	accountAdds   map[string]*accountAdd
+	// accountPicks are the server accounts this computer recently chose for
+	// workers, so back-to-back starts spread over a server's accounts.
+	accountPicks serverAccountPicks
 
 	liveTransport http.RoundTripper
 	live          liveViews

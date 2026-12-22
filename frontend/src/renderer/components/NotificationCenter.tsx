@@ -1519,6 +1519,7 @@ function notificationIcon(type: string) {
 		case "ready_to_merge":
 			return GitPullRequestArrow;
 		case "agent_failed":
+		case "account_usage_exhausted":
 			return CircleAlert;
 		case "agent_completed":
 			return CheckCheck;
@@ -1546,6 +1547,7 @@ function notificationIconClass(type: string): string {
 			return "text-status-working";
 		case "needs_input":
 		case "browser_approval":
+		case "account_usage_exhausted":
 		case "review_feedback":
 		case "review_changes_requested":
 			return "text-warning";

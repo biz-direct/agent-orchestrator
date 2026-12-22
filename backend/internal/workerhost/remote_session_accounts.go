@@ -97,14 +97,29 @@ func (s *Service) RemoteInterfaceTransitionStatus(ctx context.Context, sessionID
 // nor the server's CLI login, and never one of two that match (such as two
 // workspaces of one login). Those are picked by id.
 func (s *Service) serverAccountFor(ctx context.Context, c *client, host, selector string) (string, error) {
-	selector = strings.TrimSpace(selector)
+	accounts, err := listServerAccounts(ctx, c, host)
+	if err != nil {
+		return "", err
+	}
+	return s.matchServerAccount(ctx, accounts, host, selector, domain.AgentAccountProviderCodex)
+}
+
+// listServerAccounts reads every account on a server, of every agent.
+func listServerAccounts(ctx context.Context, c *client, host string) ([]remoteCodexAccount, error) {
 	var result struct {
 		Accounts []remoteCodexAccount `json:"accounts"`
 	}
 	if err := c.do(ctx, http.MethodGet, remoteAccountsPath, nil, nil, &result); err != nil {
-		return "", sessionAccountFailure(host, err)
+		return nil, sessionAccountFailure(host, err)
 	}
-	for _, account := range result.Accounts {
+	return result.Accounts, nil
+}
+
+// matchServerAccount resolves selector among a server's accounts by the
+// rules of serverAccountFor, for provider's accounts.
+func (s *Service) matchServerAccount(ctx context.Context, accounts []remoteCodexAccount, host, selector string, provider domain.AgentAccountProvider) (string, error) {
+	selector = strings.TrimSpace(selector)
+	for _, account := range accounts {
 		if account.ID == selector {
 			return account.ID, nil
 		}
@@ -112,12 +127,13 @@ func (s *Service) serverAccountFor(ctx context.Context, c *client, host, selecto
 	if selector == "" {
 		return "", apierr.Invalid("WORKER_HOST_ACCOUNT_REQUIRED", "Name one of server "+host+"'s accounts", nil)
 	}
+	agent := providerLabel(provider)
 	byID := "; use the server's account ID (ao worker-host account ls " + host + ")"
 	// pick returns the one subscription sign-in that matches, and the
 	// server's CLI login when only that one does.
 	pick := func(matches func(remoteCodexAccount) bool) (id, login string, err error) {
-		for _, account := range result.Accounts {
-			if account.Provider != domain.AgentAccountProviderCodex || account.Kind == domain.AgentAccountKindAPIKey || !matches(account) {
+		for _, account := range accounts {
+			if account.Provider != provider || account.Kind == domain.AgentAccountKindAPIKey || account.Kind == domain.AgentAccountKindMetered || !matches(account) {
 				continue
 			}
 			if account.Device {
@@ -125,7 +141,7 @@ func (s *Service) serverAccountFor(ctx context.Context, c *client, host, selecto
 				continue
 			}
 			if id != "" {
-				return "", "", apierr.Invalid("WORKER_HOST_ACCOUNT_AMBIGUOUS", "More than one Codex account on server "+host+" matches "+selector+byID, nil)
+				return "", "", apierr.Invalid("WORKER_HOST_ACCOUNT_AMBIGUOUS", "More than one "+agent+" account on server "+host+" matches "+selector+byID, nil)
 			}
 			id = account.ID
 		}
@@ -138,28 +154,47 @@ func (s *Service) serverAccountFor(ctx context.Context, c *client, host, selecto
 		return id, err
 	}
 	name := selector
-	if local, lerr := s.localCodexAccount(ctx, selector); lerr == nil {
-		var localLogin string
-		id, localLogin, err = pick(func(account remoteCodexAccount) bool { return sameAccountEmail(local.Email, account.Email) })
-		if err != nil || id != "" {
-			return id, err
-		}
-		if login == "" {
-			login = localLogin
-		}
-		name = local.Name
-		if name == "" {
-			name = local.Email
+	// Only Codex accounts on this computer can be added to a server, so only
+	// they are matched to the server's by email.
+	if provider == domain.AgentAccountProviderCodex {
+		if local, lerr := s.localCodexAccount(ctx, selector); lerr == nil {
+			var localLogin string
+			id, localLogin, err = pick(func(account remoteCodexAccount) bool { return sameAccountEmail(local.Email, account.Email) })
+			if err != nil || id != "" {
+				return id, err
+			}
+			if login == "" {
+				login = localLogin
+			}
+			name = local.Name
+			if name == "" {
+				name = local.Email
+			}
 		}
 	}
 	if login != "" {
-		return "", apierr.Invalid("WORKER_HOST_ACCOUNT_SERVER_LOGIN", "Only server "+host+"'s own Codex login matches "+selector+
+		return "", apierr.Invalid("WORKER_HOST_ACCOUNT_SERVER_LOGIN", "Only server "+host+"'s own "+agent+" login matches "+selector+
 			". To move the worker to it, use its account ID: ao account switch <session> "+login, map[string]any{"server": host, "accountId": login})
+	}
+	if provider != domain.AgentAccountProviderCodex {
+		return "", apierr.Conflict("WORKER_HOST_ACCOUNT_NOT_ON_SERVER",
+			"Server "+host+" has no "+agent+" account "+name+byID, map[string]any{"server": host, "account": name})
 	}
 	return "", apierr.Conflict("WORKER_HOST_ACCOUNT_NOT_ON_SERVER",
 		"Server "+host+" has no account "+name+". Add it to the server first: ao worker-host account add "+host+" --account "+name+
 			", or in Settings → Accounts with Add to server.",
 		map[string]any{"server": host, "account": name, "addToServer": true})
+}
+
+// providerLabel names a provider's accounts for people.
+func providerLabel(p domain.AgentAccountProvider) string {
+	switch p {
+	case domain.AgentAccountProviderCodex:
+		return "Codex"
+	case domain.AgentAccountProviderClaude:
+		return "Claude Code"
+	}
+	return string(p)
 }
 
 // sessionAccountFailure keeps the server's refusal, such as a busy session,
