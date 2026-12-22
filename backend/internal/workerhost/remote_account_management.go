@@ -10,10 +10,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
+// SetDefaultCodexAccount sets the paired server's default for new Codex workers.
 func (s *Service) SetDefaultCodexAccount(ctx context.Context, name, selector string) error {
 	return s.changeCodexAccount(ctx, name, selector, http.MethodPost)
 }
 
+// RemoveCodexAccount removes a saved Codex account from a paired server.
 func (s *Service) RemoveCodexAccount(ctx context.Context, name, selector string) error {
 	return s.changeCodexAccount(ctx, name, selector, http.MethodDelete)
 }

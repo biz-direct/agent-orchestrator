@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 )
 
+// WorkerHostAccountParam names the server account targeted by a mutation.
 type WorkerHostAccountParam struct {
 	AccountID string `path:"accountId" description:"Server Codex account ID, or a unique name or email for a saved sign-in."`
 }
