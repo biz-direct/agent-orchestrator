@@ -95,6 +95,9 @@ func Later(q domain.QueuedStart, at, now time.Time) domain.QueuedStart {
 	return q
 }
 
+// ReasonProjectRemoved is why a start whose project was removed ended.
+const ReasonProjectRemoved = "its project was removed"
+
 // Facts are what a start checks just before it is made.
 type Facts struct {
 	ProjectFound    bool
@@ -130,7 +133,7 @@ const (
 func Check(q domain.QueuedStart, f Facts) (domain.QueuedStart, Verdict, string) {
 	switch {
 	case !f.ProjectFound:
-		return q, Cancel, "its project was removed"
+		return q, Cancel, ReasonProjectRemoved
 	case f.ProjectArchived:
 		return q, Cancel, "its project was archived"
 	case f.IssueOpen != nil && !*f.IssueOpen:

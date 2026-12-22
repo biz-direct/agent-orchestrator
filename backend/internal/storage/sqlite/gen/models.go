@@ -615,7 +615,7 @@ type ModelUsageEvent struct {
 
 type Notification struct {
 	ID          string
-	SessionID   domain.SessionID
+	SessionID   *domain.SessionID
 	ProjectID   *domain.ProjectID
 	PRURL       string
 	Type        domain.NotificationType

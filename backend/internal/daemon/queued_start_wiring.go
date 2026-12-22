@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/limitrecovery"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	rules "github.com/aoagents/agent-orchestrator/backend/internal/queuedstart"
 	queuedstartsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/queuedstart"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -73,10 +74,11 @@ func wireQueuedStarts(
 	return svc
 }
 
-// queuedStartNotifier tells the user a queued start began, or was not made.
-// One that was not made is told on the session that asked for it; one a
-// person queued from the desktop shows its end in the sidebar instead, as a
-// notification belongs to a session. Nil without a notification writer.
+// queuedStartNotifier tells the user, once per outcome, that a queued start
+// began or was not made, with the reason in plain words. One that was not
+// made is told on the session that asked for it, or on no session when none
+// did (a start queued from the desktop or a plain shell). Nil without a
+// notification writer.
 func queuedStartNotifier(notifications notificationSink, log *slog.Logger) func(context.Context, queuedstartsvc.Outcome) {
 	if notifications == nil {
 		return nil
@@ -109,11 +111,15 @@ func queuedStartIntent(o queuedstartsvc.Outcome, now time.Time) (ports.Notificat
 			QueuedStartName: q.DisplayName, QueuedStartReason: reason,
 		}, true
 	}
-	if q.ParentSessionID == "" {
-		return ports.NotificationIntent{}, false
+	// One that failed, expired or no longer made sense is always told: on
+	// the session that asked for it, or on none (in the project) when no
+	// session asked. A removed project is not named: its row is gone.
+	project := q.ProjectID
+	if q.Reason == rules.ReasonProjectRemoved {
+		project = ""
 	}
 	return ports.NotificationIntent{
-		Type: domain.NotificationQueuedStartFailed, SessionID: q.ParentSessionID, ProjectID: q.ProjectID, CreatedAt: now,
+		Type: domain.NotificationQueuedStartFailed, SessionID: q.ParentSessionID, ProjectID: project, CreatedAt: now,
 		SourceKey: queuedStartSourcePrefix + q.ID + ":ended", QueuedStartName: q.DisplayName, QueuedStartReason: q.Reason,
 	}, true
 }

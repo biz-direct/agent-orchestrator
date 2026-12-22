@@ -66,7 +66,7 @@ RETURNING id, session_id, project_id, pr_url, type, title, body, status, created
 
 type CreateNotificationParams struct {
 	ID        string
-	SessionID domain.SessionID
+	SessionID *domain.SessionID
 	ProjectID *domain.ProjectID
 	PRURL     string
 	Type      domain.NotificationType
@@ -153,7 +153,7 @@ WHERE session_id = ?1
 `
 
 type DeleteDismissedSessionNotificationsByTypeParams struct {
-	SessionID domain.SessionID
+	SessionID *domain.SessionID
 	Type      domain.NotificationType
 }
 
@@ -299,7 +299,7 @@ LIMIT 1
 `
 
 type GetOpenNotificationByDedupeParams struct {
-	SessionID domain.SessionID
+	SessionID *domain.SessionID
 	Type      domain.NotificationType
 	PRURL     string
 }
@@ -750,7 +750,7 @@ RETURNING id, session_id, project_id, pr_url, type, title, body, status, created
 
 type ResolveSessionNotificationsByTypeParams struct {
 	ResolvedAt sql.NullTime
-	SessionID  domain.SessionID
+	SessionID  *domain.SessionID
 	Type       domain.NotificationType
 }
 

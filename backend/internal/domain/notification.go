@@ -169,7 +169,12 @@ var (
 
 // Validate checks the required fields and enum values for a stored notification.
 func (r NotificationRecord) Validate() error {
-	if r.SessionID == "" || r.Title == "" || r.CreatedAt.IsZero() {
+	if r.Title == "" || r.CreatedAt.IsZero() {
+		return ErrInvalidNotificationRecord
+	}
+	// Only a queued start that nobody's session asked for notifies without
+	// a session; it names its project, unless that was removed.
+	if r.SessionID == "" && r.Type != NotificationQueuedStartFailed {
 		return ErrInvalidNotificationRecord
 	}
 	if !r.Type.Valid() {

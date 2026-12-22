@@ -4,10 +4,12 @@
 -- the queued-start notifications, keyed by source_key "queued_start:<id>:..."
 -- so each notifies once: queued_start_started on the session a queued start
 -- made, queued_start_failed on the session that asked for one that could not
--- be made.
+-- be made, or on no session when none asked.
 CREATE TABLE notifications_next (
     id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    -- NULL only for a queued start that failed with no session behind it;
+    -- it names its project instead.
+    session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
     project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
     pr_url TEXT NOT NULL DEFAULT '',
     type TEXT NOT NULL CHECK (type IN (
@@ -55,7 +57,7 @@ CREATE INDEX idx_notifications_pr_url
 
 -- +goose Down
 -- +goose StatementBegin
-DELETE FROM notifications WHERE type IN ('queued_start_started', 'queued_start_failed');
+DELETE FROM notifications WHERE type IN ('queued_start_started', 'queued_start_failed') OR session_id IS NULL;
 
 CREATE TABLE notifications_previous (
     id TEXT PRIMARY KEY,

@@ -681,3 +681,35 @@ func TestNotificationStore_MarkNotificationsReadOnlyTouchesGivenIDs(t *testing.T
 		t.Fatalf("unread count = %d err=%v, want 1 (ntf_3 must stay reachable)", count, err)
 	}
 }
+
+// A queued start that failed with no session behind it notifies anyway, on
+// no session; any other notification still needs one.
+func TestNotificationStore_QueuedStartFailureWithoutASession(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	now := time.Now().UTC().Truncate(time.Second)
+	rec := domain.NotificationRecord{
+		ID: "ntf_qs", ProjectID: "mer", Type: domain.NotificationQueuedStartFailed,
+		Title: "Queued task not started", Body: "\"fix it\" waited for an account with room and was not started: no eligible account had room within 8 days.",
+		Status: domain.NotificationUnread, CreatedAt: now, SourceKey: "queued_start:qs-1:ended",
+	}
+	created, inserted, err := s.CreateNotification(ctx, rec)
+	if err != nil || !inserted || created.SessionID != "" {
+		t.Fatalf("CreateNotification = %+v, inserted=%v, err=%v", created, inserted, err)
+	}
+	// The same outcome again is the same notification.
+	again := rec
+	again.ID = "ntf_qs2"
+	if _, inserted, err := s.CreateNotification(ctx, again); err != nil || inserted {
+		t.Fatalf("repeat inserted=%v err=%v", inserted, err)
+	}
+	rows, err := s.ListNotifications(ctx, domain.NotificationListUnread, time.Time{}, "", 10)
+	if err != nil || len(rows) != 1 || rows[0].ID != "ntf_qs" || rows[0].SessionID != "" || rows[0].ProjectID != "mer" {
+		t.Fatalf("rows = %+v, err = %v", rows, err)
+	}
+	other := domain.NotificationRecord{ID: "ntf_x", Type: domain.NotificationNeedsInput, Title: "needs input", Status: domain.NotificationUnread, CreatedAt: now}
+	if _, _, err := s.CreateNotification(ctx, other); !errors.Is(err, domain.ErrInvalidNotificationRecord) {
+		t.Fatalf("a needs-input notification without a session: err = %v", err)
+	}
+}

@@ -632,3 +632,23 @@ func TestSweepRequeuesWhenTheStartIsRefusedAgain(t *testing.T) {
 		t.Fatalf("row = %+v", got)
 	}
 }
+
+// A start nobody's session asked for still tells the user when it fails:
+// one notification, with the reason, and no note to any session.
+func TestSweepNotifiesAFailureWithNoParent(t *testing.T) {
+	h := newHarness(t)
+	h.checker.facts = rules.Facts{}
+	q := h.queue(t, domain.QueuedStart{DisplayName: "fix it"}, nil)
+	h.sweepAt(t, q.NextCheckAt)
+	if len(h.notified) != 1 || h.notified[0].Start.ID != q.ID || h.notified[0].Start.Reason != rules.ReasonProjectRemoved {
+		t.Fatalf("notified = %+v", h.notified)
+	}
+	if len(h.told) != 0 {
+		t.Fatalf("told = %+v", h.told)
+	}
+	// A later pass does not notify again.
+	h.sweepAt(t, h.now.Add(time.Hour))
+	if len(h.notified) != 1 {
+		t.Fatalf("notified again: %d", len(h.notified))
+	}
+}
