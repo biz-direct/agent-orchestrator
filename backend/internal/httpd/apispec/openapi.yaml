@@ -39509,10 +39509,16 @@ components:
           type: integer
         model:
           type: string
+        planSize:
+          format: double
+          minimum: 0
+          type: number
         remainingPercent:
           type:
           - "null"
           - number
+        reserve:
+          type: boolean
         resetsAt:
           format: date-time
           type:
@@ -39565,6 +39571,11 @@ components:
           type: string
         detail:
           type: string
+        earliestResetAt:
+          format: date-time
+          type:
+          - "null"
+          - string
         effectiveEffort:
           type: string
         pins:
@@ -39581,6 +39592,10 @@ components:
           - subscription_headroom
           - balanced_choice
           type: string
+        roomInCategories:
+          items:
+            type: string
+          type: array
       required:
       - reason
       - detail

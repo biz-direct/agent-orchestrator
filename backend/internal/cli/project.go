@@ -501,12 +501,15 @@ type projectRoutePreviewResult struct {
 		RemainingPercent *float64   `json:"remainingPercent,omitempty"`
 		LiveWorkers      int        `json:"liveWorkers"`
 		Weight           float64    `json:"weight"`
+		Reserve          bool       `json:"reserve,omitempty"`
+		PlanSize         float64    `json:"planSize,omitempty"`
 	} `json:"candidates,omitempty"`
-	EffectiveEffort string   `json:"effectiveEffort,omitempty"`
-	Applied         bool     `json:"applied,omitempty"`
-	Pins            []string `json:"pins,omitempty"`
-	Reason          string   `json:"reason"`
-	Detail          string   `json:"detail"`
+	EffectiveEffort string     `json:"effectiveEffort,omitempty"`
+	Applied         bool       `json:"applied,omitempty"`
+	Pins            []string   `json:"pins,omitempty"`
+	Reason          string     `json:"reason"`
+	Detail          string     `json:"detail"`
+	EarliestResetAt *time.Time `json:"earliestResetAt,omitempty"`
 }
 
 func newProjectRoutePreviewCommand(ctx *commandContext) *cobra.Command {
@@ -566,12 +569,27 @@ func newProjectRoutePreviewCommand(ctx *commandContext) *cobra.Command {
 				if candidate.RemainingPercent != nil {
 					usage = fmt.Sprintf("%.1f%% left in %s", *candidate.RemainingPercent, candidate.Window)
 				}
+				if candidate.ResetsAt != nil {
+					usage += ", resets " + candidate.ResetsAt.Local().Format("Mon 15:04")
+				}
+				if candidate.PlanSize != 0 {
+					usage += fmt.Sprintf(", plan counted as %gx (estimate)", candidate.PlanSize)
+				}
+				if candidate.Reserve {
+					usage += ", held back: nearly empty"
+				}
 				if _, err := fmt.Fprintf(out, "  %s: %s, %d live workers, weight %.3f\n", candidate.label(), usage, candidate.LiveWorkers, candidate.Weight); err != nil {
 					return err
 				}
 			}
-			_, err := fmt.Fprintln(out, result.Detail)
-			return err
+			if _, err := fmt.Fprintln(out, result.Detail); err != nil {
+				return err
+			}
+			if result.EarliestResetAt != nil {
+				_, err := fmt.Fprintf(out, "The first used-up account has room again at %s.\n", result.EarliestResetAt.Local().Format("Mon Jan 2 15:04"))
+				return err
+			}
+			return nil
 		},
 	}
 	cmd.Flags().String("category", "", "Explicit category ID")

@@ -356,3 +356,75 @@ func TestRoutingLogFollowsWorkerModeAndDoesNotWaitForInsert(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerRoutingRefusalSaysWhyAndWhereThereIsRoom(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	firstReset, laterReset := now.Add(time.Hour), now.Add(48*time.Hour)
+	exhausted := func(reset time.Time) *domain.AgentAccountLimits {
+		return &domain.AgentAccountLimits{FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{{UsedPercent: 100, ResetsAt: &reset, DurationMinutes: 300}}}
+	}
+	roomy := now.Add(5 * time.Hour)
+	accounts := map[domain.AgentHarness][]smartrouting.RoutingAccount{
+		domain.HarnessCodex: {
+			{ID: "codex-1", Name: "Codex Team B", Limits: exhausted(firstReset)},
+			{ID: "codex-2", Name: "Codex Pro", Limits: exhausted(laterReset)},
+		},
+		domain.HarnessClaudeCode: {{ID: "claude-1", Name: "Claude Pro", Limits: &domain.AgentAccountLimits{
+			FetchedAt: now, Windows: []domain.AgentAccountLimitWindow{{UsedPercent: 40, ResetsAt: &roomy, DurationMinutes: 300}},
+		}}},
+	}
+	sources := smartrouting.PreviewSources{
+		Now: now,
+		Catalog: func(_ context.Context, h domain.AgentHarness) (ports.AgentModelCatalog, bool, error) {
+			model := map[domain.AgentHarness]string{domain.HarnessCodex: "sol", domain.HarnessClaudeCode: "opus"}[h]
+			return ports.AgentModelCatalog{AgentID: string(h), Models: []ports.AgentModelInfo{{ID: model}}}, true, nil
+		},
+		Accounts: func(_ context.Context, h domain.AgentHarness) ([]smartrouting.RoutingAccount, string, error) {
+			return accounts[h], "", nil
+		},
+	}
+	for _, tc := range []struct {
+		name, policy, category string
+		want                   []string
+	}{
+		{
+			name:     "fast has no choices",
+			policy:   "version: 1\ncategories: [{id: general, choices: [{harness: claude-code, model: opus}]}]\n",
+			category: "fast",
+			want:     []string{"fast category has no approved choices", "never switches a category", "--category general"},
+		},
+		{
+			name: "every account is used up",
+			policy: "version: 1\ncategories: [{id: general, choices: [{harness: codex, model: sol}]}," +
+				" {id: docs, description: Docs, choices: [{harness: claude-code, model: opus}]}]\n",
+			category: "general",
+			want: []string{"No approved choice in the general category", "Codex Team B (session (5h) window)", "Codex Pro",
+				"room again at " + firstReset.Local().Format("Mon Jan 2 15:04 MST"), "--category docs"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.Mkdir(filepath.Join(root, ".ao"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, ".ao", "routing.yaml"), []byte(tc.policy), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			project := domain.ProjectRecord{ID: "mer", Path: root, Config: domain.ProjectConfig{SmartRouting: &domain.SmartRoutingConfig{Mode: domain.SmartRoutingOn}}}
+			svc := &Service{}
+			svc.SetRoutePreview(func(ctx context.Context, project domain.ProjectRecord, in smartrouting.PreviewInput) (domain.RoutePreviewResult, error) {
+				return smartrouting.Preview(ctx, project.Path, in, sources)
+			})
+			cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, WorkerRouting: &ports.WorkerRoutingInput{Category: tc.category}}
+			err := svc.routeNewWorker(t.Context(), project, &cfg)
+			if spawnCode(err) != "ROUTING_MANUAL_CHOICE_REQUIRED" || cfg.Harness != "" || cfg.AgentAccountID != "" {
+				t.Fatalf("err = %v, config = %+v: the start must be refused, not switched", err, cfg)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("refusal %q does not say %q", err.Error(), want)
+				}
+			}
+		})
+	}
+}

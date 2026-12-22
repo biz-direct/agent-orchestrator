@@ -22,6 +22,8 @@ const (
 type savedQuota struct {
 	limits      *domain.AgentAccountLimits
 	unavailable string
+	// at is when the limits are assessed: after they were read.
+	at time.Time
 }
 
 type quotaAssessment struct {
@@ -34,11 +36,17 @@ type quotaAssessment struct {
 func assessQuota(limits *domain.AgentAccountLimits, choice Choice, now time.Time) quotaAssessment {
 	provider, _ := domain.AgentAccountProviderFor(choice.Harness)
 	if (provider != domain.AgentAccountProviderClaude && provider != domain.AgentAccountProviderCodex) ||
-		limits == nil || limits.RoutingStale || limits.FetchedAt.IsZero() ||
-		limits.FetchedAt.After(now) || now.Sub(limits.FetchedAt) > domain.AgentAccountReadingTTL {
+		limits == nil || limits.FetchedAt.IsZero() || limits.FetchedAt.After(now) {
 		return quotaAssessment{}
 	}
 	overageEnabled := limits.ExtraUsage != nil && limits.ExtraUsage.Enabled
+	if limits.RoutingStale || now.Sub(limits.FetchedAt) > domain.AgentAccountReadingTTL {
+		// A window a stale reading showed used up stays used up until its reset.
+		if window := knownUsedUp(limits, provider, choice.Model, now); window != nil {
+			return quotaAssessment{state: quotaConstrained, window: quotaWindowName(*window), paidOverage: overageEnabled, exhausted: true}
+		}
+		return quotaAssessment{}
+	}
 	if window := reachedQuotaWindow(limits, provider, choice.Model, now); window != "" {
 		return quotaAssessment{state: quotaConstrained, window: window, paidOverage: overageEnabled, exhausted: true}
 	}

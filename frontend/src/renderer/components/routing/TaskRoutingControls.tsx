@@ -3,7 +3,7 @@ import { Route } from "@/components/app-icons";
 import { agentLabel } from "../../lib/agent-options";
 import { cn } from "../../lib/utils";
 import { SettingsOptionMenu } from "../settings/SettingsOptionMenu";
-import { RouteCandidateUsage, routeDetailText, routePickText, routeReasonText, routingCategoryName } from "./RouteExplanation";
+import { RouteCandidateUsage, routeDetailText, routePickText, routeReasonText, routeUsageText, routingCategoryName } from "./RouteExplanation";
 import type { TaskRouting } from "./useTaskRouting";
 
 /** The Smart Routing category a new task asks for. General is the default. */
@@ -46,7 +46,7 @@ export function TaskRoutingCategoryPicker({ routing, disabled, triggerClassName 
  * policy cannot be read (On then needs a manual choice to start).
  */
 export function TaskRoutingNote({ routing, className }: { routing: TaskRouting; className?: string }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	let text: string;
 	let alert = false;
 	if (routing.manual) {
@@ -59,16 +59,25 @@ export function TaskRoutingNote({ routing, className }: { routing: TaskRouting; 
 	} else {
 		const decision = routing.decision;
 		const detail = routeDetailText(decision);
-		const reason = `${routeReasonText(decision, t)}${detail ? ` ${detail}` : ""}`;
+		const usage = routeUsageText(decision, t, i18n.resolvedLanguage ?? i18n.language);
+		const reason = [routeReasonText(decision, t), usage, detail].filter(Boolean).join(" ");
 		// The daemon's refusals in On: nothing eligible, a specialty it cannot
 		// honor, or a routed Unreal agent without bypassed approvals.
 		const refused = routing.mode === "on" && (decision.reason === "no_eligible_choice" ||
 			(Boolean(routing.category) && routing.category !== "general" && (!decision.candidate || decision.categoryReason === "unconfigured_fast")) ||
 			(decision.candidate?.harness === "unreal-agent" && !routing.bypassesApprovals));
 		alert = refused;
+		// Fast with no choices falls back to General in the preview, but On never
+		// switches a category the person named: say that instead of "General applies".
+		const refusedReason = decision.candidate?.harness === "unreal-agent" && decision.reason !== "no_eligible_choice"
+			? t("newTask.routing.unrealNeedsBypass")
+			: decision.categoryReason === "unconfigured_fast"
+				? t("newTask.routing.fastUnconfigured", { category: routingCategoryName(decision.category ?? "general", t) })
+				: [reason, decision.roomInCategories?.length
+					? t("newTask.routing.roomIn", { categories: decision.roomInCategories.map((id) => routingCategoryName(id, t)).join(", ") })
+					: ""].filter(Boolean).join(" ");
 		text = refused
-			? t("newTask.routing.manualRequired", { reason: decision.candidate?.harness === "unreal-agent" && decision.reason !== "no_eligible_choice"
-				? t("newTask.routing.unrealNeedsBypass") : reason })
+			? t("newTask.routing.manualRequired", { reason: refusedReason })
 			: decision.candidate
 				? t(routing.mode === "on" ? "newTask.routing.on" : "newTask.routing.preview", { pick: routePickText(decision, t, agentLabel), reason })
 				: t(routing.mode === "on" ? "newTask.routing.onDefaults" : "newTask.routing.previewDefaults", { reason });

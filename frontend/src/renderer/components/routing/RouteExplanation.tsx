@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
+import { formatResetTime } from "../../lib/usage-limits";
 import { formatEffortLabel } from "../settings/EffortPicker";
 
 export type RouteDecision = components["schemas"]["RoutePreviewResult"];
@@ -56,11 +57,28 @@ export function routeDetailText(decision: RouteDecision): string | undefined {
 	return decision.detail && DETAIL_REASONS.has(decision.reason) ? decision.detail : undefined;
 }
 
+/**
+ * What the usage readings add to the decision: that the pick is nearly empty
+ * because nothing with more room is left, or, when nothing was picked because
+ * every account is used up, when the first one has room again.
+ */
+export function routeUsageText(decision: RouteDecision, t: TFunction, locale: string, now = new Date()): string | undefined {
+	const { candidate } = decision;
+	if (candidate) {
+		const picked = decision.candidates?.find((c) => c.harness === candidate.harness && c.model === candidate.model && (c.accountId ?? "") === (candidate.accountId ?? ""));
+		return picked?.reserve ? t("settings.routing.decision.reservePick") : undefined;
+	}
+	const time = formatResetTime(decision.earliestResetAt, now, locale);
+	return time ? t("settings.routing.decision.earliestReset", { time }) : undefined;
+}
+
 export function RouteCandidateUsage({ decision, agentLabel }: { decision: RouteDecision; agentLabel: (harness: string) => string }) {
 	const { t, i18n } = useTranslation();
 	if (!decision.candidates?.length) return null;
-	const number = new Intl.NumberFormat(i18n.resolvedLanguage, { maximumSignificantDigits: 3 });
-	const percent = new Intl.NumberFormat(i18n.resolvedLanguage, { style: "percent", maximumFractionDigits: 1 });
+	const locale = i18n.resolvedLanguage ?? i18n.language;
+	const now = new Date();
+	const number = new Intl.NumberFormat(locale, { maximumSignificantDigits: 3 });
+	const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
 	return (
 		<ul className="text-xs text-muted-foreground" aria-label={t("settings.routing.usage.candidates")}>
 			{decision.candidates.map((candidate) => {
@@ -68,8 +86,14 @@ export function RouteCandidateUsage({ decision, agentLabel }: { decision: RouteD
 				const usage = typeof candidate.remainingPercent !== "number"
 					? t("settings.routing.usage.unknown")
 					: t("settings.routing.usage.remaining", { remaining: percent.format(candidate.remainingPercent / 100), window: candidate.window });
+				const resets = formatResetTime(candidate.resetsAt, now, locale);
+				const notes = [
+					resets ? t("settings.routing.usage.resets", { time: resets }) : "",
+					candidate.planSize ? t("settings.routing.usage.planSize", { size: number.format(candidate.planSize) }) : "",
+					candidate.reserve ? t("settings.routing.usage.reserve") : "",
+				].filter(Boolean);
 				return <li key={JSON.stringify([candidate.harness, candidate.model, candidate.accountId])}>
-					{label} · {usage} · {t("settings.routing.usage.live", { workers: candidate.liveWorkers })} · {t("settings.routing.usage.weight", { weight: number.format(candidate.weight) })}
+					{[label, usage, ...notes, t("settings.routing.usage.live", { workers: candidate.liveWorkers }), t("settings.routing.usage.weight", { weight: number.format(candidate.weight) })].join(" · ")}
 				</li>;
 			})}
 		</ul>
@@ -77,12 +101,14 @@ export function RouteCandidateUsage({ decision, agentLabel }: { decision: RouteD
 }
 
 export function RouteExplanation({ decision, agentLabel = (id) => id }: { decision: RouteDecision; agentLabel?: (harness: string) => string }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const detail = routeDetailText(decision);
+	const usage = routeUsageText(decision, t, i18n.resolvedLanguage ?? i18n.language);
 	return (
 		<div className="flex min-w-0 flex-col gap-1" data-testid="route-explanation" data-reason={decision.reason}>
 			<p className="text-sm text-foreground">{routePickText(decision, t, agentLabel)}</p>
 			<p className="text-control text-muted-foreground">{routeReasonText(decision, t)}</p>
+			{usage ? <p className="text-pretty text-xs text-muted-foreground">{usage}</p> : null}
 			{detail ? <p className="text-pretty text-xs text-passive">{detail}</p> : null}
 			<RouteCandidateUsage decision={decision} agentLabel={agentLabel} />
 		</div>

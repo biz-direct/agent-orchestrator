@@ -28,7 +28,7 @@ func (m *Service) PreviewProjectRoute(ctx context.Context, row domain.ProjectRec
 	default:
 		return smartrouting.PreviewResult{}, apierr.Invalid("INVALID_ROUTING_EFFORT_HINT", "effortHint must be normal or higher", nil)
 	}
-	sources := smartrouting.PreviewSources{Catalog: m.routingCatalog, Now: m.clock()}
+	sources := smartrouting.PreviewSources{Catalog: m.routingCatalog, Now: m.clock(), Clock: m.clock}
 	if input.VerifyLaunchAccount {
 		sources.ValidateAccount = m.routingAccountValidator
 	}

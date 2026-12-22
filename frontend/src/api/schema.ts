@@ -13552,7 +13552,10 @@ export interface components {
             harness: string;
             liveWorkers: number;
             model: string;
+            /** Format: double */
+            planSize?: number;
             remainingPercent?: null | number;
+            reserve?: boolean;
             /** Format: date-time */
             resetsAt?: null | string;
             /** Format: double */
@@ -13573,10 +13576,13 @@ export interface components {
             /** @enum {string} */
             categoryReason?: "category_selected" | "general_default" | "unknown_suggestion" | "unconfigured_fast" | "unknown_explicit_category";
             detail: string;
+            /** Format: date-time */
+            earliestResetAt?: null | string;
             effectiveEffort?: string;
             pins?: string[];
             /** @enum {string} */
             reason: "manual_override" | "unknown_explicit_category" | "project_defaults" | "no_eligible_choice" | "approved_choice" | "subscription_headroom" | "balanced_choice";
+            roomInCategories?: string[];
         };
         RoutingCategory: {
             builtIn: boolean;
