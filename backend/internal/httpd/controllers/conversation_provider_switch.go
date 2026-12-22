@@ -229,7 +229,7 @@ const providerSwitchedHeader = "X-AO-Provider-Switched"
 // sessionHistory serves `ao session history`: a session's turns in full, newest
 // first, for what a handoff note left out.
 func (c *ConversationsController) sessionHistory(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
+	if c.Svc == nil && c.RemoteHistory == nil {
 		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
 		return
 	}
@@ -240,12 +240,36 @@ func (c *ConversationsController) sessionHistory(w http.ResponseWriter, r *http.
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_HISTORY_PAGE", "offset must be 0 or more and limit 1 or more", nil)
 		return
 	}
-	turns, total, err := c.Svc.SessionHistory(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), offset, min(limit, 50))
-	if err != nil {
-		writeConversationError(w, r, err)
-		return
+	id := chi.URLParam(r, "sessionId")
+	limit = min(limit, 50)
+	if c.Svc != nil {
+		turns, total, err := c.Svc.SessionHistory(r.Context(), domain.SessionID(id), offset, limit)
+		if err == nil {
+			envelope.WriteJSON(w, http.StatusOK, SessionHistoryResponse{Turns: turns, Total: total, Offset: offset})
+			return
+		}
+		if !errors.Is(err, ports.ErrSessionNotFound) {
+			writeConversationError(w, r, err)
+			return
+		}
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionHistoryResponse{Turns: turns, Total: total, Offset: offset})
+	if c.RemoteHistory != nil {
+		owned, err := c.RemoteHistory.OwnsSession(r.Context(), id)
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		if owned {
+			history, err := c.RemoteHistory.RemoteSessionHistory(r.Context(), id, offset, limit)
+			if err != nil {
+				envelope.WriteError(w, r, err)
+				return
+			}
+			envelope.WriteJSON(w, http.StatusOK, history)
+			return
+		}
+	}
+	writeConversationError(w, r, ports.ErrSessionNotFound)
 }
 
 // withoutClientCancel keeps the request's deadline but not its cancellation

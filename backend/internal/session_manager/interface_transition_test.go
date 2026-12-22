@@ -2993,7 +2993,7 @@ func TestTransitionDeliveryWaitsForFirstTUISignal(t *testing.T) {
 	// this would incorrectly return ready.
 	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
 	defer cancel()
-	_, err := manager.waitForTransitionDeliveryReady(ctx, "session-1", time.Time{})
+	_, err := manager.waitForTransitionDeliveryReady(ctx, "session-1", time.Time{}, transitionStartupHook)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("readiness error = %v, want deadline while target has not signalled", err)
 	}
@@ -3002,7 +3002,7 @@ func TestTransitionDeliveryWaitsForFirstTUISignal(t *testing.T) {
 	store.sessions["session-1"] = rec
 	readyCtx, readyCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer readyCancel()
-	if _, err := manager.waitForTransitionDeliveryReady(readyCtx, "session-1", time.Time{}); err != nil {
+	if _, err := manager.waitForTransitionDeliveryReady(readyCtx, "session-1", time.Time{}, transitionStartupHook); err != nil {
 		t.Fatalf("readiness after first signal: %v", err)
 	}
 }

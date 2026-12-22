@@ -347,9 +347,13 @@ func TestSendConfirmedTerminalDelivery(t *testing.T) {
 				{name: "different draft not submitted", state: domain.ActivityIdle, frame: "different draft"},
 				{name: "approval not answered", state: domain.ActivityIdle, frame: "approval"},
 				{name: "existing turn is not confirmation", state: domain.ActivityActive},
+				{name: "queue on idle screen is not confirmation", state: domain.ActivityIdle, frame: "queue"},
 				{name: "native queue", state: domain.ActivityActive, frame: "queue", queue: true},
 				{name: "wrapped user message queues without hook", state: domain.ActivityActive, frame: "queue", queue: true, human: true},
 			} {
+				if tc.frame == "queue" && tc.state == domain.ActivityIdle && harness.id != domain.HarnessCodex {
+					continue
+				}
 				t.Run(tc.name, func(t *testing.T) {
 					ctx := t.Context()
 					st := sqlitetest.MustOpen(t)
@@ -403,8 +407,11 @@ func TestSendConfirmedTerminalDelivery(t *testing.T) {
 								msg = strings.Replace(msg, "from the previous", "from the\nprevious", 1)
 							}
 							if harness.id == domain.HarnessCodex {
-								runtime.screen = "• Working (3s • esc to interrupt)\n• Queued follow-up inputs\n  ↳ " +
+								runtime.screen = "• Queued follow-up inputs\n  ↳ " +
 									strings.ReplaceAll(msg, "\n", "\n    ") + "\n    ⇧← edit last queued message\n" + composer("")
+								if tc.state == domain.ActivityActive {
+									runtime.screen = "• Working (3s • esc to interrupt)\n" + runtime.screen
+								}
 							} else {
 								runtime.screen = "❯ " + strings.ReplaceAll(msg, "\n", "\n  ") +
 									"\n  ⎿  Queued · ctrl+x ctrl+s to send now\n\n✶ Computing… (esc to interrupt)\n" + composer("")

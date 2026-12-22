@@ -30,7 +30,7 @@ func (m *Manager) recordTerminalTurn(ctx context.Context, rec domain.SessionReco
 	switch s.Event {
 	case "user-prompt-submit":
 		request := strings.TrimSpace(s.TurnUserRequest)
-		if s.ConversationCheckpointOrigin == domain.ConversationCheckpointOriginCoordination || request == "" {
+		if request == "" || (s.ConversationCheckpointOrigin == domain.ConversationCheckpointOriginCoordination && rec.Harness != domain.HarnessCodex) {
 			// The user did not ask for this turn: AO's own message opened it,
 			// or the hook carried no text. Close any turn still open so the
 			// coming stop cannot answer an earlier request.
@@ -52,7 +52,7 @@ func (m *Manager) recordTerminalTurn(ctx context.Context, rec domain.SessionReco
 		// without an answer. Closing it unanswered keeps the user's retry from
 		// joining the failed request.
 		if s.SubagentID == "" && !staleTerminalStop(rec, s) {
-			err = recorder.RecordTerminalTurnResponse(ctx, rec.ID, "", at)
+			err = recorder.RecordTerminalTurnResponse(ctx, rec.ID, s.TerminalTurnError, at)
 		}
 	}
 	if err != nil {

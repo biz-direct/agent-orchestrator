@@ -4778,6 +4778,8 @@ func (m *Manager) relaunchSessionWithPolicy(
 	return m.relaunchSessionWithPolicyAndGeneration(ctx, operation, rec, project, ws, restartHandle, forceFresh, requireNativeHistory, "", historyPolicy, nil)
 }
 
+type nativeResumeCommandKey struct{}
+
 func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, operation string, rec domain.SessionRecord, project domain.ProjectRecord, ws ports.WorkspaceInfo, restartHandle *ports.RuntimeHandle, forceFresh, requireNativeHistory bool, reservedGeneration string, historyPolicy domain.SessionInterfaceTransitionHistoryPolicy, promptOverride *string) (RestoreResult, error) {
 	// Relaunch dispatches from the currently committed persisted mode, never from
 	// a caller hint. The interface-transition coordinator changes that fact only
@@ -4957,7 +4959,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		m.cleanupSystemPromptDir(rec.ID)
 		return RestoreResult{}, relaunchFailed("launch command", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
-	if requireNativeHistory && !forceFresh && mode != RestoreModeNative {
+	if !forceFresh && mode != RestoreModeNative && (requireNativeHistory || ctx.Value(nativeResumeCommandKey{}) == true) {
 		m.cleanupSystemPromptDir(rec.ID)
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrNotResumable)
 	}

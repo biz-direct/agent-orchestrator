@@ -272,8 +272,11 @@ func (o *TurnFailureObserver) reconcile(ctx context.Context, session domain.Turn
 		return
 	}
 	event, what := TurnFailureEvent, "ended on an error"
+	var terminalError string
 	if watch.failure.Interrupted {
 		event, what = TurnInterruptEvent, "was interrupted"
+	} else if session.Harness == domain.HarnessCodex && domain.ParseConversationUsageLimit(watch.failure.Message, nil) != nil {
+		terminalError = "(turn failed: Codex account usage limit reached)"
 	}
 	revision := session.Revision
 	err = o.sink.ApplyActivitySignal(ctx, session.ID, ports.ActivitySignal{
@@ -282,11 +285,12 @@ func (o *TurnFailureObserver) reconcile(ctx context.Context, session domain.Turn
 		// Dated when the turn ended, not when this poll saw it: terminal input
 		// typed after the failure is newer than this idle, so a Chat switch
 		// still waits for the turn that input started.
-		Timestamp:        watch.failure.At,
-		ExpectedRevision: &revision,
-		ExpectedHarness:  session.Harness,
-		Event:            event,
-		LaunchID:         session.RuntimeLaunchID,
+		Timestamp:         watch.failure.At,
+		ExpectedRevision:  &revision,
+		TerminalTurnError: terminalError,
+		ExpectedHarness:   session.Harness,
+		Event:             event,
+		LaunchID:          session.RuntimeLaunchID,
 	})
 	if err != nil {
 		if now := time.Now(); watch.errorKey != key || now.Sub(watch.errorLoggedAt) >= turnFailureErrorLogEvery {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -287,6 +288,26 @@ func (s *Service) RemotePROwner(ctx context.Context, prURL string) (domain.Sessi
 		}
 	}
 	return "", false
+}
+
+// RemoteSessionHistory reads one page of a remote session's chat history from
+// its worker server, refusing when the server is unreachable.
+func (s *Service) RemoteSessionHistory(ctx context.Context, sessionID string, offset, limit int) (json.RawMessage, error) {
+	_, c, host, err := s.owned(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if err := refuseUnreachable(host); err != nil {
+		return nil, err
+	}
+	call := *c
+	call.timeout = liveReadTimeout
+	query := url.Values{"offset": {strconv.Itoa(offset)}, "limit": {strconv.Itoa(limit)}}
+	var history json.RawMessage
+	if err := call.do(ctx, http.MethodGet, sessionPath(sessionID, "history")+"?"+query.Encode(), nil, nil, &history); err != nil {
+		return nil, forwardFailure(err)
+	}
+	return history, nil
 }
 
 // SendRemoteSession delivers a message to a remote worker through its host.
