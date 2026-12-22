@@ -28,6 +28,11 @@ const (
 	// NotificationAccountUsageExhausted means a session nobody was waiting on,
 	// such as an automation's, started on an account with no usage left.
 	NotificationAccountUsageExhausted NotificationType = "account_usage_exhausted"
+	// NotificationUsageLimitStopped means a terminal session hit its account's
+	// usage limit and Orchestrator stopped continuing it on its own: the limit
+	// came straight back, the daily cap was reached, the account stayed used
+	// up, or the continue could not be delivered. A person has to act.
+	NotificationUsageLimitStopped NotificationType = "usage_limit_stopped"
 )
 
 // Valid reports whether t is one of the v1 notification kinds.
@@ -35,7 +40,7 @@ func (t NotificationType) Valid() bool {
 	switch t {
 	case NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
 		NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationBrowserApproval,
-		NotificationAccountUsageExhausted:
+		NotificationAccountUsageExhausted, NotificationUsageLimitStopped:
 		return true
 	default:
 		return false

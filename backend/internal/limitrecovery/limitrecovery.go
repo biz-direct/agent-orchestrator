@@ -40,6 +40,19 @@ const (
 	UnknownResetAvoid = 5 * time.Hour
 	// MessageCap bounds the limit message kept on a wait.
 	MessageCap = 512
+	// LookAge is how old a reading of another account may be and still be
+	// reused when a waiting session looks for room, so the sessions waiting
+	// at once share one read of each account.
+	LookAge = 2 * time.Minute
+	// MoveRetry is how soon a move that did not start or did not commit is
+	// tried again.
+	MoveRetry = time.Minute
+	// MaxMoveTries bounds those moves for one limit; after them the session
+	// waits for its own account's reset.
+	MaxMoveTries = 3
+	// WakeGrace is how long after AO woke a session to move it that it may
+	// still be settling: not yet idle is no reason to stop.
+	WakeGrace = 3 * time.Minute
 )
 
 // Session is what the caller knows about the session when it decides.
@@ -62,6 +75,11 @@ type Session struct {
 	// Transition is true while an interface or account move of the session
 	// that AO's recovery did not start is running.
 	Transition bool
+	// LastActivityAt is the session's newest activity: a delivered prompt
+	// starts a turn and moves it on.
+	LastActivityAt time.Time
+	// Now is when the facts were read.
+	Now time.Time
 }
 
 // Hold says why AO must not move or continue the session now. An empty
@@ -70,9 +88,13 @@ type Session struct {
 // decision, had reported done, or a person parked it. A hold that is not
 // permanent is tried again on the next pass.
 func Hold(w domain.LimitWait, s Session) (reason string, permanent bool) {
+	// Input before the move AO made, or the wake it made to move the
+	// session, is part of that move.
 	since := w.FailedAt
-	if w.MovedAt != nil {
-		since = *w.MovedAt
+	for _, at := range []*time.Time{w.MovedAt, w.WokenAt} {
+		if at != nil && at.After(since) {
+			since = *at
+		}
 	}
 	switch {
 	case !s.Found || s.Terminated:
@@ -94,6 +116,8 @@ func Hold(w domain.LimitWait, s Session) (reason string, permanent bool) {
 		return "another move of the session is running", false
 	case s.State == domain.ActivityWaitingInput || s.State == domain.ActivityBlocked:
 		return "the session is waiting for a decision", true
+	case s.State != domain.ActivityIdle && w.WokenAt != nil && s.Now.Sub(*w.WokenAt) < WakeGrace:
+		return "the session AO woke is still starting", false
 	case s.State != domain.ActivityIdle:
 		return "the session is no longer idle at the limit", true
 	}
@@ -139,7 +163,7 @@ func Continued(w domain.LimitWait, now time.Time) domain.LimitWait {
 	w.Continues = append(recent(w.Continues, now), now)
 	w.ContinuedAt = &now
 	w.Phase = domain.LimitWaitContinued
-	w.ResumeAt = nil
+	w.ResumeAt, w.LookAt, w.ContinuingAt = nil, nil, nil
 	w.UpdatedAt = now
 	return w
 }
@@ -148,9 +172,50 @@ func Continued(w domain.LimitWait, now time.Time) domain.LimitWait {
 func Stopped(w domain.LimitWait, reason string, now time.Time) domain.LimitWait {
 	w.Phase = domain.LimitWaitStopped
 	w.StopReason = reason
-	w.ResumeAt = nil
+	w.ResumeAt, w.LookAt, w.ContinuingAt = nil, nil, nil
 	w.UpdatedAt = now
 	return w
+}
+
+// Delivered reports whether the continue AO started typing at
+// w.ContinuingAt reached the session: it took input, its activity moved on
+// (a delivered prompt starts a turn), or a wake gave it a new launch. A
+// session that shows none of these did not get it.
+func Delivered(w domain.LimitWait, s Session) bool {
+	if w.ContinuingAt == nil {
+		return false
+	}
+	at := *w.ContinuingAt
+	return !s.Found || s.LastInputAt.After(at) || s.LastActivityAt.After(at) || s.LaunchID != w.LaunchID
+}
+
+// NextLook is when a session waiting until resumeAt next looks for another
+// account with room: just after outlook.NextRoom, RecheckEvery
+// from now while some account's usage is unknown, or when an account it left
+// at an earlier limit resets, whichever comes first. Nil when none comes
+// before resumeAt: its own reset comes first, and that recheck looks too.
+func NextLook(w domain.LimitWait, outlook domain.HandoffOutlook, resumeAt *time.Time, now time.Time) *time.Time {
+	var next *time.Time
+	consider := func(at time.Time) {
+		if at.After(now) && (next == nil || at.Before(*next)) {
+			next = &at
+		}
+	}
+	if outlook.NextRoom != nil {
+		consider(outlook.NextRoom.Add(ResetSlack))
+	}
+	if outlook.Unknown {
+		consider(now.Add(RecheckEvery))
+	}
+	for _, a := range left(w.Left, w.AccountID, now) {
+		if a.ResetsAt != nil {
+			consider(a.ResetsAt.Add(ResetSlack))
+		}
+	}
+	if next == nil || resumeAt != nil && !next.Before(*resumeAt) {
+		return nil
+	}
+	return next
 }
 
 func recent(continues []time.Time, now time.Time) []time.Time {
@@ -163,18 +228,27 @@ func recent(continues []time.Time, now time.Time) []time.Time {
 	return out
 }
 
-// UsedUpUntil reads limits at now. usedUp is true when a window is at its
-// limit; until is the latest reset among the windows at their limit, nil when
-// one of them names no reset. A reading taken after now, or with no windows,
-// proves nothing: known is false.
-func UsedUpUntil(limits *domain.AgentAccountLimits, now time.Time) (until *time.Time, usedUp, known bool) {
+// UsedUpUntil reads limits at now for a request for model on provider. Only
+// the windows that request draws on count (all of them when the model is
+// unknown), and a scope the provider reports exhausted counts as used up.
+// usedUp is true when one of them is at its limit; until is the latest reset
+// among the windows at their limit, nil when one of them names no reset. An
+// exhausted scope with no window of its own names no reset, but does not hide
+// the reset of a window at its limit. A reading taken after now, or with no
+// windows, proves nothing: known is false.
+func UsedUpUntil(limits *domain.AgentAccountLimits, provider domain.AgentAccountProvider, model string, now time.Time) (until *time.Time, usedUp, known bool) {
 	if limits == nil || len(limits.Windows) == 0 || limits.FetchedAt.IsZero() || limits.FetchedAt.After(now) {
 		return nil, false, false
 	}
 	var latest time.Time
 	noReset := false
+	for _, scope := range limits.ReachedScopes {
+		if (domain.AgentAccountLimitWindow{Scope: scope}).AppliesToModel(provider, model) {
+			usedUp = true
+		}
+	}
 	for _, window := range limits.Windows {
-		if window.UsedPercent < 100 {
+		if window.UsedPercent < 100 || !window.AppliesToModel(provider, model) {
 			continue
 		}
 		if window.ResetsAt == nil {

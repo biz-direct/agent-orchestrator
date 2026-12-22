@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/limitrecovery"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -118,5 +119,47 @@ func TestHandoffTargetAvoidsLeftAccountsTheSameLoginAndBusyAccounts(t *testing.T
 	svc.SetLiveWorkers(func(context.Context, domain.AgentHarness) (map[string]int, error) { return map[string]int{"b": 1}, nil })
 	if got, err := svc.HandoffTargetAvoiding(ctx, "session", domain.HarnessClaudeCode, "claude-sonnet-5", nil, map[string]int{"b": 1}); err != nil || got != "c" {
 		t.Fatalf("with b busy: %q, %v; want c", got, err)
+	}
+}
+
+// A session waiting at its limit learns when another account gets room back,
+// and sessions that look within LookAge share one read of each account.
+func TestHandoffOutlookNamesTheNextRoomAndSharesReads(t *testing.T) {
+	store := &memStore{
+		accounts: []domain.AgentAccount{
+			{ID: "a", Provider: domain.AgentAccountProviderClaude, Home: "/a", Email: "a@example.com"},
+			{ID: "b", Provider: domain.AgentAccountProviderClaude, Home: "/b", Email: "b@example.com"},
+		},
+		defaults: map[domain.AgentAccountProvider]string{},
+		bindings: map[domain.SessionID]string{"session": "a"},
+	}
+	reads := 0
+	provider := &handoffLimitsProvider{
+		fakeClaude: &fakeClaude{
+			signedInAs: map[string]string{"": "a@example.com", "/a": "a@example.com", "/b": "b@example.com"},
+			failing:    map[string]bool{},
+		},
+		used:     map[string]float64{"": 100, "/a": 100, "/b": 100},
+		onLimits: func() { reads++ },
+	}
+	svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+	ctx := context.Background()
+	before := time.Now()
+	outlook, err := svc.HandoffOutlook(ctx, "session", domain.HarnessClaudeCode, "claude-sonnet-5", nil, nil, limitrecovery.LookAge)
+	if err != nil || outlook.Target != "" || outlook.Unknown || outlook.NextRoom == nil ||
+		outlook.NextRoom.Before(before.Add(2*time.Hour-time.Minute)) || outlook.NextRoom.After(time.Now().Add(2*time.Hour)) {
+		t.Fatalf("outlook = %+v, %v; want no target and b's 5h reset in two hours", outlook, err)
+	}
+	first := reads
+	if _, err := svc.HandoffOutlook(ctx, "session", domain.HarnessClaudeCode, "claude-sonnet-5", nil, nil, limitrecovery.LookAge); err != nil || reads != first {
+		t.Fatalf("a second look read %d more times, %v; want the shared reading", reads-first, err)
+	}
+	if _, err := svc.HandoffOutlook(ctx, "session", domain.HarnessClaudeCode, "claude-sonnet-5", nil, nil, 0); err != nil || reads == first {
+		t.Fatalf("maxAge 0 reused a reading: %v", err)
+	}
+	provider.failing["/b"] = true
+	outlook, err = svc.HandoffOutlook(ctx, "session", domain.HarnessClaudeCode, "claude-sonnet-5", nil, nil, 0)
+	if err != nil || outlook.Target != "" || !outlook.Unknown {
+		t.Fatalf("a failed read: %+v, %v; want unknown usage", outlook, err)
 	}
 }

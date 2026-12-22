@@ -5659,7 +5659,7 @@
 	"settings.agentAccounts.sessionServerAccounts": "Konten auf Server {{server}}. Um ein anderes zu nutzen, füge es zuerst dem Server hinzu.",
 	"settings.agentAccounts.sessionAddToServer": "Zum Server hinzufügen…",
 	"settings.agentAccounts.handoff": "Bei einem Nutzungslimit zu einem anderen Konto wechseln",
-	"settings.agentAccounts.handoffDescription": "Gilt für Claude Code und Codex. Erreicht eine Chat-Sitzung ein Nutzungslimit, verschiebt Orchestrator sie zu einem anderen angemeldeten Konto mit Spielraum und sendet den Prompt einmal erneut. Hat kein Konto Spielraum, setzt Orchestrator die Sitzung beim Zurücksetzen fort, wenn der Anbieter den Zeitpunkt meldet. API-Schlüssel-Konten haben kein Nutzungslimit, daher wechseln Sitzungen nie zu ihnen oder von ihnen weg. Sitzungen wechseln nie zur CLI-Anmeldung von Claude Code oder Codex.",
+	"settings.agentAccounts.handoffDescription": "Gilt für Claude Code und Codex, in Chat- und Terminal-Sitzungen. Erreicht eine Sitzung ein Nutzungslimit, verschiebt Orchestrator sie zu einem anderen angemeldeten Konto desselben Agenten mit Spielraum, auch zur eigenen Claude-Code- oder Codex-Anmeldung dieses Computers, und behält die Unterhaltung. Eine Chat-Sitzung sendet den Prompt einmal erneut; eine Terminal-Sitzung wird aufgefordert fortzufahren und zuerst zu prüfen, was ihr letzter Durchgang schon erledigt hat. Hat kein Konto Spielraum, setzt Orchestrator die Sitzung nach dem Zurücksetzen fort. API-Schlüssel- und nutzungsabhängig abgerechnete Konten werden nie verwendet.",
 	"settings.agentAccounts.moved": "Von {{from}} zu {{to}} verschoben",
 	"settings.agentAccounts.loading": "Konten werden geladen…",
 	"settings.agentAccounts.stopAndMoveTitle": "Durchgang beenden und verschieben?",

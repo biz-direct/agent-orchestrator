@@ -12421,7 +12421,7 @@ export interface components {
             target: components["schemas"]["NotificationTarget"];
             title: string;
             /** @enum {string} */
-            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "browser_approval" | "account_usage_exhausted";
+            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "browser_approval" | "account_usage_exhausted" | "usage_limit_stopped";
         };
         NotificationTarget: {
             /** @enum {string} */

@@ -99,11 +99,17 @@ func TestUsedUpUntil(t *testing.T) {
 	window := func(used float64, reset *time.Time) domain.AgentAccountLimitWindow {
 		return domain.AgentAccountLimitWindow{UsedPercent: used, ResetsAt: reset}
 	}
+	scoped := func(scope string, used float64, reset *time.Time) domain.AgentAccountLimitWindow {
+		w := window(used, reset)
+		w.Scope = scope
+		return w
+	}
 	read := func(windows ...domain.AgentAccountLimitWindow) *domain.AgentAccountLimits {
 		return &domain.AgentAccountLimits{FetchedAt: at(-1), Windows: windows}
 	}
 	for _, tc := range []struct {
 		name          string
+		model         string
 		limits        *domain.AgentAccountLimits
 		until         *time.Time
 		usedUp, known bool
@@ -115,9 +121,21 @@ func TestUsedUpUntil(t *testing.T) {
 		{name: "both used up: the later reset", limits: read(window(100, ptr(at(60))), window(100, ptr(at(3000)))), until: ptr(at(3000)), usedUp: true, known: true},
 		{name: "used up with no reset", limits: read(window(100, nil)), usedUp: true, known: true},
 		{name: "reset already passed", limits: read(window(100, ptr(at(-5)))), known: true},
+		{name: "another model's window is used up", model: "claude-sonnet-5",
+			limits: read(scoped("opus", 100, ptr(at(6000))), window(40, ptr(at(60)))), known: true},
+		{name: "this model's window is used up", model: "claude-opus-5",
+			limits: read(scoped("opus", 100, ptr(at(6000))), window(40, ptr(at(60)))), until: ptr(at(6000)), usedUp: true, known: true},
+		{name: "unknown model: every window counts",
+			limits: read(scoped("opus", 100, ptr(at(6000))), window(40, ptr(at(60)))), until: ptr(at(6000)), usedUp: true, known: true},
+		{name: "a reached scope with no window", model: "claude-opus-5",
+			limits: &domain.AgentAccountLimits{FetchedAt: at(-1), Windows: []domain.AgentAccountLimitWindow{window(40, ptr(at(60)))}, ReachedScopes: []string{"opus"}}, usedUp: true, known: true},
+		{name: "a reached scope keeps a window's reset", model: "claude-opus-5",
+			limits: &domain.AgentAccountLimits{FetchedAt: at(-1), Windows: []domain.AgentAccountLimitWindow{scoped("opus", 100, ptr(at(90)))}, ReachedScopes: []string{"opus"}}, until: ptr(at(90)), usedUp: true, known: true},
+		{name: "another model's reached scope", model: "claude-sonnet-5",
+			limits: &domain.AgentAccountLimits{FetchedAt: at(-1), Windows: []domain.AgentAccountLimitWindow{window(40, ptr(at(60)))}, ReachedScopes: []string{"opus"}}, known: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			until, usedUp, known := UsedUpUntil(tc.limits, testNow)
+			until, usedUp, known := UsedUpUntil(tc.limits, domain.AgentAccountProviderClaude, tc.model, testNow)
 			if usedUp != tc.usedUp || known != tc.known || (until == nil) != (tc.until == nil) || until != nil && !until.Equal(*tc.until) {
 				t.Fatalf("UsedUpUntil = %v, %v, %v; want %v, %v, %v", until, usedUp, known, tc.until, tc.usedUp, tc.known)
 			}
@@ -172,5 +190,62 @@ func TestContinueTextAsksToCheckTheStateFirst(t *testing.T) {
 		if moved != strings.Contains(text, "moved this session") {
 			t.Fatalf("moved=%v: %q", moved, text)
 		}
+	}
+}
+
+func TestNextLookFindsRoomBeforeTheOwnReset(t *testing.T) {
+	own := at(5 * 24 * 60) // a weekly window five days away
+	w := domain.LimitWait{AccountID: "pro"}
+	soon := at(20)
+	if got := NextLook(w, domain.HandoffOutlook{NextRoom: &soon}, &own, testNow); got == nil || !got.Equal(soon.Add(ResetSlack)) {
+		t.Fatalf("another account resets in 20 minutes: %v", got)
+	}
+	if got := NextLook(w, domain.HandoffOutlook{Unknown: true}, &own, testNow); got == nil || !got.Equal(testNow.Add(RecheckEvery)) {
+		t.Fatalf("unknown usage: %v, want a bounded recheck", got)
+	}
+	late := at(6 * 24 * 60)
+	if got := NextLook(w, domain.HandoffOutlook{NextRoom: &late}, &own, testNow); got != nil {
+		t.Fatalf("room only after the own reset: %v, want none", got)
+	}
+	left := domain.LimitWait{AccountID: "pro", Left: []domain.LimitWaitAccount{{ID: "team", ResetsAt: ptr(at(45))}}}
+	if got := NextLook(left, domain.HandoffOutlook{}, &own, testNow); got == nil || !got.Equal(at(45).Add(ResetSlack)) {
+		t.Fatalf("an account left earlier resets: %v", got)
+	}
+	if got := NextLook(w, domain.HandoffOutlook{}, &own, testNow); got != nil {
+		t.Fatalf("nothing to wait for: %v", got)
+	}
+}
+
+func TestDeliveredReadsTheSessionsOwnActivity(t *testing.T) {
+	sent := at(-1)
+	w := domain.LimitWait{LaunchID: "l", ContinuingAt: &sent}
+	quiet := Session{Found: true, LaunchID: "l", LastInputAt: at(-10), LastActivityAt: at(-10)}
+	if Delivered(w, quiet) {
+		t.Fatal("no activity since the attempt: not delivered")
+	}
+	for name, s := range map[string]Session{
+		"a turn started": {Found: true, LaunchID: "l", LastActivityAt: at(0)},
+		"input landed":   {Found: true, LaunchID: "l", LastInputAt: at(0)},
+		"a wake resumed": {Found: true, LaunchID: "l2"},
+	} {
+		if !Delivered(w, s) {
+			t.Fatalf("%s: not delivered", name)
+		}
+	}
+	if Delivered(domain.LimitWait{}, quiet) {
+		t.Fatal("no attempt is never delivered")
+	}
+}
+
+func TestHoldLetsASessionAOWokeSettle(t *testing.T) {
+	woke := at(-1)
+	w := domain.LimitWait{LaunchID: "l2", FailedAt: at(-60), WokenAt: &woke}
+	s := Session{Found: true, Terminal: true, LaunchID: "l2", State: domain.ActivityActive, LastInputAt: at(-2), Now: testNow}
+	if reason, permanent := Hold(w, s); reason == "" || permanent {
+		t.Fatalf("starting after AO's wake = %q, %v; want a transient hold", reason, permanent)
+	}
+	s.Now = at(10)
+	if _, permanent := Hold(w, s); !permanent {
+		t.Fatal("still not idle long after the wake: want a permanent hold")
 	}
 }

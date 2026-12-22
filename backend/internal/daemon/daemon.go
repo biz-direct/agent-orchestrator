@@ -853,7 +853,7 @@ func Run(buildVersion string) (retErr error) {
 	// Terminal sessions have no chat turn to hand off: a turn that ended on a
 	// usage limit is recorded by lifecycle and recovered here, following the
 	// same handoff setting.
-	wireUsageLimitRecovery(ctx, store, agentAccountSvc, wiredSessMgr, settingsSvc.AccountHandoffEnabled, lcStack.LCM, log)
+	wireUsageLimitRecovery(ctx, store, agentAccountSvc, wiredSessMgr, settingsSvc.AccountHandoffEnabled, lcStack.LCM, notificationWriter, log)
 	if wired, ok := sessMgr.(interface {
 		SetAgentAccounts(ports.AgentAccountLaunchEnv)
 	}); ok {

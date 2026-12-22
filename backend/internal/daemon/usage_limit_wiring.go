@@ -3,11 +3,13 @@ package daemon
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/usagelimit"
@@ -19,6 +21,9 @@ const (
 	// session waits on a usage limit; usageLimitSweepIdle while none does.
 	usageLimitSweepActive = 5 * time.Second
 	usageLimitSweepIdle   = time.Minute
+	// usageLimitSourcePrefix keys a stop's notification to its session and
+	// limit, so each stop notifies once.
+	usageLimitSourcePrefix = "usage_limit:"
 )
 
 // wireUsageLimitRecovery builds the recovery of terminal sessions whose turn
@@ -31,6 +36,7 @@ func wireUsageLimitRecovery(
 	sessMgr any,
 	enabled func(context.Context) bool,
 	lcm *lifecycle.Manager,
+	notifications notificationSink,
 	log *slog.Logger,
 ) *usagelimit.Service {
 	sessions, ok := sessMgr.(usagelimit.Sessions)
@@ -40,7 +46,8 @@ func wireUsageLimitRecovery(
 	accounts.SetLiveWorkers(store.CountLiveRoutedWorkersByAccount)
 	svc := usagelimit.New(usagelimit.Config{
 		Store: store, Accounts: accounts, Sessions: sessions, Enabled: enabled,
-		Pressured: localMemoryPressured, Logger: log.With("component", "usage-limit-recovery"),
+		Pressured: localMemoryPressured, Notify: usageLimitStopNotifier(notifications, log),
+		Logger: log.With("component", "usage-limit-recovery"),
 	})
 	lcm.SetUsageLimitRecorder(svc)
 	go func() {
@@ -79,4 +86,27 @@ func localMemoryPressured(context.Context) (bool, error) {
 		return false, nil
 	}
 	return domain.DefaultWorkerHostAutoLimit().MemoryPressureReason(resources) != "", nil
+}
+
+// usageLimitStopNotifier tells the user about a stopped recovery a person has
+// to act on. Nil without a notification writer.
+func usageLimitStopNotifier(notifications notificationSink, log *slog.Logger) func(context.Context, usagelimit.StopNotice) {
+	if notifications == nil {
+		return nil
+	}
+	return func(ctx context.Context, n usagelimit.StopNotice) {
+		err := notifications.Notify(ctx, usageLimitStopIntent(n, time.Now().UTC()))
+		if err != nil && log != nil {
+			log.Warn("usage limit: notification failed", "session", n.Wait.SessionID, "error", err)
+		}
+	}
+}
+
+func usageLimitStopIntent(n usagelimit.StopNotice, now time.Time) ports.NotificationIntent {
+	return ports.NotificationIntent{
+		Type: domain.NotificationUsageLimitStopped, SessionID: n.Wait.SessionID, ProjectID: n.Session.ProjectID,
+		CreatedAt: now, SessionDisplayName: n.Session.DisplayName,
+		SourceKey:        usageLimitSourcePrefix + string(n.Wait.SessionID) + ":" + strconv.FormatInt(n.Wait.FailedAt.UnixNano(), 10),
+		UsageLimitReason: n.Reason, AccountResetsAt: n.Wait.ResetsAt,
+	}
 }

@@ -365,6 +365,7 @@ var shippedMigrations = map[int64]string{
 	20261217200322301: "20261217200322301_issue_chains.sql",
 	20261221210000000: "20261221210000000_account_usage_notifications.sql",
 	20261222040000000: "20261222040000000_fork_limit_waits.sql",
+	20261222050000000: "20261222050000000_fork_usage_limit_notifications.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

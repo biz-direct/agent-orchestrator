@@ -16,7 +16,9 @@ import (
 var start = time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 
 type fakeStore struct {
-	mu          sync.Mutex
+	mu sync.Mutex
+	// failPut fails every write, as a daemon that stops before it writes.
+	failPut     bool
 	waits       map[domain.SessionID]domain.LimitWait
 	sessions    map[domain.SessionID]domain.SessionRecord
 	parkings    map[domain.SessionID]domain.SessionParking
@@ -35,6 +37,9 @@ func newFakeStore() *fakeStore {
 func (f *fakeStore) PutLimitWait(_ context.Context, w domain.LimitWait) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failPut {
+		return errors.New("daemon stopped")
+	}
 	f.waits[w.SessionID] = w
 	return nil
 }
@@ -112,14 +117,24 @@ func (f *fakeStore) update(id domain.SessionID, change func(*domain.SessionRecor
 // fakeAccounts reports each account's used percent of one window that resets
 // at reset, and picks a target with room the way the scorer would.
 type fakeAccounts struct {
-	mu      sync.Mutex
-	clock   func() time.Time
-	reset   time.Time
+	mu    sync.Mutex
+	clock func() time.Time
+	reset time.Time
+	// resets overrides reset for one account.
+	resets  map[string]time.Time
 	bound   map[domain.SessionID]string
 	used    map[string]float64
 	fail    bool
+	looks   int
 	avoided [][]string
 	extra   []map[string]int
+}
+
+func (f *fakeAccounts) resetOf(account string) time.Time {
+	if at, ok := f.resets[account]; ok {
+		return at
+	}
+	return f.reset
 }
 
 func (f *fakeAccounts) SessionAccountID(_ context.Context, id domain.SessionID, _ domain.AgentHarness) (string, error) {
@@ -135,45 +150,70 @@ func (f *fakeAccounts) SessionLimits(_ context.Context, id domain.SessionID, _ d
 		return "", domain.AgentAccountLimits{}, errors.New("read failed")
 	}
 	account := f.bound[id]
-	reset := f.reset
+	reset := f.resetOf(account)
 	return account, domain.AgentAccountLimits{FetchedAt: f.clock(), Windows: []domain.AgentAccountLimitWindow{
 		{UsedPercent: f.used[account], ResetsAt: &reset, DurationMinutes: 300},
 	}}, nil
 }
 
-func (f *fakeAccounts) HandoffTargetAvoiding(_ context.Context, id domain.SessionID, _ domain.AgentHarness, _ string, avoid []string, extra map[string]int) (string, error) {
+func (f *fakeAccounts) HandoffOutlook(_ context.Context, id domain.SessionID, _ domain.AgentHarness, _ string, avoid []string, extra map[string]int, _ time.Duration) (domain.HandoffOutlook, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.looks++
 	f.avoided = append(f.avoided, avoid)
 	copied := map[string]int{}
 	for k, v := range extra {
 		copied[k] = v
 	}
 	f.extra = append(f.extra, copied)
+	var out domain.HandoffOutlook
 	best, room := "", 10.0 // the reserve: under 10% left is no target
 	for account, used := range f.used {
 		if account == f.bound[id] || strings.Contains(strings.Join(avoid, ","), account) {
+			continue
+		}
+		if 100-used <= 10 {
+			if at := f.resetOf(account); at.After(f.clock()) && (out.NextRoom == nil || at.Before(*out.NextRoom)) {
+				out.NextRoom = &at
+			}
 			continue
 		}
 		if left := 100 - used - float64(extra[account])*10; left > room || left == room && account < best {
 			best, room = account, left
 		}
 	}
-	return best, nil
+	out.Target = best
+	return out, nil
 }
 
 type fakeSessions struct {
-	mu        sync.Mutex
-	store     *fakeStore
-	accounts  *fakeAccounts
-	clock     func() time.Time
-	sends     []string
-	wakes     []string
-	sendErr   error
-	moveFails bool
+	mu         sync.Mutex
+	store      *fakeStore
+	accounts   *fakeAccounts
+	clock      func() time.Time
+	sends      []string
+	wakes      []string
+	plainWakes []string
+	moves      []string
+	sendErr    error
+	startErr   error
+	moveFails  bool
+	// menu is true while the session's screen shows a menu, not a composer.
+	menu bool
+	// onSend runs before a send returns, as a daemon that stops mid-send.
+	onSend func()
 }
 
 func (f *fakeSessions) StartAccountTransition(_ context.Context, id domain.SessionID, target string, _ domain.SessionInterfaceTransitionPolicy) (domain.SessionInterfaceTransition, error) {
+	f.mu.Lock()
+	err := f.startErr
+	if err == nil {
+		f.moves = append(f.moves, string(id)+"->"+target)
+	}
+	f.mu.Unlock()
+	if err != nil {
+		return domain.SessionInterfaceTransition{}, err
+	}
 	t := domain.SessionInterfaceTransition{ID: "move-" + string(id), SessionID: id, TargetAccountID: target, Phase: domain.SessionInterfaceTransitionRequested}
 	f.store.mu.Lock()
 	f.store.transitions[t.ID] = t
@@ -203,12 +243,39 @@ func (f *fakeSessions) finishMove(id domain.SessionID) {
 
 func (f *fakeSessions) Send(_ context.Context, id domain.SessionID, message string, _ *ports.SpawnAttachment) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if f.sendErr != nil {
+		defer f.mu.Unlock()
 		return f.sendErr
 	}
 	f.sends = append(f.sends, string(id)+": "+message)
+	hook := f.onSend
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	return nil
+}
+
+func (f *fakeSessions) ComposerReadyForAutomaticInput(context.Context, domain.SessionID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.menu, nil
+}
+
+// Wake resumes a parked session on a new launch with no message.
+func (f *fakeSessions) Wake(_ context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	f.mu.Lock()
+	f.plainWakes = append(f.plainWakes, string(id))
+	f.mu.Unlock()
+	f.store.mu.Lock()
+	delete(f.store.parkings, id)
+	f.store.mu.Unlock()
+	f.store.update(id, func(rec *domain.SessionRecord) {
+		rec.Metadata.RuntimeLaunchID += "+woken"
+		rec.Activity.State = domain.ActivityIdle
+	})
+	rec, _, _ := f.store.GetSession(context.Background(), id)
+	return rec, nil
 }
 
 func (f *fakeSessions) WakeParkedForNudge(_ context.Context, id domain.SessionID, msg string) (bool, error) {
@@ -226,6 +293,7 @@ type harness struct {
 	sessions *fakeSessions
 	enabled  bool
 	pressure bool
+	notices  []StopNotice
 	svc      *Service
 }
 
@@ -244,6 +312,7 @@ func (h *harness) newService() *Service {
 		Store: h.store, Accounts: h.accounts, Sessions: h.sessions,
 		Enabled:   func(context.Context) bool { return h.enabled },
 		Pressured: func(context.Context) (bool, error) { return h.pressure, nil },
+		Notify:    func(_ context.Context, n StopNotice) { h.notices = append(h.notices, n) },
 		Clock:     func() time.Time { return h.now },
 	})
 }
@@ -404,6 +473,9 @@ func TestAWorkerIsNeverContinuedAfterAPersonActs(t *testing.T) {
 			if w.Phase != domain.LimitWaitStopped || !strings.Contains(w.StopReason, tc.reason) || len(h.sessions.sends)+len(h.sessions.wakes) != 0 {
 				t.Fatalf("%+v, sends %v, wakes %v; want stopped for %q", w, h.sessions.sends, h.sessions.wakes, tc.reason)
 			}
+			if len(h.notices) != 0 {
+				t.Fatalf("notices = %+v; a person acted, so nothing to tell", h.notices)
+			}
 		})
 	}
 }
@@ -506,6 +578,9 @@ func TestALimitThatComesBackRightAfterAContinueStops(t *testing.T) {
 	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitStopped || !strings.Contains(w.StopReason, "10 minutes") {
 		t.Fatalf("limit 5 minutes after a continue: %+v", w)
 	}
+	if len(h.notices) != 1 || !strings.Contains(h.notices[0].Reason, "10 minutes") || h.notices[0].Session.ID != "w1" {
+		t.Fatalf("notices = %+v, want one for the quick return", h.notices)
+	}
 }
 
 func TestSixContinuesADayAtMost(t *testing.T) {
@@ -524,8 +599,9 @@ func TestSixContinuesADayAtMost(t *testing.T) {
 		if i < limitrecovery.MaxContinuesPerDay && w.Phase != domain.LimitWaitContinued {
 			t.Fatalf("continue %d: %+v", i+1, w)
 		}
-		if i == limitrecovery.MaxContinuesPerDay && (w.Phase != domain.LimitWaitStopped || !strings.Contains(w.StopReason, "6 times")) {
-			t.Fatalf("seventh limit in a day: %+v", w)
+		if i == limitrecovery.MaxContinuesPerDay && (w.Phase != domain.LimitWaitStopped || !strings.Contains(w.StopReason, "6 times") ||
+			len(h.notices) != 1 || !strings.Contains(h.notices[0].Reason, "6 times")) {
+			t.Fatalf("seventh limit in a day: %+v, notices %+v", w, h.notices)
 		}
 		// The agent worked on after the continue, then hit the limit again.
 		h.advance(20 * time.Minute)
@@ -619,5 +695,221 @@ func TestOnlyTerminalSessionsAreRecorded(t *testing.T) {
 	h.svc.RecordUsageLimit(context.Background(), rec, "You've hit your usage limit", h.now)
 	if _, found, _ := h.store.GetLimitWait(context.Background(), "chat"); found {
 		t.Fatal("a chat session was recorded; chat has its own handoff")
+	}
+}
+
+// The real case: Codex Pro is used up for its week, both Team accounts for
+// their 5 hours, which reset in 20 minutes. The worker moves then, not in
+// five days, and the looks do not use up its checks.
+func TestAWaitingWorkerMovesWhenAnotherAccountResetsFirst(t *testing.T) {
+	h := newHarness(t)
+	h.accounts.used = map[string]float64{"pro": 100, "team-a": 100, "team-b": 100}
+	h.accounts.resets = map[string]time.Time{"pro": h.now.Add(5 * 24 * time.Hour), "team-a": h.now.Add(20 * time.Minute), "team-b": h.now.Add(20 * time.Minute)}
+	h.worker("w1", "pro")
+	h.limit("w1")
+	h.sweep()
+	w := h.store.wait("w1")
+	if w.Phase != domain.LimitWaitWaiting || w.LookAt == nil || !w.LookAt.Equal(h.now.Add(21*time.Minute)) || !w.ResumeAt.After(h.now.Add(4*24*time.Hour)) {
+		t.Fatalf("no room anywhere yet: %+v, want a look just after the Team reset", w)
+	}
+	h.advance(10 * time.Minute)
+	h.sweep()
+	if len(h.sessions.moves) != 0 {
+		t.Fatalf("moved before the reset: %v", h.sessions.moves)
+	}
+	h.advance(11 * time.Minute)
+	h.accounts.used["team-a"], h.accounts.used["team-b"] = 0, 0
+	h.sweep()
+	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitMoving || w.Checks != 0 || len(h.sessions.moves) != 1 {
+		t.Fatalf("after the Team reset: %+v, moves %v", w, h.sessions.moves)
+	}
+}
+
+// Unknown usage elsewhere is looked at again at a bounded interval.
+func TestAWaitingWorkerLooksAgainWhileUsageIsUnknown(t *testing.T) {
+	h := newHarness(t)
+	h.accounts.used = map[string]float64{"pro": 100}
+	h.accounts.resets = map[string]time.Time{"pro": h.now.Add(5 * 24 * time.Hour)}
+	h.worker("w1", "pro")
+	h.limit("w1")
+	h.sweep()
+	// No other account reported: nothing to look for before the own reset.
+	if w := h.store.wait("w1"); w.LookAt != nil {
+		t.Fatalf("lookAt = %v, want none", w.LookAt)
+	}
+}
+
+// Five workers hit one limit and one account has room: a pass moves two,
+// and the rest stay due for the next passes instead of waiting for the reset.
+func TestManyWorkersAtOneLimitAllMoveWithinAFewPasses(t *testing.T) {
+	h := newHarness(t)
+	h.accounts.used = map[string]float64{"a": 100, "b": 10}
+	ids := []domain.SessionID{"w1", "w2", "w3", "w4", "w5"}
+	for _, id := range ids {
+		h.worker(id, "a")
+		h.limit(id)
+		h.advance(time.Second)
+	}
+	for range 3 {
+		h.sweep()
+		h.advance(5 * time.Second)
+	}
+	for _, id := range ids {
+		if w := h.store.wait(id); w.Phase != domain.LimitWaitMoving || w.TargetAccountID != "b" {
+			t.Fatalf("%s after three passes: %+v", id, w)
+		}
+	}
+	// Moves still running count on b when the next target is scored.
+	if got := h.accounts.extra[len(h.accounts.extra)-1]["b"]; got < 4 {
+		t.Fatalf("last look counted %d moves on b, want the ones still running", got)
+	}
+}
+
+// A move that does not start, or does not commit, is tried again soon, a few
+// times, and then the worker waits for its own reset.
+func TestAMoveThatDoesNotStartIsTriedAgain(t *testing.T) {
+	h := newHarness(t)
+	h.accounts.used = map[string]float64{"a": 100, "b": 10}
+	h.worker("w1", "a")
+	h.sessions.startErr = errors.New("busy")
+	h.limit("w1")
+	h.sweep()
+	w := h.store.wait("w1")
+	if w.Phase != domain.LimitWaitWaiting || w.MoveTries != 1 || w.LookAt == nil || !w.LookAt.Equal(h.now.Add(limitrecovery.MoveRetry)) {
+		t.Fatalf("failed start: %+v", w)
+	}
+	h.sessions.startErr = nil
+	h.advance(limitrecovery.MoveRetry)
+	h.sweep()
+	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitMoving {
+		t.Fatalf("retried move: %+v", w)
+	}
+	h.sessions.moveFails = true
+	h.advance(30 * time.Second)
+	h.sessions.finishMove("w1")
+	h.sweep()
+	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitWaiting || w.MoveTries != 2 || w.LookAt == nil {
+		t.Fatalf("move that did not commit: %+v, want another try soon", w)
+	}
+	h.sessions.startErr = errors.New("busy")
+	h.advance(limitrecovery.MoveRetry)
+	h.sweep()
+	if w := h.store.wait("w1"); w.MoveTries != limitrecovery.MaxMoveTries || w.LookAt != nil {
+		t.Fatalf("after %d tries: %+v, want to wait for the own reset", limitrecovery.MaxMoveTries, w)
+	}
+}
+
+// A menu on screen is never typed into: the continue waits, and stops with a
+// notice when the screen never shows a plain prompt.
+func TestAContinueIsNeverTypedIntoAMenu(t *testing.T) {
+	h := newHarness(t)
+	h.accounts.used = map[string]float64{"a": 100}
+	h.worker("w1", "a")
+	h.limit("w1")
+	h.sweep()
+	h.advance(3 * time.Hour)
+	h.accounts.used["a"] = 0
+	h.sessions.menu = true
+	h.sweep()
+	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitWaiting || len(h.sessions.sends) != 0 {
+		t.Fatalf("menu on screen: %+v, sends %v", w, h.sessions.sends)
+	}
+	h.sessions.menu = false
+	h.advance(retryAfter)
+	h.sweep()
+	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitContinued || len(h.sessions.sends) != 1 {
+		t.Fatalf("after the menu closed: %+v", w)
+	}
+
+	h = newHarness(t)
+	h.accounts.used = map[string]float64{"a": 100}
+	h.worker("w1", "a")
+	h.limit("w1")
+	h.sweep()
+	h.advance(3 * time.Hour)
+	h.accounts.used["a"] = 0
+	h.sessions.menu = true
+	for range limitrecovery.MaxChecks {
+		h.sweep()
+		h.advance(retryAfter)
+	}
+	w := h.store.wait("w1")
+	if w.Phase != domain.LimitWaitStopped || len(h.sessions.sends) != 0 || len(h.notices) != 1 || !strings.Contains(h.notices[0].Reason, "could not be delivered") {
+		t.Fatalf("menu that stays: %+v, sends %v, notices %+v", w, h.sessions.sends, h.notices)
+	}
+}
+
+// A worker AO parked while it waited is woken first, with no message, and
+// moved once it runs.
+func TestAParkedWorkerIsWokenAndThenMoved(t *testing.T) {
+	h := newHarness(t)
+	h.accounts.used = map[string]float64{"a": 100}
+	h.worker("w1", "a")
+	h.limit("w1")
+	h.sweep()
+	h.advance(15 * time.Minute)
+	h.store.update("w1", func(r *domain.SessionRecord) { r.Activity.State = domain.ActivityExited })
+	h.store.parkings["w1"] = domain.SessionParking{Reason: domain.ParkReasonIdle, Launch: "launch-w1"}
+	// Another account gets room; the look before the own reset finds it.
+	h.accounts.used["b"] = 10
+	w := h.store.wait("w1")
+	w.LookAt = new(h.now)
+	_ = h.store.PutLimitWait(context.Background(), w)
+	h.pressure = true
+	h.sweep()
+	if len(h.sessions.plainWakes) != 0 {
+		t.Fatal("woken under memory pressure")
+	}
+	h.pressure = false
+	h.advance(limitrecovery.MoveRetry)
+	h.sweep()
+	if len(h.sessions.plainWakes) != 1 || len(h.sessions.wakes)+len(h.sessions.sends) != 0 {
+		t.Fatalf("plain wakes %v, nudges %v, sends %v; want one wake with no message", h.sessions.plainWakes, h.sessions.wakes, h.sessions.sends)
+	}
+	h.advance(5 * time.Second)
+	h.sweep()
+	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitMoving || w.TargetAccountID != "b" {
+		t.Fatalf("after the wake: %+v, want the move", w)
+	}
+}
+
+// A daemon that stops after typing a continue but before recording it never
+// types it twice: the session's own activity shows it arrived.
+func TestARestartDuringAContinueNeverSendsItTwice(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		delivered bool
+		sends     int
+	}{
+		{name: "the turn started", delivered: true, sends: 1},
+		{name: "nothing reached the session", sends: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.accounts.used = map[string]float64{"a": 100}
+			h.worker("w1", "a")
+			h.limit("w1")
+			h.sweep()
+			h.advance(3 * time.Hour)
+			h.accounts.used["a"] = 0
+			h.sessions.onSend = func() { h.store.mu.Lock(); h.store.failPut = true; h.store.mu.Unlock() }
+			_ = h.svc.Sweep(context.Background()) // the record of the continue is lost
+			h.sessions.onSend = nil
+			h.store.failPut = false
+			if w := h.store.wait("w1"); w.ContinuingAt == nil {
+				t.Fatalf("attempt not recorded first: %+v", w)
+			}
+			h.advance(30 * time.Second)
+			if tc.delivered {
+				h.store.update("w1", func(r *domain.SessionRecord) { r.Activity.LastActivityAt = h.now })
+			}
+			h.svc = h.newService()
+			h.sweep()
+			h.advance(retryAfter)
+			h.sweep()
+			if w := h.store.wait("w1"); w.Phase != domain.LimitWaitContinued || len(h.sessions.sends) != tc.sends {
+				t.Fatalf("%+v, sends %d; want %d", w, len(h.sessions.sends), tc.sends)
+			}
+		})
 	}
 }

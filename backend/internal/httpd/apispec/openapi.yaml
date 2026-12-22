@@ -36616,6 +36616,7 @@ components:
           - review_changes_requested
           - browser_approval
           - account_usage_exhausted
+          - usage_limit_stopped
           type: string
       required:
       - id

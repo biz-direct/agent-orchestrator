@@ -64,9 +64,33 @@ type LimitWait struct {
 	// Automatic is true when the sweep last wrote the wait with the handoff
 	// setting on, so AO will move or continue the session itself.
 	Automatic bool `json:"automatic,omitempty"`
+	// LookAt is when a waiting session next looks for another account with
+	// room, before its own account resets: when another account's window
+	// resets, or a bounded interval while some account's usage is unknown.
+	// These looks do not count towards Checks.
+	LookAt *time.Time `json:"lookAt,omitempty"`
+	// MoveTries counts the moves for this limit that did not start or did not
+	// commit; past a few, the session waits for its own account's reset.
+	MoveTries int `json:"moveTries,omitempty"`
+	// WokenAt is when AO woke the session it had parked, to move it.
+	WokenAt *time.Time `json:"wokenAt,omitempty"`
+	// ContinuingAt is set, before AO types a continue, until it records the
+	// outcome. Found set after a restart, the session's own activity since
+	// says whether that continue reached it, so it is never typed twice.
+	ContinuingAt *time.Time `json:"continuingAt,omitempty"`
 	// Checks counts the re-reads of an account still used up after ResumeAt.
 	Checks    int       `json:"checks,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// HandoffOutlook is what a move of a session to another account of its agent
+// finds now: the best Target with room, or none; when NextRoom an account
+// without room now gets it back (the earliest reset of its limiting window);
+// and whether some account's usage was Unknown.
+type HandoffOutlook struct {
+	Target   string
+	NextRoom *time.Time
+	Unknown  bool
 }
 
 // LimitWaitAccount is an account left at its limit, with its reset if known.

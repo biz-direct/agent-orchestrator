@@ -109,3 +109,28 @@ func TestEnrichBrowserApprovalNeedsSourceKey(t *testing.T) {
 		t.Fatal("an approval notification without its approval id must be refused")
 	}
 }
+
+func TestEnrichUsageLimitStopped(t *testing.T) {
+	t.Parallel()
+
+	reset := time.Date(2026, 12, 22, 16, 5, 0, 0, time.UTC)
+	rec, err := enrich(Intent{
+		Type: domain.NotificationUsageLimitStopped, SessionID: "sess-1", SessionDisplayName: "Fix login",
+		SourceKey: "usage_limit:sess-1:1", UsageLimitReason: "it was continued automatically 6 times in the last 24 hours",
+		AccountResetsAt: &reset, CreatedAt: time.Now(),
+	})
+	if err != nil {
+		t.Fatalf("enrich: %v", err)
+	}
+	if rec.Title != "Not continued after a usage limit" {
+		t.Fatalf("title = %q", rec.Title)
+	}
+	for _, want := range []string{"Fix login hit its account's usage limit", "6 times in the last 24 hours", "Its account resets ", "Send it a message to continue."} {
+		if !strings.Contains(rec.Body, want) {
+			t.Fatalf("body = %q, want %q", rec.Body, want)
+		}
+	}
+	if _, err := enrich(Intent{Type: domain.NotificationUsageLimitStopped, SessionID: "sess-1", CreatedAt: time.Now()}); err == nil {
+		t.Fatal("a stop without its source key must be refused: it would not notify once")
+	}
+}

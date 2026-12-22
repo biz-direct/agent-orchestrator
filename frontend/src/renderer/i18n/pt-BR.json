@@ -5808,7 +5808,7 @@
 	"settings.agentAccounts.sessionServerAccounts": "Contas no servidor {{server}}. Para usar outra, adicione-a ao servidor primeiro.",
 	"settings.agentAccounts.sessionAddToServer": "Adicionar ao servidor…",
 	"settings.agentAccounts.handoff": "Mudar para outra conta ao atingir um limite de uso",
-	"settings.agentAccounts.handoffDescription": "Vale para Claude Code e Codex. Quando uma sessão de Chat atinge um limite de uso, o Orchestrator a move para outra conta conectada com margem e tenta o prompt novamente uma vez. Se nenhuma conta tiver margem, o Orchestrator retoma a sessão na redefinição quando o provedor informa o horário. Contas com chave de API não têm limite de uso, então as sessões nunca são movidas para elas nem a partir delas. As sessões nunca são movidas para o login da CLI do Claude Code ou do Codex.",
+	"settings.agentAccounts.handoffDescription": "Vale para Claude Code e Codex, em sessões de Chat e de terminal. Quando uma sessão atinge um limite de uso, o Orchestrator a move para outra conta conectada do mesmo agente com margem, que pode ser o login do Claude Code ou do Codex deste computador, mantendo a conversa. Uma sessão de Chat tenta o prompt novamente uma vez; uma sessão de terminal é instruída a continuar e a verificar o que o último turno já fez. Se nenhuma conta tiver margem, o Orchestrator continua a sessão após a redefinição. Contas com chave de API e contas cobradas por uso nunca são usadas.",
 	"settings.agentAccounts.moved": "Movido de {{from}} para {{to}}",
 	"settings.agentAccounts.loading": "Carregando contas…",
 	"settings.agentAccounts.stopAndMoveTitle": "Parar o turno e mover?",

@@ -5642,7 +5642,7 @@
 	"settings.agentAccounts.sessionServerAccounts": "{{server}} sunucusundaki hesaplar. Başka bir hesap kullanmak için önce sunucuya ekleyin.",
 	"settings.agentAccounts.sessionAddToServer": "Sunucuya ekle…",
 	"settings.agentAccounts.handoff": "Kullanım sınırına ulaşınca başka hesaba taşı",
-	"settings.agentAccounts.handoffDescription": "Claude Code ve Codex için geçerlidir. Bir Sohbet oturumu kullanım sınırına ulaştığında Orchestrator, oturumu kullanım hakkı kalan başka bir açık hesaba taşır ve istemi bir kez yeniden dener. Hiçbir hesapta kullanım hakkı kalmadıysa sağlayıcı bir sıfırlama zamanı bildirdiğinde Orchestrator oturumu o zaman devam ettirir. API anahtarı hesaplarının kullanım sınırı yoktur, bu yüzden oturumlar asla onlara veya onlardan taşınmaz. Oturumlar asla Claude Code veya Codex CLI oturumuna taşınmaz.",
+	"settings.agentAccounts.handoffDescription": "Claude Code ve Codex için, Sohbet ve terminal oturumlarında geçerlidir. Bir oturum kullanım sınırına ulaştığında Orchestrator, konuşmayı koruyarak oturumu aynı ajanın kullanım hakkı kalan başka bir açık hesabına taşır; bu bilgisayarın kendi Claude Code veya Codex girişi de olabilir. Sohbet oturumu istemi bir kez yeniden dener; terminal oturumundan devam etmesi ve önce son turun neyi yaptığını denetlemesi istenir. Hiçbir hesapta kullanım hakkı kalmadıysa Orchestrator oturumu sıfırlamadan sonra sürdürür. API anahtarı ve kullanıma göre ücretlendirilen hesaplar hiç kullanılmaz.",
 	"settings.agentAccounts.moved": "{{from}} hesabından {{to}} hesabına taşındı",
 	"settings.agentAccounts.loading": "Hesaplar yükleniyor…",
 	"settings.agentAccounts.stopAndMoveTitle": "Turu durdurup taşımak istiyor musunuz?",

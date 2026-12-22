@@ -14,12 +14,9 @@ import (
 // for a selection menu.
 const automaticInputMenuLines = 16
 
-var (
-	terminalEscape = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?<=>]*[ -/]*[@-~]|\x1b[@-Z\\-_]`)
-	// selectedMenuOption is a numbered option under a selection cursor: Claude
-	// Code's usage-limit options and Codex's pickers draw one this way.
-	selectedMenuOption = regexp.MustCompile(`^\s*[❯›>▶]\s*\d+[.)]\s`)
-)
+// selectedMenuOption is a numbered option under a selection cursor: Claude
+// Code's usage-limit options and Codex's pickers draw one this way.
+var selectedMenuOption = regexp.MustCompile(`^\s*[❯›>▶]\s*\d+[.)]\s`)
 
 // ComposerReadyForAutomaticInput reports whether a terminal session's screen
 // positively shows its agent idle at an empty composer, in every one of
@@ -84,7 +81,7 @@ func (m *Manager) composerReadyForAutomaticInput(ctx context.Context, rec domain
 // selectionMenuVisible reports a numbered option under a selection cursor in
 // the screen's last lines.
 func selectionMenuVisible(output string) bool {
-	lines := strings.Split(terminalEscape.ReplaceAllString(output, ""), "\n")
+	lines := strings.Split(promptOutputEscape.ReplaceAllString(output, ""), "\n")
 	for _, line := range lines[max(0, len(lines)-automaticInputMenuLines):] {
 		if selectedMenuOption.MatchString(strings.ReplaceAll(line, "\u00a0", " ")) {
 			return true

@@ -1520,6 +1520,7 @@ function notificationIcon(type: string) {
 			return GitPullRequestArrow;
 		case "agent_failed":
 		case "account_usage_exhausted":
+		case "usage_limit_stopped":
 			return CircleAlert;
 		case "agent_completed":
 			return CheckCheck;
@@ -1548,6 +1549,7 @@ function notificationIconClass(type: string): string {
 		case "needs_input":
 		case "browser_approval":
 		case "account_usage_exhausted":
+		case "usage_limit_stopped":
 		case "review_feedback":
 		case "review_changes_requested":
 			return "text-warning";

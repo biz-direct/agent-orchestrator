@@ -1543,21 +1543,33 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 // avoid (ones the session left at a limit whose reset has not come) and adds
 // extra live workers per account (moves made in the same pass).
 func (s *Service) HandoffTargetAvoiding(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, model string, avoid []string, extra map[string]int) (string, error) {
+	outlook, err := s.HandoffOutlook(ctx, id, harness, model, avoid, extra, 0)
+	return outlook.Target, err
+}
+
+// HandoffOutlook is HandoffTargetAvoiding's choice with what it found: when
+// an account that has no room now gets it back, and whether some account's
+// usage was unknown, so a session waiting at its limit knows when to look
+// again. A reading younger than maxAge is reused, unless a window it shows
+// has reset since, so sessions that look at once share one read of each
+// account; maxAge 0 reads every account now.
+func (s *Service) HandoffOutlook(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, model string, avoid []string, extra map[string]int, maxAge time.Duration) (domain.HandoffOutlook, error) {
+	var out domain.HandoffOutlook
 	p, ok := domain.AgentAccountProviderFor(harness)
 	if !ok || s.providers[p] == nil {
-		return "", ports.ErrAgentAccountProviderMismatch
+		return out, ports.ErrAgentAccountProviderMismatch
 	}
 	current, err := s.boundAccount(ctx, id, p)
 	if err != nil {
-		return "", err
+		return out, err
 	}
 	if current.PerToken() {
 		s.log.Info("account handoff: session is on an API key account", "session", id)
-		return "", nil
+		return out, nil
 	}
 	accounts, err := s.accounts(ctx)
 	if err != nil {
-		return "", err
+		return out, err
 	}
 	readings := make([]*reading, len(accounts))
 	var wg sync.WaitGroup
@@ -1566,16 +1578,20 @@ func (s *Service) HandoffTargetAvoiding(ctx context.Context, id domain.SessionID
 			smartrouting.MeteredPlan(account.Plan) || s.beingRemoved(account.ID) {
 			continue
 		}
+		if r := s.cachedReading(account.ID); maxAge > 0 && reusableReading(r, s.now(), maxAge) {
+			readings[i] = r
+			continue
+		}
 		wg.Go(func() { readings[i] = s.read(ctx, account) })
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return out, err
 	}
 	if after, err := s.boundAccount(ctx, id, p); err != nil {
-		return "", err
+		return out, err
 	} else if after.ID != current.ID {
-		return "", ports.ErrAgentAccountChanged
+		return out, ports.ErrAgentAccountChanged
 	}
 	s.mu.Lock()
 	count := s.liveWorkers
@@ -1589,11 +1605,18 @@ func (s *Service) HandoffTargetAvoiding(ctx context.Context, id domain.SessionID
 	best := -1
 	var bestUsage domain.RouteCandidateUsage
 	for i, r := range readings {
+		if r == nil {
+			continue
+		}
 		// The device's own sign-in counts only when it is a subscription, and
 		// no account is a target when it is the session's own login under
 		// another name: it shares the usage that ran out.
-		if r == nil || r.identityErr != "" || !r.identity.SignedIn || r.limitsErr != "" || r.limits == nil ||
+		if r.identityErr == "" && !r.identity.SignedIn ||
 			current.Email != "" && strings.EqualFold(strings.TrimSpace(r.identity.Email), strings.TrimSpace(current.Email)) {
+			continue
+		}
+		if r.identityErr != "" || r.limitsErr != "" || r.limits == nil {
+			out.Unknown = true // a failed read proves neither room nor none
 			continue
 		}
 		account := accounts[i]
@@ -1610,7 +1633,14 @@ func (s *Service) HandoffTargetAvoiding(ctx context.Context, id domain.SessionID
 		}, now)
 		// Unknown usage is no proof of room, and a nearly empty account would
 		// hit the limit again: neither is a target.
-		if usage.Weight <= 0 || usage.Reserve || usage.RemainingPercent == nil {
+		if usage.RemainingPercent == nil {
+			out.Unknown = true
+			continue
+		}
+		if usage.Weight <= 0 || usage.Reserve {
+			if at := usage.ResetsAt; at != nil && at.After(now) && (out.NextRoom == nil || at.Before(*out.NextRoom)) {
+				out.NextRoom = at
+			}
 			continue
 		}
 		if best < 0 || smartrouting.CompareUsage(usage, bestUsage) < 0 {
@@ -1618,11 +1648,29 @@ func (s *Service) HandoffTargetAvoiding(ctx context.Context, id domain.SessionID
 		}
 	}
 	if best < 0 {
-		s.log.Info("account handoff: no target", "session", id, "model", model)
-		return "", nil
+		s.log.Info("account handoff: no target", "session", id, "model", model, "nextRoom", out.NextRoom, "unknown", out.Unknown)
+		return out, nil
 	}
 	s.log.Info("account handoff: target", "session", id, "model", model, "target", accounts[best].ID, "weight", bestUsage.Weight)
-	return accounts[best].ID, nil
+	out.Target = accounts[best].ID
+	return out, nil
+}
+
+// reusableReading reports whether r, taken within maxAge of now, may stand in
+// for a fresh read: it succeeded, and no window it shows has reset since.
+func reusableReading(r *reading, now time.Time, maxAge time.Duration) bool {
+	if r == nil || r.identityErr != "" || r.limitsErr != "" || r.limits == nil || r.at.IsZero() {
+		return false
+	}
+	if age := now.Sub(r.at); age < 0 || age > maxAge {
+		return false
+	}
+	for _, w := range r.limits.Windows {
+		if w.ResetsAt != nil && w.ResetsAt.After(r.at) && !w.ResetsAt.After(now) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) boundAccount(ctx context.Context, id domain.SessionID, p domain.AgentAccountProvider) (domain.AgentAccount, error) {
