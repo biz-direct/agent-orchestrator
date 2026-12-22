@@ -149,6 +149,53 @@ func TestAccountTransitionMovesATerminalSessionAndCommitsAfterTheTargetStarts(t 
 	}
 }
 
+func TestCodexAccountMoveWaitsForTheResumedComposerWithoutAStartupHook(t *testing.T) {
+	manager, store, runtime, _, accounts, _ := newAccountTransitionManager(t, domain.SessionModeTUI)
+	manager.agents = singleAgent{agent: transitionSurfaceAgent{}}
+	manager.lcm = passiveResumeLifecycle{fakeLCM: manager.lcm.(*fakeLCM)}
+	rec := store.sessions["session-1"]
+	rec.Harness = domain.HarnessCodex
+	store.sessions[rec.ID] = rec
+	accounts.homeKey = "CODEX_HOME"
+	var targetReads int
+	runtime.outputForCall = func(int) string {
+		if !runtime.runtimeOccupied {
+			return idleTerminalOutput
+		}
+		targetReads++
+		if accounts.boundTo(rec.ID) != "device-claude" {
+			t.Error("new account committed before Codex became input-ready")
+		}
+		if targetReads == 1 {
+			return draftTerminalOutput
+		}
+		return idleTerminalOutput
+	}
+	transition, err := manager.StartAccountTransition(t.Context(), rec.ID, "acct-b", domain.SessionInterfaceTransitionDrain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settled := awaitTransition(t, store, transition.ID)
+	if settled.Phase != domain.SessionInterfaceTransitionCompleted || accounts.boundTo(rec.ID) != "acct-b" || targetReads < 2 {
+		t.Fatalf("move = %s (%s), target viewport reads = %d", settled.Phase, settled.ErrorDetail, targetReads)
+	}
+	if got := store.sessions[rec.ID]; !got.FirstSignalAt.IsZero() || got.Metadata.AgentSessionID != rec.Metadata.AgentSessionID {
+		t.Fatalf("move depended on a startup hook or lost its native conversation: %+v", got.Metadata)
+	}
+}
+
+type passiveResumeLifecycle struct{ *fakeLCM }
+
+func (l passiveResumeLifecycle) MarkSpawned(ctx context.Context, id domain.SessionID, metadata domain.SessionMetadata) error {
+	if err := l.fakeLCM.MarkSpawned(ctx, id, metadata); err != nil {
+		return err
+	}
+	rec := l.store.sessions[id]
+	rec.FirstSignalAt = time.Time{}
+	l.store.sessions[id] = rec
+	return nil
+}
+
 func TestAccountTransitionResumesTheSameChatConversationOnTheNewAccount(t *testing.T) {
 	manager, store, _, chat, accounts, log := newAccountTransitionManager(t, domain.SessionModeChat)
 

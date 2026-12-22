@@ -35,6 +35,7 @@ type sessionWaitOptions struct {
 const (
 	startupGrace       = 2 * time.Minute
 	restartGrace       = 2 * time.Minute
+	sendStartGrace     = 30 * time.Second
 	waitStreamFallback = 10 * time.Second
 )
 
@@ -113,6 +114,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 	idleSince, failingSince := map[string]time.Time{}, map[string]time.Time{}
 	worked, polled := map[string]bool{}, map[string]bool{}
 	var link string
+	var unchangedIdleSince time.Time
 	waitCtx, cancel := context.WithTimeout(cmd.Context(), opts.timeout)
 	defer cancel()
 	emit := func(result sessionWaitResult) error {
@@ -125,13 +127,23 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			return writeJSON(cmd.OutOrStdout(), result)
 		}
 		state := result.State
-		if result.TimedOut {
+		if result.TimedOut && state == "active" {
 			state = "still working"
 		}
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s: %s after %ds\n", result.SessionID, state, result.WaitedSeconds)
 		return err
 	}
+	noNewTurn := func(code int, timedOut bool) error {
+		id := ids[0]
+		if err := emit(sessionWaitResult{SessionID: id, URL: link, State: "no_new_turn", Status: "idle", TimedOut: timedOut}); err != nil {
+			return err
+		}
+		return exitError{code: code, err: fmt.Errorf("%s stayed idle after the send; no new turn was observed. Check the session before resending", id)}
+	}
 	timedOut := func() error {
+		if !unchangedIdleSince.IsZero() {
+			return noNewTurn(exitTimedOut, true)
+		}
 		if err := emit(sessionWaitResult{SessionID: strings.Join(ids, ", "), URL: link, State: "active", TimedOut: true}); err != nil {
 			return err
 		}
@@ -165,6 +177,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			var res sessionResponse
 			if err := get(id, "", &res); err != nil {
 				if passing(id, err) {
+					unchangedIdleSince = time.Time{}
 					pause = min(pause, opts.interval)
 					continue
 				}
@@ -203,6 +216,18 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 					state = ""
 					pause = min(pause, opts.interval, startupGrace-c.deps.Now().Sub(idleSince[id]))
 				}
+			}
+			if sent && !moved && !worked[id] && state == "idle" && !c.onCloud() &&
+				(res.Session.WorkerHost == nil || res.Session.WorkerHost.State != "unreachable") {
+				now := c.deps.Now()
+				if unchangedIdleSince.IsZero() {
+					unchangedIdleSince = now
+				}
+				if now.Sub(unchangedIdleSince) >= sendStartGrace {
+					return noNewTurn(1, false)
+				}
+			} else {
+				unchangedIdleSince = time.Time{}
 			}
 			if sent && !moved && (state == "idle" || state == "turn_failed" || state == "needs_input" || state == "unverified") {
 				state = ""

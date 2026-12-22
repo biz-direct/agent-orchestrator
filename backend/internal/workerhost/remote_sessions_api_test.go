@@ -123,7 +123,8 @@ type sessionJSON struct {
 }
 
 type sessionsReply struct {
-	Status   int
+	Status int
+	controllers.SessionHistoryResponse
 	Code     string         `json:"code"`
 	Message  string         `json:"message"`
 	Details  map[string]any `json:"details"`

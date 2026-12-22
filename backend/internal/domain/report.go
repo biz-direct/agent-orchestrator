@@ -234,6 +234,19 @@ func WrapSessionDelivery(id, message string) string {
 	return fmt.Sprintf("<ao-session-delivery id=%q>\n%s\n</ao-session-delivery>", id, message)
 }
 
+func ExplicitSessionSendText(message string) string {
+	message = strings.TrimSpace(message)
+	if _, ok := deliveryID(message, `<ao-session-delivery id="`); !ok {
+		return ""
+	}
+	_, body, ok := strings.Cut(message, "\n")
+	body, closed := strings.CutSuffix(body, "\n</ao-session-delivery>")
+	if !ok || !closed || !(strings.HasPrefix(body, "[from ") || strings.HasPrefix(body, "[via ")) {
+		return ""
+	}
+	return body
+}
+
 // CoordinationDeliveryID recognizes both durable reports and session sends.
 func CoordinationDeliveryID(message string) (string, bool) {
 	if id, ok := ReportDeliveryID(message); ok {

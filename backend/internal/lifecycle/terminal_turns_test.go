@@ -35,6 +35,8 @@ func TestTerminalTurnsAreRecordedFromHooksInTerminalModeOnly(t *testing.T) {
 		{Event: "stop", FinalAssistantMessage: "importer fixed"},
 		// AO's own message opens a turn the user did not ask for.
 		{Event: "user-prompt-submit", ConversationCheckpointOrigin: domain.ConversationCheckpointOriginCoordination},
+		{Event: "user-prompt-submit", ConversationCheckpointOrigin: domain.ConversationCheckpointOriginCoordination, CoordinationID: "send-1", TurnUserRequest: "[from worker-1] reply with ready"},
+		{Event: "stop", FinalAssistantMessage: "ready"},
 		{Event: "pre-tool-use", LatestUserPrompt: "not a main-turn boundary", TurnUserRequest: "nor is this"},
 		// OpenCode and Grok report the request outside the replay-checkpoint field.
 		{Event: "user-prompt-submit", TurnUserRequest: "add a retry"},
@@ -58,6 +60,7 @@ func TestTerminalTurnsAreRecordedFromHooksInTerminalModeOnly(t *testing.T) {
 				Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch", AgentSessionID: "thread-1", AgentSessionIDLaunchID: "launch"}},
 			want: []string{
 				"request:codex:thread-1:fix the importer", "response:importer fixed", "response:",
+				"request:codex:thread-1:[from worker-1] reply with ready", "response:ready",
 				"request:codex:thread-1:add a retry", "response:",
 				"request:codex:thread-1:now add a test", "response:",
 			},

@@ -94,9 +94,15 @@ type turnAutoResumeService interface {
 	SetTurnAutoResume(context.Context, domain.SessionID, string, bool) error
 }
 
+type RemoteSessionHistory interface {
+	OwnsSession(ctx context.Context, sessionID string) (bool, error)
+	RemoteSessionHistory(ctx context.Context, sessionID string, offset, limit int) (json.RawMessage, error)
+}
+
 // ConversationsController owns the Chat routes and the explicit Stop turn route.
 type ConversationsController struct {
-	Svc ConversationService
+	Svc           ConversationService
+	RemoteHistory RemoteSessionHistory
 	// UserMessages counts accepted human steers for product telemetry. Nil
 	// counts nothing.
 	UserMessages UserMessageRecorder

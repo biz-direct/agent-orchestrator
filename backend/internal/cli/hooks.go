@@ -594,10 +594,16 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 	// AO's own handoff request and continuation kickoff are coordination turns,
 	// not the latest real user instruction. They remain in provider history but
 	// must not overwrite deterministic user intent.
+	explicitSend := ""
+	if agent == domain.HarnessCodex && strings.TrimSpace(p.SubagentID) == "" {
+		explicitSend = domain.ExplicitSessionSendText(coordinationPrompt)
+	}
 	if isAOCoordinationMessage(coordinationPrompt) {
 		userPrompt = ""
 		assistant = ""
-		finalMessage = ""
+		if explicitSend == "" {
+			finalMessage = ""
+		}
 		if event == "user-prompt-submit" || event == "stop" {
 			origin = domain.ConversationCheckpointOriginCoordination
 		}
@@ -605,6 +611,9 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 	// The terminal turn history takes a main turn's text from every agent, under
 	// whichever name its hook uses, but only from a payload that decoded cleanly.
 	turnRequest := userPrompt
+	if event == "user-prompt-submit" && explicitSend != "" {
+		turnRequest = explicitSend
+	}
 	if decodeErr != nil {
 		turnRequest, finalMessage = "", ""
 	}

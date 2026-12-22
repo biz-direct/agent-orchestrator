@@ -715,6 +715,16 @@ func (m *Manager) runInterfaceTransition(
 		fail(code, err)
 		return
 	}
+	if transition.AccountMove() && rec.Harness == domain.HarnessCodex &&
+		transition.TargetMode == domain.SessionModeTUI && !fresh {
+		readyCtx, cancel := context.WithTimeout(ctx, interfaceTransitionStepLimit)
+		_, readyErr := m.waitForTransitionDeliveryReady(readyCtx, rec.ID, time.Time{}, true)
+		cancel()
+		if readyErr != nil {
+			fail("TARGET_RESUME_FAILED", errors.Errorf("resumed Codex did not reach an empty composer: %w", readyErr))
+			return
+		}
+	}
 	if transition.AccountMove() {
 		// Commit: the new agent is live, so the session now belongs to the account.
 		if err := m.agentAccounts.CommitSession(ctx, rec.ID, rec.Harness, transition.TargetAccountID); err != nil {
@@ -1786,7 +1796,8 @@ func (m *Manager) deliverTransitionMessages(
 	if len(messages) == 0 {
 		return nil
 	}
-	rec, err := m.waitForTransitionDeliveryReady(ctx, transition.SessionID, time.Time{})
+	passiveResume := transition.AccountMove() && transition.NativeConversationID != ""
+	rec, err := m.waitForTransitionDeliveryReady(ctx, transition.SessionID, time.Time{}, passiveResume)
 	if err != nil {
 		return errors.Errorf("wait to deliver transition %s messages: %w", transition.ID, err)
 	}
@@ -1795,7 +1806,7 @@ func (m *Manager) deliverTransitionMessages(
 		defer releaseTerminalInput()
 		// Closing the raw-input gate and rechecking readiness makes queued AO
 		// delivery the next instruction accepted by the TUI controller.
-		if _, err := m.waitForTransitionDeliveryReady(ctx, transition.SessionID, lastTerminalInputAt); err != nil {
+		if _, err := m.waitForTransitionDeliveryReady(ctx, transition.SessionID, lastTerminalInputAt, passiveResume); err != nil {
 			return errors.Errorf("recheck transition %s delivery readiness: %w", transition.ID, err)
 		}
 	}
@@ -1854,8 +1865,9 @@ func (m *Manager) waitForTransitionDeliveryReady(
 	ctx context.Context,
 	id domain.SessionID,
 	lastTerminalInputAt time.Time,
+	passiveResume bool,
 ) (domain.SessionRecord, error) {
-	ticker := time.NewTicker(interfaceTransitionPoll)
+	ticker := time.NewTicker(m.interfaceTransition.pollInterval)
 	defer ticker.Stop()
 	idleSince := time.Time{}
 	for {
@@ -1874,12 +1886,31 @@ func (m *Manager) waitForTransitionDeliveryReady(
 			// MarkSpawned intentionally clears FirstSignalAt. Waiting for a signal
 			// prevents replaying a queued prompt into the TUI before its native
 			// initialization/resume sequence has reached an input-ready state.
-			ready = ready && !rec.FirstSignalAt.IsZero() && tuiIdleAfterInput(rec, lastTerminalInputAt)
+			ready = ready && tuiIdleAfterInput(rec, lastTerminalInputAt)
+			if ready && passiveResume && rec.Harness == domain.HarnessCodex {
+				agent, _ := m.agents.Agent(rec.Harness)
+				inspector, inspects := agent.(ports.TerminalSurfaceInspector)
+				reader, reads := m.runtime.(ports.StyledTerminalOutputReader)
+				if !inspects || !reads {
+					return domain.SessionRecord{}, ErrStartupPending
+				}
+				output, err := reader.GetStyledOutput(ctx, runtimeHandle(rec.Metadata), interfaceTransitionOutputLines)
+				if err != nil && errors.Is(err, ports.ErrStyledTerminalOutputUnavailable) {
+					return domain.SessionRecord{}, err
+				}
+				surface := inspector.InspectTerminalSurface(output)
+				if err == nil && (surface.Work == ports.TerminalSurfaceWorkBlocked || surface.Work == ports.TerminalSurfaceWorkWaitingInput) {
+					return domain.SessionRecord{}, ErrAwaitingDecision
+				}
+				ready = err == nil && surface.Work == ports.TerminalSurfaceWorkIdle && surface.Composer == ports.TerminalComposerEmpty
+			} else {
+				ready = ready && !rec.FirstSignalAt.IsZero()
+			}
 		}
 		if ready {
 			if idleSince.IsZero() {
 				idleSince = time.Now()
-			} else if time.Since(idleSince) >= interfaceTransitionIdleSettle {
+			} else if time.Since(idleSince) >= m.interfaceTransition.idleSettle {
 				return rec, nil
 			}
 		} else {

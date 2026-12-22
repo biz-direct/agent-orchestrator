@@ -197,6 +197,17 @@ func (r localRules) Get(context.Context) (settingssvc.Snapshot, error) {
 	return settingssvc.Snapshot{GlobalWorkerRules: string(r)}, nil
 }
 
+type hostHistory struct {
+	controllers.ConversationService
+}
+
+func (hostHistory) SessionHistory(_ context.Context, id domain.SessionID, offset, limit int) ([]domain.HandoffTurn, int, error) {
+	if id != "vm-app-1" || offset != 1 || limit != 2 {
+		return nil, 0, fmt.Errorf("unexpected history request: %s offset %d limit %d", id, offset, limit)
+	}
+	return []domain.HandoffTurn{{UserRequest: "reply with ready", AgentResponse: "ready"}}, 2, nil
+}
+
 // The controller's worker-host client is run against a real daemon API, so
 // the fake host the other tests use cannot drift from the real contract.
 func TestContractWorkerHostClientAgainstARealDaemonAPI(t *testing.T) {
@@ -216,7 +227,7 @@ func TestContractWorkerHostClientAgainstARealDaemonAPI(t *testing.T) {
 	}
 	hostSettings := &hostSettings{rules: "server global rules"}
 	hostRouter := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
-		HostID: "h_host", Sessions: sessions, Mobile: &controllers.MobileController{Bridge: hostBridge{}},
+		HostID: "h_host", Sessions: sessions, Conversations: hostHistory{}, Mobile: &controllers.MobileController{Bridge: hostBridge{}},
 		Projects: projectsvc.New(hostStore), Settings: hostSettings,
 	}, httpd.ControlDeps{})
 	host := httptest.NewServer(hostRouter)
@@ -265,6 +276,10 @@ func TestContractWorkerHostClientAgainstARealDaemonAPI(t *testing.T) {
 	}
 	if strings.Join(sessions.sent, ",") != "hello" {
 		t.Fatalf("the host received messages %v", sessions.sent)
+	}
+	if got := api.call(http.MethodGet, "/sessions/vm-app-1/history?offset=1&limit=2", nil); got.Status != http.StatusOK ||
+		got.Total != 2 || got.Offset != 1 || len(got.Turns) != 1 || got.Turns[0].AgentResponse != "ready" {
+		t.Fatalf("history through the real API: %+v", got)
 	}
 	if got := api.call(http.MethodPost, "/sessions/vm-app-1/kill", map[string]any{}); got.Status != http.StatusOK {
 		t.Fatalf("kill through the real API: %+v", got)
