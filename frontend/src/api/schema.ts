@@ -15622,7 +15622,7 @@ export interface components {
             projects: components["schemas"]["ProjectWorkerPlacement"][];
         };
         WorkerhostSpawnAccount: {
-            accountId: string;
+            accountId?: string;
             accountName?: string;
             liveWorkers: number;
             remainingPercent?: null | number;
@@ -15630,7 +15630,7 @@ export interface components {
             resetsAt?: null | string;
             server: string;
             /** @enum {string} */
-            source: "requested" | "most_usage" | "server_default";
+            source: "requested" | "most_usage" | "server_default" | "unchecked";
             window?: string;
         };
         WorkspaceBranchResponse: {

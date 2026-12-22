@@ -2,22 +2,36 @@ package workerhost
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/accountusage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
 // serverAccount is a signed-in Codex subscription account on the fake server
 // with a fresh weekly reading at used%; used < 0 leaves its usage unknown.
 func serverAccount(id string, used float64, isDefault bool) remoteCodexAccount {
+	return serverAccountBy(id, used, isDefault, 0)
+}
+
+// serverAccountBy is serverAccount read by a server whose clock is skew from
+// this computer's, just before it answered, as the server refreshes readings.
+func serverAccountBy(id string, used float64, isDefault bool, skew time.Duration) remoteCodexAccount {
 	row := remoteCodexAccount{Provider: domain.AgentAccountProviderCodex,
 		CodexAccountView: CodexAccountView{ID: id, Name: "Name " + id, Email: id + "@example.test", SignedIn: true, Default: isDefault, Kind: domain.AgentAccountKindSubscription}}
 	if used >= 0 {
-		resets := time.Now().Add(30 * time.Hour)
-		row.Limits = &domain.AgentAccountLimits{FetchedAt: time.Now().Add(-time.Minute), Windows: []domain.AgentAccountLimitWindow{{
+		serverNow := time.Now().Add(skew)
+		resets := serverNow.Add(30 * time.Hour)
+		fetched := serverNow.Add(-time.Minute)
+		if skew != 0 {
+			fetched = serverNow
+		}
+		row.Limits = &domain.AgentAccountLimits{FetchedAt: fetched, Windows: []domain.AgentAccountLimitWindow{{
 			ID: "codex:Weekly", Label: "Weekly", UsedPercent: used, ResetsAt: &resets, DurationMinutes: 7 * 24 * 60,
 		}}}
 	}
@@ -200,6 +214,12 @@ func TestPoolOfUsedUpServersAnswersWithTheUsageRefusal(t *testing.T) {
 	if apiCode(err) != accountusage.Code {
 		t.Fatalf("err = %v, want %s", err, accountusage.Code)
 	}
+	// Healthy servers whose accounts are used up are not cooled down as failing.
+	for _, name := range []string{"a", "b"} {
+		if svc.rotation.coolingDown(name, "app", svc.now()) {
+			t.Fatalf("server %s is cooling down after a usage refusal", name)
+		}
+	}
 
 	setServerAccounts(hosts["b"].fake, serverAccount("only", 10, true))
 	rs, err := svc.SpawnRemoteSession(ctx, SpawnInput{Pool: []string{"a", "b"}, LocalProjectID: "app", Harness: "codex", AccountUsage: domain.AccountUsageGuard})
@@ -225,5 +245,125 @@ func TestServerWindowScope(t *testing.T) {
 		if got := serverWindowScope(c.provider, c.window); got != c.want {
 			t.Errorf("%s %s: scope %q, want %q", c.provider, c.window.ID, got, c.want)
 		}
+	}
+}
+
+// A server clock ahead or behind this computer's must not make fresh readings
+// look unknown or stale: the default at 0% left would then win.
+func TestRemoteSpawnCorrectsTheServersClock(t *testing.T) {
+	for _, skew := range []time.Duration{2 * time.Second, 10 * time.Minute, -10 * time.Minute} {
+		t.Run(skew.String(), func(t *testing.T) {
+			ctx := context.Background()
+			svc, host := roomyServer(t)
+			setServerAccounts(host, serverAccountBy("work", 100, true, skew), serverAccountBy("spare", 40, false, skew))
+			host.set(func(h *fakeHost) { h.savedAccounts.clockSkew = skew })
+			rs, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: "codex", AccountUsage: domain.AccountUsageGuard})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id, _ := spawnedAccount(t, host, 0); id != "spare" || rs.Account == nil || rs.Account.Source != SpawnAccountMostUsage ||
+				rs.Account.RemainingPercent == nil || *rs.Account.RemainingPercent != 60 {
+				t.Fatalf("accountId=%q account=%+v, want spare with 60%% left", id, rs.Account)
+			}
+			// Named explicitly, the used-up default is refused, not taken as unknown.
+			_, err = svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: "codex", Account: "work", AccountUsage: domain.AccountUsageGuard})
+			if apiCode(err) != accountusage.Code {
+				t.Fatalf("err = %v, want %s", err, accountusage.Code)
+			}
+		})
+	}
+}
+
+func TestClockFromDate(t *testing.T) {
+	received := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	ahead := clockFromDate(received.Add(10*time.Minute).Format(http.TimeFormat), received)
+	if got := ahead.local(received.Add(10 * time.Minute)); got.Sub(received).Abs() > time.Second {
+		t.Fatalf("a server 10 minutes ahead: %v maps to %v", received.Add(10*time.Minute), got)
+	}
+	if none := clockFromDate("", received); none.offset != 0 {
+		t.Fatalf("no Date header moved times by %v", none.offset)
+	}
+	limits := serverLimits(domain.AgentAccountProviderCodex, &domain.AgentAccountLimits{FetchedAt: received.Add(900 * time.Millisecond)}, clockFromDate("", received))
+	if !limits.FetchedAt.Equal(received) {
+		t.Fatalf("a reading after the answer arrived kept %v", limits.FetchedAt)
+	}
+}
+
+// When the server's accounts cannot be read, the worker still starts, on the
+// server's default, and the spawn says its usage was not checked.
+func TestRemoteSpawnSaysWhenUsageCouldNotBeChecked(t *testing.T) {
+	ctx := context.Background()
+	svc, host := roomyServer(t)
+	setServerAccounts(host, serverAccount("work", 100, true))
+	host.set(func(h *fakeHost) { h.savedAccounts.listFails = true })
+	rs, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: "codex", AccountUsage: domain.AccountUsageGuard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := spawnedAccount(t, host, 0); id != "" || rs.Account == nil || rs.Account.Source != SpawnAccountUnchecked || rs.Account.ID != "" || rs.Account.Server != "vm" {
+		t.Fatalf("accountId=%q account=%+v, want the server's default, unchecked", id, rs.Account)
+	}
+}
+
+// A server that refuses for usage itself (its own check ran because this
+// computer could not read the usage) is named in the refusal, so the desktop
+// keeps the start on that server and offers no local account.
+func TestServerRaisedUsageRefusalNamesTheServer(t *testing.T) {
+	ctx := context.Background()
+	svc, host := roomyServer(t)
+	usedUp := &RemoteError{Status: http.StatusConflict, Code: accountusage.Code, Message: "Account Work has no usage left in its weekly window."}
+	assertNamed := func(what string, err error) {
+		t.Helper()
+		var api *apierr.Error
+		if !errors.As(err, &api) || api.Code != accountusage.Code || api.Details["server"] != "vm" || !strings.HasPrefix(api.Message, "On server vm: ") ||
+			!strings.Contains(api.Message, "--worker-host vm --account") {
+			t.Fatalf("%s: err = %#v", what, err)
+		}
+	}
+
+	host.set(func(h *fakeHost) { h.spawnRefusal = usedUp })
+	_, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: "codex", AccountUsage: domain.AccountUsageGuard})
+	assertNamed("spawn", err)
+
+	host.set(func(h *fakeHost) { h.spawnRefusal = nil })
+	rs, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.KillRemoteSession(ctx, rs.ID); err != nil {
+		t.Fatal(err)
+	}
+	host.set(func(h *fakeHost) { h.restoreRefusal = usedUp })
+	_, _, err = svc.RestoreRemoteSession(ctx, rs.ID, RestoreInput{AccountUsage: domain.AccountUsageGuard})
+	assertNamed("restore", err)
+
+	// Any other refusal is relayed as it was.
+	if got := serverUsageFailure("vm", apierr.Conflict("OTHER", "nope", nil)); apiCode(got) != "OTHER" || apiMessage(got) != "nope" {
+		t.Fatalf("other refusal = %v", got)
+	}
+}
+
+// A pool server that refuses for usage itself is skipped for the next one.
+func TestPoolSkipsAServerThatRefusesForUsage(t *testing.T) {
+	ctx := context.Background()
+	svc, hosts := newPool(t, map[string]int{"a": 3, "b": 3})
+	hosts["a"].fake.set(func(h *fakeHost) {
+		h.spawnRefusal = &RemoteError{Status: http.StatusConflict, Code: accountusage.Code, Message: "Account Work has no usage left."}
+	})
+	hosts["b"].fake.set(func(h *fakeHost) {
+		h.spawnRefusal = &RemoteError{Status: http.StatusConflict, Code: accountusage.Code, Message: "Account Work has no usage left."}
+	})
+	_, err := svc.SpawnRemoteSession(ctx, SpawnInput{Pool: []string{"a", "b"}, LocalProjectID: "app", Harness: "codex", AccountUsage: domain.AccountUsageGuard})
+	var api *apierr.Error
+	if !errors.As(err, &api) || api.Code != accountusage.Code || api.Details["server"] == nil {
+		t.Fatalf("err = %#v, want the usage refusal naming a server", err)
+	}
+	hosts["b"].fake.set(func(h *fakeHost) { h.spawnRefusal = nil })
+	rs, err := svc.SpawnRemoteSession(ctx, SpawnInput{Pool: []string{"a", "b"}, LocalProjectID: "app", Harness: "codex", AccountUsage: domain.AccountUsageGuard})
+	if err != nil || rs.Host != "b" {
+		t.Fatalf("rs=%+v err=%v, want the next server", rs, err)
+	}
+	if svc.rotation.coolingDown("a", "app", svc.now()) {
+		t.Fatal("a server refusing for usage is cooling down")
 	}
 }

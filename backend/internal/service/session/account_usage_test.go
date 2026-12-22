@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,30 +121,52 @@ func TestUnreadableUsageNeverBlocks(t *testing.T) {
 }
 
 // A guarded restore checks the session's own account; one naming another
-// account moves the stopped session there first, and a running one is refused.
+// account moves the stopped session there first. A running session takes
+// neither account flag, and names both in its refusal.
 func TestRestoreChecksAndMovesTheAccount(t *testing.T) {
 	ctx := context.Background()
 	svc, _, st, calls := usageService(t, nil)
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Harness: domain.HarnessCodex, IsTerminated: true}
-	err := svc.prepareRestoreAccount(ctx, "mer-1", RestoreSettings{AccountUsage: domain.AccountUsageGuard})
+	_, err := svc.prepareRestoreAccount(ctx, "mer-1", RestoreSettings{AccountUsage: domain.AccountUsageGuard})
 	var api *apierr.Error
 	if !errors.As(err, &api) || api.Code != accountusage.Code {
 		t.Fatalf("err = %v, want %s", err, accountusage.Code)
 	}
-	if err := svc.prepareRestoreAccount(ctx, "mer-1", RestoreSettings{AccountID: "spare", AccountUsage: domain.AccountUsageGuard}); err != nil {
+	if _, err := svc.prepareRestoreAccount(ctx, "mer-1", RestoreSettings{AccountID: "spare", AccountUsage: domain.AccountUsageGuard}); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls.rebound) != 1 || calls.rebound[0] != "spare" {
 		t.Fatalf("rebound = %v", calls.rebound)
 	}
-	if err := svc.prepareRestoreAccount(ctx, "mer-1", RestoreSettings{AccountUsage: domain.AccountUsageAllow}); err != nil {
+	if _, err := svc.prepareRestoreAccount(ctx, "mer-1", RestoreSettings{AccountUsage: domain.AccountUsageAllow}); err != nil {
 		t.Fatalf("a restore started anyway was refused: %v", err)
 	}
 
 	st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Harness: domain.HarnessCodex}
-	err = svc.prepareRestoreAccount(ctx, "mer-2", RestoreSettings{AccountID: "spare"})
-	if !errors.As(err, &api) || api.Code != "SESSION_RESTORE_ACCOUNT_LIVE" {
-		t.Fatalf("err = %v, want a running session refused", err)
+	for _, picks := range []RestoreSettings{{AccountID: "spare"}, {AccountUsage: domain.AccountUsageAllow}} {
+		_, err = svc.prepareRestoreAccount(ctx, "mer-2", picks)
+		if !errors.As(err, &api) || api.Code != "SESSION_RESTORE_ACCOUNT_LIVE" ||
+			!strings.Contains(api.Message, "--account") || !strings.Contains(api.Message, "--allow-exhausted-account") {
+			t.Fatalf("%+v: err = %v, want a running session refused naming both flags", picks, err)
+		}
+	}
+	// A plain guarded restore of a running session checks no account: nothing restarts.
+	if _, err := svc.prepareRestoreAccount(ctx, "mer-2", RestoreSettings{AccountUsage: domain.AccountUsageGuard}); err != nil {
+		t.Fatalf("guarded restore of a running session: %v", err)
+	}
+}
+
+// A restore that fails after the session moved to another account puts it
+// back on the account it had.
+func TestFailedRestoreMovesTheSessionBack(t *testing.T) {
+	svc, fc, st, calls := usageService(t, nil)
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Harness: domain.HarnessCodex, IsTerminated: true}
+	fc.restoreErr = errors.New("agent failed to start")
+	if _, err := svc.RestoreWithSettings(context.Background(), "mer-1", RestoreSettings{AccountID: "spare", AccountUsage: domain.AccountUsageGuard}); err == nil {
+		t.Fatal("the failed restore succeeded")
+	}
+	if len(calls.rebound) != 2 || calls.rebound[0] != "spare" || calls.rebound[1] != "work" {
+		t.Fatalf("rebound = %v, want spare then back to work", calls.rebound)
 	}
 }
 

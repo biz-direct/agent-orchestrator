@@ -1929,6 +1929,8 @@
 	"accountUsage.startOn": "Démarrer avec {{account}}",
 	"accountUsage.startAnyway": "Démarrer quand même",
 	"accountUsage.cancelled": "Non démarré : il ne reste plus d’utilisation à {{account}}.",
+	"accountUsage.uncheckedTitle": "Utilisation non vérifiée sur {{server}}",
+	"accountUsage.uncheckedBody": "La tâche a démarré avec le compte par défaut de {{server}} : ses comptes n’ont pas pu être lus, leur utilisation n’a donc pas été vérifiée.",
 	"newTask.noReadyAgent": "Aucun agent n'est prêt. Configurez-en un dans les Réglages.",
 	"standalone.workspaceName": "Sessions",
 	"standalone.cloudWorkspaceName": "Session Cloud",

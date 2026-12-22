@@ -1878,6 +1878,8 @@
 	"accountUsage.startOn": "{{account}} ile başlat",
 	"accountUsage.startAnyway": "Yine de başlat",
 	"accountUsage.cancelled": "Başlatılmadı: {{account}} hesabının kullanımı kalmadı.",
+	"accountUsage.uncheckedTitle": "{{server}} üzerinde kullanım denetlenmedi",
+	"accountUsage.uncheckedBody": "Görev {{server}} sunucusunun varsayılan hesabıyla başlatıldı: hesapları okunamadığı için kullanımları denetlenmedi.",
 	"newTask.noReadyAgent": "Hazır aracı yok. Ayarlar'dan bir aracı kurun.",
 	"standalone.workspaceName": "Oturumlar",
 	"standalone.cloudWorkspaceName": "Cloud oturumu",

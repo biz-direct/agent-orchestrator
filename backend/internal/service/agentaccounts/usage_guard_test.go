@@ -38,7 +38,9 @@ func TestStartUsageNamesTheAccountWithUsageLeft(t *testing.T) {
 	svc.readings["work"], svc.readings["spare"] = observe(100), observe(30)
 	svc.readings["unknown"] = &reading{identity: domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true}, at: now}
 	in := StartUsageInput{Harness: domain.HarnessCodex, DataDir: t.TempDir(),
-		LiveWorkers: func(context.Context, domain.AgentHarness) (map[string]int, error) { return map[string]int{"spare": 1}, nil }}
+		LiveWorkers: func(context.Context, domain.AgentHarness) (map[string]int, error) {
+			return map[string]int{"spare": 1}, nil
+		}}
 
 	exhausted, err := svc.StartUsage(t.Context(), in)
 	if err != nil || exhausted == nil {

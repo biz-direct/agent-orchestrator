@@ -43,6 +43,12 @@ type ConfirmDialogProps = {
 	error?: string | null;
 	/** A second, lesser action shown between Cancel and the confirm button. */
 	secondaryAction?: { label: string; onClick: () => void };
+	/**
+	 * Shows the confirm button as a plain (secondary) one, for a confirm that
+	 * should rarely be taken: no action is highlighted. Pair with
+	 * initialFocus "cancel" so Enter cancels.
+	 */
+	confirmSecondary?: boolean;
 	onConfirm: () => void;
 	onOpenChange: (open: boolean) => void;
 };
@@ -64,6 +70,7 @@ export function ConfirmDialog({
 	confirmDisabled,
 	error,
 	secondaryAction,
+	confirmSecondary,
 	onConfirm,
 	onOpenChange,
 }: ConfirmDialogProps) {
@@ -137,7 +144,7 @@ export function ConfirmDialog({
 						ref={confirmRef}
 						aria-label={confirmAriaLabel}
 						type="button"
-						variant={destructive ? "destructive" : "primary"}
+						variant={destructive ? "destructive" : confirmSecondary ? "secondary" : "primary"}
 						disabled={busy || confirmDisabled}
 						onClick={onConfirm}
 					>

@@ -34,7 +34,7 @@ export function AccountUsageDialogView({ refusal, onAnswer, now }: {
 			: t("accountUsage.allUsedUpNoReset", { agent: refusal.agent });
 	} else if (reset) {
 		description = refusal.account.window
-			? t("accountUsage.resets", { window: refusal.account.window, time: reset })
+			? t("accountUsage.resets", { window: windowName(refusal.account.window, i18n.language), time: reset })
 			: t("accountUsage.resetsAt", { time: reset });
 	} else {
 		description = t("accountUsage.noUsage");
@@ -54,12 +54,24 @@ export function AccountUsageDialogView({ refusal, onAnswer, now }: {
 			description={description}
 			confirmLabel={best ? switchLabel : t("accountUsage.startAnyway")}
 			secondaryAction={best ? { label: t("accountUsage.startAnyway"), onClick: () => onAnswer({ kind: "anyway" }) } : undefined}
-			// Enter must not start a session on a used-up account by accident.
+			// With every account used up, a start makes a worker that cannot run
+			// until the reset: Start anyway is not highlighted, and Cancel holds
+			// the focus, so Enter cancels.
 			initialFocus={best ? "confirm" : "cancel"}
+			confirmSecondary={!best}
 			onConfirm={() => onAnswer(best
 				? { kind: "switch", accountId: best.accountId, ...(refusal.server ? { server: refusal.server } : {}) }
 				: { kind: "anyway" })}
 			onOpenChange={(open) => { if (!open) onAnswer({ kind: "cancel" }); }}
 		/>
 	);
+}
+
+/**
+ * A window's label as a common noun mid-sentence ("weekly"), except in German,
+ * which capitalizes nouns.
+ */
+export function windowName(label: string, locale: string): string {
+	if (locale.toLowerCase().startsWith("de")) return label;
+	return label.charAt(0).toLocaleLowerCase(locale) + label.slice(1);
 }

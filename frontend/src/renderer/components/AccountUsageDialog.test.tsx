@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { accountUsageRefusal, formatUsageReset } from "../lib/account-usage-refusal";
 import { askAccountUsage, useAccountUsagePromptStore } from "../stores/account-usage-prompt-store";
-import { AccountUsageDialogView } from "./AccountUsageDialog";
+import { AccountUsageDialogView, windowName } from "./AccountUsageDialog";
 
 const now = new Date("2026-12-21T12:00:00Z");
 
@@ -39,7 +39,7 @@ test("offers the account with usage first, then Start anyway and Cancel", () => 
 	const onAnswer = vi.fn();
 	render(<AccountUsageDialogView refusal={refusal({ server: "vm" })} onAnswer={onAnswer} now={now} />);
 	expect(screen.getByText("Work is out of usage")).toBeInTheDocument();
-	expect(screen.getByText(/Its Weekly window resets .*It runs on server vm\./)).toBeInTheDocument();
+	expect(screen.getByText(/Its weekly window resets .*It runs on server vm\./)).toBeInTheDocument();
 	fireEvent.click(screen.getByRole("button", { name: "Start on Spare (54% left)" }));
 	expect(onAnswer).toHaveBeenLastCalledWith({ kind: "switch", accountId: "spare", server: "vm" });
 	fireEvent.click(screen.getByRole("button", { name: "Start anyway" }));
@@ -57,7 +57,10 @@ test("says every account is used up with the earliest reset, offering only Start
 	/>);
 	expect(screen.getByText(/^Every Codex account is used up\. The earliest reset is .* \(Backup\)\.$/)).toBeInTheDocument();
 	expect(screen.queryByRole("button", { name: /^Start on/ })).toBeNull();
+	// Starting would make a worker that cannot run: Cancel is the default action.
 	await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+	expect(screen.getByRole("button", { name: "Start anyway" })).toHaveClass("text-secondary-foreground");
+	expect(screen.getByRole("button", { name: "Start anyway" })).not.toHaveClass("text-primary-foreground");
 	fireEvent.click(screen.getByRole("button", { name: "Start anyway" }));
 	expect(onAnswer).toHaveBeenCalledWith({ kind: "anyway" });
 });
@@ -70,4 +73,10 @@ test("a start waits for the answer, and a second refusal cancels the first", asy
 	useAccountUsagePromptStore.getState().answer({ kind: "anyway" });
 	await expect(second).resolves.toEqual({ kind: "anyway" });
 	expect(useAccountUsagePromptStore.getState().prompt).toBeUndefined();
+});
+
+test("names a window as a common noun, except in German", () => {
+	expect(windowName("Weekly", "en")).toBe("weekly");
+	expect(windowName("Session (5h)", "fr")).toBe("session (5h)");
+	expect(windowName("Weekly", "de")).toBe("Weekly");
 });

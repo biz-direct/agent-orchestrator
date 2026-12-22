@@ -157,6 +157,12 @@ func CheckRanked(harness domain.AgentHarness, model, server, chosenID string, ra
 	return out
 }
 
+// resetTime is a reset as people read it: this computer's local time with
+// its zone, as Smart Routing prints resets. Details keep the exact UTC time.
+func resetTime(t time.Time) string {
+	return t.Local().Format("Mon Jan 2 15:04 MST")
+}
+
 // AgentLabel names an agent's accounts for people ("Codex", "Claude Code").
 func AgentLabel(harness domain.AgentHarness) string {
 	switch harness {
@@ -184,7 +190,7 @@ func (e *Exhausted) Message() string {
 			msg += " for " + e.Model
 		}
 		if r := e.EarliestReset; r != nil {
-			msg += fmt.Sprintf("; the earliest reset is %s (%s)", r.ResetsAt.UTC().Format(time.RFC3339), r.Label())
+			msg += fmt.Sprintf("; the earliest reset is %s (%s)", resetTime(*r.ResetsAt), r.Label())
 		}
 		return msg + ". Start anyway with " + OverrideFlag + ", or wait for the reset."
 	}
@@ -193,7 +199,7 @@ func (e *Exhausted) Message() string {
 		msg += " in its " + e.Account.Window
 	}
 	if e.Account.ResetsAt != nil {
-		msg += " (resets " + e.Account.ResetsAt.UTC().Format(time.RFC3339) + ")"
+		msg += " (resets " + resetTime(*e.Account.ResetsAt) + ")"
 	}
 	alt := e.Alternatives[0]
 	room := "usage unknown"

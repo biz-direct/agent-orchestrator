@@ -56,7 +56,7 @@ func TestSpawnOnANamedServerAccount(t *testing.T) {
 // names the account, its reset and what to do, so an agent can act on it.
 func TestSpawnRefusedForAnAccountWithNoUsage(t *testing.T) {
 	var got map[string]any
-	msg := "Account Work has no usage left in its weekly window (resets 2026-12-22T15:40:00Z). Start on another account with --account spare (Spare, 54% left), or start anyway with --allow-exhausted-account."
+	msg := "Account Work has no usage left in its weekly window (resets Tue Dec 22 08:40 MST). Start on another account with --account spare (Spare, 54% left), or start anyway with --allow-exhausted-account."
 	spawnAccountDaemon(t, http.StatusConflict, `{"error":"conflict","code":"AGENT_ACCOUNT_USAGE_EXHAUSTED","message":"`+msg+`"}`, &got)
 	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
 		"spawn", "--project", "demo", "--agent", "codex", "--name", "w")

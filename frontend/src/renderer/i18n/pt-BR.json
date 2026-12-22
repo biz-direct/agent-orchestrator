@@ -1929,6 +1929,8 @@
 	"accountUsage.startOn": "Iniciar com {{account}}",
 	"accountUsage.startAnyway": "Iniciar mesmo assim",
 	"accountUsage.cancelled": "Não iniciado: {{account}} está sem uso disponível.",
+	"accountUsage.uncheckedTitle": "Uso não verificado em {{server}}",
+	"accountUsage.uncheckedBody": "A tarefa começou na conta padrão de {{server}}: não foi possível ler as contas, então o uso delas não foi verificado.",
 	"newTask.noReadyAgent": "Nenhum agente está pronto. Configure um nas Configurações.",
 	"standalone.workspaceName": "Sessões",
 	"standalone.cloudWorkspaceName": "Sessão na Cloud",

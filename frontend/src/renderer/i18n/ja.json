@@ -1895,6 +1895,8 @@
 	"accountUsage.startOn": "{{account}} で開始",
 	"accountUsage.startAnyway": "このまま開始",
 	"accountUsage.cancelled": "開始していません: {{account}} の使用量が残っていません。",
+	"accountUsage.uncheckedTitle": "{{server}} の使用量を確認できませんでした",
+	"accountUsage.uncheckedBody": "{{server}} のアカウントを読み取れなかったため、使用量を確認せずに既定のアカウントでタスクを開始しました。",
 	"newTask.noReadyAgent": "使用できるエージェントがありません。設定で用意してください。",
 	"standalone.workspaceName": "セッション",
 	"standalone.cloudWorkspaceName": "Cloud セッション",

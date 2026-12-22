@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/accountusage"
 	"net/http"
 	"net/url"
 	"strings"
@@ -484,7 +485,7 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 		if remoteSessionNotFound(err) {
 			return RemoteSession{}, "", goneRefusal(host, s.recordGone(ctx, worker))
 		}
-		return RemoteSession{}, "", forwardFailure(err)
+		return RemoteSession{}, "", serverUsageFailure(host.Name, forwardFailure(err))
 	}
 	worker = s.recordSnapshot(ctx, worker, restored.Session)
 	s.recount(ctx, c, host.Name, sessionID, !factsOf(restored.Session).IsTerminated)
@@ -656,7 +657,7 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 	if in.FastMode {
 		request["fastMode"] = true
 	}
-	if account != nil {
+	if account != nil && account.ID != "" {
 		request["accountId"] = account.ID
 	}
 	// The caller chose to start on a used-up account: a server that checks
@@ -676,7 +677,7 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 		if translated, refusal := hostAccountRefusal(host.Name, in.Harness, err); translated {
 			return RemoteSession{}, true, refusal
 		}
-		return RemoteSession{}, refusedBeforeStart(err), forwardFailure(err)
+		return RemoteSession{}, refusedBeforeStart(err), serverUsageFailure(host.Name, forwardFailure(err))
 	}
 	facts := factsOf(spawned.Session)
 	if facts.ID == "" {
@@ -714,7 +715,9 @@ func refusedBeforeStart(err error) bool {
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests:
 		return true
 	case http.StatusConflict:
-		return remote.Code == "WORKSPACE_CREATE_FAILED" || remote.Code == "WORKSPACE_PROVISION_FAILED"
+		// The server's own refusal for an account with no usage left comes
+		// before anything starts there; another pool server may have room.
+		return remote.Code == "WORKSPACE_CREATE_FAILED" || remote.Code == "WORKSPACE_PROVISION_FAILED" || remote.Code == accountusage.Code
 	}
 	return false
 }

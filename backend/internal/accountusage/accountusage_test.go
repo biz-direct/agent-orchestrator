@@ -69,7 +69,7 @@ func TestCheckNamesAlternativesAndReset(t *testing.T) {
 	if !errors.As(exhausted.Error(), &api) || api.Code != Code || api.Kind != apierr.KindConflict {
 		t.Fatalf("error = %#v", exhausted.Error())
 	}
-	for _, want := range []string{"Account Work", "weekly window", "2026-12-22T14:00:00Z", "--account spare", "54% left", OverrideFlag} {
+	for _, want := range []string{"Account Work", "weekly window", "(resets " + now.Add(26*time.Hour).Local().Format("Mon Jan 2 15:04 MST") + ")", "--account spare", "54% left", OverrideFlag} {
 		if !strings.Contains(api.Message, want) {
 			t.Fatalf("message %q lacks %q", api.Message, want)
 		}
@@ -88,7 +88,7 @@ func TestCheckEveryAccountUsedUp(t *testing.T) {
 		t.Fatalf("exhausted = %+v", exhausted)
 	}
 	msg := exhausted.Message()
-	for _, want := range []string{"Every Claude Code account on server vm is out of usage", "2026-12-21T15:00:00Z (B)", OverrideFlag} {
+	for _, want := range []string{"Every Claude Code account on server vm is out of usage", now.Add(3*time.Hour).Local().Format("Mon Jan 2 15:04 MST") + " (B)", OverrideFlag} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("message %q lacks %q", msg, want)
 		}

@@ -141,13 +141,16 @@ func (s *Service) spawnInPool(ctx context.Context, in SpawnInput) (RemoteSession
 			request.host = ""
 		}
 		if accountUsedUp(err) {
+			// The server is healthy: its accounts for this agent are used up,
+			// and other agents may still have room there, so it is not
+			// rotated away from as a failing server.
 			if usedUp == nil {
 				usedUp = err
 			}
 		} else {
 			usedUpEverywhere = false
+			s.rotation.recordFailure(host.Name, in.LocalProjectID, s.now())
 		}
-		s.rotation.recordFailure(host.Name, in.LocalProjectID, s.now())
 		s.log.Warn("worker hosts: pool server could not start the worker; trying the next", "host", host.Name, "project", in.LocalProjectID, "error", err)
 		failed = append(failed, poolSkip(host.Name, err))
 	}

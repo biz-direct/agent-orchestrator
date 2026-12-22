@@ -564,6 +564,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
 				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
+				// The server's accounts could not be read: the task started on its
+				// default account without a usage check, and the person is told.
+				if (data.account?.source === "unchecked") {
+					useUiStore.getState().showGlobalToast(
+						t("accountUsage.uncheckedTitle", { server: data.account.server }),
+						t("accountUsage.uncheckedBody", { server: data.account.server }),
+					);
+				}
 				return data.workerId;
 			} catch (err) {
 				void captureRendererEvent("ao.tasks.create_failed", { project_id: input.projectId });
@@ -604,6 +612,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					...(input.mode ? { mode: input.mode } : {}),
 					...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
 					...(input.accountId ? { accountId: input.accountId } : {}),
+					...(input.allowExhaustedAccount ? { allowExhaustedAccount: true } : {}),
 					...(wireAttachments ? { attachments: wireAttachments } : {}),
 					...(input.fastMode ? { fastMode: true } : {}),
 					...(input.autoCompactWindow ? { autoCompactWindow: input.autoCompactWindow } : {}),

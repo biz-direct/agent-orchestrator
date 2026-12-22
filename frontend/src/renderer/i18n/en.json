@@ -1878,6 +1878,8 @@
 	"accountUsage.startOn": "Start on {{account}}",
 	"accountUsage.startAnyway": "Start anyway",
 	"accountUsage.cancelled": "Not started: {{account}} has no usage left.",
+	"accountUsage.uncheckedTitle": "Usage not checked on {{server}}",
+	"accountUsage.uncheckedBody": "The task started on {{server}}'s default account: its accounts could not be read, so their usage was not checked.",
 	"newTask.noReadyAgent": "No agent is ready. Set one up in Settings.",
 	"standalone.workspaceName": "Sessions",
 	"standalone.cloudWorkspaceName": "Cloud session",

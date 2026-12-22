@@ -181,12 +181,23 @@ type fakeSavedAccounts struct {
 	pollUnreachable bool
 	dropVerify      bool
 	otherWorkspace  bool
+	// clockSkew sets the account list's Date header that far from this
+	// computer's clock; listFails answers it 500.
+	clockSkew time.Duration
+	listFails bool
 }
 
 func (f *fakeHost) registerSavedAccounts(t *testing.T, mux *http.ServeMux, authed func(http.HandlerFunc) http.HandlerFunc, write func(http.ResponseWriter, int, any)) {
 	mux.HandleFunc("GET "+remoteAccountsPath, authed(func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.savedAccounts.listFails {
+			write(w, http.StatusInternalServerError, map[string]string{"code": "INTERNAL", "message": "accounts unavailable"})
+			return
+		}
+		if skew := f.savedAccounts.clockSkew; skew != 0 {
+			w.Header().Set("Date", time.Now().Add(skew).UTC().Format(http.TimeFormat))
+		}
 		write(w, http.StatusOK, map[string]any{"accounts": f.savedAccounts.rows})
 	}))
 	start := authed(func(w http.ResponseWriter, r *http.Request) {

@@ -133,7 +133,7 @@ type spawnResult struct {
 
 // spawnAccountView is the server account a worker on a server starts on.
 type spawnAccountView struct {
-	ID               string   `json:"accountId"`
+	ID               string   `json:"accountId,omitempty"`
 	Name             string   `json:"accountName,omitempty"`
 	Server           string   `json:"server"`
 	Source           string   `json:"source"`
@@ -146,6 +146,9 @@ type spawnAccountView struct {
 func accountLine(a *spawnAccountView) string {
 	if a == nil {
 		return ""
+	}
+	if a.Source == "unchecked" {
+		return "account: server default on " + a.Server + " (usage could not be checked)"
 	}
 	name := a.Name
 	if name == "" {

@@ -168,6 +168,8 @@ import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
 import { subscribeCloudSessionEvents } from "../lib/cloud-cp/session-events-hub";
 import { standaloneAgentProjectId } from "../lib/cloud-standalone-agents";
+import { useAccountUsagePromptStore } from "../stores/account-usage-prompt-store";
+import type { AccountUsageChoice } from "../lib/account-usage-refusal";
 import { CLOUD_STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import type { CloudCpStreamEvent } from "../../main/cloud-cp-proxy";
 
@@ -485,6 +487,80 @@ describe("TaskComposer", () => {
 		const requests = h.post.mock.calls.filter(([path]) => path === "/api/v1/orchestrators/delegate");
 		expect(requests[1][1].body.branch).toBe("ao/new-task");
 		expect(requests[1][1].body.clientRequestId).not.toBe(requests[0][1].body.clientRequestId);
+	});
+
+	describe("an account with no usage left", () => {
+		const refusal = (details: Record<string, unknown>) => ({ error: {
+			code: "AGENT_ACCOUNT_USAGE_EXHAUSTED", message: "Account Work has no usage left",
+			details: { harness: "codex", agent: "Codex", account: { accountId: "work", accountName: "Work", window: "Weekly", liveWorkers: 0 },
+				alternatives: [{ accountId: "spare", accountName: "Spare", remainingPercent: 54, liveWorkers: 0 }], allExhausted: false, ...details },
+		} });
+		const answerWhenAsked = async (choice: AccountUsageChoice) => {
+			await waitFor(() => expect(useAccountUsagePromptStore.getState().prompt).toBeDefined());
+			act(() => useAccountUsagePromptStore.getState().answer(choice));
+		};
+		const refusedOnce = (path: string, details: Record<string, unknown>, created: unknown) => {
+			let calls = 0;
+			h.post.mockImplementation(async (called: string) => {
+				if (called !== path) return { data: {} };
+				calls += 1;
+				return calls === 1 ? refusal(details) : { data: created };
+			});
+		};
+
+		it("starts a project task anyway under a new request id", async () => {
+			refusedOnce("/api/v1/orchestrators/delegate", {}, { workerId: "anyway" });
+			const onCreated = vi.fn();
+			render(<Wrap><TaskComposer projectId="proj-1" onCreated={onCreated} /></Wrap>);
+			await waitForTaskReady();
+			fireEvent.change(task(), { target: { value: "Fix it" } });
+			fireEvent.click(startTask());
+			await answerWhenAsked({ kind: "anyway" });
+			await waitFor(() => expect(onCreated).toHaveBeenCalledWith("anyway"));
+			const bodies = h.post.mock.calls.filter(([path]) => path === "/api/v1/orchestrators/delegate").map(([, req]) => req.body);
+			expect(bodies[0]).not.toHaveProperty("allowExhaustedAccount");
+			expect(bodies[1].allowExhaustedAccount).toBe(true);
+			expect(bodies[1].clientRequestId).not.toBe(bodies[0].clientRequestId);
+		});
+
+		it("starts a standalone task anyway", async () => {
+			refusedOnce("/api/v1/sessions", {}, { session: { id: "standalone-anyway" } });
+			const onCreated = vi.fn();
+			render(<Wrap><TaskComposer projectId="__standalone__" onCreated={onCreated} /></Wrap>);
+			fireEvent.change(await screen.findByRole("textbox", { name: "Task" }), { target: { value: "Fix it" } });
+			await waitFor(() => expect(startTask()).toBeEnabled());
+			fireEvent.click(startTask());
+			await answerWhenAsked({ kind: "anyway" });
+			await waitFor(() => expect(onCreated).toHaveBeenCalledWith("standalone-anyway"));
+			const bodies = h.post.mock.calls.filter(([path]) => path === "/api/v1/sessions").map(([, req]) => req.body);
+			expect(bodies[1].allowExhaustedAccount).toBe(true);
+		});
+
+		it("moves a task refused on a server to the server's account, keeping the server", async () => {
+			refusedOnce("/api/v1/orchestrators/delegate", { server: "vm" }, { workerId: "on-spare" });
+			const onCreated = vi.fn();
+			render(<Wrap><TaskComposer projectId="proj-1" onCreated={onCreated} /></Wrap>);
+			await waitForTaskReady();
+			fireEvent.change(task(), { target: { value: "Fix it" } });
+			fireEvent.click(startTask());
+			await waitFor(() => expect(useAccountUsagePromptStore.getState().prompt?.refusal.server).toBe("vm"));
+			await answerWhenAsked({ kind: "switch", accountId: "spare", server: "vm" });
+			await waitFor(() => expect(onCreated).toHaveBeenCalledWith("on-spare"));
+			const bodies = h.post.mock.calls.filter(([path]) => path === "/api/v1/orchestrators/delegate").map(([, req]) => req.body);
+			expect(bodies[1]).toMatchObject({ accountId: "spare", workerHost: "vm" });
+		});
+
+		it("cancelling starts nothing and says why", async () => {
+			refusedOnce("/api/v1/orchestrators/delegate", {}, { workerId: "never" });
+			const onCreated = vi.fn();
+			render(<Wrap><TaskComposer projectId="proj-1" onCreated={onCreated} /></Wrap>);
+			await waitForTaskReady();
+			fireEvent.change(task(), { target: { value: "Fix it" } });
+			fireEvent.click(startTask());
+			await answerWhenAsked({ kind: "cancel" });
+			expect(await screen.findByText("Not started: Work has no usage left.")).toBeInTheDocument();
+			expect(onCreated).not.toHaveBeenCalled();
+		});
 	});
 
 	it("chooses a ready installed agent when the project has no agent", async () => {

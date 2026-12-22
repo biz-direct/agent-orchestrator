@@ -1895,6 +1895,8 @@
 	"accountUsage.startOn": "Mit {{account}} starten",
 	"accountUsage.startAnyway": "Trotzdem starten",
 	"accountUsage.cancelled": "Nicht gestartet: {{account}} hat kein Kontingent mehr.",
+	"accountUsage.uncheckedTitle": "Nutzung auf {{server}} nicht geprüft",
+	"accountUsage.uncheckedBody": "Die Aufgabe wurde mit dem Standardkonto von {{server}} gestartet: Seine Konten konnten nicht gelesen werden, daher wurde ihr Kontingent nicht geprüft.",
 	"newTask.noReadyAgent": "Kein Agent ist bereit. Richte einen in den Einstellungen ein.",
 	"standalone.workspaceName": "Sitzungen",
 	"standalone.cloudWorkspaceName": "Cloud-Sitzung",

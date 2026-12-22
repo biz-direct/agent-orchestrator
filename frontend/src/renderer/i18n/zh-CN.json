@@ -1895,6 +1895,8 @@
 	"accountUsage.startOn": "使用 {{account}} 启动",
 	"accountUsage.startAnyway": "仍然启动",
 	"accountUsage.cancelled": "未启动：{{account}} 没有剩余用量。",
+	"accountUsage.uncheckedTitle": "未检查 {{server}} 上的用量",
+	"accountUsage.uncheckedBody": "任务已使用 {{server}} 的默认账户启动：无法读取其账户，因此未检查用量。",
 	"newTask.noReadyAgent": "没有可用的智能体。请在设置中配置一个。",
 	"standalone.workspaceName": "会话",
 	"standalone.cloudWorkspaceName": "Cloud 会话",

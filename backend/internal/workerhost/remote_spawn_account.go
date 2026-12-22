@@ -3,6 +3,7 @@ package workerhost
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -33,7 +34,17 @@ const (
 	// SpawnAccountServerDefault is the server's default: usage was unknown,
 	// tied, or used up everywhere and the caller started anyway.
 	SpawnAccountServerDefault = "server_default"
+	// SpawnAccountUnchecked is the server's own default, chosen by the server
+	// because its accounts could not be read: the start goes ahead (unknown
+	// usage never blocks) and says so. Its ID is empty.
+	SpawnAccountUnchecked = "unchecked"
 )
+
+// serverAccountListTimeout bounds the read of a server's accounts. The server
+// reads every account whose usage reading is stale before it answers, all at
+// once and each within 45 seconds, so the answer takes at most about 45
+// seconds whatever the number of accounts; 60 leaves room for the network.
+const serverAccountListTimeout = 60 * time.Second
 
 // spawnAccountReadTimeout bounds each read of a live worker's account, so a
 // slow server cannot hold a start for long. A worker whose account cannot be
@@ -46,10 +57,10 @@ const spawnAccountPickMemory = 15 * time.Minute
 
 // SpawnAccount is the server account a remote worker starts on.
 type SpawnAccount struct {
-	ID               string     `json:"accountId"`
+	ID               string     `json:"accountId,omitempty"`
 	Name             string     `json:"accountName,omitempty"`
 	Server           string     `json:"server"`
-	Source           string     `json:"source" enum:"requested,most_usage,server_default"`
+	Source           string     `json:"source" enum:"requested,most_usage,server_default,unchecked"`
 	Window           string     `json:"window,omitempty"`
 	RemainingPercent *float64   `json:"remainingPercent,omitempty"`
 	ResetsAt         *time.Time `json:"resetsAt,omitempty"`
@@ -182,13 +193,13 @@ func (s *Service) chooseServerAccount(ctx context.Context, c *client, host domai
 	picks.choose.Lock()
 	defer picks.choose.Unlock()
 
-	accounts, err := listServerAccounts(ctx, c, host.Name)
+	accounts, clock, err := s.listServerAccountsTimed(ctx, c, host.Name)
 	if err != nil {
 		if selector != "" {
 			return nil, settle, err
 		}
 		s.log.Warn("worker hosts: cannot read the server's accounts; starting on its default", "host", host.Name, "error", err)
-		return nil, settle, nil
+		return &SpawnAccount{Server: host.Name, Source: SpawnAccountUnchecked}, settle, nil
 	}
 	now := s.now()
 	var candidates []accountusage.Candidate
@@ -197,7 +208,7 @@ func (s *Service) chooseServerAccount(ctx context.Context, c *client, host domai
 			continue
 		}
 		candidates = append(candidates, accountusage.Candidate{
-			ID: a.ID, Name: serverAccountName(a), Default: a.Default, Limits: serverLimits(provider, a.Limits),
+			ID: a.ID, Name: serverAccountName(a), Default: a.Default, Limits: serverLimits(provider, a.Limits, clock),
 		})
 	}
 	loads := s.serverAccountLoads(ctx, c, host.Name, provider, candidates, picks, now)
@@ -365,17 +376,84 @@ func serverAccountName(a remoteCodexAccount) string {
 // serverLimits is a server account's usage reading with each window's model
 // scope, which the server's JSON leaves out, recovered from the window's id
 // and label.
-func serverLimits(p domain.AgentAccountProvider, limits *domain.AgentAccountLimits) *domain.AgentAccountLimits {
+func serverLimits(p domain.AgentAccountProvider, limits *domain.AgentAccountLimits, clock serverClock) *domain.AgentAccountLimits {
 	if limits == nil {
 		return nil
 	}
 	out := *limits
+	out.FetchedAt = clock.local(limits.FetchedAt)
+	if !out.FetchedAt.IsZero() && out.FetchedAt.After(clock.received) {
+		// The reading predates the answer that carried it; what is left is
+		// the Date header's rounding to the second.
+		out.FetchedAt = clock.received
+	}
 	out.Windows = make([]domain.AgentAccountLimitWindow, len(limits.Windows))
 	for i, w := range limits.Windows {
 		w.Scope = serverWindowScope(p, w)
+		if w.ResetsAt != nil {
+			resets := clock.local(*w.ResetsAt)
+			w.ResetsAt = &resets
+		}
 		out.Windows[i] = w
 	}
 	return &out
+}
+
+// serverClock turns times a server wrote by its own clock into this
+// computer's: a server clock a second ahead would otherwise make every fresh
+// reading look as if it came from the future (unknown usage), and one minutes
+// behind would make it look stale, leaving the server's default to win even
+// at 0%.
+type serverClock struct {
+	// offset is this computer's clock minus the server's.
+	offset time.Duration
+	// received is when the answer arrived, by this computer's clock.
+	received time.Time
+}
+
+func (c serverClock) local(t time.Time) time.Time {
+	if t.IsZero() {
+		return t
+	}
+	return t.Add(c.offset)
+}
+
+// clockFromDate measures a server's clock from its answer's Date header,
+// which every Go HTTP server sends. The header has whole seconds, so the
+// server's time is taken as the middle of that second. Without a header the
+// times are kept as they are.
+func clockFromDate(date string, received time.Time) serverClock {
+	clock := serverClock{received: received}
+	if at, err := http.ParseTime(date); err == nil {
+		clock.offset = received.Sub(at.Add(500 * time.Millisecond))
+	}
+	return clock
+}
+
+// listServerAccountsTimed reads a server's accounts and its clock.
+func (s *Service) listServerAccountsTimed(ctx context.Context, c *client, host string) ([]remoteCodexAccount, serverClock, error) {
+	ctx, cancel := context.WithTimeout(ctx, serverAccountListTimeout)
+	defer cancel()
+	resp, err := c.send(ctx, http.MethodGet, remoteAccountsPath, nil, nil)
+	if err != nil {
+		return nil, serverClock{}, sessionAccountFailure(host, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	clock := clockFromDate(resp.Header.Get("Date"), s.now())
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	if err != nil {
+		return nil, serverClock{}, sessionAccountFailure(host, errors.Errorf("read worker host response: %w", err))
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, serverClock{}, sessionAccountFailure(host, remoteErrorFrom(resp.StatusCode, raw))
+	}
+	var result struct {
+		Accounts []remoteCodexAccount `json:"accounts"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, serverClock{}, sessionAccountFailure(host, err)
+	}
+	return result.Accounts, clock, nil
 }
 
 // serverWindowScope is the model a window meters, "" for an account-wide
@@ -430,7 +508,7 @@ func (s *Service) checkServerRestoreAccount(ctx context.Context, c *client, host
 	if err := call.do(ctx, http.MethodGet, remoteSessionAccountsPath(worker.SessionID), nil, nil, &bound); err != nil || bound[provider] == "" {
 		return nil
 	}
-	accounts, err := listServerAccounts(ctx, c, host)
+	accounts, clock, err := s.listServerAccountsTimed(ctx, c, host)
 	if err != nil {
 		return nil
 	}
@@ -439,12 +517,35 @@ func (s *Service) checkServerRestoreAccount(ctx context.Context, c *client, host
 		if a.Provider != provider || a.Kind == domain.AgentAccountKindAPIKey || a.Kind == domain.AgentAccountKindMetered || (!a.SignedIn && a.ID != bound[provider]) {
 			continue
 		}
-		candidates = append(candidates, accountusage.Candidate{ID: a.ID, Name: serverAccountName(a), Default: a.Default, Limits: serverLimits(provider, a.Limits)})
+		candidates = append(candidates, accountusage.Candidate{ID: a.ID, Name: serverAccountName(a), Default: a.Default, Limits: serverLimits(provider, a.Limits, clock)})
 	}
 	if exhausted := accountusage.Check(facts.Harness, model, host, bound[provider], candidates, s.now()); exhausted != nil {
 		return exhausted.Error()
 	}
 	return nil
+}
+
+// serverUsageFailure names the server in a refusal for an account with no
+// usage left that the server raised itself (its own check runs when this
+// computer's could not read the usage): its accounts and alternatives are
+// the server's, so callers must keep the start on that server.
+func serverUsageFailure(host string, err error) error {
+	var api *apierr.Error
+	if !errors.As(err, &api) || api.Code != accountusage.Code {
+		return err
+	}
+	details := make(map[string]any, len(api.Details)+1)
+	for k, v := range api.Details {
+		details[k] = v
+	}
+	if server, _ := details["server"].(string); server == "" {
+		details["server"] = host
+	}
+	message := api.Message
+	if !strings.Contains(message, "server "+host) {
+		message = "On server " + host + ": " + message + " Accounts there are named with --worker-host " + host + " --account <id>."
+	}
+	return apierr.Conflict(api.Code, message, details)
 }
 
 // accountUsedUp reports a refusal for an account with no usage left.

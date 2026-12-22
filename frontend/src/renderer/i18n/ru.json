@@ -1889,6 +1889,8 @@
 	"accountUsage.startOn": "Запустить на {{account}}",
 	"accountUsage.startAnyway": "Всё равно запустить",
 	"accountUsage.cancelled": "Не запущено: у {{account}} не осталось лимита.",
+	"accountUsage.uncheckedTitle": "Лимит на {{server}} не проверен",
+	"accountUsage.uncheckedBody": "Задача запущена на аккаунте по умолчанию на {{server}}: аккаунты не удалось прочитать, поэтому их лимит не проверялся.",
 	"newTask.noReadyAgent": "Нет готового агента. Настройте его в Настройках.",
 	"standalone.workspaceName": "Сессии",
 	"standalone.cloudWorkspaceName": "Сессия в Cloud",

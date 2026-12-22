@@ -1331,11 +1331,13 @@ func (s *Service) Restore(ctx context.Context, id domain.SessionID) (RestoreOutc
 // RestoreWithSettings restores a terminated session on picks, a model and
 // effort in place of the saved ones; empty picks keep them.
 func (s *Service) RestoreWithSettings(ctx context.Context, id domain.SessionID, picks RestoreSettings) (RestoreOutcome, error) {
-	if err := s.prepareRestoreAccount(ctx, id, picks); err != nil {
+	undoAccount, err := s.prepareRestoreAccount(ctx, id, picks)
+	if err != nil {
 		return RestoreOutcome{}, err
 	}
 	res, err := s.manager.RestoreWithSettings(ctx, id, picks)
 	if err != nil {
+		undoAccount()
 		apiErr := s.relaunchAPIError(ctx, id, err, true)
 		s.emitRelaunchFailed(ctx, "restore_session", id, err, apiErr)
 		s.recordRestored(ctx, id, domain.SessionRecord{}, actionStatusForError(err), apiErr)

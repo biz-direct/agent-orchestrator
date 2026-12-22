@@ -97,36 +97,48 @@ func (s *Service) notifyUsedUpStart(ctx context.Context, rec domain.SessionRecor
 
 // prepareRestoreAccount moves a stopped session to the account a restore
 // names, and refuses a restore a person or agent asked for on an account with
-// no usage left, before the agent starts.
-func (s *Service) prepareRestoreAccount(ctx context.Context, id domain.SessionID, picks RestoreSettings) error {
+// no usage left, before the agent starts. undo puts a moved session back on
+// its previous account, for a restore that then fails.
+func (s *Service) prepareRestoreAccount(ctx context.Context, id domain.SessionID, picks RestoreSettings) (undo func(), err error) {
+	undo = func() {}
 	accountID := strings.TrimSpace(picks.AccountID)
-	if accountID == "" && (picks.AccountUsage != domain.AccountUsageGuard || s.accountUsage.Check == nil) {
-		return nil
+	if accountID == "" && picks.AccountUsage == domain.AccountUsageAuto {
+		return undo, nil
 	}
 	rec, found, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return err
+		return undo, err
 	}
 	if !found {
-		return apierr.NotFound("SESSION_NOT_FOUND", "Session not found")
+		return undo, apierr.NotFound("SESSION_NOT_FOUND", "Session not found")
+	}
+	if !rec.IsTerminated {
+		if accountID != "" || picks.AccountUsage == domain.AccountUsageAllow {
+			return undo, apierr.Conflict("SESSION_RESTORE_ACCOUNT_LIVE",
+				"Session "+string(id)+" is running: --account and --allow-exhausted-account apply only when restoring a stopped session. Move a running session to another account with ao account switch.",
+				map[string]any{"sessionId": string(id)})
+		}
+		// Nothing restarts, so there is no account to check.
+		return undo, nil
 	}
 	if accountID != "" {
-		if !rec.IsTerminated {
-			return apierr.Conflict("SESSION_RESTORE_ACCOUNT_LIVE", "The session is running; move it to another account with ao account switch", nil)
-		}
 		if s.accountUsage.Validate == nil || s.accountUsage.Rebind == nil {
-			return apierr.Invalid("SESSION_RESTORE_ACCOUNT_UNSUPPORTED", "This daemon cannot restore a session on another account", nil)
+			return undo, apierr.Invalid("SESSION_RESTORE_ACCOUNT_UNSUPPORTED", "This daemon cannot restore a session on another account", nil)
 		}
 		if err := s.accountUsage.Validate(ctx, rec.Harness, accountID); err != nil {
-			return toSpawnAPIError(err)
+			return undo, toSpawnAPIError(err)
+		}
+	}
+	var bound string
+	if s.accountUsage.SessionAccount != nil {
+		if current, err := s.accountUsage.SessionAccount(ctx, id, rec.Harness); err == nil {
+			bound = current
 		}
 	}
 	if picks.AccountUsage == domain.AccountUsageGuard && s.accountUsage.Check != nil {
 		checked := accountID
-		if checked == "" && s.accountUsage.SessionAccount != nil {
-			if bound, err := s.accountUsage.SessionAccount(ctx, id, rec.Harness); err == nil {
-				checked = bound
-			}
+		if checked == "" {
+			checked = bound
 		}
 		if checked != "" {
 			model := strings.TrimSpace(picks.Model)
@@ -141,19 +153,27 @@ func (s *Service) prepareRestoreAccount(ctx context.Context, id domain.SessionID
 			}
 			exhausted, err := s.accountUsage.Check(ctx, rec.Harness, checked, model, env)
 			if err != nil && ctx.Err() != nil {
-				return ctx.Err()
+				return undo, ctx.Err()
 			}
 			if exhausted != nil {
-				return exhausted.Error()
+				return undo, exhausted.Error()
 			}
 		}
 	}
-	if accountID != "" {
+	if accountID != "" && accountID != bound {
 		if err := s.accountUsage.Rebind(ctx, id, rec.Harness, accountID); err != nil {
-			return toSpawnAPIError(err)
+			return undo, toSpawnAPIError(err)
+		}
+		if bound != "" {
+			undo = func() {
+				back := context.WithoutCancel(ctx)
+				if err := s.accountUsage.Rebind(back, id, rec.Harness, bound); err != nil {
+					s.logAccountUsage(back, "restore failed; could not put the session back on its account", "session", id, "account", bound, "error", err)
+				}
+			}
 		}
 	}
-	return nil
+	return undo, nil
 }
 
 func (s *Service) logAccountUsage(ctx context.Context, msg string, args ...any) {
