@@ -275,7 +275,7 @@ func (s *Service) confirm(ctx context.Context, w domain.LimitWait, rec domain.Se
 	if accountID, err := s.cfg.Accounts.SessionAccountID(ctx, rec.ID, rec.Harness); err == nil && accountID != "" {
 		w.AccountID = accountID
 	}
-	usedUp, reset, known := s.read(ctx, w, rec)
+	usedUp, reset, known := s.read(ctx, rec)
 	switch {
 	case known && usedUp:
 		w.ResetsAt = cmp.Or(reset, w.ResetsAt)
@@ -295,7 +295,7 @@ func (s *Service) confirm(ctx context.Context, w domain.LimitWait, rec domain.Se
 // recheck runs at ResumeAt: the account has room again, another account has
 // room now, or AO waits once more.
 func (s *Service) recheck(ctx context.Context, w domain.LimitWait, rec domain.SessionRecord, facts limitrecovery.Session, p *pass) error {
-	usedUp, reset, known := s.read(ctx, w, rec)
+	usedUp, reset, known := s.read(ctx, rec)
 	now := s.cfg.Clock()
 	if known && usedUp {
 		if moved, err := s.tryMove(ctx, &w, rec, p); err != nil || moved {
@@ -317,7 +317,7 @@ func (s *Service) recheck(ctx context.Context, w domain.LimitWait, rec domain.Se
 }
 
 // read reads the session's account now. known is false when the read failed.
-func (s *Service) read(ctx context.Context, w domain.LimitWait, rec domain.SessionRecord) (usedUp bool, reset *time.Time, known bool) {
+func (s *Service) read(ctx context.Context, rec domain.SessionRecord) (usedUp bool, reset *time.Time, known bool) {
 	_, limits, err := s.cfg.Accounts.SessionLimits(ctx, rec.ID, rec.Harness, true)
 	if err != nil {
 		s.cfg.Logger.Info("usage limit: account not read", "session", rec.ID, "err", err)
