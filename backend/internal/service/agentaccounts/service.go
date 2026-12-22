@@ -109,8 +109,11 @@ type Service struct {
 	logins   map[string]*login
 	// removing holds accounts being removed. No launch resolves to one, so an
 	// agent cannot start on a login AO is about to delete.
-	removing       map[string]bool
-	lastOrg        map[string]seenOrg
+	removing map[string]bool
+	lastOrg  map[string]seenOrg
+	// usedUpRechecks is when routing last re-read an account it found with a
+	// stale used-up reading, so repeated starts do not hammer its CLI.
+	usedUpRechecks map[string]time.Time
 	defaultChanged func(domain.AgentAccountProvider)
 	loginConfirmed func(domain.AgentAccount, time.Time)
 	keyCheck       KeyCheck
@@ -219,7 +222,7 @@ func New(store ports.AgentAccountStore, providers []ports.AgentAccountProviderCL
 	}
 	return &Service{
 		store: store, providers: byProvider, root: filepath.Clean(root), terminals: terminals, log: log,
-		now: func() time.Time { return time.Now().UTC() }, readings: map[string]*reading{}, logins: map[string]*login{}, removing: map[string]bool{}, lastOrg: map[string]seenOrg{},
+		now: func() time.Time { return time.Now().UTC() }, readings: map[string]*reading{}, logins: map[string]*login{}, removing: map[string]bool{}, lastOrg: map[string]seenOrg{}, usedUpRechecks: map[string]time.Time{},
 	}
 }
 
@@ -1310,6 +1313,18 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	return nil
 }
 
+// forgetLimits drops the limits the account's cached reading holds, so it
+// reads as unknown until its next successful read.
+func (s *Service) forgetLimits(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.readings[id]; r != nil && r.limits != nil {
+		forgotten := *r
+		forgotten.limits = nil
+		s.readings[id] = &forgotten
+	}
+}
+
 // ConsumeResetCredit spends one Codex usage-limit reset of the account.
 func (s *Service) ConsumeResetCredit(ctx context.Context, accountID, idempotencyKey string) (domain.CodexResetCreditOutcome, error) {
 	account, err := s.find(ctx, accountID)
@@ -1322,7 +1337,13 @@ func (s *Service) ConsumeResetCredit(ctx context.Context, accountID, idempotency
 	}
 	outcome, err := crediter.ConsumeResetCredit(ctx, account.Home, idempotencyKey)
 	if err == nil {
-		s.read(ctx, account)
+		r := s.read(ctx, account)
+		// The reset emptied the windows the last reading showed used up. If the
+		// read after it failed, that old reading would keep the account out of
+		// routing until its old reset: forget its limits instead.
+		if outcome == domain.CodexResetCreditReset && (r == nil || r.identityErr != "" || r.limitsErr != "") {
+			s.forgetLimits(account.ID)
+		}
 	}
 	return outcome, err
 }

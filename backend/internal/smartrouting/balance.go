@@ -182,6 +182,20 @@ func knownUsedUp(limits *domain.AgentAccountLimits, provider domain.AgentAccount
 	return last
 }
 
+// HasUsedUpWindow reports whether limits show any window, for any model, at
+// 100% used with its reset still after now.
+func HasUsedUpWindow(limits *domain.AgentAccountLimits, now time.Time) bool {
+	if limits == nil {
+		return false
+	}
+	for _, w := range limits.Windows {
+		if w.UsedPercent >= 100 && w.ResetsAt != nil && w.ResetsAt.After(now) {
+			return true
+		}
+	}
+	return false
+}
+
 // earliestReset is the soonest time a used-up candidate has room again, or
 // nil when none reports one or any candidate still has room.
 func earliestReset(candidates []domain.RouteCandidateUsage) *time.Time {
