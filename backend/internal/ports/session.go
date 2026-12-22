@@ -22,8 +22,15 @@ type SpawnConfig struct {
 	// AccountUsage says what a start on an account with no usage left in a
 	// window that applies to its model does. The zero value is for starts
 	// nobody waits on (automations): see domain.AccountUsageAuto.
-	AccountUsage    domain.AccountUsagePolicy
-	WorkerRouting   *WorkerRoutingInput
+	AccountUsage  domain.AccountUsagePolicy
+	WorkerRouting *WorkerRoutingInput
+	// RecordsPipeline is set by a start that records a pipeline for its
+	// worker after the spawn: Pipeline, the request's choice, or when that is
+	// nil the project's default workflow. The caller limit reads both, as a
+	// workflow's stages take the worker's approval mode. Other starts (forks,
+	// automations, issue chains) run no workflow from it.
+	RecordsPipeline bool
+	Pipeline        *domain.PipelineSelection
 	RoutingDecision *domain.RoutePreviewResult
 	OnRoutingPrompt func(domain.SessionRecord, domain.RoutingLogChoice, string)
 	// OnRouteRecorded releases routing admission once the session and account binding are durable.

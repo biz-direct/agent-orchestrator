@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -2811,13 +2812,56 @@ func isRulesFileError(err error) bool {
 	return errors.As(err, &rfe)
 }
 
+// CheckCallerApprovalMode refuses switching session id to the target agent
+// with mode (empty: its current one) when the verified caller may not choose
+// that: a token above the project's mode, or a calling session above its own.
+func (s *Service) CheckCallerApprovalMode(ctx context.Context, id domain.SessionID, target domain.AgentHarness, mode domain.PermissionMode) error {
+	checker, ok := s.manager.(interface {
+		CheckCallerApprovalMode(ctx context.Context, id domain.SessionID, target domain.AgentHarness, mode domain.PermissionMode) error
+	})
+	if !ok {
+		return nil
+	}
+	if err := checker.CheckCallerApprovalMode(ctx, id, target, mode); err != nil {
+		return toSpawnAPIError(err)
+	}
+	return nil
+}
+
+// CheckCallerSpawn refuses a caller with a grant saving work that starts
+// sessions later without it (an automation's runs) when the session it would
+// start is above what the grant may start now: Unreal Agent (bypass only), Codex below
+// accept-edits, or a mode the caller's limit would have to lower, which a run
+// without the caller cannot do.
+func (s *Service) CheckCallerSpawn(ctx context.Context, cfg ports.SpawnConfig) error {
+	if access.CallerFrom(ctx).Grant == nil {
+		return nil
+	}
+	resolver, ok := s.manager.(interface {
+		RemoteSpawnPermission(ctx context.Context, cfg ports.SpawnConfig) (domain.PermissionMode, error)
+	})
+	if !ok {
+		return nil
+	}
+	mode, err := resolver.RemoteSpawnPermission(ctx, cfg)
+	if err != nil {
+		return toSpawnAPIError(err)
+	}
+	if mode != cfg.AgentConfig.Permissions {
+		return toSpawnAPIError(errors.Errorf("%w: its sessions would start above %q, the most this caller may start, and a run cannot lower them",
+			sessionmanager.ErrSpawnPermissionExceedsPolicy, mode))
+	}
+	return nil
+}
+
 // RemoteSpawnPermission is the approval mode a worker placed on a worker host
-// takes from its parent session here, refusing one above the parent's ceiling.
+// takes from its parent session here, refusing one above the parent's ceiling
+// or above what the verified caller may choose, with or without a parent.
 func (s *Service) RemoteSpawnPermission(ctx context.Context, cfg ports.SpawnConfig) (domain.PermissionMode, error) {
 	resolver, ok := s.manager.(interface {
 		RemoteSpawnPermission(ctx context.Context, cfg ports.SpawnConfig) (domain.PermissionMode, error)
 	})
-	if !ok || cfg.ParentSessionID == "" {
+	if !ok {
 		return cfg.AgentConfig.Permissions, nil
 	}
 	mode, err := resolver.RemoteSpawnPermission(ctx, cfg)

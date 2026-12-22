@@ -67,8 +67,11 @@ type QueuedStart struct {
 	// ClientRequestHash fingerprints the asking request: the same id with
 	// another request is refused, as a spawn's replay refuses it.
 	ClientRequestHash string `json:"clientRequestHash,omitempty"`
-	// CallerSessionID is the session that made the request, which routing
-	// reads as the caller when the start is made.
+	// CallerSessionID is the session that made the request. The start is
+	// made as that caller, so routing reads it and the spawn holds the
+	// session's approval mode to the same limit as the request it replays.
+	// Empty means the person at the desktop or a full-trust device; a caller
+	// with a grant may not queue a start.
 	CallerSessionID SessionID        `json:"callerSessionId,omitempty"`
 	ParentSessionID SessionID        `json:"parentSessionId,omitempty"`
 	IssueID         IssueID          `json:"issueId,omitempty"`

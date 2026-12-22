@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
@@ -416,7 +417,23 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		if err := in.Config.Validate(); err != nil {
 			return Project{}, invalidConfigError(err)
 		}
+		if err := CheckCallerProjectConfig(ctx, in.Config); err != nil {
+			return Project{}, err
+		}
 		projectConfig = *in.Config
+	}
+	// An archived project added again by a caller whose grant is below manage
+	// keeps the settings it had (anyone else's add replaces them); the request
+	// may repeat them but not change them.
+	if access.BelowLevel(ctx, access.LevelManage) {
+		if prior, known, err := m.store.GetProject(ctx, string(id)); err != nil {
+			return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+		} else if known && !prior.ArchivedAt.IsZero() {
+			if err := checkGrantReAdd(ctx, in.Config, prior.Config); err != nil {
+				return Project{}, err
+			}
+			projectConfig = prior.Config
+		}
 	}
 	// Two project IDs that share their first 12 characters (orch-setup-test,
 	// orch-setup-test2) would otherwise display the same derived prefix. Only a

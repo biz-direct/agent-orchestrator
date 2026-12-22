@@ -625,3 +625,18 @@ func containsPair(argv []string, flag, value string) bool {
 	}
 	return false
 }
+
+// The mode a review request names never reaches the reviewer: it always
+// starts in AO's default mode.
+func TestReviewCommandIgnoresARequestedApprovalMode(t *testing.T) {
+	agent := &captureAgent{}
+	r := &Reviewer{agent: agent}
+	inv := ports.ReviewInvocation{ReviewerID: "review-w1", WorkspacePath: "/ws/w1", Prompt: "review it"}
+	inv.Config.Permissions = ports.PermissionModeBypassPermissions
+	if _, err := r.ReviewCommand(context.Background(), inv); err != nil {
+		t.Fatalf("ReviewCommand: %v", err)
+	}
+	if agent.got.Permissions != ports.PermissionModeDefault {
+		t.Fatalf("reviewer started in %q, want AO's default mode", agent.got.Permissions)
+	}
+}

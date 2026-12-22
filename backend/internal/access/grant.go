@@ -50,6 +50,19 @@ func NewGrant(level string, projects []string, expiresAt time.Time) (Grant, erro
 	return grant, nil
 }
 
+// Reaches reports whether the grant holds level or a wider one.
+func (g Grant) Reaches(level string) bool {
+	need := slices.Index(levels, level)
+	return need >= 0 && slices.Index(levels, g.Level) >= need
+}
+
+// BelowLevel reports whether ctx's caller holds a grant narrower than level.
+// The person at the desktop, full-trust devices and sessions hold no grant.
+func BelowLevel(ctx context.Context, level string) bool {
+	grant := CallerFrom(ctx).Grant
+	return grant != nil && !grant.Reaches(level)
+}
+
 // Refusal is why a grant does not allow a call.
 type Refusal struct {
 	Action  string `json:"action,omitempty"`

@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -343,5 +344,49 @@ func TestProviderSwitchRefusesAChoiceTheTargetCannotTake(t *testing.T) {
 		if status != tc.status || !bytes.Contains([]byte(body), []byte(tc.want)) || (svc.switchRequest.TargetHarness != "") != (tc.status == http.StatusOK) {
 			t.Fatalf("%s: %d %s called=%v", tc.body, status, body, svc.switchRequest.TargetHarness != "")
 		}
+	}
+}
+
+// refusingApprovalLimit refuses every named mode above auto.
+type refusingApprovalLimit struct{ asked []domain.PermissionMode }
+
+func (l *refusingApprovalLimit) CheckCallerApprovalMode(_ context.Context, _ domain.SessionID, _ domain.AgentHarness, mode domain.PermissionMode) error {
+	l.asked = append(l.asked, mode)
+	if mode == domain.PermissionModeBypassPermissions {
+		return apierr.Invalid("SPAWN_PERMISSION_EXCEEDS_POLICY", "bypass-permissions is above auto, the limit for an access grant", nil)
+	}
+	return nil
+}
+
+// A switch to a mode the caller may not choose is refused before anything
+// stops; one that keeps the session's mode is checked as well.
+func TestProviderSwitchHoldsTheModeToTheCallersLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		body     string
+		status   int
+		switched bool
+	}{
+		{name: "above the limit", body: `{"targetHarness":"codex","permissionMode":"bypass-permissions"}`, status: http.StatusBadRequest},
+		{name: "within it", body: `{"targetHarness":"codex","permissionMode":"auto"}`, status: http.StatusOK, switched: true},
+		{name: "keeping the mode", body: `{"targetHarness":"codex"}`, status: http.StatusOK, switched: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &fakeConversationService{}
+			limit := &refusingApprovalLimit{}
+			r := chi.NewRouter()
+			(&controllers.ConversationsController{Svc: svc, ApprovalLimit: limit}).Register(r)
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sessions/p1-1/provider-switch", bytes.NewBufferString(tc.body)))
+			if rec.Code != tc.status || (svc.switchRequest.TargetHarness != "") != tc.switched {
+				t.Fatalf("status = %d %s, switched %+v", rec.Code, rec.Body, svc.switchRequest)
+			}
+			if tc.status == http.StatusBadRequest && !bytes.Contains(rec.Body.Bytes(), []byte("SPAWN_PERMISSION_EXCEEDS_POLICY")) {
+				t.Fatalf("body = %s", rec.Body)
+			}
+			if len(limit.asked) != 1 {
+				t.Fatalf("checked %d times, want once", len(limit.asked))
+			}
+		})
 	}
 }

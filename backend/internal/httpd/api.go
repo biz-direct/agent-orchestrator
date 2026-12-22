@@ -369,7 +369,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		bots:          &controllers.BotsController{Svc: deps.Bots},
 		botFolders:    &controllers.BotFoldersController{Svc: deps.BotFolders},
 		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors},
-		conversations: &controllers.ConversationsController{Svc: deps.Conversations, RemoteHistory: remoteHistory, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents},
+		conversations: &controllers.ConversationsController{Svc: deps.Conversations, RemoteHistory: remoteHistory, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents, ApprovalLimit: callerApprovalLimit(deps.Sessions)},
 		settings:      &controllers.SettingsController{Svc: deps.Settings},
 		prompts:       &controllers.PromptsController{Svc: deps.Prompts},
 		access:        &controllers.AccessController{Registry: deps.Access},
@@ -761,6 +761,13 @@ func agentBrowserURL(raw string) *url.URL {
 func userMessageRecorder(sessions any) controllers.UserMessageRecorder {
 	recorder, _ := sessions.(controllers.UserMessageRecorder)
 	return recorder
+}
+
+// callerApprovalLimit is the session service's check of a caller's approval
+// mode, when it has one.
+func callerApprovalLimit(sessions any) controllers.CallerApprovalLimit {
+	limit, _ := sessions.(controllers.CallerApprovalLimit)
+	return limit
 }
 
 // deviceCommandBudget covers the device provider's own limits: two minutes for

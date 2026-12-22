@@ -70,6 +70,26 @@ func New(deps Deps) *Service {
 	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, logger: deps.Logger, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1)}
 }
 
+// callerSpawnLimit is the session service's check of the sessions ctx's caller
+// may start.
+type callerSpawnLimit interface {
+	CheckCallerSpawn(context.Context, ports.SpawnConfig) error
+}
+
+// checkCallerRuns refuses saving or running a definition whose runs would
+// start a session above what ctx's caller may start: the scheduler starts
+// them later with no caller, so the limit applies here.
+func (s *Service) checkCallerRuns(ctx context.Context, rec domain.Automation) error {
+	limit, ok := s.spawner.(callerSpawnLimit)
+	if !ok {
+		return nil
+	}
+	return limit.CheckCallerSpawn(ctx, ports.SpawnConfig{
+		ProjectID: rec.ProjectID, Kind: rec.Kind, Harness: rec.Harness,
+		AgentConfig: ports.AgentConfig{Model: rec.Model, Mode: rec.Mode, Effort: rec.Effort},
+	})
+}
+
 // CreateInput is the validated user intent for one recurring definition.
 type CreateInput struct {
 	ProjectID   domain.ProjectID
@@ -225,6 +245,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		HookFilters:         input.HookFilters,
 		HookDedupeKey:       input.HookDedupeKey,
 		ContinueSession:     input.ContinueSession != nil && *input.ContinueSession,
+	}
+	if err := s.checkCallerRuns(ctx, rec); err != nil {
+		return domain.Automation{}, err
 	}
 	created, err := s.store.CreateAutomation(ctx, rec)
 	if err != nil {
@@ -446,6 +469,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		}
 	}
 	rec.UpdatedAt = now
+	if err := s.checkCallerRuns(ctx, rec); err != nil {
+		return domain.Automation{}, err
+	}
 	ok, err := s.store.UpdateAutomation(ctx, rec)
 	if err != nil {
 		return domain.Automation{}, apierr.Internal("AUTOMATION_UPDATE_FAILED", "Failed to update automation")
@@ -521,6 +547,9 @@ func (s *Service) RunNow(ctx context.Context, id domain.AutomationID) (domain.Au
 		if !found || !project.ArchivedAt.IsZero() {
 			return domain.AutomationRun{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 		}
+	}
+	if err := s.checkCallerRuns(ctx, rec); err != nil {
+		return domain.AutomationRun{}, err
 	}
 	if rec.Trigger == domain.AutomationTriggerCall {
 		return domain.AutomationRun{}, apierr.Invalid("AUTOMATION_RUN_NOW_UNSUPPORTED", "An automation that runs when called fills its prompt from each call, so it cannot be run now", nil)

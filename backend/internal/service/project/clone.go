@@ -189,6 +189,10 @@ func removeEmptyDir(path string) {
 }
 
 func (m *Service) prepareClone(ctx context.Context, in CloneInput, onProgress func(CloneProgress)) (ClonePreparationResult, error) {
+	// Refused before anything is downloaded; Add checks it again.
+	if err := CheckCallerProjectConfig(ctx, in.Config); err != nil {
+		return ClonePreparationResult{}, err
+	}
 	remoteURL := normalizeCloneURL(in.RemoteURL)
 	repositoryName, err := cloneRepositoryName(remoteURL)
 	if err != nil {
