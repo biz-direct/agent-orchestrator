@@ -184,8 +184,9 @@ func TestSavedReviewerRoutingQuotaUsesTheDeviceLogin(t *testing.T) {
 	}, func(ctx context.Context, harness domain.AgentHarness) (*domain.AgentAccountLimits, string) {
 		return svc.SavedReviewerRoutingQuota(ctx, harness, nil, dataDir)
 	}, now, func(domain.ReviewerHarness) string { return "" })
-	if decision.Candidate == nil || decision.Candidate.Harness != domain.HarnessCodex || !strings.Contains(decision.Detail, "subscription quota is unknown") {
-		t.Fatalf("primary reviewer with a stale subscription reading = %+v", decision)
+	// A window last read at 100% stays used up until its reset, however old.
+	if decision.Candidate != nil || !strings.Contains(decision.Detail, "exhausted") {
+		t.Fatalf("primary reviewer with a stale used-up reading = %+v", decision)
 	}
 	if len(decision.LogCandidates) != 1 || decision.LogCandidates[0].Freshness != "stale" ||
 		len(decision.LogCandidates[0].Windows) != 1 || decision.LogCandidates[0].Windows[0].UsedPercent == nil ||
@@ -200,5 +201,31 @@ func TestSavedReviewerRoutingQuotaUsesTheDeviceLogin(t *testing.T) {
 	svc.readings[deviceID] = observe(1, true)
 	if limits, why := svc.SavedReviewerRoutingQuota(t.Context(), domain.HarnessCodex, map[string]string{"OPENAI_API_KEY": "test-key"}, dataDir); limits != nil || why == "" || strings.Contains(why, "test-key") {
 		t.Fatalf("project credential override accepted or disclosed: %+v, %q", limits, why)
+	}
+}
+
+func TestRoutingLimitSnapshotKeepsTheLastLimitsOfAFailedCheckAsStale(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(time.Hour)
+	last := &domain.AgentAccountLimits{FetchedAt: now.Add(-time.Minute), Windows: []domain.AgentAccountLimitWindow{{UsedPercent: 100, ResetsAt: &reset}}}
+	signedIn := domain.AgentAccountIdentityCheck{LoggedIn: true, SignedIn: true}
+	for _, tc := range []struct {
+		name  string
+		r     *reading
+		stale bool
+		kept  bool
+	}{
+		{"fresh good check", &reading{at: now, identity: signedIn, limits: last}, false, true},
+		{"limits check failed", &reading{at: now, identity: signedIn, limits: last, limitsErr: "timed out"}, true, true},
+		{"identity check failed", &reading{at: now, identity: signedIn, limits: last, identityErr: "timed out"}, true, true},
+		{"wrong login", &reading{at: now, identity: signedIn, limits: last, mismatch: true}, false, false},
+		{"signed out", &reading{at: now, identity: domain.AgentAccountIdentityCheck{LoggedIn: true}, limits: last}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := routingLimitSnapshot(tc.r, "a1", now)
+			if got == nil || got.RoutingAccountID != "a1" || (len(got.Windows) == 1) != tc.kept || tc.kept && got.RoutingStale != tc.stale {
+				t.Fatalf("snapshot = %+v", got)
+			}
+		})
 	}
 }

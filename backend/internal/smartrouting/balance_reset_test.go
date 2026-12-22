@@ -146,6 +146,36 @@ func TestBalanceUsageUsedUpNamesTheWindowThatResetsLast(t *testing.T) {
 	}
 }
 
+func TestBalanceUsageKeepsAKnownUsedUpWindowUsedUp(t *testing.T) {
+	codex := Choice{Harness: domain.HarnessCodex, Model: "sol"}
+	old := resetTestNow.Add(-domain.AgentAccountReadingTTL - time.Minute)
+	reading := func(at time.Time, routingStale bool, windows ...domain.AgentAccountLimitWindow) *domain.AgentAccountLimits {
+		return &domain.AgentAccountLimits{FetchedAt: at, RoutingStale: routingStale, Windows: windows}
+	}
+	for _, tc := range []struct {
+		name   string
+		limits *domain.AgentAccountLimits
+		weight float64
+		window string
+	}{
+		{"stale 100% stays used up", reading(old, false, window(40, time.Hour, fiveHours), window(100, 30*time.Hour, oneWeek)), 0, "weekly window"},
+		{"failed refresh keeps 100% used up", reading(resetTestNow, true, window(100, time.Hour, fiveHours)), 0, "session (5h) window"},
+		{"stale window with room is unknown", reading(old, false, window(90, time.Hour, fiveHours)), 0.5, ""},
+		{"stale 100% whose reset passed is unknown", reading(old, false, window(100, -time.Minute, fiveHours)), 0.5, ""},
+		{"stale 100% for another model is unknown", reading(old, false, domain.AgentAccountLimitWindow{UsedPercent: 100, ResetsAt: ptrTime(resetTestNow.Add(time.Hour)), Scope: "spark"}), 0.5, ""},
+		{"reading from the future is unknown", reading(resetTestNow.Add(time.Minute), false, window(100, time.Hour, fiveHours)), 0.5, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := balanceUsage(codex, RoutingAccount{Limits: tc.limits}, resetTestNow)
+			if !near(got.Weight, tc.weight) || got.Window != tc.window {
+				t.Fatalf("usage = %+v, want weight %v window %q", got, tc.weight, tc.window)
+			}
+		})
+	}
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }
+
 func TestCompareUsagePutsReserveLast(t *testing.T) {
 	usages := []domain.RouteCandidateUsage{
 		{RoutePreviewCandidate: PreviewCandidate{AccountID: "reserve"}, Weight: 1.6, Reserve: true},

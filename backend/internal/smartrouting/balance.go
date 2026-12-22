@@ -165,6 +165,23 @@ func balanceChoices(ctx context.Context, out PreviewResult, choices []Choice, hi
 	return out, nil
 }
 
+// knownUsedUp is the window that applies to model which limits read at 100%
+// used and whose reset is still after now, the one that resets last; nil when
+// there is none. A known 0% left stays 0% however old the reading is.
+func knownUsedUp(limits *domain.AgentAccountLimits, provider domain.AgentAccountProvider, model string, now time.Time) *domain.AgentAccountLimitWindow {
+	var last *domain.AgentAccountLimitWindow
+	for i := range limits.Windows {
+		w := &limits.Windows[i]
+		if w.UsedPercent < 100 || w.ResetsAt == nil || !w.ResetsAt.After(now) || !w.AppliesToModel(provider, model) {
+			continue
+		}
+		if last == nil || w.ResetsAt.After(*last.ResetsAt) {
+			last = w
+		}
+	}
+	return last
+}
+
 // earliestReset is the soonest time a used-up candidate has room again, or
 // nil when none reports one or any candidate still has room.
 func earliestReset(candidates []domain.RouteCandidateUsage) *time.Time {
@@ -242,7 +259,16 @@ func balanceUsage(choice Choice, account RoutingAccount, now time.Time) domain.R
 	}
 	provider, _ := domain.AgentAccountProviderFor(choice.Harness)
 	limits := account.Limits
-	if limits == nil || limits.RoutingStale || limits.FetchedAt.IsZero() || limits.FetchedAt.After(now) || now.Sub(limits.FetchedAt) > domain.AgentAccountReadingTTL {
+	if limits == nil || limits.FetchedAt.IsZero() || limits.FetchedAt.After(now) {
+		return usage
+	}
+	if limits.RoutingStale || now.Sub(limits.FetchedAt) > domain.AgentAccountReadingTTL {
+		// A stale reading proves nothing about room, but a window it showed
+		// used up stays used up until its reset.
+		if window := knownUsedUp(limits, provider, choice.Model, now); window != nil {
+			remaining := 0.0
+			usage.Window, usage.ResetsAt, usage.RemainingPercent, usage.Weight = quotaWindowName(*window), window.ResetsAt, &remaining, 0
+		}
 		return usage
 	}
 	// usedUp is the used-up window that resets last: the account has no room

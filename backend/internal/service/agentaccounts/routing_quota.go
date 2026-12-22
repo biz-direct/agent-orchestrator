@@ -103,13 +103,16 @@ func (s *Service) SavedReviewerRoutingQuota(ctx context.Context, harness domain.
 }
 
 func routingLimitSnapshot(r *reading, accountID string, now time.Time) *domain.AgentAccountLimits {
-	if r == nil || r.mismatch || r.identityErr != "" || !r.identity.SignedIn || r.limitsErr != "" || r.limits == nil ||
+	if r == nil || r.mismatch || !r.identity.SignedIn || r.limits == nil ||
 		r.at.IsZero() || r.at.After(now) || r.limits.FetchedAt.IsZero() || r.limits.FetchedAt.After(now) {
 		return &domain.AgentAccountLimits{RoutingAccountID: accountID}
 	}
 	limits := *r.limits
 	limits.RoutingAccountID = accountID
-	limits.RoutingStale = !freshRoutingReading(r.at, now) || !freshRoutingReading(limits.FetchedAt, now)
+	// A failed check keeps the last good limits. Routing reads them as stale:
+	// they show no room, only a window that stays used up until its reset.
+	limits.RoutingStale = r.identityErr != "" || r.limitsErr != "" ||
+		!freshRoutingReading(r.at, now) || !freshRoutingReading(limits.FetchedAt, now)
 	return &limits
 }
 
