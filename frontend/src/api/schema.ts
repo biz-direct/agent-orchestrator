@@ -3832,6 +3832,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queued-starts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List worker starts waiting for an account with room, and ended ones not yet dismissed */
+        get: operations["listQueuedStarts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queued-starts/{queuedStartId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Dismiss a queued start that has ended */
+        delete: operations["dismissQueuedStart"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queued-starts/{queuedStartId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a queued start that has not begun */
+        post: operations["cancelQueuedStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/remote-computer-use/agent-tools": {
         parameters: {
             query?: never;
@@ -11546,6 +11597,7 @@ export interface components {
             model?: string;
             pipeline?: components["schemas"]["PipelineSelection"];
             projectId: string;
+            queueUntilReset?: boolean;
             suggestedCategory?: string;
             taskPreparation?: string;
             workerHost?: string;
@@ -11556,6 +11608,7 @@ export interface components {
             orchestratorId?: string;
             pipeline?: components["schemas"]["PipelineIntentView"];
             placement?: components["schemas"]["SpawnPlacement"];
+            queuedStart?: components["schemas"]["QueuedStart"];
             routingDecision?: components["schemas"]["RoutePreviewResult"];
             workerId: string;
         };
@@ -12421,7 +12474,7 @@ export interface components {
             target: components["schemas"]["NotificationTarget"];
             title: string;
             /** @enum {string} */
-            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "browser_approval" | "account_usage_exhausted" | "usage_limit_stopped";
+            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "browser_approval" | "account_usage_exhausted" | "usage_limit_stopped" | "queued_start_started" | "queued_start_failed";
         };
         NotificationTarget: {
             /** @enum {string} */
@@ -13187,6 +13240,40 @@ export interface components {
             key?: string;
             /** @description https URL, or http to this computer, that receives one POST per new notification. */
             url: string;
+        };
+        QueuedStart: {
+            category?: string;
+            clientRequestId?: string;
+            /** Format: date-time */
+            createdAt: string;
+            displayName?: string;
+            /** Format: date-time */
+            expiresAt: string;
+            files?: boolean;
+            id: string;
+            issueId?: string;
+            kind: string;
+            /** Format: date-time */
+            nextCheckAt: string;
+            parentEnded?: boolean;
+            parentSessionId?: string;
+            projectId: string;
+            reason?: string;
+            /** Format: date-time */
+            resetsAt?: null | string;
+            sessionId?: string;
+            startTries?: number;
+            state: string;
+            trackerProvider?: string;
+            /** Format: date-time */
+            updatedAt: string;
+            uploads?: string[];
+        };
+        QueuedStartResponse: {
+            queuedStart: components["schemas"]["QueuedStart"];
+        };
+        QueuedStartsResponse: {
+            queuedStarts: components["schemas"]["QueuedStart"][];
         };
         RecordAgentSignInResponse: {
             releasedKey?: string;
@@ -14814,6 +14901,7 @@ export interface components {
             pipeline?: components["schemas"]["PipelineSelection"];
             projectId?: string;
             prompt?: string;
+            queueUntilReset?: boolean;
             /** @enum {string} */
             requestedOutput?: "artifact" | "onboarding";
             suggestedCategory?: string;
@@ -29862,6 +29950,190 @@ export interface operations {
             };
         };
     };
+    listQueuedStarts: {
+        parameters: {
+            query?: {
+                /** @description Project id filter. */
+                projectId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueuedStartsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    dismissQueuedStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Queued start identifier. */
+                queuedStartId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelQueuedStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Queued start identifier. */
+                queuedStartId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueuedStartResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listRemoteComputerUseAgentTools: {
         parameters: {
             query?: never;
@@ -31468,6 +31740,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpawnSessionResponse"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueuedStartResponse"];
                 };
             };
             /** @description Bad Request */

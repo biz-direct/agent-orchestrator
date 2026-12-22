@@ -84,17 +84,13 @@ func queuedStartNotifier(notifications notificationSink, log *slog.Logger) func(
 		return nil
 	}
 	return func(ctx context.Context, o queuedstartsvc.Outcome) {
-		intent, ok := queuedStartIntent(o, time.Now().UTC())
-		if !ok {
-			return
-		}
-		if err := notifications.Notify(ctx, intent); err != nil && log != nil {
+		if err := notifications.Notify(ctx, queuedStartIntent(o, time.Now().UTC())); err != nil && log != nil {
 			log.Warn("queued start: notification failed", "id", o.Start.ID, "error", err)
 		}
 	}
 }
 
-func queuedStartIntent(o queuedstartsvc.Outcome, now time.Time) (ports.NotificationIntent, bool) {
+func queuedStartIntent(o queuedstartsvc.Outcome, now time.Time) ports.NotificationIntent {
 	q := o.Start
 	if q.State == domain.QueuedStartStarted {
 		reason := ""
@@ -109,7 +105,7 @@ func queuedStartIntent(o queuedstartsvc.Outcome, now time.Time) (ports.Notificat
 			Type: domain.NotificationQueuedStartStarted, SessionID: session, ProjectID: q.ProjectID, CreatedAt: now,
 			SessionDisplayName: o.Session.DisplayName, SourceKey: queuedStartSourcePrefix + q.ID + ":started",
 			QueuedStartName: q.DisplayName, QueuedStartReason: reason,
-		}, true
+		}
 	}
 	// One that failed, expired or no longer made sense is always told: on
 	// the session that asked for it, or on none (in the project) when no
@@ -121,5 +117,5 @@ func queuedStartIntent(o queuedstartsvc.Outcome, now time.Time) (ports.Notificat
 	return ports.NotificationIntent{
 		Type: domain.NotificationQueuedStartFailed, SessionID: q.ParentSessionID, ProjectID: project, CreatedAt: now,
 		SourceKey: queuedStartSourcePrefix + q.ID + ":ended", QueuedStartName: q.DisplayName, QueuedStartReason: q.Reason,
-	}, true
+	}
 }

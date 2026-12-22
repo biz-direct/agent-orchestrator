@@ -8,6 +8,7 @@ import { seedOpeningLocalEcho } from "../../hooks/useConversation";
 import { workspaceQueryKey, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { buildRankedAgentOptions, DEFAULT_AGENT_PRIORITY_RANK, isReadyAgent } from "../../lib/agent-select-options";
 import { apiClient, apiErrorCode } from "../../lib/api-client";
+import { startedSession } from "../../lib/started-session";
 import { writeChatComposerText } from "../../lib/chat-drafts";
 import { closeIntroChat, getIntroChat, INTRO_CHAT_DRAFT_ID as DRAFT_ID, INTRO_CHAT_DRAFT_SCOPE as DRAFT_SCOPE, noteIntroChatMounted, setIntroChatHighlightHandler, updateIntroChat, useIntroChat } from "../../lib/intro-chat";
 import { typedLengthBucket } from "../../lib/onboarding-telemetry-schema";
@@ -138,7 +139,7 @@ export function IntroChat() {
 					...(agent ? { harness: agent as Harness } : {}),
 				},
 			});
-			sessionId = data?.session.id;
+			sessionId = startedSession(data)?.id;
 			if (error || !sessionId) errorCode = apiErrorCode(error) ?? "SPAWN_FAILED";
 			// The daemon answered: the next send is a new request.
 			updateIntroChat({ pendingStart: undefined });

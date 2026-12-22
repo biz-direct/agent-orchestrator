@@ -393,9 +393,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			if res.QueuedStart != nil && strings.TrimSpace(res.Session.ID) == "" {
 				if opts.json {
-					return writeJSON(out, res)
+					return writeJSON(cmd.OutOrStdout(), res)
 				}
-				_, err := fmt.Fprintln(out, queuedStartLine(*res.QueuedStart))
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), queuedStartLine(*res.QueuedStart))
 				return err
 			}
 			if strings.TrimSpace(res.Session.ID) == "" {

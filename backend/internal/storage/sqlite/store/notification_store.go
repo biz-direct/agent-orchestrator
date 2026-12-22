@@ -30,7 +30,7 @@ func (s *Store) CreateNotification(ctx context.Context, rec domain.NotificationR
 	}
 	row, err := s.qw.CreateNotification(ctx, gen.CreateNotificationParams{
 		ID:        rec.ID,
-		SessionID: optionalSessionID(rec.SessionID),
+		SessionID: notificationSessionID(rec.SessionID),
 		ProjectID: optionalProjectID(rec.ProjectID),
 		PRURL:     rec.PRURL,
 		Type:      rec.Type,
@@ -140,14 +140,14 @@ func (s *Store) ResolveSessionNotifications(
 		var err error
 		rows, err = q.ResolveSessionNotificationsByType(ctx, gen.ResolveSessionNotificationsByTypeParams{
 			ResolvedAt: nullTime(at),
-			SessionID:  optionalSessionID(id),
+			SessionID:  notificationSessionID(id),
 			Type:       typ,
 		})
 		if err != nil {
 			return err
 		}
 		_, err = q.DeleteDismissedSessionNotificationsByType(ctx, gen.DeleteDismissedSessionNotificationsByTypeParams{
-			SessionID: optionalSessionID(id),
+			SessionID: notificationSessionID(id),
 			Type:      typ,
 		})
 		return err
@@ -397,7 +397,7 @@ func (s *Store) DeleteNotification(ctx context.Context, id string) (domain.Notif
 
 func (s *Store) getOpenNotificationByDedupe(ctx context.Context, rec domain.NotificationRecord) (domain.NotificationRecord, bool, error) {
 	row, err := s.qw.GetOpenNotificationByDedupe(ctx, gen.GetOpenNotificationByDedupeParams{
-		SessionID: optionalSessionID(rec.SessionID),
+		SessionID: notificationSessionID(rec.SessionID),
 		Type:      rec.Type,
 		PRURL:     rec.PRURL,
 	})
@@ -410,10 +410,10 @@ func (s *Store) getOpenNotificationByDedupe(ctx context.Context, rec domain.Noti
 	return notificationFromGen(row), true, nil
 }
 
-// optionalSessionID stores a notification that belongs to no session (a
+// notificationSessionID stores a notification that belongs to no session (a
 // queued start nobody's session asked for) as NULL, which the foreign key
 // to sessions allows.
-func optionalSessionID(id domain.SessionID) *domain.SessionID {
+func notificationSessionID(id domain.SessionID) *domain.SessionID {
 	if id == "" {
 		return nil
 	}

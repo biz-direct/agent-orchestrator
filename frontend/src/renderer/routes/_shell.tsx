@@ -77,6 +77,7 @@ import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, hasTrustedApiBaseUrl } from "../lib/api-client";
+import { startedSession } from "../lib/started-session";
 import { cachedCloudBillingMode } from "../lib/cloud-offering";
 import { resolveCssColorToHex } from "../lib/css-color";
 import { refreshDaemonStatus } from "../lib/daemon-status";
@@ -886,7 +887,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					async: true,
 				},
 			});
-			if (spawnError || !spawnData?.session?.id) {
+			const spawned = startedSession(spawnData);
+			if (spawnError || !spawned?.id) {
 				const message = spawnError
 					? apiErrorMessage(spawnError, `Failed to spawn orchestrator (${spawnResponse.status})`)
 					: `Failed to spawn orchestrator (${spawnResponse.status})`;
@@ -896,12 +898,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				project_id: workspace.id,
 				source,
 			});
-			const sessionId = spawnData.session.id;
+			const sessionId = spawned.id;
 			// Publish before navigating so Chat does not wait for a list refresh.
 			await queryClient.cancelQueries({ queryKey: workspaceQueryKey });
 			queryClient.setQueryData<WorkspaceSummary[]>(workspaceQueryKey, (current = []) =>
 				current.map((item) => item.id === workspace.id
-					? { ...item, sessions: [toWorkspaceSession(spawnData.session, { id: workspace.id, name: workspace.name }), ...item.sessions.filter((session) => session.id !== sessionId)] }
+					? { ...item, sessions: [toWorkspaceSession(spawned, { id: workspace.id, name: workspace.name }), ...item.sessions.filter((session) => session.id !== sessionId)] }
 					: item),
 			);
 			// Follow the new orchestrator only if the user is still waiting on

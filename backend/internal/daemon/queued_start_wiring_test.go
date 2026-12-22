@@ -51,10 +51,7 @@ func TestQueuedStartIntentNotifiesEveryOutcome(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			intent, ok := queuedStartIntent(queuedstartsvc.Outcome{Start: tc.start, Session: tc.session}, now)
-			if !ok {
-				t.Fatal("no notification")
-			}
+			intent := queuedStartIntent(queuedstartsvc.Outcome{Start: tc.start, Session: tc.session}, now)
 			if intent.Type != tc.typ || intent.SessionID != tc.on || intent.ProjectID != tc.project || intent.QueuedStartReason != tc.reason {
 				t.Fatalf("intent = %+v", intent)
 			}

@@ -891,6 +891,31 @@ describe("NotificationCenter", () => {
 		expect(icon?.parentElement).toHaveClass("text-warning");
 	});
 
+	it("shows a failed queued start with no session and opens nothing when clicked", async () => {
+		const failed: NotificationDTO = {
+			...allNotifications[1],
+			id: "ntf_qs",
+			sessionId: "",
+			prUrl: "",
+			type: "queued_start_failed",
+			title: "Queued task not started",
+			body: "\"fix it\" waited for an account with room and was not started.",
+			target: { kind: "session", sessionId: "" },
+		};
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
+			...notificationQueryResult(status),
+			data: { pageParams: [""], pages: [{ notifications: [failed], unreadCount: 1, unresolvedCount: 0 }] },
+		}));
+		renderNotificationCenter();
+		await clickOpen();
+
+		const row = rowOf("\"fix it\" waited for an account with room and was not started.");
+		expect(row.querySelector(".icon-circle-alert")?.parentElement).toHaveClass("text-warning");
+		await userEvent.click(screen.getByText("\"fix it\" waited for an account with room and was not started."));
+		expect(navigateMock).not.toHaveBeenCalled();
+		expect(restoreSessionMock).not.toHaveBeenCalled();
+	});
+
 	it("opens the session with the keyboard from a focused row", async () => {
 		renderNotificationCenter();
 		await clickOpen();

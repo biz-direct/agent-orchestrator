@@ -124,7 +124,14 @@ export function notificationTarget(n: { type: string; sessionId?: string; hostId
 		const approval = n.approvalId ? `&approval=${encodeURIComponent(n.approvalId)}` : "";
 		return `/preview/${encodeURIComponent(sessionId)}?hostId=${hostId}${approval}`;
 	}
+	// A queued start opens the session it made or the one that asked for it;
+	// one with neither has nowhere to go but the board.
+	if (isQueuedStart(n.type)) return sessionId ? `/session/${encodeURIComponent(sessionId)}?hostId=${hostId}` : "/";
 	return n.type === "needs_input" && sessionId ? `/session/${encodeURIComponent(sessionId)}?hostId=${hostId}` : `/prs?hostId=${hostId}`;
+}
+
+function isQueuedStart(type: string): boolean {
+	return type === "queued_start_started" || type === "queued_start_failed";
 }
 
 /** Compact "3m" / "4h" / "2d" stamp. Returns "" for an unparseable timestamp. */
@@ -175,7 +182,7 @@ export function notificationAction(
 			: { kind: "prs" };
 	}
 	// No session to open: a PR outcome still has somewhere useful to go.
-	if (!sessionId) return n.type === "needs_input" ? { kind: "none" } : { kind: "prs" };
+	if (!sessionId) return n.type === "needs_input" || isQueuedStart(n.type) ? { kind: "none" } : { kind: "prs" };
 	// The board has not loaded yet, so whether it is terminated is unknown.
 	// Guessing "open" would land on a screen that cannot resolve the session.
 	if (!state.sessionsReady) return { kind: "none" };

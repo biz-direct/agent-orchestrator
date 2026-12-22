@@ -16,6 +16,7 @@ import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
+import { startedSession } from "../lib/started-session";
 import { clientForHost } from "../lib/host-clients";
 import { agentAccountProviderFor, type AgentAccountProvider } from "../hooks/useAgentAccounts";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -368,7 +369,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | "queue-start" | undefined>();
 	// The request Smart Routing refused for used-up accounts, kept so
 	// "Start at <time>" queues exactly it; and the reset it waits for.
-	const queueableRef = useRef<{ request: CreateTaskInput; resetsAt?: string }>();
+	const queueableRef = useRef<{ request: CreateTaskInput; resetsAt?: string } | undefined>(undefined);
 	const [queueResetsAt, setQueueResetsAt] = useState<string>();
 	// The last start queued from here, so the page can clear its brief.
 	const [queuedStart, setQueuedStart] = useState<QueuedStart>();
@@ -659,9 +660,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			if (error) {
 				throw new TaskCreateError(apiErrorMessage(error, t("newTask.unableToStart")), apiErrorCode(error), error.details);
 			}
-			if (!data?.session.id) throw new Error(t("newTask.noSession"));
+			const session = startedSession(data);
+			if (!session?.id) throw new Error(t("newTask.noSession"));
 			void captureRendererEvent("ao.tasks.created", { scope: "standalone" });
-			return data.session.id;
+			return session.id;
 			} catch (err) {
 				void captureRendererEvent("ao.tasks.create_failed", { scope: "standalone" });
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));

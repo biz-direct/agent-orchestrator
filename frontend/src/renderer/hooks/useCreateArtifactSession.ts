@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode } from "../lib/api-client";
+import { startedSession } from "../lib/started-session";
 import { buildRankedAgentOptions, DEFAULT_AGENT_PRIORITY_RANK, isReadyAgent } from "../lib/agent-select-options";
 import { cloudDefaultInterfaceMode, createCloudSession } from "../lib/cloud-session-create";
 import { useNavigateToSession } from "../lib/navigate-to-session";
@@ -84,10 +85,11 @@ export function useCreateArtifactSession() {
 					refusedStatus = response?.status;
 					throw apiErrorException(error, t("artifacts.createError"));
 				}
-				if (!data?.session.id) throw new Error(t("artifacts.createError"));
+				const session = startedSession(data);
+				if (!session?.id) throw new Error(t("artifacts.createError"));
 				void captureRendererEvent("ao.artifacts.session_started", { scope });
 				await queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
-				navigateToSession(projectId, data.session.id);
+				navigateToSession(projectId, session.id);
 			} catch (error) {
 				void captureRendererEvent("ao.artifacts.session_start_failed", { scope, ...startFailure(error, refusedStatus) });
 				useUiStore

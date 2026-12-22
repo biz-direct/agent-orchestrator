@@ -24,7 +24,8 @@ CREATE TABLE notifications_next (
     created_at TIMESTAMP NOT NULL,
     resolved_at TIMESTAMP,
     dismissed_at TIMESTAMP,
-    source_key TEXT NOT NULL DEFAULT ''
+    source_key TEXT NOT NULL DEFAULT '',
+    CHECK (session_id IS NOT NULL OR type = 'queued_start_failed')
 );
 
 INSERT INTO notifications_next

@@ -27,7 +27,8 @@ const (
 	StartsPerPass = 2
 	// StartRetry is how soon a start that failed with a transient error is
 	// tried again, up to MaxStartTries.
-	StartRetry    = time.Minute
+	StartRetry = time.Minute
+	// MaxStartTries is how many times one start is tried before it fails.
 	MaxStartTries = 2
 	// Stagger is the gap between automatic starts on one account, shared
 	// with the usage-limit recovery's continues (limitrecovery.Stagger).

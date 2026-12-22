@@ -10746,6 +10746,143 @@ paths:
       summary: Unpair this phone from the daemon, removing it from the roster
       tags:
       - push
+  /api/v1/queued-starts:
+    get:
+      operationId: listQueuedStarts
+      parameters:
+      - description: Project id filter.
+        in: query
+        name: projectId
+        schema:
+          description: Project id filter.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueuedStartsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List worker starts waiting for an account with room, and ended ones
+        not yet dismissed
+      tags:
+      - sessions
+  /api/v1/queued-starts/{queuedStartId}:
+    delete:
+      operationId: dismissQueuedStart
+      parameters:
+      - description: Queued start identifier.
+        in: path
+        name: queuedStartId
+        required: true
+        schema:
+          description: Queued start identifier.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Dismiss a queued start that has ended
+      tags:
+      - sessions
+  /api/v1/queued-starts/{queuedStartId}/cancel:
+    post:
+      operationId: cancelQueuedStart
+      parameters:
+      - description: Queued start identifier.
+        in: path
+        name: queuedStartId
+        required: true
+        schema:
+          description: Queued start identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueuedStartResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel a queued start that has not begun
+      tags:
+      - sessions
   /api/v1/remote-computer-use/agent-tools:
     get:
       operationId: listRemoteComputerUseAgentTools
@@ -12097,6 +12234,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/SpawnSessionResponse'
           description: Created
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueuedStartResponse'
+          description: Accepted
         "400":
           content:
             application/json:
@@ -34315,6 +34458,8 @@ components:
           $ref: '#/components/schemas/PipelineSelection'
         projectId:
           type: string
+        queueUntilReset:
+          type: boolean
         suggestedCategory:
           maxLength: 63
           type: string
@@ -34339,6 +34484,8 @@ components:
           $ref: '#/components/schemas/PipelineIntentView'
         placement:
           $ref: '#/components/schemas/SpawnPlacement'
+        queuedStart:
+          $ref: '#/components/schemas/QueuedStart'
         routingDecision:
           $ref: '#/components/schemas/RoutePreviewResult'
         workerId:
@@ -36617,6 +36764,8 @@ components:
           - browser_approval
           - account_usage_exhausted
           - usage_limit_stopped
+          - queued_start_started
+          - queued_start_failed
           type: string
       required:
       - id
@@ -38620,6 +38769,85 @@ components:
           type: string
       required:
       - url
+      type: object
+    QueuedStart:
+      properties:
+        category:
+          type: string
+        clientRequestId:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        displayName:
+          type: string
+        expiresAt:
+          format: date-time
+          type: string
+        files:
+          type: boolean
+        id:
+          type: string
+        issueId:
+          type: string
+        kind:
+          type: string
+        nextCheckAt:
+          format: date-time
+          type: string
+        parentEnded:
+          type: boolean
+        parentSessionId:
+          type: string
+        projectId:
+          type: string
+        reason:
+          type: string
+        resetsAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        sessionId:
+          type: string
+        startTries:
+          type: integer
+        state:
+          type: string
+        trackerProvider:
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+        uploads:
+          items:
+            type: string
+          type: array
+      required:
+      - id
+      - projectId
+      - kind
+      - state
+      - nextCheckAt
+      - expiresAt
+      - createdAt
+      - updatedAt
+      type: object
+    QueuedStartResponse:
+      properties:
+        queuedStart:
+          $ref: '#/components/schemas/QueuedStart'
+      required:
+      - queuedStart
+      type: object
+    QueuedStartsResponse:
+      properties:
+        queuedStarts:
+          items:
+            $ref: '#/components/schemas/QueuedStart'
+          type: array
+      required:
+      - queuedStarts
       type: object
     RecordAgentSignInResponse:
       properties:
@@ -42746,6 +42974,8 @@ components:
         prompt:
           maxLength: 102400
           type: string
+        queueUntilReset:
+          type: boolean
         requestedOutput:
           enum:
           - artifact
