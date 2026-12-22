@@ -4,6 +4,7 @@ import (
 	"context"
 	"runtime"
 	"slices"
+	"strings"
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -60,6 +61,14 @@ func (s *Service) SavedWorkerRoutingAccounts(ctx context.Context, harness domain
 		}
 		r := s.cachedReading(account.ID)
 		if r != nil && freshRoutingReading(r.at, now) && (r.knownUnusable() || r.identityErr == "" && r.identity.LoggedIn && !r.identity.SignedIn) {
+			continue
+		}
+		candidate.Plan = account.Plan
+		if r != nil && r.identityErr == "" && strings.TrimSpace(r.identity.Plan) != "" {
+			candidate.Plan = r.identity.Plan
+		}
+		// A usage-based plan bills by use: never pick it automatically.
+		if smartrouting.MeteredPlan(candidate.Plan) {
 			continue
 		}
 		candidate.Limits = routingLimitSnapshot(r, account.ID, now)

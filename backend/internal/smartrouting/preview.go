@@ -104,6 +104,37 @@ func Preview(ctx context.Context, projectRoot string, input PreviewInput, source
 				out.Detail += " Keep the existing worker defaults; the default subscription has verified room."
 			}
 		}
+		if out.Candidate == nil && out.Reason == "no_eligible_choice" {
+			if out.RoomInCategories, err = categoriesWithRoom(ctx, policy, plan.Category.ID, input.EffortHint == "higher", sources); err != nil {
+				return PreviewResult{}, err
+			}
+		}
+	}
+	return out, nil
+}
+
+// categoriesWithRoom names the policy's categories other than skip that
+// would pick a choice now, so a refusal can suggest one. It only reads.
+func categoriesWithRoom(ctx context.Context, policy Policy, skip string, higher bool, sources PreviewSources) ([]string, error) {
+	sources.captureLog = false
+	var out []string
+	for _, category := range policy.Categories() {
+		if category.ID == skip || len(category.Choices) == 0 {
+			continue
+		}
+		var got PreviewResult
+		var err error
+		if category.Selection == SelectionOrdered {
+			got, err = previewChoices(ctx, PreviewResult{}, category.Choices, higher, sources)
+		} else {
+			got, err = balanceChoices(ctx, PreviewResult{}, category.Choices, higher, sources)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if got.Candidate != nil {
+			out = append(out, category.ID)
+		}
 	}
 	return out, nil
 }

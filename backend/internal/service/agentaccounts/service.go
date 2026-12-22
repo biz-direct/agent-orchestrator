@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 )
 
 // freshFor is how long a read of an account's identity and limits is reused.
@@ -1520,7 +1521,7 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	headroom := make([]float64, len(accounts))
 	var wg sync.WaitGroup
 	for i, account := range accounts {
-		if account.Provider != p || account.ID == current.ID || account.Device() || account.PerToken() || s.beingRemoved(account.ID) {
+		if account.Provider != p || account.ID == current.ID || account.Device() || account.PerToken() || smartrouting.MeteredPlan(account.Plan) || s.beingRemoved(account.ID) {
 			continue
 		}
 		wg.Go(func() {

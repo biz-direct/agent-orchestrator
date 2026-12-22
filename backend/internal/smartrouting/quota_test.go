@@ -338,7 +338,9 @@ func TestBalancedQuotaUsesConstrainingApplicableWindow(t *testing.T) {
 	choice := Choice{Harness: domain.HarnessClaudeCode, Model: "claude-opus"}
 	account := RoutingAccount{ID: "account", Limits: &limits, LiveWorkers: 1}
 	usage := balanceUsage(choice, account, now)
-	if usage.Weight != 0.1875 || usage.RemainingPercent == nil || *usage.RemainingPercent != 25 ||
+	// The weekly Opus window is half-way through its week with a quarter left:
+	// pace 0.5, the lowest, over two (one live worker).
+	if usage.Weight != 0.25 || usage.RemainingPercent == nil || *usage.RemainingPercent != 25 ||
 		usage.Window != "model-specific weekly window" || !weeklyReset.Equal(*usage.ResetsAt) {
 		t.Fatalf("limiting window = %+v", usage)
 	}

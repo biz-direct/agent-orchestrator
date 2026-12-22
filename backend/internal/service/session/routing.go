@@ -1,7 +1,9 @@
 package session
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -146,18 +148,18 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 		return nil
 	}
 	if err != nil {
-		refusal := routingManualChoice(decision)
-		refusal.Message = decision.Detail + " " + refusal.Message
-		return refusal
+		return routingManualChoice(decision, decision.Detail)
 	}
 	explicitSpecialty := input.Category != "" && input.Category != smartrouting.General
+	// An explicit category is never switched by itself: Fast with no choices
+	// is refused even though the preview falls back to General.
 	if (explicitSpecialty && (decision.Candidate == nil || decision.CategoryReason == smartrouting.UnconfiguredFast)) ||
 		decision.Reason == "no_eligible_choice" {
-		return routingManualChoice(decision)
+		return routingManualChoice(decision, routingRefusalCause(input.Category, decision))
 	}
 	if choice := decision.Candidate; choice != nil {
 		if choice.Harness == domain.HarnessUnreal && cfg.AgentConfig.Permissions != domain.PermissionModeBypassPermissions {
-			return routingManualChoice(decision)
+			return routingManualChoice(decision, "The routed agent needs bypassed approvals, which routing never grants.")
 		}
 		cfg.Harness = choice.Harness
 		cfg.AgentConfig.Model = choice.Model
@@ -171,8 +173,52 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 	return nil
 }
 
-func routingManualChoice(decision domain.RoutePreviewResult) *apierr.Error {
-	return apierr.Conflict("ROUTING_MANUAL_CHOICE_REQUIRED", "Smart Routing cannot start this task automatically. Choose a harness, model, effort, or account to continue.", map[string]any{"routingDecision": decision})
+func routingManualChoice(decision domain.RoutePreviewResult, cause string) *apierr.Error {
+	message := "Smart Routing cannot start this task automatically."
+	if cause = strings.TrimSpace(cause); cause != "" {
+		message += " " + cause
+	}
+	message += " Choose a harness, model, effort, or account to continue."
+	return apierr.Conflict("ROUTING_MANUAL_CHOICE_REQUIRED", message, map[string]any{"routingDecision": decision})
+}
+
+// routingRefusalCause says in plain words why routing refused a start: the
+// requested category has no choices, or which accounts are used up and when
+// the first has room again, and which categories have room instead.
+func routingRefusalCause(requested string, d domain.RoutePreviewResult) string {
+	if d.CategoryReason == smartrouting.UnconfiguredFast {
+		cause := "The fast category has no approved choices in this project, and routing never switches a category you named."
+		if d.Candidate != nil && d.Category != "" {
+			cause += fmt.Sprintf(" The %s category has room: start with --category %s.", d.Category, d.Category)
+		}
+		return cause
+	}
+	var parts []string
+	category := cmp.Or(d.Category, requested)
+	if d.Candidate == nil && category != "" {
+		parts = append(parts, fmt.Sprintf("No approved choice in the %s category can be used now.", category))
+	}
+	var usedUp []string
+	for _, c := range d.Candidates {
+		if c.Weight > 0 || c.RemainingPercent == nil {
+			continue
+		}
+		label := cmp.Or(c.AccountName, c.AccountID, string(c.Harness)+" / "+c.Model)
+		if c.Window != "" {
+			label += " (" + c.Window + ")"
+		}
+		usedUp = append(usedUp, label)
+	}
+	if len(usedUp) > 0 {
+		parts = append(parts, "Used up: "+strings.Join(usedUp, ", ")+".")
+	}
+	if d.EarliestResetAt != nil {
+		parts = append(parts, "The first one has room again at "+d.EarliestResetAt.Local().Format("Mon Jan 2 15:04 MST")+".")
+	}
+	if len(d.RoomInCategories) > 0 {
+		parts = append(parts, fmt.Sprintf("These categories have room: %s; start with --category %s.", strings.Join(d.RoomInCategories, ", "), d.RoomInCategories[0]))
+	}
+	return strings.Join(parts, " ")
 }
 
 func (s *Service) setRoutingPromptHook(cfg *ports.SpawnConfig, mode domain.SmartRoutingMode, parent domain.SessionID, input smartrouting.PreviewInput, decision domain.RoutePreviewResult) {
