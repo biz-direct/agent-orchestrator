@@ -23,7 +23,7 @@ func enrich(intent Intent) (domain.NotificationRecord, error) {
 	if !intent.Type.Valid() {
 		return domain.NotificationRecord{}, domain.ErrInvalidNotificationType
 	}
-	if intent.Type == domain.NotificationBrowserApproval {
+	if intent.Type == domain.NotificationBrowserApproval || intent.Type == domain.NotificationAccountUsageExhausted {
 		if rec.SourceKey == "" {
 			return domain.NotificationRecord{}, domain.ErrInvalidNotificationRecord
 		}
@@ -60,6 +60,8 @@ func titleForIntent(intent Intent) string {
 		return fmt.Sprintf("Review found changes for %s", prLabel(intent))
 	case domain.NotificationBrowserApproval:
 		return "Approval needed"
+	case domain.NotificationAccountUsageExhausted:
+		return "Started on an account with no usage left"
 	default:
 		return "Notification"
 	}
@@ -94,6 +96,8 @@ func bodyForIntent(intent Intent) string {
 		return "Orchestrator finished reviewing this pull request and found changes to address."
 	case domain.NotificationBrowserApproval:
 		return approvalBody(intent)
+	case domain.NotificationAccountUsageExhausted:
+		return accountUsageBody(intent)
 	default:
 		return ""
 	}
@@ -168,4 +172,21 @@ func siteHost(site string) string {
 		return ""
 	}
 	return u.Host
+}
+
+// accountUsageBody names the session, the used-up account and when it resets,
+// in this computer's time zone.
+func accountUsageBody(intent Intent) string {
+	account := strings.TrimSpace(intent.AccountName)
+	if account == "" {
+		account = "its account"
+	}
+	body := sessionLabel(intent) + " started on " + account + ", which has no usage left"
+	if window := strings.TrimSpace(intent.AccountWindow); window != "" {
+		body += " in its " + window
+	}
+	if at := intent.AccountResetsAt; at != nil && !at.IsZero() {
+		body += ". It resets " + at.Local().Format("Mon Jan 2, 3:04 PM MST")
+	}
+	return body + ". It may not respond until then."
 }

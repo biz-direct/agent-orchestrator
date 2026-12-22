@@ -475,22 +475,30 @@ func newSessionRestoreCommand(ctx *commandContext) *cobra.Command {
 
 --model and --effort restore a terminated session on another model or effort,
 keeping its conversation: for example when its model hit a usage limit that
-other models do not share. Without them it relaunches on the saved ones.`,
+other models do not share. Without them it relaunches on the saved ones.
+
+A restore on an account with no usage left for the model is refused with
+AGENT_ACCOUNT_USAGE_EXHAUSTED, which names the reset time and accounts that
+have usage: restore on one with --account, or anyway with
+--allow-exhausted-account.`,
 		Example: `  ao session restore ao-12
-  ao session restore ao-12 --model opus`,
+  ao session restore ao-12 --model opus
+  ao session restore ao-12 --account <account-id>`,
 		Args: oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := normalizeSessionID(args[0])
 			if err != nil {
 				return err
 			}
-			picks.Model, picks.Effort = strings.TrimSpace(picks.Model), strings.TrimSpace(picks.Effort)
+			picks.Model, picks.Effort, picks.AccountID = strings.TrimSpace(picks.Model), strings.TrimSpace(picks.Effort), strings.TrimSpace(picks.AccountID)
 			return ctx.restoreSession(cmd.Context(), cmd, id, opts, picks)
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	cmd.Flags().StringVar(&picks.Model, "model", "", "Model to restore on; empty keeps the saved one")
 	cmd.Flags().StringVar(&picks.Effort, "effort", "", "Reasoning effort to restore on; empty keeps the saved one when the model offers it")
+	cmd.Flags().StringVar(&picks.AccountID, "account", "", "Account id to restore a session on this computer on (ao account ls); empty keeps the session's own")
+	cmd.Flags().BoolVar(&picks.AllowExhaustedAccount, "allow-exhausted-account", false, "Restore even when the session's account has no usage left in a window that applies to its model (refused otherwise with AGENT_ACCOUNT_USAGE_EXHAUSTED)")
 	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
@@ -1135,12 +1143,20 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 type restorePicks struct {
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	// AccountID restores a session on this computer on another account.
+	AccountID string `json:"accountId,omitempty"`
+	// AllowExhaustedAccount restores even on an account with no usage left.
+	AllowExhaustedAccount bool `json:"allowExhaustedAccount,omitempty"`
 }
 
 func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions, picks restorePicks) error {
 	sess, err := c.fetchScopedSession(ctx, id, opts.project)
 	if err != nil {
 		return err
+	}
+	if !sess.IsTerminated && (picks.AccountID != "" || picks.AllowExhaustedAccount) {
+		// The daemon's SESSION_RESTORE_ACCOUNT_LIVE refusal, said before asking.
+		return usageError{fmt.Errorf("usage: session %s is running: --account and --allow-exhausted-account apply only when restoring a stopped session. Move a running session to another account with ao account switch %s <account-id>", id, id)}
 	}
 	if picks != (restorePicks{}) && !sess.IsTerminated {
 		return usageError{fmt.Errorf("usage: --model and --effort restore a terminated session; %s is not terminated, so run ao session switch %s --model <model>", id, id)}
@@ -1158,7 +1174,7 @@ func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command,
 		return writeJSON(out, res)
 	}
 	line := fmt.Sprintf("session %s restored", res.SessionID)
-	if res.Session.Model != "" && picks != (restorePicks{}) {
+	if res.Session.Model != "" && (picks.Model != "" || picks.Effort != "") {
 		line += " on " + res.Session.Model
 	}
 	if _, err := fmt.Fprintln(out, line); err != nil {

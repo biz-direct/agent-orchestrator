@@ -25,13 +25,17 @@ const (
 	// NotificationBrowserApproval means an agent's browser action is waiting for
 	// the user's approval. It is resolved when the approval ends.
 	NotificationBrowserApproval NotificationType = "browser_approval"
+	// NotificationAccountUsageExhausted means a session nobody was waiting on,
+	// such as an automation's, started on an account with no usage left.
+	NotificationAccountUsageExhausted NotificationType = "account_usage_exhausted"
 )
 
 // Valid reports whether t is one of the v1 notification kinds.
 func (t NotificationType) Valid() bool {
 	switch t {
 	case NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
-		NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationBrowserApproval:
+		NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationBrowserApproval,
+		NotificationAccountUsageExhausted:
 		return true
 	default:
 		return false

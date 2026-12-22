@@ -109,9 +109,17 @@ func (s *Service) spawnInPool(ctx context.Context, in SpawnInput) (RemoteSession
 		}
 	}
 	var failed []domain.WorkerPoolSkip
+	// usedUp is the first server's refusal for an account with no usage left.
+	// When every server that was tried refused so, it is the answer, so the
+	// caller can still start anyway or wait for the reset.
+	var usedUp error
+	usedUpEverywhere := true
 	for {
 		c, host, release, choice, err := s.claimFromPool(ctx, in, failed)
 		if err != nil {
+			if usedUp != nil && usedUpEverywhere {
+				return RemoteSession{}, usedUp
+			}
 			return RemoteSession{}, err
 		}
 		sending := func() {
@@ -132,7 +140,17 @@ func (s *Service) spawnInPool(ctx context.Context, in SpawnInput) (RemoteSession
 		if request != nil {
 			request.host = ""
 		}
-		s.rotation.recordFailure(host.Name, in.LocalProjectID, s.now())
+		if accountUsedUp(err) {
+			// The server is healthy: its accounts for this agent are used up,
+			// and other agents may still have room there, so it is not
+			// rotated away from as a failing server.
+			if usedUp == nil {
+				usedUp = err
+			}
+		} else {
+			usedUpEverywhere = false
+			s.rotation.recordFailure(host.Name, in.LocalProjectID, s.now())
+		}
 		s.log.Warn("worker hosts: pool server could not start the worker; trying the next", "host", host.Name, "project", in.LocalProjectID, "error", err)
 		failed = append(failed, poolSkip(host.Name, err))
 	}

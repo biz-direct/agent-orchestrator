@@ -39,6 +39,7 @@ type spawnOptions struct {
 	effort          string
 	permission      string
 	account         string
+	allowExhausted  bool
 	claimPR         string
 	noTakeover      bool
 	review          bool
@@ -67,28 +68,30 @@ type spawnPipelineSelection struct {
 // spawnRequest mirrors the daemon's SpawnSessionRequest body for
 // POST /api/v1/sessions. The CLI keeps its own copy so it need not import httpd.
 type spawnRequest struct {
-	ProjectID           string `json:"projectId,omitempty"`
-	IssueID             string `json:"issueId,omitempty"`
-	ParentSessionID     string `json:"parentSessionId,omitempty"`
-	TrackerProvider     string `json:"trackerProvider,omitempty"`
-	Kind                string `json:"kind,omitempty"`
-	Mode                string `json:"mode,omitempty"`
-	Harness             string `json:"harness,omitempty"`
-	DefaultHarness      string `json:"defaultHarness,omitempty"`
-	Branch              string `json:"branch,omitempty"`
-	BaseBranch          string `json:"baseBranch,omitempty"`
-	Prompt              string `json:"prompt,omitempty"`
-	Model               string `json:"model,omitempty"`
-	Effort              string `json:"effort,omitempty"`
-	ApprovalMode        string `json:"approvalMode,omitempty"`
-	AccountID           string `json:"accountId,omitempty"`
-	Category            string `json:"category,omitempty"`
-	SuggestedCategory   string `json:"suggestedCategory,omitempty"`
-	EffortHint          string `json:"effortHint,omitempty"`
-	RequestedOutput     string `json:"requestedOutput,omitempty"`
-	DisplayName         string `json:"displayName"`
-	DisplayNameExplicit bool   `json:"displayNameExplicit,omitempty"`
-	TerminateOnPRMerge  *bool  `json:"terminateOnPrMerge,omitempty"`
+	ProjectID       string `json:"projectId,omitempty"`
+	IssueID         string `json:"issueId,omitempty"`
+	ParentSessionID string `json:"parentSessionId,omitempty"`
+	TrackerProvider string `json:"trackerProvider,omitempty"`
+	Kind            string `json:"kind,omitempty"`
+	Mode            string `json:"mode,omitempty"`
+	Harness         string `json:"harness,omitempty"`
+	DefaultHarness  string `json:"defaultHarness,omitempty"`
+	Branch          string `json:"branch,omitempty"`
+	BaseBranch      string `json:"baseBranch,omitempty"`
+	Prompt          string `json:"prompt,omitempty"`
+	Model           string `json:"model,omitempty"`
+	Effort          string `json:"effort,omitempty"`
+	ApprovalMode    string `json:"approvalMode,omitempty"`
+	AccountID       string `json:"accountId,omitempty"`
+	// AllowExhaustedAccount starts even on an account with no usage left.
+	AllowExhaustedAccount bool   `json:"allowExhaustedAccount,omitempty"`
+	Category              string `json:"category,omitempty"`
+	SuggestedCategory     string `json:"suggestedCategory,omitempty"`
+	EffortHint            string `json:"effortHint,omitempty"`
+	RequestedOutput       string `json:"requestedOutput,omitempty"`
+	DisplayName           string `json:"displayName"`
+	DisplayNameExplicit   bool   `json:"displayNameExplicit,omitempty"`
+	TerminateOnPRMerge    *bool  `json:"terminateOnPrMerge,omitempty"`
 	// Async publishes a Chat session as starting, with its prompt queued, before
 	// the worktree and agent are up, as the desktop's new task does. The CLI
 	// then waits for the start to settle so failures still reach the caller.
@@ -125,6 +128,47 @@ type spawnResult struct {
 	} `json:"pipeline,omitempty"`
 	Placement *spawnPlacementView `json:"placement,omitempty"`
 	Pressure  *spawnPressureView  `json:"pressure,omitempty"`
+	Account   *spawnAccountView   `json:"account,omitempty"`
+}
+
+// spawnAccountView is the server account a worker on a server starts on.
+type spawnAccountView struct {
+	ID               string   `json:"accountId,omitempty"`
+	Name             string   `json:"accountName,omitempty"`
+	Server           string   `json:"server"`
+	Source           string   `json:"source"`
+	Window           string   `json:"window,omitempty"`
+	RemainingPercent *float64 `json:"remainingPercent,omitempty"`
+	LiveWorkers      int      `json:"liveWorkers"`
+}
+
+// accountLine says which server account a remote worker starts on and why.
+func accountLine(a *spawnAccountView) string {
+	if a == nil {
+		return ""
+	}
+	if a.Source == "unchecked" {
+		return "account: server default on " + a.Server + " (usage could not be checked)"
+	}
+	name := a.Name
+	if name == "" {
+		name = a.ID
+	}
+	line := "account: " + name + " (" + a.ID + ") on " + a.Server
+	room := "usage unknown"
+	if a.RemainingPercent != nil {
+		room = fmt.Sprintf("%.0f%% left", *a.RemainingPercent)
+		if a.Window != "" {
+			room += " in its " + a.Window
+		}
+	}
+	switch a.Source {
+	case "requested":
+		return line + ", as requested; " + room
+	case "server_default":
+		return line + ", the server's default; " + room
+	}
+	return line + ", most usage left: " + room
 }
 
 // spawnPressureView is what a spawn under critical memory pressure did first.
@@ -164,8 +208,8 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			opts.workerHost = strings.TrimSpace(opts.workerHost)
 			remote := opts.workerHost != "" && opts.workerHost != "local"
-			if remote && (opts.standalone || opts.kind == "orchestrator" || opts.claimPR != "" || opts.output != "" || opts.account != "") {
-				return usageError{fmt.Errorf("--worker-host starts a project worker; it cannot be combined with --standalone, --kind orchestrator, --claim-pr, --output or --account")}
+			if remote && (opts.standalone || opts.kind == "orchestrator" || opts.claimPR != "" || opts.output != "") {
+				return usageError{fmt.Errorf("--worker-host starts a project worker; it cannot be combined with --standalone, --kind orchestrator, --claim-pr or --output")}
 			}
 			if opts.noTakeover && opts.claimPR == "" {
 				return usageError{fmt.Errorf("--no-takeover requires --claim-pr")}
@@ -301,29 +345,30 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				}
 			}
 			req := spawnRequest{
-				ProjectID:           opts.project,
-				IssueID:             opts.issue,
-				ParentSessionID:     strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
-				TrackerProvider:     opts.trackerProvider,
-				Kind:                opts.kind,
-				Harness:             opts.harness,
-				DefaultHarness:      defaultHarness,
-				Mode:                opts.mode,
-				Branch:              opts.branch,
-				BaseBranch:          strings.TrimSpace(opts.baseBranch),
-				Prompt:              opts.prompt,
-				Model:               strings.TrimSpace(opts.model),
-				Effort:              strings.TrimSpace(opts.effort),
-				ApprovalMode:        strings.TrimSpace(opts.permission),
-				AccountID:           strings.TrimSpace(opts.account),
-				Category:            opts.category,
-				SuggestedCategory:   opts.suggestedCategory,
-				EffortHint:          opts.effortHint,
-				RequestedOutput:     opts.output,
-				DisplayName:         name,
-				DisplayNameExplicit: true,
-				Async:               !opts.standalone && !botWorker,
-				WorkerHost:          workerHost,
+				ProjectID:             opts.project,
+				IssueID:               opts.issue,
+				ParentSessionID:       strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
+				TrackerProvider:       opts.trackerProvider,
+				Kind:                  opts.kind,
+				Harness:               opts.harness,
+				DefaultHarness:        defaultHarness,
+				Mode:                  opts.mode,
+				Branch:                opts.branch,
+				BaseBranch:            strings.TrimSpace(opts.baseBranch),
+				Prompt:                opts.prompt,
+				Model:                 strings.TrimSpace(opts.model),
+				Effort:                strings.TrimSpace(opts.effort),
+				ApprovalMode:          strings.TrimSpace(opts.permission),
+				AccountID:             strings.TrimSpace(opts.account),
+				AllowExhaustedAccount: opts.allowExhausted,
+				Category:              opts.category,
+				SuggestedCategory:     opts.suggestedCategory,
+				EffortHint:            opts.effortHint,
+				RequestedOutput:       opts.output,
+				DisplayName:           name,
+				DisplayNameExplicit:   true,
+				Async:                 !opts.standalone && !botWorker,
+				WorkerHost:            workerHost,
 			}
 			switch {
 			case strings.TrimSpace(opts.pipeline) != "":
@@ -400,6 +445,11 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					return err
 				}
 			}
+			if line := accountLine(res.Account); line != "" {
+				if _, err := fmt.Fprintln(out, line); err != nil {
+					return err
+				}
+			}
 			for _, line := range pressureLines(res.Pressure) {
 				if _, err := fmt.Fprintln(out, line); err != nil {
 					return err
@@ -449,7 +499,8 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.prompt, "prompt", "", "Initial prompt for the agent")
 	f.StringVar(&opts.model, "model", "", "Agent model override for this session only (e.g. sonnet, gpt-5.6-sol); overrides project/role config without changing it")
 	f.StringVar(&opts.output, "output", "", "Deliverable for the session: artifact asks the agent to write a file in its artifact directory instead of opening a PR (default: ordinary task)")
-	f.StringVar(&opts.account, "account", "", "Claude Code, Codex or Antigravity (agy) account id to start on, from ao account ls; empty uses the agent's default account")
+	f.StringVar(&opts.account, "account", "", "Claude Code, Codex or Antigravity (agy) account id to start on, from ao account ls; empty uses the agent's default account. With --worker-host, one of the server's accounts by id, name or email (ao worker-host account ls); empty picks the server account with the most usage left")
+	f.BoolVar(&opts.allowExhausted, "allow-exhausted-account", false, "Start even when the account has no usage left in a window that applies to the model (refused otherwise with AGENT_ACCOUNT_USAGE_EXHAUSTED, which names the reset time and accounts with usage)")
 	f.StringVar(&opts.effort, "effort", "", "Reasoning effort override for this session only (e.g. low, medium, high); empty defers to the agent/model default")
 	f.StringVar(&opts.permission, "permission", "", "Permission mode for this session only: default, accept-edits, auto, or bypass-permissions; a same-project parent cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none")
 	f.StringVar(&opts.issue, "issue", "", "Issue id to associate with the session")

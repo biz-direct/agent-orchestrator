@@ -84,6 +84,8 @@ import { type EffortAvailability } from "./settings/EffortPicker";
 import { COMPOSER_MENU_WIDTH, TaskEffortPicker, TaskModelPicker } from "./TaskModelControls";
 import { useModelTuning } from "./settings/ModelTuningControls";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
+import { accountLabel, accountUsageRefusal, type AccountUsageRefusal } from "../lib/account-usage-refusal";
+import { askAccountUsage } from "../stores/account-usage-prompt-store";
 import {
 	readTaskComposerPreferences,
 	rememberTaskComposerPreference,
@@ -118,6 +120,8 @@ type CreateTaskInput = {
 	workerHost?: string;
 	/** Smart Routing category asked for; omitted, the daemon uses General. */
 	category?: string;
+	/** Start even though the account has no usage left (asked in the account-usage dialog). */
+	allowExhaustedAccount?: boolean;
 };
 
 const CHAT_PREFLIGHT_CODES = new Set([
@@ -209,6 +213,34 @@ class TaskCreateError extends Error {
 }
 
 type FallbackAction = "tui" | "bypass-permissions";
+
+/**
+ * Creates the task, and when the daemon refuses it because its account has no
+ * usage left, asks the shell's dialog: an account with usage or Start anyway
+ * sends it again under a new request id; Cancel refuses it with a short reason.
+ */
+export async function createAskingAboutUsage(
+	create: (input: CreateTaskInput) => Promise<string>,
+	input: CreateTaskInput,
+	cancelled: (refusal: AccountUsageRefusal) => string,
+): Promise<string> {
+	try {
+		return await create(input);
+	} catch (err) {
+		const refusal = err instanceof TaskCreateError ? accountUsageRefusal(err.code, err.details, err.message) : undefined;
+		if (!refusal || !(err instanceof TaskCreateError) || input.allowExhaustedAccount) throw err;
+		const choice = await askAccountUsage(refusal);
+		if (choice.kind === "cancel") throw new TaskCreateError(cancelled(refusal), err.code, err.details, err.status);
+		const retry: CreateTaskInput = {
+			...input,
+			clientRequestId: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
+			...(choice.kind === "switch"
+				? { accountId: choice.accountId, ...(choice.server ? { workerHost: choice.server } : {}) }
+				: { allowExhaustedAccount: true }),
+		};
+		return createAskingAboutUsage(create, retry, cancelled);
+	}
+}
 
 function hasErrorDetail(details: components["schemas"]["APIError"]["details"] | undefined, key: string, value: string) {
 	const values = details?.[key];
@@ -520,6 +552,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 						...(input.autoCompactWindow ? { autoCompactWindow: input.autoCompactWindow } : {}),
 						...(input.workerHost ? { workerHost: input.workerHost } : {}),
 						...(input.category ? { category: input.category } : {}),
+						...(input.allowExhaustedAccount ? { allowExhaustedAccount: true } : {}),
 					},
 				});
 				if (error) {
@@ -531,6 +564,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
 				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
+				// The server's accounts could not be read: the task started on its
+				// default account without a usage check, and the person is told.
+				if (data.account?.source === "unchecked") {
+					useUiStore.getState().showGlobalToast(
+						t("accountUsage.uncheckedTitle", { server: data.account.server }),
+						t("accountUsage.uncheckedBody", { server: data.account.server }),
+					);
+				}
 				return data.workerId;
 			} catch (err) {
 				void captureRendererEvent("ao.tasks.create_failed", { project_id: input.projectId });
@@ -571,6 +612,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					...(input.mode ? { mode: input.mode } : {}),
 					...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
 					...(input.accountId ? { accountId: input.accountId } : {}),
+					...(input.allowExhaustedAccount ? { allowExhaustedAccount: true } : {}),
 					...(wireAttachments ? { attachments: wireAttachments } : {}),
 					...(input.fastMode ? { fastMode: true } : {}),
 					...(input.autoCompactWindow ? { autoCompactWindow: input.autoCompactWindow } : {}),
@@ -1522,16 +1564,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 				requestRef.current = { payload, id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}` };
 			}
 			const createRequest = { ...request, clientRequestId: clientRequestId ?? requestRef.current.id };
+			const usageCancelled = (refusal: AccountUsageRefusal) => t("accountUsage.cancelled", { account: accountLabel(refusal.account) });
+			const create = (input: CreateTaskInput) => createAskingAboutUsage(createTask, input, usageCancelled);
 			let sessionId: string;
 			try {
-				sessionId = await createTask(createRequest);
+				sessionId = await create(createRequest);
 			} catch (err) {
 				// A model list that went stale cannot vouch for the effort. Refresh it and
 				// retry once; the same request id cannot create a second session.
 				if (!(err instanceof TaskCreateError) || err.code !== "MODEL_CAPABILITIES_UNAVAILABLE") throw err;
 				await refreshSelectedModels().catch(() => undefined);
 				try {
-					sessionId = await createTask(createRequest);
+					sessionId = await create(createRequest);
 				} catch (retryErr) {
 					if (!(retryErr instanceof TaskCreateError) || retryErr.code !== "MODEL_CAPABILITIES_UNAVAILABLE") throw retryErr;
 					throw new TaskCreateError(

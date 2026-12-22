@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,8 +34,12 @@ func (f *fakeRemoteSpawner) SpawnRemoteSession(_ context.Context, in workerhost.
 	}
 	f.spawned = append(f.spawned, in)
 	id := in.Host + "-" + in.LocalProjectID + "-1"
+	var account *workerhost.SpawnAccount
+	if in.Account != "" {
+		account = &workerhost.SpawnAccount{ID: in.Account, Server: in.Host, Source: workerhost.SpawnAccountRequested}
+	}
 	return workerhost.RemoteSession{
-		ID: id, Host: in.Host, HostState: domain.WorkerHostStateConnected, LocalProjectID: in.LocalProjectID,
+		ID: id, Host: in.Host, HostState: domain.WorkerHostStateConnected, LocalProjectID: in.LocalProjectID, Account: account,
 		Session: json.RawMessage(`{"id":"` + id + `","projectId":"` + in.Host + `-` + in.LocalProjectID + `","kind":"worker","status":"working"}`),
 	}, nil
 }
@@ -231,8 +236,22 @@ func TestDelegateRoutePlacesTheTask(t *testing.T) {
 		t.Fatalf("account placement %+v", placed)
 	}
 
+	// An account with a server names one of the server's accounts; a person's
+	// start is checked for usage unless started anyway.
 	body, status, _ = doRequest(t, srv, "POST", "/api/v1/orchestrators/delegate", `{"projectId":"ao","brief":"Fix","accountId":"work","workerHost":"vm"}`)
-	assertErrorCode(t, body, status, http.StatusBadRequest, "WORKER_HOST_SPAWN_UNSUPPORTED")
+	if status != http.StatusAccepted || len(remote.spawned) != 2 {
+		t.Fatalf("a server account task: %d %s", status, body)
+	}
+	if got := remote.spawned[1]; got.Host != "vm" || got.Account != "work" || got.AccountUsage != domain.AccountUsageGuard {
+		t.Fatalf("remote spawn %+v", got)
+	}
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions", `{"projectId":"ao","harness":"codex","displayName":"Fix","workerHost":"vm","accountId":"work","allowExhaustedAccount":true}`)
+	if status != http.StatusCreated || len(remote.spawned) != 3 || remote.spawned[2].AccountUsage != domain.AccountUsageAllow {
+		t.Fatalf("started anyway: %d %s %+v", status, body, remote.spawned)
+	}
+	if !strings.Contains(string(body), `"account":{"accountId":"work"`) {
+		t.Fatalf("the response does not say which account: %s", body)
+	}
 }
 
 func TestResolveRouteKeepsAttachmentsAccountsAndPipelinesHere(t *testing.T) {

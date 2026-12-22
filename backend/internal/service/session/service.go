@@ -320,6 +320,8 @@ type Service struct {
 	// runsOnComputerLogin reports whether a new session would launch on the
 	// computer's own CLI login rather than a saved account. Nil means always.
 	runsOnComputerLogin func(context.Context, domain.AgentHarness, string) bool
+	// accountUsage checks a start's account for usage left; zero checks none.
+	accountUsage AccountUsageHooks
 	// githubRepos lets ClaimPR accept a PR on the repository a github.com
 	// origin was renamed or transferred to. Nil keeps exact origin matching.
 	githubRepos ports.GitHubRepositoryResolver
@@ -700,6 +702,10 @@ func (s *Service) spawnForProject(ctx context.Context, cfg ports.SpawnConfig, pr
 			return domain.Session{}, 0, 0, apierr.Conflict("CODEX_ACCOUNT_AUTH_UNVERIFIED", "Add or sign in to a Codex account in Settings before starting a Codex session", nil)
 		}
 	}
+	usedUp, err := s.checkStartUsage(ctx, &cfg, project)
+	if err != nil {
+		return domain.Session{}, 0, 0, err
+	}
 	cfg = s.withIssueContext(ctx, cfg, project)
 	rec, promptBytes, systemPromptBytes, err := s.spawnWithTelemetry(ctx, cfg, project)
 	if err != nil {
@@ -709,6 +715,7 @@ func (s *Service) spawnForProject(ctx context.Context, cfg ports.SpawnConfig, pr
 		return domain.Session{}, 0, 0, apiErr
 	}
 	s.recordSpawnOutcome(ctx, cfg, rec, domain.ActivityStatusCompleted, nil)
+	s.notifyUsedUpStart(ctx, rec, usedUp)
 	sess, err := s.toSession(ctx, rec)
 	if err != nil {
 		return domain.Session{}, 0, 0, err
@@ -1324,8 +1331,13 @@ func (s *Service) Restore(ctx context.Context, id domain.SessionID) (RestoreOutc
 // RestoreWithSettings restores a terminated session on picks, a model and
 // effort in place of the saved ones; empty picks keep them.
 func (s *Service) RestoreWithSettings(ctx context.Context, id domain.SessionID, picks RestoreSettings) (RestoreOutcome, error) {
+	undoAccount, err := s.prepareRestoreAccount(ctx, id, picks)
+	if err != nil {
+		return RestoreOutcome{}, err
+	}
 	res, err := s.manager.RestoreWithSettings(ctx, id, picks)
 	if err != nil {
+		undoAccount()
 		apiErr := s.relaunchAPIError(ctx, id, err, true)
 		s.emitRelaunchFailed(ctx, "restore_session", id, err, apiErr)
 		s.recordRestored(ctx, id, domain.SessionRecord{}, actionStatusForError(err), apiErr)

@@ -451,6 +451,10 @@ type conversationSettingsStore interface {
 // Manager coordinates internal session spawn, restore, kill, and cleanup over
 // the outbound ports. User-facing read-model assembly lives in the service package.
 type Manager struct {
+	// autoRestoreUsage runs after the daemon's own restore relaunched a
+	// session; nil does nothing.
+	autoRestoreUsage func(ctx context.Context, rec domain.SessionRecord)
+
 	runtime   runtimeController
 	agents    ports.AgentResolver
 	workspace ports.Workspace
@@ -4014,6 +4018,11 @@ type RestoreSettings struct {
 	Effort                       string
 	DelegatedAutoParkIdleMinutes *int
 	DelegatedControllerAccount   string
+	// AccountID and AccountUsage are applied by the session service before the
+	// manager restores: the account to move the session to first, and what a
+	// restore on an account with no usage left does.
+	AccountID    string
+	AccountUsage domain.AccountUsagePolicy
 }
 
 // RestoreWithSettings restores as RestoreWithMode does, on picks validated as
@@ -5795,6 +5804,13 @@ func (m *Manager) openStartupCheck(pending map[domain.SessionID]int) (int, bool)
 	return 0, false
 }
 
+// SetAutoRestoreUsage late-binds what the daemon's own restores do about an
+// account with no usage left: a restored session keeps its account, so the
+// check only raises a notification once it runs again.
+func (m *Manager) SetAutoRestoreUsage(check func(ctx context.Context, rec domain.SessionRecord)) {
+	m.autoRestoreUsage = check
+}
+
 // RestoreAll relaunches every terminated session that was saved by the last
 // SaveAndTeardownAll. The "shutdown-saved" marker is the presence of a
 // session_worktrees row for the session; sessions the user killed before
@@ -6005,6 +6021,9 @@ func (m *Manager) restoreAllSession(ctx context.Context, rec domain.SessionRecor
 		return
 	}
 
+	if m.autoRestoreUsage != nil {
+		m.autoRestoreUsage(ctx, rec)
+	}
 	// One-shot: drop the consumed marker so it never outlives one restart
 	// (#2319). A still-live session re-acquires it at the next quit.
 	if restoredWorkspaceProject {

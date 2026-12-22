@@ -233,7 +233,7 @@ func (c *SessionsController) killRemote(w http.ResponseWriter, r *http.Request) 
 }
 
 func (c *SessionsController) restoreRemote(w http.ResponseWriter, r *http.Request, picks sessionsvc.RestoreSettings) {
-	rs, mode, err := c.Remote.RestoreRemoteSession(r.Context(), string(sessionID(r)), workerhost.RestoreInput{Model: picks.Model, Effort: picks.Effort})
+	rs, mode, err := c.Remote.RestoreRemoteSession(r.Context(), string(sessionID(r)), workerhost.RestoreInput{Model: picks.Model, Effort: picks.Effort, AccountUsage: picks.AccountUsage})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -283,7 +283,7 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_UNAVAILABLE", "This daemon cannot run sessions on a server", nil)
 		return
 	}
-	if refuseRemoteSpawn(w, r, remoteTarget(host, pool), remoteSpawnUnsupported(in.Kind, len(in.Attachments) > 0 || referencesStagedAttachments(in.Prompt), runsPipeline(in.Pipeline), in.RequestedOutput, in.AccountID)) {
+	if refuseRemoteSpawn(w, r, remoteTarget(host, pool), remoteSpawnUnsupported(in.Kind, len(in.Attachments) > 0 || referencesStagedAttachments(in.Prompt), runsPipeline(in.Pipeline), in.RequestedOutput)) {
 		return
 	}
 	pins := smartrouting.LogPins(in.Harness != "" && in.Harness != in.DefaultHarness, in.Model != "", in.Effort != "", false, in.FastMode, in.AutoCompactWindow != "")
@@ -302,6 +302,7 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), IssueID: string(in.IssueID),
 		ApprovalMode: string(approval), TrackerProvider: string(in.TrackerProvider),
 		TerminateOnPRMerge: in.TerminateOnPRMerge, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
+		Account: strings.TrimSpace(in.AccountID), AccountUsage: domain.AccountUsagePolicyFor(in.AllowExhaustedAccount),
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -312,7 +313,7 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		ProjectID: in.ProjectID, Source: "cli", OrchestratorSessionID: in.ParentSessionID,
 		TaskName: strings.TrimSpace(in.DisplayName), IssueID: in.IssueID, Pins: pins, Prompt: &in.Prompt,
 	})
-	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: view, Placement: placedFromPool(placement, rs)})
+	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: view, Placement: placedFromPool(placement, rs), Account: rs.Account})
 }
 
 // remoteSpawnApproval is the approval mode a remote worker starts with. The
@@ -339,7 +340,7 @@ func runsPipeline(sel *domain.PipelineSelection) bool {
 
 // remoteSpawnUnsupported says why a session cannot start on a server, or ""
 // when it can.
-func remoteSpawnUnsupported(kind domain.SessionKind, attachments, pipeline bool, output domain.RequestedOutput, accountID string) string {
+func remoteSpawnUnsupported(kind domain.SessionKind, attachments, pipeline bool, output domain.RequestedOutput) string {
 	switch {
 	case kind != domain.KindWorker:
 		return "only workers can run on a server"
@@ -349,8 +350,6 @@ func remoteSpawnUnsupported(kind domain.SessionKind, attachments, pipeline bool,
 		return "a pipeline cannot run on a server"
 	case output != "":
 		return "a session that produces an artifact or onboarding stays on this computer"
-	case strings.TrimSpace(accountID) != "":
-		return "an agent account on this computer cannot be used on a server"
 	}
 	return ""
 }
@@ -378,7 +377,7 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_UNAVAILABLE", "This daemon cannot run sessions on a server", nil)
 		return
 	}
-	if refuseRemoteSpawn(w, r, remoteTarget(host, pool), remoteSpawnUnsupported(domain.KindWorker, len(in.Attachments) > 0 || referencesStagedAttachments(in.Brief), runsPipeline(in.Pipeline), "", in.AccountID)) {
+	if refuseRemoteSpawn(w, r, remoteTarget(host, pool), remoteSpawnUnsupported(domain.KindWorker, len(in.Attachments) > 0 || referencesStagedAttachments(in.Brief), runsPipeline(in.Pipeline), "")) {
 		return
 	}
 	effort := ""
@@ -392,6 +391,7 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		Model: domain.SanitizeControlChars(strings.TrimSpace(in.Model)), Effort: effort, Mode: string(in.Mode),
 		Branch: domain.SanitizeControlChars(strings.TrimSpace(in.Branch)), BaseBranch: strings.TrimSpace(in.BaseBranch),
 		ApprovalMode: string(in.ApprovalMode), FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
+		Account: strings.TrimSpace(in.AccountID), AccountUsage: domain.AccountUsagePolicyFor(in.AllowExhaustedAccount),
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -401,7 +401,7 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		ProjectID: in.ProjectID, Source: "ui", Prompt: &prompt,
 		Pins: smartrouting.LogPins(in.Agent != "", in.Model != "", in.Effort != nil, false, in.FastMode, in.AutoCompactWindow != ""),
 	})
-	envelope.WriteJSON(w, http.StatusAccepted, DelegateTaskResponse{OK: true, WorkerID: domain.SessionID(rs.ID), Placement: placedFromPool(placement, rs)})
+	envelope.WriteJSON(w, http.StatusAccepted, DelegateTaskResponse{OK: true, WorkerID: domain.SessionID(rs.ID), Placement: placedFromPool(placement, rs), Account: rs.Account})
 }
 
 func (c *SessionsController) recordRemoteRouting(view SessionView, record domain.RoutingLogRecord) {

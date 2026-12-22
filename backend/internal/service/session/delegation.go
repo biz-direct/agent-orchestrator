@@ -27,17 +27,19 @@ const (
 // may be empty to open an idle worker that the user can instruct later. Empty
 // RequestedAgent means the spawn uses the project's worker-agent default.
 type DelegateTaskInput struct {
-	WorkerRouting     *ports.WorkerRoutingInput
-	ProjectID         domain.ProjectID
-	Brief             string
-	BaseBranch        string
-	RequestedAgent    domain.AgentHarness
-	Branch            string
-	Model             string
-	Effort            *string
-	ApprovalMode      domain.PermissionMode
-	RequestedMode     domain.SessionMode
-	AccountID         string
+	WorkerRouting  *ports.WorkerRoutingInput
+	ProjectID      domain.ProjectID
+	Brief          string
+	BaseBranch     string
+	RequestedAgent domain.AgentHarness
+	Branch         string
+	Model          string
+	Effort         *string
+	ApprovalMode   domain.PermissionMode
+	RequestedMode  domain.SessionMode
+	AccountID      string
+	// AccountUsage says what a start on an account with no usage left does.
+	AccountUsage      domain.AccountUsagePolicy
 	Attachments       []ports.SpawnAttachment
 	TaskPreparation   domain.TaskPreparationToken
 	ClientRequestID   string
@@ -122,6 +124,7 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 		EffortOverride: effortOverride,
 		RequestedMode:  in.RequestedMode,
 		AgentAccountID: in.AccountID,
+		AccountUsage:   in.AccountUsage,
 		Attachments:    in.Attachments,
 		// This is the desktop's new-task path: there is a UI waiting to navigate
 		// to the session. A Chat worker answers as soon as it is addressable and

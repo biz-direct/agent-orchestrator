@@ -363,6 +363,7 @@ var shippedMigrations = map[int64]string{
 	20261216221936174: "20261216221936174_reviewer_routing_decision.sql",
 	20261217163555370: "20261217163555370_routing_decision_log.sql",
 	20261217200322301: "20261217200322301_issue_chains.sql",
+	20261221210000000: "20261221210000000_account_usage_notifications.sql",
 	20261222040000000: "20261222040000000_fork_limit_waits.sql",
 }
 
