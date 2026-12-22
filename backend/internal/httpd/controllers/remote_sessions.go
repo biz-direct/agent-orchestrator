@@ -320,16 +320,23 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 // parent session lives on this computer, so its inherited mode and ceiling are
 // applied here; the host never hears of the parent.
 func (c *SessionsController) remoteSpawnApproval(ctx context.Context, in SpawnSessionRequest) (domain.PermissionMode, error) {
-	resolver, ok := c.Svc.(interface {
-		RemoteSpawnPermission(ctx context.Context, cfg ports.SpawnConfig) (domain.PermissionMode, error)
-	})
-	if !ok || in.ParentSessionID == "" {
-		return in.ApprovalMode, nil
-	}
-	return resolver.RemoteSpawnPermission(ctx, ports.SpawnConfig{
+	return c.remoteApproval(ctx, ports.SpawnConfig{
 		ProjectID: in.ProjectID, ParentSessionID: in.ParentSessionID, Kind: in.Kind, Harness: in.Harness,
 		AgentConfig: ports.AgentConfig{Permissions: in.ApprovalMode},
 	})
+}
+
+// remoteApproval applies the parent's ceiling and the verified caller's limit
+// to the approval mode of a session started on a server, which applies
+// neither.
+func (c *SessionsController) remoteApproval(ctx context.Context, cfg ports.SpawnConfig) (domain.PermissionMode, error) {
+	resolver, ok := c.Svc.(interface {
+		RemoteSpawnPermission(ctx context.Context, cfg ports.SpawnConfig) (domain.PermissionMode, error)
+	})
+	if !ok {
+		return cfg.AgentConfig.Permissions, nil
+	}
+	return resolver.RemoteSpawnPermission(ctx, cfg)
 }
 
 // runsPipeline reports a selection that runs a workflow. The explicit
@@ -384,13 +391,21 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 	if in.Effort != nil {
 		effort = strings.TrimSpace(*in.Effort)
 	}
+	approval, err := c.remoteApproval(r.Context(), ports.SpawnConfig{
+		ProjectID: in.ProjectID, Kind: domain.KindWorker, Harness: in.Agent,
+		AgentConfig: ports.AgentConfig{Permissions: in.ApprovalMode},
+	})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
 	prompt := domain.SanitizeControlChars(in.Brief)
 	rs, err := c.Remote.SpawnRemoteSession(r.Context(), workerhost.SpawnInput{
 		Host: host, Pool: pool, LocalProjectID: string(in.ProjectID), ClientRequestID: in.ClientRequestID,
 		Prompt: prompt, Harness: string(in.Agent),
 		Model: domain.SanitizeControlChars(strings.TrimSpace(in.Model)), Effort: effort, Mode: string(in.Mode),
 		Branch: domain.SanitizeControlChars(strings.TrimSpace(in.Branch)), BaseBranch: strings.TrimSpace(in.BaseBranch),
-		ApprovalMode: string(in.ApprovalMode), FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
+		ApprovalMode: string(approval), FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
 		Account: strings.TrimSpace(in.AccountID), AccountUsage: domain.AccountUsagePolicyFor(in.AllowExhaustedAccount),
 	})
 	if err != nil {

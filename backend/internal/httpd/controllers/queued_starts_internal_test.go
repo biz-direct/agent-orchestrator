@@ -266,3 +266,41 @@ func TestRepeatedRequestIsAnsweredBeforePlacement(t *testing.T) {
 		t.Fatalf("placement was asked %d times", placement.asked)
 	}
 }
+
+// remoteCapture records the sessions it is asked to start on a server.
+type remoteCapture struct {
+	RemoteSessionRouter
+	spawned []workerhost.SpawnInput
+}
+
+func (f *remoteCapture) SpawnRemoteSession(_ context.Context, in workerhost.SpawnInput) (workerhost.RemoteSession, error) {
+	f.spawned = append(f.spawned, in)
+	return workerhost.RemoteSession{ID: "remote-1"}, nil
+}
+
+// A new task sent to a server gets the same approval check as a spawn there:
+// a mode above the limit is refused before the server is asked.
+func TestDelegateToAServerChecksTheApprovalMode(t *testing.T) {
+	for _, tc := range []struct {
+		mode    domain.PermissionMode
+		refused bool
+	}{
+		{mode: domain.PermissionModeBypassPermissions, refused: true},
+		{mode: domain.PermissionModeAuto},
+	} {
+		remote := &remoteCapture{}
+		c := &SessionsController{Svc: &spawnCapture{}, Remote: remote}
+		w := httptest.NewRecorder()
+		c.delegateRemote(w, httptest.NewRequest(http.MethodPost, "/api/v1/orchestrators/delegate", nil),
+			DelegateTaskRequest{ProjectID: "proj", Brief: "x", ApprovalMode: tc.mode}, "host-a", nil, nil)
+		if tc.refused {
+			if w.Code != http.StatusForbidden || len(remote.spawned) != 0 {
+				t.Fatalf("%s: %d %s, spawned %d", tc.mode, w.Code, w.Body, len(remote.spawned))
+			}
+			continue
+		}
+		if w.Code != http.StatusAccepted || len(remote.spawned) != 1 || remote.spawned[0].ApprovalMode != string(tc.mode) {
+			t.Fatalf("%s: %d %s, spawned %+v", tc.mode, w.Code, w.Body, remote.spawned)
+		}
+	}
+}

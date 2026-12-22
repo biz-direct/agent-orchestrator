@@ -200,3 +200,19 @@ func TestReviewCommandClearsAmbientWorkerWhenInvocationHasNone(t *testing.T) {
 		t.Fatalf("review command did not clear ambient reviewer identity: %v", got.Argv)
 	}
 }
+
+// The mode a review request names never reaches the reviewer: it always
+// starts in auto, in a read-only sandbox.
+func TestReviewCommandIgnoresARequestedApprovalMode(t *testing.T) {
+	agent := &captureAgent{}
+	r := &Reviewer{agent: agent}
+	inv := ports.ReviewInvocation{ReviewerID: "review-w1", WorkerSessionID: "w1", WorkspacePath: "/ws/w1", Prompt: "review it"}
+	inv.Config.Permissions = ports.PermissionModeBypassPermissions
+	got, err := r.ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatalf("ReviewCommand: %v", err)
+	}
+	if agent.got.Permissions != ports.PermissionModeAuto || !slices.Contains(got.Argv, "read-only") {
+		t.Fatalf("reviewer started in %q with %v, want auto in a read-only sandbox", agent.got.Permissions, got.Argv)
+	}
+}

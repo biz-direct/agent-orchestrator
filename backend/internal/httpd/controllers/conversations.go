@@ -113,6 +113,16 @@ type ConversationsController struct {
 	// Search serves chat search. Nil answers the search route 501.
 	Search ConversationSearch
 	Models SwitchModelCatalog
+	// ApprovalLimit refuses switching an agent to an approval mode the
+	// verified caller may not choose. Nil applies no such limit.
+	ApprovalLimit CallerApprovalLimit
+}
+
+// CallerApprovalLimit refuses an approval mode the verified caller may not
+// choose for a session: a token above the project's mode, a calling session
+// above its own.
+type CallerApprovalLimit interface {
+	CheckCallerApprovalMode(ctx context.Context, id domain.SessionID, target domain.AgentHarness, mode domain.PermissionMode) error
 }
 
 // SwitchModelCatalog reads an agent's cached model catalog.

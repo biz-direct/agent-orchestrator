@@ -1263,6 +1263,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if rolePermission := roleOverride(cfg.Kind, project.Config).AgentConfig.Permissions; rolePermission != "" {
 		projectPermission = rolePermission
 	}
+	requestedPermission := cfg.AgentConfig.Permissions
 	permission, err := m.parentSpawnPermission(ctx, cfg, resolvedHarness, projectPermission)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, err
@@ -1345,6 +1346,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				agentConfig.Permissions = ports.PermissionModeDefault
 			}
 		}
+	}
+	// The verified caller's own limit, on the mode the session would start
+	// with, whether named, inherited or a default.
+	if err := m.holdSpawnToCallerLimit(ctx, &cfg, &agentConfig, projectPermission, requestedPermission); err != nil {
+		return domain.SessionRecord{}, 0, 0, err
 	}
 	if mode == domain.SessionModeChat {
 		if m.chat == nil {
@@ -2565,7 +2571,38 @@ func (m *Manager) RemoteSpawnPermission(ctx context.Context, cfg ports.SpawnConf
 	if rolePermission := roleOverride(cfg.Kind, project.Config).AgentConfig.Permissions; rolePermission != "" {
 		projectPermission = rolePermission
 	}
-	return m.parentSpawnPermission(ctx, cfg, effectiveHarness(cfg.Harness, cfg.Kind, project.Config), projectPermission)
+	harness := effectiveHarness(cfg.Harness, cfg.Kind, project.Config)
+	permission, err := m.parentSpawnPermission(ctx, cfg, harness, projectPermission)
+	if err != nil {
+		return "", err
+	}
+	// The verified caller's limit, as a local spawn applies it. An empty mode
+	// starts at the project's, else auto, on the host.
+	limit, limited, err := m.callerLimit(ctx, projectPermission)
+	if err != nil || !limited {
+		return permission, err
+	}
+	if !limit.grant {
+		// A calling session: only a named mode is held to the limit, by name.
+		if requested := cfg.AgentConfig.Permissions; requested != "" && !permissionWithin(requested, limit.mode) {
+			return "", errors.Errorf("spawn: %w: %q is above %q, %s", ErrSpawnPermissionExceedsPolicy, requested, limit.mode, limit.limit)
+		}
+		return permission, nil
+	}
+	resolved := permission
+	switch {
+	case resolved == "" && harness == domain.HarnessUnreal:
+		resolved = ports.PermissionModeBypassPermissions
+	case resolved == "":
+		resolved = cmp.Or(projectPermission, ports.PermissionModeAuto)
+	}
+	if effectiveWithin(harness, resolved, limit.mode) {
+		return permission, nil
+	}
+	if cfg.AgentConfig.Permissions != "" || harness == domain.HarnessUnreal || !effectiveWithin(harness, limit.mode, limit.mode) {
+		return "", errors.Errorf("spawn: %w: %s in %q is above %q, %s", ErrSpawnPermissionExceedsPolicy, harnessName(harness), resolved, limit.mode, limit.limit)
+	}
+	return limit.mode, nil
 }
 
 // inheritedSpawnPermissions identifies an in-project parent and derives a

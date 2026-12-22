@@ -58,6 +58,12 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 		writeProviderSwitchError(w, r, err)
 		return
 	}
+	if c.ApprovalLimit != nil {
+		if err := c.ApprovalLimit.CheckCallerApprovalMode(r.Context(), sessionID, request.TargetHarness, request.PermissionMode); err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+	}
 	if req.Message == nil {
 		result, err := c.Svc.SwitchProviderReport(ctx, sessionID, request)
 		if err != nil {
