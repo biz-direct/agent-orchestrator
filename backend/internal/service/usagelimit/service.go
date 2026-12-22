@@ -270,7 +270,12 @@ func (s *Service) step(ctx context.Context, w domain.LimitWait, p *pass) error {
 			done := limitrecovery.Continued(w, *w.ContinuingAt)
 			return s.save(ctx, &done)
 		}
+		// Not delivered: clear the attempt now, so activity long after it
+		// is never taken for its delivery.
 		w.ContinuingAt = nil
+		if err := s.save(ctx, &w); err != nil {
+			return err
+		}
 	}
 	if w.Phase == domain.LimitWaitMoving {
 		return s.settleMove(ctx, w, rec, found, p)
@@ -487,7 +492,28 @@ func (s *Service) tryMove(ctx context.Context, w *domain.LimitWait, rec domain.S
 	w.Phase, w.TransitionID, w.TargetAccountID, w.Automatic = domain.LimitWaitMoving, transition.ID, outlook.Target, true
 	w.ResumeAt, w.LookAt, w.UpdatedAt = nil, nil, s.cfg.Clock()
 	s.cfg.Logger.Info("usage limit: moving", "session", rec.ID, "from", w.AccountID, "to", outlook.Target)
-	return moveStarted, nil, s.save(ctx, w)
+	if err := s.save(ctx, w); !errors.Is(err, errRowChanged) {
+		return moveStarted, nil, err
+	}
+	return moveStarted, nil, s.adoptMove(ctx, *w)
+}
+
+// adoptMove hands a move that started to the limit recorded while it was
+// being started, so its commit is followed by a continue under the new
+// limit's own rules (quick return, cap). A new limit that already stopped
+// keeps its stop.
+func (s *Service) adoptMove(ctx context.Context, moving domain.LimitWait) error {
+	latest, found, err := s.cfg.Store.GetLimitWait(ctx, moving.SessionID)
+	if err != nil || !found {
+		return err
+	}
+	if !latest.Phase.Active() || latest.Phase == domain.LimitWaitMoving {
+		return errRowChanged
+	}
+	latest.Phase, latest.TransitionID, latest.TargetAccountID, latest.Automatic = domain.LimitWaitMoving, moving.TransitionID, moving.TargetAccountID, true
+	latest.ResumeAt, latest.LookAt, latest.UpdatedAt = nil, nil, s.cfg.Clock()
+	s.cfg.Logger.Info("usage limit: a new limit adopted the running move", "session", moving.SessionID, "to", moving.TargetAccountID)
+	return s.save(ctx, &latest)
 }
 
 // failedMove counts a move that did not start and says when to try again:

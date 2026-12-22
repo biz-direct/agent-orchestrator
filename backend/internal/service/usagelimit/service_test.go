@@ -226,6 +226,8 @@ type fakeSessions struct {
 	menu bool
 	// onSend runs before a send returns, as a daemon that stops mid-send.
 	onSend func()
+	// onStart runs before a started move returns.
+	onStart func()
 }
 
 func (f *fakeSessions) StartAccountTransition(_ context.Context, id domain.SessionID, target string, _ domain.SessionInterfaceTransitionPolicy) (domain.SessionInterfaceTransition, error) {
@@ -242,6 +244,12 @@ func (f *fakeSessions) StartAccountTransition(_ context.Context, id domain.Sessi
 	f.store.mu.Lock()
 	f.store.transitions[t.ID] = t
 	f.store.mu.Unlock()
+	f.mu.Lock()
+	hook := f.onStart
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	return t, nil
 }
 
@@ -1008,5 +1016,62 @@ func TestTheCapCountsAContinueALimitInterrupted(t *testing.T) {
 	w := h.store.wait("w1")
 	if len(w.Continues) != limitrecovery.MaxContinuesPerDay || !limitrecovery.CapReached(w, h.now) {
 		t.Fatalf("continues = %v; want %d counted, the interrupted one too", w.Continues, limitrecovery.MaxContinuesPerDay)
+	}
+}
+
+// A limit recorded while a move is being started takes the move over: once
+// it commits, the session is continued on the new account.
+func TestALimitRecordedWhileAMoveStartsAdoptsTheMove(t *testing.T) {
+	h := newHarness(t)
+	h.accounts.used = map[string]float64{"a": 100, "b": 40}
+	h.worker("w1", "a")
+	h.limit("w1")
+	var newer time.Time
+	h.sessions.onStart = func() {
+		h.sessions.onStart = nil
+		h.advance(time.Second)
+		newer = h.now
+		h.limit("w1")
+	}
+	h.sweep()
+	w := h.store.wait("w1")
+	if w.Phase != domain.LimitWaitMoving || w.TransitionID != "move-w1" || w.TargetAccountID != "b" || !w.FailedAt.Equal(newer) {
+		t.Fatalf("after the move started: %+v; want the new limit moving to b", w)
+	}
+	h.sessions.finishMove("w1")
+	h.sweep()
+	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitContinued || len(h.sessions.sends) != 1 {
+		t.Fatalf("after the move: %+v, sends %v; want continued once", w, h.sessions.sends)
+	}
+}
+
+// A continue that was not delivered is cleared at once, so activity much
+// later is never taken for it, even while a hold delays the next step.
+func TestAnUndeliveredContinueIsClearedBeforeAHold(t *testing.T) {
+	h := newHarness(t)
+	h.accounts.used = map[string]float64{"a": 100}
+	h.worker("w1", "a")
+	h.limit("w1")
+	h.sweep()
+	h.advance(3 * time.Hour)
+	h.accounts.used["a"] = 0
+	h.sessions.onSend = func() { h.store.mu.Lock(); h.store.failPut = true; h.store.mu.Unlock() }
+	_ = h.svc.Sweep(context.Background()) // the record of the continue is lost
+	h.sessions.onSend = nil
+	h.store.failPut = false
+	// After a restart another move of the session runs: a hold that waits.
+	h.store.transitions["other"] = domain.SessionInterfaceTransition{ID: "other", SessionID: "w1", Phase: domain.SessionInterfaceTransitionRequested}
+	h.advance(30 * time.Second)
+	h.svc = h.newService()
+	h.sweep()
+	if w := h.store.wait("w1"); w.ContinuingAt != nil || w.Phase != domain.LimitWaitWaiting {
+		t.Fatalf("held: %+v; want the attempt cleared", w)
+	}
+	delete(h.store.transitions, "other")
+	h.advance(time.Hour)
+	h.store.update("w1", func(r *domain.SessionRecord) { r.Activity.LastActivityAt = h.now })
+	h.sweep()
+	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitContinued || len(h.sessions.sends) != 2 {
+		t.Fatalf("%+v, sends %d; want the continue typed again", w, len(h.sessions.sends))
 	}
 }
