@@ -40,6 +40,7 @@ type spawnOptions struct {
 	permission      string
 	account         string
 	allowExhausted  bool
+	queueUntilReset bool
 	claimPR         string
 	noTakeover      bool
 	review          bool
@@ -84,14 +85,17 @@ type spawnRequest struct {
 	ApprovalMode    string `json:"approvalMode,omitempty"`
 	AccountID       string `json:"accountId,omitempty"`
 	// AllowExhaustedAccount starts even on an account with no usage left.
-	AllowExhaustedAccount bool   `json:"allowExhaustedAccount,omitempty"`
-	Category              string `json:"category,omitempty"`
-	SuggestedCategory     string `json:"suggestedCategory,omitempty"`
-	EffortHint            string `json:"effortHint,omitempty"`
-	RequestedOutput       string `json:"requestedOutput,omitempty"`
-	DisplayName           string `json:"displayName"`
-	DisplayNameExplicit   bool   `json:"displayNameExplicit,omitempty"`
-	TerminateOnPRMerge    *bool  `json:"terminateOnPrMerge,omitempty"`
+	AllowExhaustedAccount bool `json:"allowExhaustedAccount,omitempty"`
+	// QueueUntilReset keeps a start Smart Routing refused for used-up
+	// accounts and starts it by itself once one has room.
+	QueueUntilReset     bool   `json:"queueUntilReset,omitempty"`
+	Category            string `json:"category,omitempty"`
+	SuggestedCategory   string `json:"suggestedCategory,omitempty"`
+	EffortHint          string `json:"effortHint,omitempty"`
+	RequestedOutput     string `json:"requestedOutput,omitempty"`
+	DisplayName         string `json:"displayName"`
+	DisplayNameExplicit bool   `json:"displayNameExplicit,omitempty"`
+	TerminateOnPRMerge  *bool  `json:"terminateOnPrMerge,omitempty"`
 	// Async publishes a Chat session as starting, with its prompt queued, before
 	// the worktree and agent are up, as the desktop's new task does. The CLI
 	// then waits for the start to settle so failures still reach the caller.
@@ -128,7 +132,10 @@ type spawnResult struct {
 	} `json:"pipeline,omitempty"`
 	Placement *spawnPlacementView `json:"placement,omitempty"`
 	Pressure  *spawnPressureView  `json:"pressure,omitempty"`
-	Account   *spawnAccountView   `json:"account,omitempty"`
+	// QueuedStart is set instead of Session when the start was queued
+	// (--queue-until-reset).
+	QueuedStart *queuedStartView  `json:"queuedStart,omitempty"`
+	Account     *spawnAccountView `json:"account,omitempty"`
 }
 
 // spawnAccountView is the server account a worker on a server starts on.
@@ -216,6 +223,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			if opts.review && opts.claimPR == "" {
 				return usageError{fmt.Errorf("--review requires --claim-pr")}
+			}
+			if opts.queueUntilReset && (remote || opts.standalone || opts.kind == "orchestrator" || opts.claimPR != "" || strings.TrimSpace(opts.account) != "") {
+				return usageError{fmt.Errorf("--queue-until-reset waits for a Smart Routing choice of a local project worker; it cannot be combined with --worker-host, --standalone, --kind orchestrator, --claim-pr or --account")}
 			}
 			name := strings.TrimSpace(opts.name)
 			if name == "" {
@@ -361,6 +371,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				ApprovalMode:          strings.TrimSpace(opts.permission),
 				AccountID:             strings.TrimSpace(opts.account),
 				AllowExhaustedAccount: opts.allowExhausted,
+				QueueUntilReset:       opts.queueUntilReset,
 				Category:              opts.category,
 				SuggestedCategory:     opts.suggestedCategory,
 				EffortHint:            opts.effortHint,
@@ -378,6 +389,13 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			var res spawnResult
 			if err := ctx.postSetupJSON(cmd.Context(), "sessions", req, &res); err != nil {
+				return err
+			}
+			if res.QueuedStart != nil && strings.TrimSpace(res.Session.ID) == "" {
+				if opts.json {
+					return writeJSON(out, res)
+				}
+				_, err := fmt.Fprintln(out, queuedStartLine(*res.QueuedStart))
 				return err
 			}
 			if strings.TrimSpace(res.Session.ID) == "" {
@@ -500,6 +518,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.model, "model", "", "Agent model override for this session only (e.g. sonnet, gpt-5.6-sol); overrides project/role config without changing it")
 	f.StringVar(&opts.output, "output", "", "Deliverable for the session: artifact asks the agent to write a file in its artifact directory instead of opening a PR (default: ordinary task)")
 	f.StringVar(&opts.account, "account", "", "Claude Code, Codex or Antigravity (agy) account id to start on, from ao account ls; empty uses the agent's default account. With --worker-host, one of the server's accounts by id, name or email (ao worker-host account ls); empty picks the server account with the most usage left")
+	f.BoolVar(&opts.queueUntilReset, "queue-until-reset", false, "When Smart Routing refuses the start because every eligible account is used up, queue it to start by itself once one has room (see ao queue ls); never used otherwise")
 	f.BoolVar(&opts.allowExhausted, "allow-exhausted-account", false, "Start even when the account has no usage left in a window that applies to the model (refused otherwise with AGENT_ACCOUNT_USAGE_EXHAUSTED, which names the reset time and accounts with usage)")
 	f.StringVar(&opts.effort, "effort", "", "Reasoning effort override for this session only (e.g. low, medium, high); empty defers to the agent/model default")
 	f.StringVar(&opts.permission, "permission", "", "Permission mode for this session only: default, accept-edits, auto, or bypass-permissions; a same-project parent cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none")

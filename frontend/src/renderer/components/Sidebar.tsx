@@ -156,6 +156,7 @@ import { OrchestratorIcon } from "./icons";
 import { OrchestratorReplyIcon, orchestratorReplyLabel, ReplyBadge } from "./OrchestratorReplyIcon";
 import { Badge } from "./ui/badge";
 import { cn } from "../lib/utils";
+import { QueuedStartRows } from "./QueuedStartRows";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { captureRendererException } from "../lib/telemetry";
 import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
@@ -2607,6 +2608,10 @@ const ProjectItem = memo(function ProjectItem({
 							) : null}
 						</div>
 					)}
+					{/* Tasks waiting for an account with room start here by themselves. */}
+					{expanded && !workspace.hostId && !isCloudProject ? (
+						<QueuedStartRows projectId={workspace.id} className={tree ? "pl-2" : "ml-3.5"} />
+					) : null}
 					<ConfirmDialog
 						open={confirmOpen}
 						onOpenChange={setConfirmOpen}

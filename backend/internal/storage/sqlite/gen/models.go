@@ -867,6 +867,17 @@ type Project struct {
 	Kind          string
 }
 
+type QueuedStart struct {
+	ID              string
+	ProjectID       string
+	ClientRequestID string
+	Active          bool
+	Dismissed       bool
+	StateJson       string
+	RequestJson     string
+	Revision        int64
+}
+
 type RemovedWorkerHostSession struct {
 	SessionID string
 	HostName  string

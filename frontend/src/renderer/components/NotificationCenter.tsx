@@ -1521,8 +1521,10 @@ function notificationIcon(type: string) {
 		case "agent_failed":
 		case "account_usage_exhausted":
 		case "usage_limit_stopped":
+		case "queued_start_failed":
 			return CircleAlert;
 		case "agent_completed":
+		case "queued_start_started":
 			return CheckCheck;
 		case "pr_opened":
 			return GitPullRequest;
@@ -1550,12 +1552,14 @@ function notificationIconClass(type: string): string {
 		case "browser_approval":
 		case "account_usage_exhausted":
 		case "usage_limit_stopped":
+		case "queued_start_failed":
 		case "review_feedback":
 		case "review_changes_requested":
 			return "text-warning";
 		case "agent_failed":
 			return "text-error";
 		case "agent_completed":
+		case "queued_start_started":
 		case "pr_opened":
 		case "ready_to_merge":
 		case "review_completed":

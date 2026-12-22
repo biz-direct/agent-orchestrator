@@ -33,6 +33,7 @@ import (
 	pipelinessvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pipelines"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	queuedstartsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/queuedstart"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
@@ -60,6 +61,7 @@ type APIDeps struct {
 	Crews              crewssvc.Manager
 	PipelineRuns       pipelineruns.Manager
 	IssueChains        *issuechain.Service
+	QueuedStarts       controllers.QueuedStartsService // starts waiting for an account with room; nil refuses them
 	Sessions           controllers.SessionService
 	SessionMoves       controllers.SessionMover
 	ArtifactVersions   controllers.ArtifactVersionService
@@ -232,6 +234,7 @@ type API struct {
 	crews         *controllers.CrewsController
 	pipelineRuns  *controllers.PipelineRunsController
 	issueChains   controllers.IssueChainsController
+	queuedStarts  *controllers.QueuedStartsController
 	sessions      *controllers.SessionsController
 	sessionForks  *controllers.SessionForksController
 	automations   *controllers.AutomationsController
@@ -300,7 +303,7 @@ func workerHostLive(svc controllers.WorkerHostService) WorkerHostLive {
 
 func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 	remoteHistory, _ := deps.RemoteSessions.(controllers.RemoteSessionHistory)
-	return &API{
+	api := &API{
 		cfg:  cfg,
 		deps: deps,
 		agents: &controllers.AgentsController{
@@ -317,8 +320,10 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		pipelineRuns: &controllers.PipelineRunsController{Mgr: deps.PipelineRuns, Callers: pipelineCallers(deps)},
 		issueChains:  controllers.IssueChainsController{Service: deps.IssueChains},
 		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks, HostID: deps.HostID},
+		queuedStarts: &controllers.QueuedStartsController{Svc: deps.QueuedStarts},
 		sessions: &controllers.SessionsController{
 			Pipelines:                pipelineSelector(deps.PipelineRuns),
+			QueuedStarts:             deps.QueuedStarts,
 			Svc:                      deps.Sessions,
 			Remote:                   deps.RemoteSessions,
 			RoutingLog:               deps.RoutingLogSink,
@@ -391,6 +396,11 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		github:        &controllers.GitHubController{Svc: deps.GitHub, Repos: deps.GitHubRepos},
 		events:        &EventsController{Source: deps.CDC, Live: deps.Events},
 	}
+	// A queued start replays the very start its request asked for.
+	if starts, ok := deps.QueuedStarts.(interface{ SetStarter(queuedstartsvc.Starter) }); ok {
+		starts.SetStarter(controllers.QueuedStarter{C: api.sessions})
+	}
+	return api
 }
 
 const attachmentUploadHeader = "X-AO-Attachment-Upload"
@@ -571,6 +581,7 @@ func (a *API) Register(root chi.Router) {
 			a.crews.Register(r)
 			a.pipelineRuns.Register(r)
 			a.issueChains.Register(r)
+			a.queuedStarts.Register(r)
 			a.sessions.Register(r)
 			a.sessionForks.Register(r)
 			a.automations.Register(r)

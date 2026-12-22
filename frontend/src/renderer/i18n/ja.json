@@ -7868,5 +7868,18 @@
 	"usageLimit.stopped": "自動では再開しません",
 	"usageLimit.automaticHelp": "Orchestrator がこのセッションを自動で再開し、何かを繰り返す前に直前のターンで済んだことを確認するよう伝えます。",
 	"usageLimit.manualHelp": "アカウントの自動引き継ぎはオフです。リセット後にメッセージを送ると再開します。",
-	"usageLimit.stoppedHelp": "アカウントに余裕ができたら、メッセージを送って再開してください。"
+	"usageLimit.stoppedHelp": "アカウントに余裕ができたら、メッセージを送って再開してください。",
+	"queuedStart.startAt": "{{time}} に開始",
+	"queuedStart.startWhenRoom": "アカウントに余裕ができたら開始",
+	"queuedStart.startsAt": "{{time}} に開始します",
+	"queuedStart.startsWhenRoom": "アカウントに余裕ができたら開始します",
+	"queuedStart.queued": "タスクを待機列に追加しました。{{when}}。",
+	"queuedStart.startedNow": "余裕のあるアカウントがあったため、タスクを開始しました。サイドバーに表示されます。",
+	"queuedStart.listLabel": "待機中のタスク",
+	"queuedStart.untitled": "無題のタスク",
+	"queuedStart.starting": "開始しています",
+	"queuedStart.cancel": "キャンセル",
+	"queuedStart.dismiss": "閉じる",
+	"queuedStart.ended.cancelled": "キャンセル済み: {{reason}}",
+	"queuedStart.ended.notStarted": "開始されませんでした: {{reason}}"
 }

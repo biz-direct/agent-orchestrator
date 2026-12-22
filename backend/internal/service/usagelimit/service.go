@@ -98,6 +98,9 @@ type Config struct {
 	// stop. A stop because a person acted, or the session ended or was done,
 	// is not notified.
 	Notify func(context.Context, StopNotice)
+	// Pacer spaces automatic starts on one account, shared with queued
+	// starts; nil gets its own.
+	Pacer  *limitrecovery.Pacer
 	Clock  func() time.Time
 	Logger *slog.Logger
 }
@@ -109,8 +112,6 @@ type Service struct {
 
 	mu       sync.Mutex
 	sweeping bool
-	// lastContinue staggers continues on one account.
-	lastContinue map[string]time.Time
 }
 
 // New builds the recovery.
@@ -124,7 +125,10 @@ func New(cfg Config) *Service {
 	if cfg.Enabled == nil {
 		cfg.Enabled = func(context.Context) bool { return false }
 	}
-	return &Service{cfg: cfg, wake: make(chan struct{}, 1), lastContinue: map[string]time.Time{}}
+	if cfg.Pacer == nil {
+		cfg.Pacer = limitrecovery.NewPacer()
+	}
+	return &Service{cfg: cfg, wake: make(chan struct{}, 1)}
 }
 
 // Wake is signalled when a limit is recorded, so the sweep runs at once.
@@ -217,10 +221,16 @@ func (s *Service) Sweep(ctx context.Context) error {
 		return cmp.Or(a.FailedAt.Compare(b.FailedAt), cmp.Compare(a.SessionID, b.SessionID))
 	})
 	pass := &pass{moves: map[string]int{}, waiting: map[string]int{}}
-	// A move still running counts on its target, like a live worker there.
+	now := s.cfg.Clock()
 	for _, w := range waits {
+		// A move still running counts on its target, like a live worker there.
 		if w.Phase == domain.LimitWaitMoving && w.TargetAccountID != "" {
 			pass.moves[w.TargetAccountID]++
+		}
+		// Resumed workers go first: a queued start on an account a due
+		// worker continues on waits one stagger for it.
+		if account := limitrecovery.ContinueAccount(w); account != "" && limitrecovery.ResumeDue(w, now) {
+			s.cfg.Pacer.Hold(account, now.Add(limitrecovery.Stagger))
 		}
 	}
 	var errs []error
@@ -588,11 +598,10 @@ func (s *Service) continueSession(ctx context.Context, w domain.LimitWait, rec d
 	if moved {
 		account = cmp.Or(w.TargetAccountID, w.AccountID)
 	}
-	s.mu.Lock()
-	last := s.lastContinue[account]
-	s.mu.Unlock()
-	if !last.IsZero() && now.Sub(last) < limitrecovery.Stagger {
-		return s.waitAt(ctx, w, new(last.Add(limitrecovery.Stagger)), nil)
+	if next := s.cfg.Pacer.NextFor(account, true, now); next.After(now) {
+		// Queued starts on this account wait for this worker.
+		s.cfg.Pacer.Hold(account, next.Add(limitrecovery.Stagger))
+		return s.waitAt(ctx, w, &next, nil)
 	}
 	text := limitrecovery.ContinueText(moved)
 	if facts.Parked != nil {
@@ -622,9 +631,7 @@ func (s *Service) continueSession(ctx context.Context, w domain.LimitWait, rec d
 			return s.retry(ctx, w, rec, "send", err)
 		}
 	}
-	s.mu.Lock()
-	s.lastContinue[account] = now
-	s.mu.Unlock()
+	s.cfg.Pacer.Started(account, now)
 	done := limitrecovery.Continued(w, now)
 	if err := s.save(ctx, &done); err != nil {
 		if errors.Is(err, errRowChanged) {

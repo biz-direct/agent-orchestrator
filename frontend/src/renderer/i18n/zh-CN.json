@@ -7850,5 +7850,18 @@
 	"usageLimit.stopped": "不会自动继续",
 	"usageLimit.automaticHelp": "Orchestrator 会自行继续此会话，并要求它在重复任何操作之前先检查上一轮已经完成了什么。",
 	"usageLimit.manualHelp": "自动账户切换已关闭。重置后发送消息即可继续。",
-	"usageLimit.stoppedHelp": "账户有余量后，发送消息即可继续。"
+	"usageLimit.stoppedHelp": "账户有余量后，发送消息即可继续。",
+	"queuedStart.startAt": "在 {{time}} 开始",
+	"queuedStart.startWhenRoom": "有账号可用时开始",
+	"queuedStart.startsAt": "将在 {{time}} 开始",
+	"queuedStart.startsWhenRoom": "有账号可用时开始",
+	"queuedStart.queued": "任务已排队。{{when}}。",
+	"queuedStart.startedNow": "有账号可用，任务已开始。可在侧边栏中找到。",
+	"queuedStart.listLabel": "排队中的任务",
+	"queuedStart.untitled": "未命名任务",
+	"queuedStart.starting": "正在开始",
+	"queuedStart.cancel": "取消",
+	"queuedStart.dismiss": "关闭",
+	"queuedStart.ended.cancelled": "已取消：{{reason}}",
+	"queuedStart.ended.notStarted": "未开始：{{reason}}"
 }

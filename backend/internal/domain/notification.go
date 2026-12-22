@@ -33,6 +33,13 @@ const (
 	// came straight back, the daily cap was reached, the account stayed used
 	// up, or the continue could not be delivered. A person has to act.
 	NotificationUsageLimitStopped NotificationType = "usage_limit_stopped"
+	// NotificationQueuedStartStarted means a start that waited for an account
+	// with room began by itself; it belongs to the session it made.
+	NotificationQueuedStartStarted NotificationType = "queued_start_started"
+	// NotificationQueuedStartFailed means a start that waited for an account
+	// with room was not made (it expired, failed, or no longer made sense);
+	// it belongs to the session that asked for it.
+	NotificationQueuedStartFailed NotificationType = "queued_start_failed"
 )
 
 // Valid reports whether t is one of the v1 notification kinds.
@@ -40,7 +47,8 @@ func (t NotificationType) Valid() bool {
 	switch t {
 	case NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
 		NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationBrowserApproval,
-		NotificationAccountUsageExhausted, NotificationUsageLimitStopped:
+		NotificationAccountUsageExhausted, NotificationUsageLimitStopped,
+		NotificationQueuedStartStarted, NotificationQueuedStartFailed:
 		return true
 	default:
 		return false

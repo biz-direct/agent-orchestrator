@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -179,7 +180,17 @@ func routingManualChoice(decision domain.RoutePreviewResult, cause string) *apie
 		message += " " + cause
 	}
 	message += " Choose a harness, model, effort, or account to continue."
-	return apierr.Conflict("ROUTING_MANUAL_CHOICE_REQUIRED", message, map[string]any{"routingDecision": decision})
+	details := map[string]any{"routingDecision": decision}
+	if decision.AllUsedUp() {
+		// The start can wait instead: asked again with queueUntilReset, it
+		// begins by itself once an account has room.
+		message += " Or queue it to start by itself when an account has room."
+		details["queueable"] = true
+		if decision.EarliestResetAt != nil {
+			details["resetsAt"] = decision.EarliestResetAt.UTC().Format(time.RFC3339)
+		}
+	}
+	return apierr.Conflict("ROUTING_MANUAL_CHOICE_REQUIRED", message, details)
 }
 
 // routingRefusalCause says in plain words why routing refused a start: the

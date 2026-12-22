@@ -7868,5 +7868,18 @@
 	"usageLimit.stopped": "wird nicht automatisch fortgesetzt",
 	"usageLimit.automaticHelp": "Orchestrator setzt diese Sitzung selbst fort und lässt sie zuerst prüfen, was ihr letzter Durchgang schon erledigt hat, bevor sie etwas wiederholt.",
 	"usageLimit.manualHelp": "Die automatische Kontoübergabe ist aus. Sende nach dem Zurücksetzen eine Nachricht, um fortzufahren.",
-	"usageLimit.stoppedHelp": "Sende eine Nachricht, um fortzufahren, sobald das Konto wieder Kontingent hat."
+	"usageLimit.stoppedHelp": "Sende eine Nachricht, um fortzufahren, sobald das Konto wieder Kontingent hat.",
+	"queuedStart.startAt": "Um {{time}} starten",
+	"queuedStart.startWhenRoom": "Starten, sobald ein Konto frei ist",
+	"queuedStart.startsAt": "Startet um {{time}}",
+	"queuedStart.startsWhenRoom": "Startet, sobald ein Konto frei ist",
+	"queuedStart.queued": "Aufgabe eingereiht. {{when}}.",
+	"queuedStart.startedNow": "Ein Konto war frei, daher wurde die Aufgabe gestartet. Sie steht in der Seitenleiste.",
+	"queuedStart.listLabel": "Eingereihte Aufgaben",
+	"queuedStart.untitled": "Aufgabe ohne Titel",
+	"queuedStart.starting": "Startet jetzt",
+	"queuedStart.cancel": "Abbrechen",
+	"queuedStart.dismiss": "Ausblenden",
+	"queuedStart.ended.cancelled": "Abgebrochen: {{reason}}",
+	"queuedStart.ended.notStarted": "Nicht gestartet: {{reason}}"
 }
