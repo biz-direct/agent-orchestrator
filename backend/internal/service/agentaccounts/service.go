@@ -1658,6 +1658,8 @@ func (s *Service) HandoffOutlook(ctx context.Context, id domain.SessionID, harne
 
 // reusableReading reports whether r, taken within maxAge of now, may stand in
 // for a fresh read: it succeeded, and no window it shows has reset since.
+// Unlike refreshStale's freshness test, a reset since the read makes it old:
+// a waiting session looks again exactly when a window resets.
 func reusableReading(r *reading, now time.Time, maxAge time.Duration) bool {
 	if r == nil || r.identityErr != "" || r.limitsErr != "" || r.limits == nil || r.at.IsZero() {
 		return false

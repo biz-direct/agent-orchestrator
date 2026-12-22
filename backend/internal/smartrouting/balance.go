@@ -265,8 +265,10 @@ type scoredWindow struct {
 }
 
 // HandoffScore scores account for moving a running session of harness on
-// model to it, exactly as a new start is scored. An empty model counts every
-// window, model-specific ones too, so an unknown model never hides a limit.
+// model to it, exactly as a new start is scored. Unlike AccountScore, an
+// empty model counts every window, model-specific ones too: a move must not
+// land on an account whose window for the session's unknown model is used
+// up, while a start must not be refused for it.
 func HandoffScore(harness domain.AgentHarness, model string, account RoutingAccount, now time.Time) domain.RouteCandidateUsage {
 	return balanceUsage(Choice{Harness: harness, Model: model}, account, now)
 }
