@@ -94,6 +94,8 @@ type turnAutoResumeService interface {
 	SetTurnAutoResume(context.Context, domain.SessionID, string, bool) error
 }
 
+// RemoteSessionHistory reads the chat history of a session that runs on a
+// worker server, for the sessions it owns.
 type RemoteSessionHistory interface {
 	OwnsSession(ctx context.Context, sessionID string) (bool, error)
 	RemoteSessionHistory(ctx context.Context, sessionID string, offset, limit int) (json.RawMessage, error)

@@ -286,6 +286,8 @@ func (s *Service) RemotePROwner(ctx context.Context, prURL string) (domain.Sessi
 	return "", false
 }
 
+// RemoteSessionHistory reads one page of a remote session's chat history from
+// its worker server, refusing when the server is unreachable.
 func (s *Service) RemoteSessionHistory(ctx context.Context, sessionID string, offset, limit int) (json.RawMessage, error) {
 	_, c, host, err := s.owned(ctx, sessionID)
 	if err != nil {
