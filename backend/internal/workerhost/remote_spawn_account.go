@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 )
 
 // A worker started on a server with no account named runs on the server's
@@ -204,11 +205,11 @@ func (s *Service) chooseServerAccount(ctx context.Context, c *client, host domai
 	now := s.now()
 	var candidates []accountusage.Candidate
 	for _, a := range accounts {
-		if a.Provider != provider || a.Kind == domain.AgentAccountKindAPIKey || a.Kind == domain.AgentAccountKindMetered || !a.SignedIn {
+		if !serverSubscription(a, provider) || !a.SignedIn {
 			continue
 		}
 		candidates = append(candidates, accountusage.Candidate{
-			ID: a.ID, Name: serverAccountName(a), Default: a.Default, Limits: serverLimits(provider, a.Limits, clock),
+			ID: a.ID, Name: serverAccountName(a), Default: a.Default, Limits: serverLimits(provider, a.Limits, clock), Plan: a.Plan,
 		})
 	}
 	loads := s.serverAccountLoads(ctx, c, host.Name, provider, candidates, picks, now)
@@ -504,18 +505,18 @@ func (s *Service) checkServerRestoreAccount(ctx context.Context, c *client, host
 	call.timeout = spawnAccountReadTimeout
 	var bound map[domain.AgentAccountProvider]string
 	if err := call.do(ctx, http.MethodGet, remoteSessionAccountsPath(worker.SessionID), nil, nil, &bound); err != nil || bound[provider] == "" {
-		return nil
+		return nil //nolint:nilerr // an unreadable account never blocks a restore
 	}
 	accounts, clock, err := s.listServerAccountsTimed(ctx, c, host)
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // unreadable usage never blocks a restore
 	}
 	var candidates []accountusage.Candidate
 	for _, a := range accounts {
-		if a.Provider != provider || a.Kind == domain.AgentAccountKindAPIKey || a.Kind == domain.AgentAccountKindMetered || (!a.SignedIn && a.ID != bound[provider]) {
+		if !serverSubscription(a, provider) || (!a.SignedIn && a.ID != bound[provider]) {
 			continue
 		}
-		candidates = append(candidates, accountusage.Candidate{ID: a.ID, Name: serverAccountName(a), Default: a.Default, Limits: serverLimits(provider, a.Limits, clock)})
+		candidates = append(candidates, accountusage.Candidate{ID: a.ID, Name: serverAccountName(a), Default: a.Default, Limits: serverLimits(provider, a.Limits, clock), Plan: a.Plan})
 	}
 	if exhausted := accountusage.Check(facts.Harness, model, host, bound[provider], candidates, s.now()); exhausted != nil {
 		return exhausted.Error()
@@ -550,4 +551,13 @@ func serverUsageFailure(host string, err error) error {
 func accountUsedUp(err error) bool {
 	var api *apierr.Error
 	return errors.As(err, &api) && api.Code == accountusage.Code
+}
+
+// serverSubscription reports a server account of provider that a start may
+// run on without one being named: a subscription allowance. API keys,
+// per-token sign-ins and usage-based plans bill by use, so they are never
+// picked or offered automatically (an explicit --account still names them).
+func serverSubscription(a remoteCodexAccount, provider domain.AgentAccountProvider) bool {
+	return a.Provider == provider && a.Kind != domain.AgentAccountKindAPIKey && a.Kind != domain.AgentAccountKindMetered &&
+		!smartrouting.MeteredPlan(a.Plan)
 }

@@ -7,7 +7,6 @@
 package accountusage
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -38,6 +37,9 @@ type Candidate struct {
 	// LiveWorkers counts the workers already running on the account, plus
 	// starts whose usage reading has not caught up.
 	LiveWorkers int
+	// Plan is the plan name the provider reports ("pro", "max"); empty when
+	// unknown. A larger plan weighs more.
+	Plan string
 }
 
 // Option is a scored candidate.
@@ -50,6 +52,9 @@ type Option struct {
 	RemainingPercent *float64   `json:"remainingPercent,omitempty"`
 	LiveWorkers      int        `json:"liveWorkers"`
 	Weight           float64    `json:"-"`
+	// Reserve marks an account with usage left whose tightest window is
+	// nearly empty: it is picked only when no other has more room.
+	Reserve bool `json:"-"`
 }
 
 // Exhausted reports an option with no usage left for the model. Unknown usage
@@ -64,22 +69,35 @@ func (o Option) Label() string {
 	return o.AccountID
 }
 
-// Rank scores candidates and orders them best first: the highest Smart
-// Routing weight, then the default, then the order given. An exhausted
-// account stays in the list, last.
+// Rank scores candidates and orders them best first, as Smart Routing orders
+// local accounts (smartrouting.CompareUsage): every account with more room
+// before one held in reserve, then the higher weight; then the default, then
+// the order given. An exhausted account stays in the list, last.
 func Rank(harness domain.AgentHarness, model string, candidates []Candidate, now time.Time) []Option {
 	out := make([]Option, 0, len(candidates))
 	for _, c := range candidates {
 		usage := smartrouting.AccountScore(harness, model, smartrouting.RoutingAccount{
-			ID: c.ID, Name: c.Name, Limits: c.Limits, LiveWorkers: c.LiveWorkers,
+			ID: c.ID, Name: c.Name, Limits: c.Limits, LiveWorkers: c.LiveWorkers, Plan: c.Plan,
 		}, now)
 		out = append(out, Option{
 			AccountID: c.ID, AccountName: c.Name, Default: c.Default, Window: usage.Window,
 			ResetsAt: usage.ResetsAt, RemainingPercent: usage.RemainingPercent, LiveWorkers: c.LiveWorkers, Weight: usage.Weight,
+			Reserve: usage.Reserve,
 		})
 	}
 	slices.SortStableFunc(out, func(a, b Option) int {
-		if c := cmp.Compare(b.Weight, a.Weight); c != 0 {
+		// Used up last; then Smart Routing's own order (an account held in
+		// reserve after every one with more room, then the higher weight).
+		switch {
+		case a.Exhausted() && !b.Exhausted():
+			return 1
+		case b.Exhausted() && !a.Exhausted():
+			return -1
+		}
+		if c := smartrouting.CompareUsage(
+			domain.RouteCandidateUsage{Weight: a.Weight, Reserve: a.Reserve},
+			domain.RouteCandidateUsage{Weight: b.Weight, Reserve: b.Reserve},
+		); c != 0 {
 			return c
 		}
 		switch {

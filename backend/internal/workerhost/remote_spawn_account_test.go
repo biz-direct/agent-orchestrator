@@ -375,3 +375,81 @@ func TestPoolSkipsAServerThatRefusesForUsage(t *testing.T) {
 		t.Fatal("a server refusing for usage is cooling down")
 	}
 }
+
+// A usage-based plan bills by use: it is never picked or offered by itself,
+// however much room it reports, but it can still be named.
+func TestRemoteSpawnNeverPicksAUsageBasedPlan(t *testing.T) {
+	ctx := context.Background()
+	svc, host := roomyServer(t)
+	billed := serverAccount("billed", 0, false)
+	billed.Plan = "enterprise_usage_based"
+	setServerAccounts(host, billed, serverAccount("sub", 70, true))
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := spawnedAccount(t, host, 0); id != "sub" {
+		t.Fatalf("picked %q, want the subscription over a usage-based plan", id)
+	}
+
+	// The subscription used up: the usage-based plan is no alternative.
+	setServerAccounts(host, billed, serverAccount("sub", 100, true))
+	_, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: "codex", AccountUsage: domain.AccountUsageGuard})
+	var api *apierr.Error
+	if !errors.As(err, &api) || api.Code != accountusage.Code || api.Details["allExhausted"] != true {
+		t.Fatalf("err = %#v, want every subscription used up with no usage-based alternative", err)
+	}
+
+	// Named, it runs there.
+	setServerAccounts(host, billed, serverAccount("sub", 70, true))
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: "codex", Account: "billed"}); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := spawnedAccount(t, host, 1); id != "billed" {
+		t.Fatalf("named account %q, want billed", id)
+	}
+}
+
+// A server account under the reserve line is held back while another has
+// more room, as Smart Routing holds back local accounts, and is still a start
+// when nothing else has room.
+func TestRemoteSpawnHoldsBackAServerAccountInReserve(t *testing.T) {
+	ctx := context.Background()
+	svc, host := roomyServer(t)
+	setServerAccounts(host, serverAccount("nearly", 95, true), serverAccount("roomy", 60, false))
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: "codex", AccountUsage: domain.AccountUsageGuard}); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := spawnedAccount(t, host, 0); id != "roomy" {
+		t.Fatalf("picked %q, want roomy over the default held in reserve", id)
+	}
+
+	setServerAccounts(host, serverAccount("nearly", 95, true), serverAccount("used", 100, false))
+	rs, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: "codex", AccountUsage: domain.AccountUsageGuard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := spawnedAccount(t, host, 1); id != "nearly" || rs.Account == nil || rs.Account.RemainingPercent == nil || *rs.Account.RemainingPercent > 10 {
+		t.Fatalf("accountId=%q account=%+v, want the reserve account over a used-up one", id, rs.Account)
+	}
+}
+
+// A server window last read at 100% with its reset still ahead stays used up
+// when the reading is stale (its refresh failed on the server): the account
+// is neither picked nor started on without the alert.
+func TestRemoteSpawnKeepsAStaleUsedUpServerWindowUsedUp(t *testing.T) {
+	ctx := context.Background()
+	svc, host := roomyServer(t)
+	stale := serverAccount("work", 100, true)
+	stale.Limits.FetchedAt = time.Now().Add(-3 * time.Hour)
+	setServerAccounts(host, stale, serverAccount("spare", 50, false))
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: "codex", AccountUsage: domain.AccountUsageGuard}); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := spawnedAccount(t, host, 0); id != "spare" {
+		t.Fatalf("picked %q, want spare over the stale used-up default", id)
+	}
+	_, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: "codex", Account: "work", AccountUsage: domain.AccountUsageGuard})
+	if apiCode(err) != accountusage.Code {
+		t.Fatalf("err = %v, want the usage refusal for a stale used-up window", err)
+	}
+}

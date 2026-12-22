@@ -44552,6 +44552,8 @@ components:
           type: string
         orgName:
           type: string
+        plan:
+          type: string
         signedIn:
           type: boolean
       required:

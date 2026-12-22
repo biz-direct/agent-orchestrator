@@ -15527,6 +15527,7 @@ export interface components {
             loggedIn?: boolean;
             name: string;
             orgName?: string;
+            plan?: string;
             signedIn: boolean;
         };
         WorkerHostProjectReset: {

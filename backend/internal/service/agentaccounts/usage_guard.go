@@ -51,7 +51,7 @@ func (s *Service) StartUsage(ctx context.Context, in StartUsageInput) (*accountu
 		chosen, err := s.newSessionAccount(ctx, p)
 		if err != nil {
 			// The start is refused for that reason when it binds the account.
-			return nil, nil
+			return nil, nil //nolint:nilerr // not a usage refusal: binding reports it
 		}
 		chosenID = chosen.ID
 	}
@@ -61,7 +61,11 @@ func (s *Service) StartUsage(ctx context.Context, in StartUsageInput) (*accountu
 	}
 	s.refreshStale(ctx, []string{chosenID})
 	now := s.now()
-	alone := []accountusage.Candidate{{ID: chosenID, Limits: routingLimitSnapshot(s.cachedReading(chosenID), chosenID, now)}}
+	plans := make(map[string]string, len(routing))
+	for _, a := range routing {
+		plans[a.ID] = a.Plan
+	}
+	alone := []accountusage.Candidate{{ID: chosenID, Plan: plans[chosenID], Limits: routingLimitSnapshot(s.cachedReading(chosenID), chosenID, now)}}
 	if accountusage.Check(in.Harness, in.Model, "", chosenID, alone, now) == nil {
 		return nil, nil
 	}
@@ -97,7 +101,7 @@ func (s *Service) StartUsage(ctx context.Context, in StartUsageInput) (*accountu
 		}
 		candidates = append(candidates, accountusage.Candidate{
 			ID: a.ID, Name: name, Default: a.ID == defaultID, LiveWorkers: loads[a.ID],
-			Limits: routingLimitSnapshot(r, a.ID, now),
+			Limits: routingLimitSnapshot(r, a.ID, now), Plan: a.Plan,
 		})
 	}
 	return accountusage.Check(in.Harness, in.Model, "", chosenID, candidates, now), nil

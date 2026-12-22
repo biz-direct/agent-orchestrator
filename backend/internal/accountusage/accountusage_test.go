@@ -99,15 +99,65 @@ func TestCheckEveryAccountUsedUp(t *testing.T) {
 }
 
 func TestCheckNeverBlocksOnUnknownOrStaleUsage(t *testing.T) {
-	stale := limits(100, 30*time.Hour)
+	stale := limits(60, 30*time.Hour)
 	stale.FetchedAt = now.Add(-time.Hour)
-	for name, l := range map[string]*domain.AgentAccountLimits{"no reading": nil, "stale": stale, "no windows": {FetchedAt: now}} {
+	for name, l := range map[string]*domain.AgentAccountLimits{"no reading": nil, "stale under 100%": stale, "no windows": {FetchedAt: now}} {
 		if got := Check(domain.HarnessCodex, "", "", "a", []Candidate{{ID: "a", Limits: l}}, now); got != nil {
 			t.Fatalf("%s: blocked: %+v", name, got)
 		}
 	}
 	if got := Check(domain.HarnessCodex, "", "", "missing", []Candidate{{ID: "a", Limits: limits(100, time.Hour)}}, now); got != nil {
 		t.Fatalf("an account not among the candidates was checked: %+v", got)
+	}
+}
+
+// A window read at 100% whose reset is still ahead stays used up when the
+// reading goes stale or its refresh fails: a known 0% is still 0%.
+func TestCheckBlocksAStaleUsedUpWindowUntilItsReset(t *testing.T) {
+	stale := limits(100, 30*time.Hour)
+	stale.FetchedAt = now.Add(-time.Hour)
+	failed := limits(100, 30*time.Hour)
+	failed.RoutingStale = true
+	for name, l := range map[string]*domain.AgentAccountLimits{"stale": stale, "refresh failed": failed} {
+		got := Check(domain.HarnessCodex, "", "", "a", []Candidate{{ID: "a", Limits: l}}, now)
+		if got == nil || got.Account.ResetsAt == nil {
+			t.Fatalf("%s: a used-up window with a reset ahead did not block: %+v", name, got)
+		}
+	}
+	reset := limits(100, -time.Hour)
+	reset.FetchedAt = now.Add(-2 * time.Hour)
+	if got := Check(domain.HarnessCodex, "", "", "a", []Candidate{{ID: "a", Limits: reset}}, now); got != nil {
+		t.Fatalf("a stale window past its reset blocked: %+v", got)
+	}
+}
+
+// An account under the reserve line is held back behind every account with
+// more room, even one Smart Routing would weigh higher by pace.
+func TestRankHoldsBackAReserveAccount(t *testing.T) {
+	ranked := Rank(domain.HarnessCodex, "", []Candidate{
+		{ID: "nearly", Name: "Nearly", Limits: limits(95, 2*time.Hour), Default: true},
+		{ID: "roomy", Name: "Roomy", Limits: limits(40, 6*24*time.Hour)},
+		{ID: "used", Name: "Used", Limits: limits(100, time.Hour)},
+	}, now)
+	got := []string{ranked[0].AccountID, ranked[1].AccountID, ranked[2].AccountID}
+	if strings.Join(got, ",") != "roomy,nearly,used" || !ranked[1].Reserve || ranked[0].Reserve {
+		t.Fatalf("order = %v (%+v), want roomy, then nearly held in reserve, then used", got, ranked)
+	}
+	// With nothing else left, the reserve account is still a start.
+	if best, ok := Best(Rank(domain.HarnessCodex, "", []Candidate{
+		{ID: "used", Limits: limits(100, time.Hour)}, {ID: "nearly", Limits: limits(95, 2*time.Hour)},
+	}, now)); !ok || best.AccountID != "nearly" {
+		t.Fatalf("best = %+v ok=%v, want the reserve account over a used-up one", best, ok)
+	}
+}
+
+func TestRankWeighsPlanSize(t *testing.T) {
+	ranked := Rank(domain.HarnessClaudeCode, "", []Candidate{
+		{ID: "pro", Plan: "pro", Limits: limits(50, 48*time.Hour)},
+		{ID: "max", Plan: "max", Limits: limits(50, 48*time.Hour)},
+	}, now)
+	if ranked[0].AccountID != "max" {
+		t.Fatalf("a larger plan at equal room ranked second: %+v", ranked)
 	}
 }
 

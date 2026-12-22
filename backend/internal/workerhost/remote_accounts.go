@@ -32,6 +32,7 @@ type CodexAccountView struct {
 	Name     string                     `json:"name"`
 	Email    string                     `json:"email"`
 	OrgName  string                     `json:"orgName,omitempty"`
+	Plan     string                     `json:"plan,omitempty"`
 	Kind     domain.AgentAccountKind    `json:"kind,omitempty" enum:"subscription,setup_token,api_key,metered"`
 	Device   bool                       `json:"device"`
 	SignedIn bool                       `json:"signedIn"`
