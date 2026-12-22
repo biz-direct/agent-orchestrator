@@ -285,7 +285,7 @@ func (m *Manager) deliverConfirmedTerminal(ctx context.Context, target domain.Se
 		}
 		if key.id != "" && m.terminalDeliveryAttempted(key, false) {
 			surface := m.terminalDeliverySurface(ctx, current, message)
-			if deliveryID != "" && surface.Queued && !requireHook && !terminalDeliveryDecision(surface) {
+			if deliveryID != "" && terminalQueueConfirmed(target.Harness, surface) && !requireHook {
 				alreadyAccepted = true
 				if options.Queued != nil {
 					*options.Queued = true
@@ -306,7 +306,7 @@ func (m *Manager) deliverConfirmedTerminal(ctx context.Context, target domain.Se
 		}
 		previouslyQueued = surface.Queued
 		if deliveryID != "" && surface.Queued {
-			if requireHook {
+			if requireHook || !terminalQueueConfirmed(target.Harness, surface) {
 				refused = ErrDeliveryUnconfirmed
 			} else {
 				alreadyAccepted = true
@@ -407,6 +407,11 @@ func terminalDeliveryDecision(surface ports.TerminalDeliveryObservation) bool {
 	return surface.Work == ports.TerminalSurfaceWorkBlocked || surface.Work == ports.TerminalSurfaceWorkWaitingInput
 }
 
+func terminalQueueConfirmed(harness domain.AgentHarness, surface ports.TerminalDeliveryObservation) bool {
+	return surface.Queued && !terminalDeliveryDecision(surface) &&
+		(harness != domain.HarnessCodex || surface.Work == ports.TerminalSurfaceWorkActive)
+}
+
 func (m *Manager) confirmTerminalPrompt(ctx context.Context, target domain.SessionRecord, message string, inputBaseline time.Time, requireHook bool, accepted func(context.Context) (bool, error), queued *bool) error {
 	ctx, cancel := context.WithTimeout(ctx, m.sendConfirm.attemptDeadline*time.Duration(m.sendConfirm.maxAttempts))
 	defer cancel()
@@ -427,7 +432,7 @@ func (m *Manager) confirmTerminalPrompt(ctx context.Context, target domain.Sessi
 			return errors.Join(ErrDeliveryUnconfirmed, err)
 		}
 		surface := m.terminalDeliverySurface(ctx, current, message)
-		if !requireHook && surface.Queued && !terminalDeliveryDecision(surface) {
+		if !requireHook && terminalQueueConfirmed(target.Harness, surface) {
 			if queued != nil {
 				*queued = true
 			}

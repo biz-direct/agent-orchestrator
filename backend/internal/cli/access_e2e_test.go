@@ -786,6 +786,13 @@ func TestSendWaitIgnoresTheStateFromBeforeTheMessage(t *testing.T) {
 		t.Errorf("--wait with no message must be a usage error before the daemon is asked anything: exit %d, err %v", ExitCode(err), err)
 	}
 	sent, busy = false, false
+	clock = created.Add(3 * time.Hour)
+	afterSend = []observed{{"idle", idleSince}}
+	if _, _, err := executeCLI(t, deps, "send", "--session", "api-1", "--message", "run the tests", "--wait"); ExitCode(err) != 1 ||
+		!strings.Contains(err.Error(), "no new turn was observed") || clock.Sub(created.Add(3*time.Hour)) > time.Minute {
+		t.Errorf("unchanged idle should fail promptly and explain that no turn was observed: %v", err)
+	}
+	sent, busy = false, false
 	if _, _, err := executeCLI(t, deps, "send", "--session", "api-1", "--message", "run the tests", "--timeout", "30s"); ExitCode(err) != 2 || sent {
 		t.Errorf("--timeout without --wait: exit %d, sent %v, want a usage error before sending", ExitCode(err), sent)
 	}
