@@ -253,9 +253,12 @@ func (s *Service) facts(ctx context.Context, w domain.LimitWait, rec domain.Sess
 	if err != nil {
 		return facts, err
 	}
+	// A done report counts only for the task it ended: one filed at or after
+	// the session's last input. An older one belongs to an earlier task, and
+	// the input after it gave the worker new work.
 	for i := len(reports) - 1; i >= 0; i-- {
 		if reports[i].State != "" {
-			facts.ReportedDone = reports[i].State == domain.ReportDone
+			facts.ReportedDone = reports[i].State == domain.ReportDone && !reports[i].CreatedAt.Before(facts.LastInputAt)
 			break
 		}
 	}
@@ -312,8 +315,10 @@ func (s *Service) recheck(ctx context.Context, w domain.LimitWait, rec domain.Se
 		return s.waitFor(ctx, w, w.ResetsAt, p)
 	}
 	// Room, or no reading but the reset has passed: continue. A limit that
-	// comes straight back stops the recovery (limitrecovery.QuickReturn).
-	return s.continueSession(ctx, w, rec, facts, false)
+	// comes straight back stops the recovery (limitrecovery.QuickReturn). A
+	// move that committed but could not continue at once (a draft on
+	// screen) is still told it moved.
+	return s.continueSession(ctx, w, rec, facts, w.MovedAt != nil && w.TargetAccountID != "")
 }
 
 // read reads the session's account now. known is false when the read failed.

@@ -408,6 +408,43 @@ func TestAWorkerIsNeverContinuedAfterAPersonActs(t *testing.T) {
 	}
 }
 
+func TestAMoveThatContinuesLaterStillSaysItMoved(t *testing.T) {
+	h := newHarness(t)
+	h.accounts.used = map[string]float64{"a": 100, "b": 10}
+	h.worker("w1", "a")
+	h.limit("w1")
+	h.sweep()
+	h.sessions.sendErr = errors.New("the composer holds a draft") // the move commits with a draft on screen
+	h.advance(30 * time.Second)
+	h.sessions.finishMove("w1")
+	h.sweep()
+	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitWaiting || len(h.sessions.sends) != 0 {
+		t.Fatalf("with a draft: %+v, sends %v; want a retry", w, h.sessions.sends)
+	}
+	h.sessions.sendErr = nil
+	h.advance(2 * time.Minute)
+	h.sweep()
+	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitContinued || len(h.sessions.sends) != 1 || !strings.Contains(h.sessions.sends[0], "moved this session") {
+		t.Fatalf("%+v, sends %v; want the moved text", w, h.sessions.sends)
+	}
+}
+
+func TestAnOlderDoneReportDoesNotStopANewTask(t *testing.T) {
+	h := newHarness(t)
+	h.accounts.used = map[string]float64{"a": 100}
+	// Done on an earlier task, two hours ago; the prompt an hour ago gave new work.
+	h.store.reports["w1"] = []domain.ReportRecord{{State: domain.ReportDone, CreatedAt: h.now.Add(-2 * time.Hour)}}
+	h.worker("w1", "a")
+	h.limit("w1")
+	h.sweep()
+	h.advance(3 * time.Hour)
+	h.accounts.used["a"] = 0
+	h.sweep()
+	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitContinued || len(h.sessions.sends) != 1 {
+		t.Fatalf("%+v, sends %v; want the new task continued", w, h.sessions.sends)
+	}
+}
+
 func TestAWorkerAOParkedWhileItWaitedIsWokenAtTheReset(t *testing.T) {
 	h := newHarness(t)
 	h.accounts.used = map[string]float64{"a": 100}

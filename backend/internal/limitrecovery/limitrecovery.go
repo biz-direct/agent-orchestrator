@@ -53,7 +53,9 @@ type Session struct {
 	// LastInputAt is the newest input the session took: a prompt, a message
 	// AO or a person sent, or a keystroke in its terminal.
 	LastInputAt time.Time
-	// ReportedDone is true when the session's latest progress report is done.
+	// ReportedDone is true when the session's latest progress report is done
+	// and was filed at or after its last input, so the failed turn could only
+	// be a reply to a finished task.
 	ReportedDone bool
 	// Parked is the reason AO has the session parked, or nil when it runs.
 	Parked *domain.ParkReason
