@@ -7848,5 +7848,19 @@
 	"usageLimit.stopped": "not continued automatically",
 	"usageLimit.automaticHelp": "Orchestrator continues this session on its own and asks it to check what its last turn already did before repeating anything.",
 	"usageLimit.manualHelp": "Automatic account handoff is off. Send a message to continue after the reset.",
-	"usageLimit.stoppedHelp": "Send a message to continue when the account has room."
+	"usageLimit.stoppedHelp": "Send a message to continue when the account has room.",
+	"queuedStart.startAt": "Start at {{time}}",
+	"queuedStart.startWhenRoom": "Start when an account has room",
+	"queuedStart.startsAt": "Starts at {{time}}",
+	"queuedStart.startsWhenRoom": "Starts when an account has room",
+	"queuedStart.queued": "Task queued. {{when}}.",
+	"queuedStart.startedNow": "An account had room, so the task started. Find it in the sidebar.",
+	"queuedStart.listLabel": "Queued tasks",
+	"queuedStart.untitled": "Untitled task",
+	"queuedStart.starting": "Starting now",
+	"queuedStart.cancel": "Cancel",
+	"queuedStart.dismiss": "Dismiss",
+	"queuedStart.ended.cancelled": "Cancelled: {{reason}}",
+	"queuedStart.ended.notStarted": "Not started: {{reason}}",
+	"queuedStart.delayed": "Waiting longer: {{reason}}"
 }

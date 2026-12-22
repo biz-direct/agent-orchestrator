@@ -220,8 +220,12 @@ type SessionsController struct {
 	// Pipelines applies a task's creation-time pipeline selection (explicit or
 	// the project default). Nil leaves every spawn an ordinary worker.
 	Pipelines PipelineSelector
-	Svc       SessionService
-	Projects  interface {
+	// QueuedStarts keeps a start that routing refused for used-up accounts,
+	// when the request asked to wait (queueUntilReset). Nil refuses it as
+	// before.
+	QueuedStarts QueuedStartsService
+	Svc          SessionService
+	Projects     interface {
 		Get(context.Context, domain.ProjectID) (projectsvc.GetResult, error)
 	}
 	Activity                 ActivityRecorder
@@ -445,6 +449,12 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	if in.Kind == "" {
 		in.Kind = domain.KindWorker
 	}
+	// A repeat of a request a queued start holds is answered before
+	// placement, which could send it to a server pool as a second worker.
+	queuedHash := queuedRequestFingerprint("session", in)
+	if c.answerQueuedRequest(w, r, domain.QueuedStartSpawn, in.ClientRequestID, queuedHash) {
+		return
+	}
 	var placement *SpawnPlacement
 	if c.Placement != nil {
 		placed, err := c.Placement.Place(r.Context(), workerhost.PlacementInput{
@@ -499,6 +509,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		keyless := in
 		keyless.ClientRequestID = ""
 		keyless.Attachments = nil
+		keyless.QueueUntilReset = false
 		requestHash = clientRequestFingerprint("session", keyless, attachments)
 	}
 	// A standalone worker has no project to start in the background.
@@ -506,18 +517,33 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	// Parking stops an agent and then records it as parked: a client that
 	// hangs up must not cancel it between the two.
 	pressure := c.relieveSpawnPressure(context.WithoutCancel(r.Context()))
-	routing := in.localWorkerRouting(in.Pipeline, r)
-	if routing != nil {
-		routing.DefaultHarness = in.DefaultHarness
-		routing.Source = "cli"
+	var routing *ports.WorkerRoutingInput
+	if !controllerPlaced(r) {
+		routing = spawnRouting(in.WorkerRoutingRequest, in.Pipeline, in.DefaultHarness)
 	}
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(workerPlacementContext(r), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, ControllerPlaced: controllerPlaced(r), TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
-		WorkerRouting:                routing,
-		AccountUsage:                 domain.AccountUsagePolicyFor(in.AllowExhaustedAccount),
-		DelegatedAutoParkIdleMinutes: delegatedAutoParkIdleMinutes(r),
-		DelegatedControllerAccount:   c.delegatedControllerAccount(r),
-	})
+	cfg := spawnConfigFor(in, displayName, attachments, requestHash, async, routing)
+	cfg.ControllerPlaced = controllerPlaced(r)
+	cfg.DelegatedAutoParkIdleMinutes = delegatedAutoParkIdleMinutes(r)
+	cfg.DelegatedControllerAccount = c.delegatedControllerAccount(r)
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(workerPlacementContext(r), cfg)
 	if err != nil {
+		if in.QueueUntilReset && !cfg.ControllerPlaced && c.queueRefusedStart(w, r, err, queuedRequest{
+			kind: domain.QueuedStartSpawn, project: in.ProjectID, clientRequestID: in.ClientRequestID, hash: queuedHash, parent: in.ParentSessionID,
+			// The parent's approval ceiling, as the spawn applies it.
+			admit: func(ctx context.Context) error {
+				_, err := c.remoteSpawnApproval(ctx, in)
+				return err
+			},
+			issue: in.IssueID, tracker: in.TrackerProvider, displayName: displayName, category: in.Category, brief: in.Prompt,
+			kindOK: in.Kind == domain.KindWorker && queueableTarget(in.WorkerHost, in.AccountID), attachments: in.Attachments,
+			encode: func(files []AttachmentInput) ([]byte, error) {
+				keep := in
+				keep.ClientRequestID, keep.QueueUntilReset, keep.Attachments, keep.Async = "", false, files, false
+				return json.Marshal(keep)
+			},
+		}) {
+			return
+		}
 		envelope.WriteError(w, r, err)
 		return
 	}
@@ -541,7 +567,21 @@ func (in WorkerRoutingRequest) localWorkerRouting(pipeline *domain.PipelineSelec
 	if controllerPlaced(r) {
 		return nil
 	}
+	return delegateRouting(in, pipeline)
+}
+
+// delegateRouting is the routing of a task from the new-task dialog, live or
+// replayed from a queued start.
+func delegateRouting(in WorkerRoutingRequest, pipeline *domain.PipelineSelection) *ports.WorkerRoutingInput {
 	return &ports.WorkerRoutingInput{Source: "ui", Category: in.Category, SuggestedCategory: in.SuggestedCategory, EffortHint: in.EffortHint, Pipeline: pipeline}
+}
+
+// spawnRouting is the routing of POST /api/v1/sessions, live or replayed
+// from a queued start: the CLI's project default harness is not a pin.
+func spawnRouting(in WorkerRoutingRequest, pipeline *domain.PipelineSelection, defaultHarness domain.AgentHarness) *ports.WorkerRoutingInput {
+	routing := delegateRouting(in, pipeline)
+	routing.DefaultHarness, routing.Source = defaultHarness, "cli"
+	return routing
 }
 
 // withoutPipelines drops an explicit normal-worker selection in a build that
@@ -3031,6 +3071,12 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_APPROVAL_MODE", "approvalMode is invalid", nil)
 		return
 	}
+	// A repeat of a request a queued start holds is answered before
+	// placement, which could send it to a server pool as a second worker.
+	queuedHash := queuedRequestFingerprint("delegate", in)
+	if c.answerQueuedRequest(w, r, domain.QueuedStartDelegate, in.ClientRequestID, queuedHash) {
+		return
+	}
 	in.Pipeline = withoutPipelines(c.Pipelines, in.Pipeline)
 	if in.Pipeline != nil {
 		if c.Pipelines == nil {
@@ -3075,30 +3121,26 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		keyless.ClientRequestID = ""
 		keyless.TaskPreparation = ""
 		keyless.Attachments = nil
+		keyless.QueueUntilReset = false
 		requestHash = clientRequestFingerprint("delegate", keyless, attachments)
 	}
 
-	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{
-		WorkerRouting:     in.localWorkerRouting(in.Pipeline, r),
-		ClientRequestID:   in.ClientRequestID,
-		ClientRequestHash: requestHash,
-		ProjectID:         in.ProjectID,
-		Brief:             domain.SanitizeControlChars(in.Brief),
-		BaseBranch:        strings.TrimSpace(in.BaseBranch),
-		Branch:            domain.SanitizeControlChars(strings.TrimSpace(in.Branch)),
-		RequestedAgent:    in.Agent,
-		Model:             domain.SanitizeControlChars(strings.TrimSpace(in.Model)),
-		Effort:            sanitizedOptionalString(in.Effort),
-		ApprovalMode:      in.ApprovalMode,
-		RequestedMode:     in.Mode,
-		AccountID:         strings.TrimSpace(in.AccountID),
-		AccountUsage:      domain.AccountUsagePolicyFor(in.AllowExhaustedAccount),
-		Attachments:       attachments,
-		TaskPreparation:   domain.TaskPreparationToken(strings.TrimSpace(in.TaskPreparation)),
-		FastMode:          in.FastMode,
-		AutoCompactWindow: in.AutoCompactWindow,
-	})
+	out, err := c.Svc.DelegateTask(r.Context(), delegateInputFor(in, in.localWorkerRouting(in.Pipeline, r), attachments, requestHash))
 	if err != nil {
+		if in.QueueUntilReset && !controllerPlaced(r) && c.queueRefusedStart(w, r, err, queuedRequest{
+			kind: domain.QueuedStartDelegate, project: in.ProjectID, clientRequestID: in.ClientRequestID, hash: queuedHash,
+			displayName: delegatedTaskName(in.Brief), category: in.Category, brief: in.Brief,
+			kindOK: queueableTarget(in.WorkerHost, in.AccountID), attachments: in.Attachments,
+			encode: func(files []AttachmentInput) ([]byte, error) {
+				// A queued start begins in a fresh worktree: the dialog's
+				// prepared one is released when it closes.
+				keep := in
+				keep.ClientRequestID, keep.QueueUntilReset, keep.Attachments, keep.TaskPreparation = "", false, files, ""
+				return json.Marshal(keep)
+			},
+		}) {
+			return
+		}
 		envelope.WriteError(w, r, err)
 		return
 	}

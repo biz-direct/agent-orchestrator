@@ -462,6 +462,63 @@ describe("TaskComposer", () => {
 		expect(screen.queryByRole("button", { name: "Pipeline" })).not.toBeInTheDocument();
 	});
 
+	describe("every eligible account used up", () => {
+		const usedUp = (details: Record<string, unknown>) => ({ error: {
+			code: "ROUTING_MANUAL_CHOICE_REQUIRED", message: "Every eligible account is used up",
+			details: { queueable: true, ...details },
+		} });
+		const queuedThen = (details: Record<string, unknown>, resetsAt?: string) => {
+			let delegates = 0;
+			h.post.mockImplementation(async (path: string) => {
+				if (path !== "/api/v1/orchestrators/delegate") return { data: {} };
+				delegates += 1;
+				return delegates === 1
+					? usedUp(details)
+					: { data: { ok: true, queuedStart: { id: "qs-1", projectId: "proj-1", state: "queued", resetsAt, createdAt: "2026-12-22T10:00:00Z", expiresAt: "2026-12-30T10:00:00Z" } } };
+			});
+		};
+
+		it("queues the refused task only when asked, under the same request id, and says when it starts", async () => {
+			const resetsAt = "2026-12-22T16:05:00Z";
+			queuedThen({ resetsAt }, resetsAt);
+			const onCreated = vi.fn();
+			render(<Wrap><TaskComposer projectId="proj-1" onCreated={onCreated} /></Wrap>);
+			await waitForTaskReady();
+			fireEvent.change(task(), { target: { value: "Fix it" } });
+			fireEvent.click(startTask());
+			const queue = await screen.findByRole("button", { name: /^Start at / });
+			const delegates = () => h.post.mock.calls.filter(([path]) => path === "/api/v1/orchestrators/delegate").map(([, req]) => req.body);
+			expect(delegates()).toHaveLength(1);
+			expect(delegates()[0]).not.toHaveProperty("queueUntilReset");
+			fireEvent.click(queue);
+			expect(await screen.findByRole("status")).toHaveTextContent(/^Task queued\. Starts at .+\.$/);
+			expect(delegates()[1]).toMatchObject({ queueUntilReset: true, clientRequestId: delegates()[0].clientRequestId });
+			expect(onCreated).not.toHaveBeenCalled();
+		});
+
+		it("offers to start when an account has room when no reset time is known", async () => {
+			queuedThen({});
+			render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+			await waitForTaskReady();
+			fireEvent.change(task(), { target: { value: "Fix it" } });
+			fireEvent.click(startTask());
+			fireEvent.click(await screen.findByRole("button", { name: "Start when an account has room" }));
+			expect(await screen.findByRole("status")).toHaveTextContent("Task queued. Starts when an account has room.");
+		});
+
+		it("offers no queueing for a refusal that waiting would not fix", async () => {
+			h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
+				? { error: { code: "ROUTING_MANUAL_CHOICE_REQUIRED", message: "No choice fits", details: { queueable: false } } }
+				: { data: {} });
+			render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+			await waitForTaskReady();
+			fireEvent.change(task(), { target: { value: "Fix it" } });
+			fireEvent.click(startTask());
+			expect(await screen.findByText("No choice fits")).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: /^Start (at|when)/ })).not.toBeInTheDocument();
+		});
+	});
+
 	it("requires a named branch and a second Start before retrying a checked out branch", async () => {
 		let delegates = 0;
 		h.post.mockImplementation(async (path: string) => {

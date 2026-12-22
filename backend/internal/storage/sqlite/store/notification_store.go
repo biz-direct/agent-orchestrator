@@ -30,7 +30,7 @@ func (s *Store) CreateNotification(ctx context.Context, rec domain.NotificationR
 	}
 	row, err := s.qw.CreateNotification(ctx, gen.CreateNotificationParams{
 		ID:        rec.ID,
-		SessionID: rec.SessionID,
+		SessionID: notificationSessionID(rec.SessionID),
 		ProjectID: optionalProjectID(rec.ProjectID),
 		PRURL:     rec.PRURL,
 		Type:      rec.Type,
@@ -140,14 +140,14 @@ func (s *Store) ResolveSessionNotifications(
 		var err error
 		rows, err = q.ResolveSessionNotificationsByType(ctx, gen.ResolveSessionNotificationsByTypeParams{
 			ResolvedAt: nullTime(at),
-			SessionID:  id,
+			SessionID:  notificationSessionID(id),
 			Type:       typ,
 		})
 		if err != nil {
 			return err
 		}
 		_, err = q.DeleteDismissedSessionNotificationsByType(ctx, gen.DeleteDismissedSessionNotificationsByTypeParams{
-			SessionID: id,
+			SessionID: notificationSessionID(id),
 			Type:      typ,
 		})
 		return err
@@ -397,7 +397,7 @@ func (s *Store) DeleteNotification(ctx context.Context, id string) (domain.Notif
 
 func (s *Store) getOpenNotificationByDedupe(ctx context.Context, rec domain.NotificationRecord) (domain.NotificationRecord, bool, error) {
 	row, err := s.qw.GetOpenNotificationByDedupe(ctx, gen.GetOpenNotificationByDedupeParams{
-		SessionID: rec.SessionID,
+		SessionID: notificationSessionID(rec.SessionID),
 		Type:      rec.Type,
 		PRURL:     rec.PRURL,
 	})
@@ -408,6 +408,23 @@ func (s *Store) getOpenNotificationByDedupe(ctx context.Context, rec domain.Noti
 		return domain.NotificationRecord{}, false, errors.Errorf("lookup open notification dedupe: %w", err)
 	}
 	return notificationFromGen(row), true, nil
+}
+
+// notificationSessionID stores a notification that belongs to no session (a
+// queued start nobody's session asked for) as NULL, which the foreign key
+// to sessions allows.
+func notificationSessionID(id domain.SessionID) *domain.SessionID {
+	if id == "" {
+		return nil
+	}
+	return &id
+}
+
+func sessionIDValue(id *domain.SessionID) domain.SessionID {
+	if id == nil {
+		return ""
+	}
+	return *id
 }
 
 func isSQLiteUnique(err error) bool {
@@ -423,7 +440,7 @@ func isSQLiteForeignKey(err error) bool {
 func notificationFromGen(row gen.Notification) domain.NotificationRecord {
 	return domain.NotificationRecord{
 		ID:         row.ID,
-		SessionID:  row.SessionID,
+		SessionID:  sessionIDValue(row.SessionID),
 		ProjectID:  projectIDValue(row.ProjectID),
 		PRURL:      row.PRURL,
 		Type:       row.Type,

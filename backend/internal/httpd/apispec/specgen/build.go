@@ -406,6 +406,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainSessionBranchState":        "SessionBranchState",
 	"DomainSessionStaleBinary":        "SessionStaleBinary",
 	"DomainSessionUsageLimit":         "SessionUsageLimit",
+	"DomainQueuedStart":               "QueuedStart",
 	"DomainSessionWait":               "SessionWait",
 	"DomainProjectConfig":             "ProjectConfig",
 	"DomainPipelineSelection":         "PipelineSelection",
@@ -481,6 +482,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"SmartroutingEditResult":                              "RoutingPolicyEditResult",
 	"ControllersProjectOrDegraded":                        "ProjectOrDegraded",
 	"ControllersListSessionsQuery":                        "ListSessionsQuery",
+	"ControllersListQueuedStartsQuery":                    "ListQueuedStartsQuery",
+	"ControllersQueuedStartIDParam":                       "QueuedStartIDParam",
+	"ControllersQueuedStartResponse":                      "QueuedStartResponse",
+	"ControllersQueuedStartsResponse":                     "QueuedStartsResponse",
 	"ControllersListDirsQuery":                            "ListDirsQuery",
 	"ControllersListDirsResponse":                         "ListDirsResponse",
 	"ControllersFSEntry":                                  "FSEntry",
@@ -1231,7 +1236,47 @@ func operations() []operation {
 	ops = append(ops, prPreviewOperations()...)
 	ops = append(ops, sessionSearchOperations()...)
 	ops = append(ops, accessOperations()...)
+	ops = append(ops, queuedStartOperations()...)
 	return ops
+}
+
+// queuedStartOperations declares the starts that wait for an account with
+// room. Must stay 1:1 with QueuedStartsController.Register.
+func queuedStartOperations() []operation {
+	commonErrors := []respUnit{
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
+	id := []any{controllers.QueuedStartIDParam{}}
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/queued-starts", id: "listQueuedStarts", tag: "sessions",
+			summary:    "List worker starts waiting for an account with room, and ended ones not yet dismissed",
+			pathParams: []any{controllers.ListQueuedStartsQuery{}},
+			resps:      append([]respUnit{{http.StatusOK, controllers.QueuedStartsResponse{}}}, commonErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/queued-starts/{queuedStartId}/cancel", id: "cancelQueuedStart", tag: "sessions",
+			summary:    "Cancel a queued start that has not begun",
+			pathParams: id,
+			resps: append([]respUnit{
+				{http.StatusOK, controllers.QueuedStartResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+			}, commonErrors...),
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/queued-starts/{queuedStartId}", id: "dismissQueuedStart", tag: "sessions",
+			summary:    "Dismiss a queued start that has ended",
+			pathParams: id,
+			resps: append([]respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+			}, commonErrors...),
+		},
+	}
 }
 
 func accessOperations() []operation {
@@ -5257,6 +5302,7 @@ func sessionOperations() []operation {
 			reqBody: controllers.SpawnSessionRequest{},
 			resps: []respUnit{
 				{http.StatusCreated, controllers.SpawnSessionResponse{}},
+				{http.StatusAccepted, controllers.QueuedStartResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},

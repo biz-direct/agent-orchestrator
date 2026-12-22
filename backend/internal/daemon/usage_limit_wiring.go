@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/limitrecovery"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
@@ -37,6 +38,7 @@ func wireUsageLimitRecovery(
 	enabled func(context.Context) bool,
 	lcm *lifecycle.Manager,
 	notifications notificationSink,
+	pacer *limitrecovery.Pacer,
 	log *slog.Logger,
 ) *usagelimit.Service {
 	sessions, ok := sessMgr.(usagelimit.Sessions)
@@ -46,7 +48,7 @@ func wireUsageLimitRecovery(
 	accounts.SetLiveWorkers(store.CountLiveRoutedWorkersByAccount)
 	svc := usagelimit.New(usagelimit.Config{
 		Store: store, Accounts: accounts, Sessions: sessions, Enabled: enabled,
-		Pressured: localMemoryPressured, Notify: usageLimitStopNotifier(notifications, log),
+		Pressured: localMemoryPressured, Notify: usageLimitStopNotifier(notifications, log), Pacer: pacer,
 		Logger: log.With("component", "usage-limit-recovery"),
 	})
 	lcm.SetUsageLimitRecorder(svc)

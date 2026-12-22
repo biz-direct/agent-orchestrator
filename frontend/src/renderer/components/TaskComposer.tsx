@@ -8,6 +8,7 @@ import {
 	type TaskComposerModelCatalog,
 } from "@aoagents/product-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
@@ -15,6 +16,7 @@ import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
+import { startedSession } from "../lib/started-session";
 import { clientForHost } from "../lib/host-clients";
 import { agentAccountProviderFor, type AgentAccountProvider } from "../hooks/useAgentAccounts";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -122,7 +124,27 @@ type CreateTaskInput = {
 	category?: string;
 	/** Start even though the account has no usage left (asked in the account-usage dialog). */
 	allowExhaustedAccount?: boolean;
+	/** Keep a start refused for used-up accounts and start it once one has room. */
+	queueUntilReset?: boolean;
 };
+
+export type QueuedStart = components["schemas"]["QueuedStart"];
+
+/** A start Smart Routing refused because every eligible account is used up. */
+function queueableRefusal(err: unknown): { resetsAt?: string } | undefined {
+	if (!(err instanceof TaskCreateError) || err.code !== "ROUTING_MANUAL_CHOICE_REQUIRED") return undefined;
+	const details = err.details as Record<string, unknown> | undefined;
+	if (details?.queueable !== true) return undefined;
+	return { resetsAt: typeof details.resetsAt === "string" ? details.resetsAt : undefined };
+}
+
+/** "Starts at <time>" when the reset is known, else "Starts when an account has room". */
+export function queuedStartWhen(t: TFunction, resetsAt: string | undefined | null): string {
+	const at = resetsAt ? new Date(resetsAt) : undefined;
+	return at && !Number.isNaN(at.getTime())
+		? t("queuedStart.startsAt", { time: at.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }) })
+		: t("queuedStart.startsWhenRoom");
+}
 
 const CHAT_PREFLIGHT_CODES = new Set([
 	"SESSION_MODE_UNSUPPORTED",
@@ -209,6 +231,14 @@ class TaskCreateError extends Error {
 	) {
 		super(message);
 		this.name = "TaskCreateError";
+	}
+}
+
+/** The daemon kept the task to start once an account has room (queueUntilReset). */
+class TaskQueued extends Error {
+	constructor(readonly queuedStart: QueuedStart) {
+		super("queued");
+		this.name = "TaskQueued";
 	}
 }
 
@@ -336,7 +366,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	}
 	const [error, setError] = useState<string | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
-	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
+	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | "queue-start" | undefined>();
+	// The request Smart Routing refused for used-up accounts, kept so
+	// "Start at <time>" queues exactly it; and the reset it waits for.
+	const queueableRef = useRef<{ request: CreateTaskInput; resetsAt?: string } | undefined>(undefined);
+	const [queueResetsAt, setQueueResetsAt] = useState<string>();
+	// The last start queued from here, so the page can clear its brief.
+	const [queuedStart, setQueuedStart] = useState<QueuedStart>();
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
 	useEffect(() => setAccountPicks({}), [hostId]);
@@ -553,6 +589,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 						...(input.workerHost ? { workerHost: input.workerHost } : {}),
 						...(input.category ? { category: input.category } : {}),
 						...(input.allowExhaustedAccount ? { allowExhaustedAccount: true } : {}),
+						...(input.queueUntilReset ? { queueUntilReset: true } : {}),
 					},
 				});
 				if (error) {
@@ -562,6 +599,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 						error.details,
 					);
 				}
+				if (data?.queuedStart && !data.workerId) throw new TaskQueued(data.queuedStart);
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
 				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
 				// The server's accounts could not be read: the task started on its
@@ -574,6 +612,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				}
 				return data.workerId;
 			} catch (err) {
+				if (err instanceof TaskQueued) throw err;
 				void captureRendererEvent("ao.tasks.create_failed", { project_id: input.projectId });
 				if (
 					err instanceof TaskCreateError &&
@@ -621,9 +660,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 			if (error) {
 				throw new TaskCreateError(apiErrorMessage(error, t("newTask.unableToStart")), apiErrorCode(error), error.details);
 			}
-			if (!data?.session.id) throw new Error(t("newTask.noSession"));
+			const session = startedSession(data);
+			if (!session?.id) throw new Error(t("newTask.noSession"));
 			void captureRendererEvent("ao.tasks.created", { scope: "standalone" });
-			return data.session.id;
+			return session.id;
 			} catch (err) {
 				void captureRendererEvent("ao.tasks.create_failed", { scope: "standalone" });
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
@@ -1564,6 +1604,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 				requestRef.current = { payload, id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}` };
 			}
 			const createRequest = { ...request, clientRequestId: clientRequestId ?? requestRef.current.id };
+			// A queued start begins in a fresh worktree, so the prepared one is not kept with it.
+			queueableRef.current = { request: { ...createRequest, taskPreparation: undefined } };
 			const usageCancelled = (refusal: AccountUsageRefusal) => t("accountUsage.cancelled", { account: accountLabel(refusal.account) });
 			const create = (input: CreateTaskInput) => createAskingAboutUsage(createTask, input, usageCancelled);
 			let sessionId: string;
@@ -1642,6 +1684,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 				} else if (err.code === "BRANCH_ALREADY_EXISTS") {
 					setErrorAction("choose-branch");
 					message = err.message;
+				} else if (queueableRefusal(err) && queueableRef.current && !isCloudProject && !isStandalone && !hostId) {
+					// Every eligible account is used up: offer to start it by itself
+					// once one has room. Never done without this click.
+					setErrorAction("queue-start");
+					setQueueResetsAt(queueableRefusal(err)?.resetsAt);
 				} else if (err.code && COMPUTE_REFUSAL_CODES.has(err.code)) {
 					// CREDITS_REQUIRED is answered with Top up, worded for what the credits
 					// were for (details.usage). A refusal of the org's own compute keeps
@@ -1671,6 +1718,34 @@ export function useTaskLaunch({ projectId, hostId }: {
 				: err instanceof Error ? err : new Error(message);
 		} finally {
 			launchingPreparationRef.current = "";
+			setIsSubmitting(false);
+		}
+	};
+	// Queues the start Smart Routing just refused for used-up accounts, under
+	// the same request id: a second click returns the same queued start.
+	const queueRefused = async () => {
+		const kept = queueableRef.current;
+		if (!kept || isSubmitting) return;
+		setIsSubmitting(true);
+		try {
+			await createDaemonTask({ ...kept.request, queueUntilReset: true });
+			// A start that was not refused again began at once: nothing to queue.
+			queueableRef.current = undefined;
+			setErrorAction(undefined);
+			setError(undefined);
+			setStatus(t("queuedStart.startedNow"));
+		} catch (err) {
+			if (err instanceof TaskQueued) {
+				queueableRef.current = undefined;
+				setErrorAction(undefined);
+				setError(undefined);
+				setQueuedStart(err.queuedStart);
+				setStatus(t("queuedStart.queued", { when: queuedStartWhen(t, err.queuedStart.resetsAt) }));
+				void queryClient.invalidateQueries({ queryKey: ["queued-starts"] });
+				return;
+			}
+			setError(err instanceof Error ? err.message : t("newTask.unableToStart"));
+		} finally {
 			setIsSubmitting(false);
 		}
 	};
@@ -1893,7 +1968,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 				setError(undefined);
 				setStatus(t("newTask.newBranchReady", { branch: branchDraft.trim(), defaultValue: "Branch {{branch}} selected for your next task." }));
 			},
+		} : errorAction === "queue-start" ? {
+			label: queueResetsAt
+				? t("queuedStart.startAt", { time: new Date(queueResetsAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }) })
+				: t("queuedStart.startWhenRoom"),
+			onClick: () => void queueRefused(),
 		} : errorAction === "free-cloud-used" && cloudOrg?.id ? freeCloudTrialAction(cloudOrg.id) : undefined,
+		/** The last task queued from here to start once an account has room. */
+		queuedStart,
 		remoteLoadError,
 		// "Set one up in Settings" gets the way there. A remote host's agents are set up on that host.
 		remoteLoadErrorAction: !hostId && remoteLoadError === t("newTask.noReadyAgent") ? {

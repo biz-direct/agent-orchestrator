@@ -681,3 +681,102 @@ func TestNotificationStore_MarkNotificationsReadOnlyTouchesGivenIDs(t *testing.T
 		t.Fatalf("unread count = %d err=%v, want 1 (ntf_3 must stay reachable)", count, err)
 	}
 }
+
+// A queued start that failed with no session behind it notifies anyway, on
+// no session; any other notification still needs one.
+func TestNotificationStore_QueuedStartFailureWithoutASession(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	now := time.Now().UTC().Truncate(time.Second)
+	rec := domain.NotificationRecord{
+		ID: "ntf_qs", ProjectID: "mer", Type: domain.NotificationQueuedStartFailed,
+		Title: "Queued task not started", Body: "\"fix it\" waited for an account with room and was not started: no eligible account had room within 8 days.",
+		Status: domain.NotificationUnread, CreatedAt: now, SourceKey: "queued_start:qs-1:ended",
+	}
+	created, inserted, err := s.CreateNotification(ctx, rec)
+	if err != nil || !inserted || created.SessionID != "" {
+		t.Fatalf("CreateNotification = %+v, inserted=%v, err=%v", created, inserted, err)
+	}
+	// The same outcome again is the same notification.
+	again := rec
+	again.ID = "ntf_qs2"
+	if _, inserted, err := s.CreateNotification(ctx, again); err != nil || inserted {
+		t.Fatalf("repeat inserted=%v err=%v", inserted, err)
+	}
+	rows, err := s.ListNotifications(ctx, domain.NotificationListUnread, time.Time{}, "", 10)
+	if err != nil || len(rows) != 1 || rows[0].ID != "ntf_qs" || rows[0].SessionID != "" || rows[0].ProjectID != "mer" {
+		t.Fatalf("rows = %+v, err = %v", rows, err)
+	}
+	other := domain.NotificationRecord{ID: "ntf_x", Type: domain.NotificationNeedsInput, Title: "needs input", Status: domain.NotificationUnread, CreatedAt: now}
+	if _, _, err := s.CreateNotification(ctx, other); !errors.Is(err, domain.ErrInvalidNotificationRecord) {
+		t.Fatalf("a needs-input notification without a session: err = %v", err)
+	}
+}
+
+// Every read and change path handles a notification with no session: counts,
+// history, reconcile, mark read, resolve, delete and clear.
+func TestNotificationStore_SessionlessRowThroughEveryPath(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	now := time.Now().UTC().Truncate(time.Second)
+	mk := func(id, source string) domain.NotificationRecord {
+		rec, _, err := s.CreateNotification(ctx, domain.NotificationRecord{
+			ID: id, ProjectID: "mer", Type: domain.NotificationQueuedStartFailed,
+			Title: "Queued task not started", Status: domain.NotificationUnread, CreatedAt: now, SourceKey: source,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	mk("ntf_a", "queued_start:a:ended")
+	mk("ntf_b", "queued_start:b:ended")
+	mk("ntf_c", "queued_start:c:ended")
+
+	if n, err := s.CountUnreadNotifications(ctx); err != nil || n != 3 {
+		t.Fatalf("unread = %d, %v", n, err)
+	}
+	// A queued-start outcome is not something to act on, like a stopped worker.
+	if n, err := s.CountUnresolvedNotifications(ctx); err != nil || n != 0 {
+		t.Fatalf("unresolved = %d, %v", n, err)
+	}
+	if rows, err := s.ListNotifications(ctx, domain.NotificationListUnresolved, time.Time{}, "", 10); err != nil || len(rows) != 0 {
+		t.Fatalf("unresolved list = %+v, %v", rows, err)
+	}
+	for _, status := range []domain.NotificationListStatus{domain.NotificationListUnread, domain.NotificationListAll} {
+		rows, err := s.ListNotifications(ctx, status, time.Time{}, "", 2)
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("list %s = %d rows, %v", status, len(rows), err)
+		}
+		next, err := s.ListNotifications(ctx, status, rows[1].CreatedAt, rows[1].ID, 2)
+		if err != nil || len(next) != 1 || next[0].SessionID != "" {
+			t.Fatalf("list %s page 2 = %+v, %v", status, next, err)
+		}
+	}
+	if resolved, err := s.ReconcileResolvedNotifications(ctx, now); err != nil || len(resolved) != 0 {
+		t.Fatalf("reconcile resolved %d sessionless rows, err %v", len(resolved), err)
+	}
+	if resolved, err := s.ResolveSessionNotifications(ctx, "", domain.NotificationQueuedStartFailed, now); err != nil || len(resolved) != 0 {
+		t.Fatalf("resolving the empty session touched %d rows, err %v", len(resolved), err)
+	}
+	if rec, ok, err := s.MarkNotificationRead(ctx, "ntf_a"); err != nil || !ok || rec.Status != domain.NotificationRead || rec.SessionID != "" {
+		t.Fatalf("mark read = %+v, %v, %v", rec, ok, err)
+	}
+	if resolved, err := s.ResolveNotificationBySourceKey(ctx, "queued_start:b:ended", now); err != nil || len(resolved) != 1 || resolved[0].SessionID != "" {
+		t.Fatalf("resolve by source = %+v, %v", resolved, err)
+	}
+	if rec, ok, err := s.DeleteNotification(ctx, "ntf_c"); err != nil || !ok || rec.ID != "ntf_c" {
+		t.Fatalf("delete = %+v, %v, %v", rec, ok, err)
+	}
+	if n, err := s.CountUnreadNotifications(ctx); err != nil || n != 1 {
+		t.Fatalf("unread after changes = %d, %v", n, err)
+	}
+	if _, err := s.ClearAllNotifications(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.ListNotifications(ctx, domain.NotificationListAll, time.Time{}, "", 10); err != nil || len(rows) != 0 {
+		t.Fatalf("after clear = %+v, %v", rows, err)
+	}
+}

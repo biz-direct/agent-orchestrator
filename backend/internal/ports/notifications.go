@@ -44,6 +44,12 @@ type NotificationIntent struct {
 	// UsageLimitReason is why Orchestrator stopped continuing a session that
 	// hit its usage limit. Orchestrator's own wording, never the agent's.
 	UsageLimitReason string
+
+	// QueuedStartName and QueuedStartReason describe a queued start that
+	// began or was not made: its task's name, and why it was not made (or,
+	// for one that began, that the session that asked for it had ended).
+	QueuedStartName   string
+	QueuedStartReason string
 }
 
 // NotificationResolution is the lifecycle-to-notification-producer contract for

@@ -615,7 +615,7 @@ type ModelUsageEvent struct {
 
 type Notification struct {
 	ID          string
-	SessionID   domain.SessionID
+	SessionID   *domain.SessionID
 	ProjectID   *domain.ProjectID
 	PRURL       string
 	Type        domain.NotificationType
@@ -865,6 +865,17 @@ type Project struct {
 	ArchivedAt    sql.NullTime
 	Config        sql.NullString
 	Kind          string
+}
+
+type QueuedStart struct {
+	ID              string
+	ProjectID       string
+	ClientRequestID string
+	Active          bool
+	Dismissed       bool
+	StateJson       string
+	RequestJson     string
+	Revision        int64
 }
 
 type RemovedWorkerHostSession struct {

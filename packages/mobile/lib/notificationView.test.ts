@@ -40,6 +40,12 @@ describe("notificationVisual", () => {
 });
 
 describe("notificationTarget", () => {
+	it("sends a queued start to its session, or to the board when it has none", () => {
+		expect(notificationTarget({ type: "queued_start_started", sessionId: "abc", hostId: "host-a" }, "host-a")).toBe("/session/abc?hostId=host-a");
+		expect(notificationTarget({ type: "queued_start_failed", sessionId: "parent", hostId: "host-a" }, "host-a")).toBe("/session/parent?hostId=host-a");
+		expect(notificationTarget({ type: "queued_start_failed", sessionId: "", hostId: "host-a" }, "host-a")).toBe("/");
+	});
+
 	// Must agree with PushManager's tap routing: the same notification opened
 	// from history and from the tray has to land in the same place.
 	it("opens the session for a needs_input notification", () => {
@@ -164,6 +170,13 @@ describe("relativeTime", () => {
 
 describe("notificationAction", () => {
 	const ready = { terminated: false, sessionsReady: true };
+
+	// A queued start that failed with no session behind it has no session id.
+	it("does nothing for a queued start with no session, and opens one that has a session", () => {
+		expect(notificationAction({ type: "queued_start_failed", sessionId: "" }, ready)).toEqual({ kind: "none" });
+		expect(notificationAction({ type: "queued_start_failed" }, ready)).toEqual({ kind: "none" });
+		expect(notificationAction({ type: "queued_start_started", sessionId: "s1" }, ready)).toEqual({ kind: "open", sessionId: "s1" });
+	});
 
 	it("opens the session behind a live notification", () => {
 		expect(notificationAction({ type: "needs_input", sessionId: "s1" }, ready)).toEqual({ kind: "open", sessionId: "s1" });

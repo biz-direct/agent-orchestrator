@@ -452,6 +452,13 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		}, 0);
 	};
 
+	// A task queued to start once an account has room leaves the box: it is
+	// kept by the daemon and shown under its project in the sidebar.
+	const queuedId = task.queuedStart?.id;
+	useEffect(() => {
+		if (queuedId) composerRef.current?.takeDraft();
+	}, [queuedId]);
+
 	// The fallback starts what the composer holds now; a brief the user cleared stays cleared.
 	const sendFallback = async () => {
 		const text = readChatSessionDraft(draftScope).composer.text.trim();

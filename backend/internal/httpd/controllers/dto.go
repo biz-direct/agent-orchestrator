@@ -852,6 +852,11 @@ type WorkerRoutingRequest struct {
 	Category          string `json:"category,omitempty" maxLength:"63"`
 	SuggestedCategory string `json:"suggestedCategory,omitempty" maxLength:"63"`
 	EffortHint        string `json:"effortHint,omitempty" enum:"normal,higher"`
+	// QueueUntilReset asks, when Smart Routing refuses the start because
+	// every eligible account is used up, to keep it and start it by itself
+	// once one has room: the answer is 202 with the queued start instead of
+	// 409 ROUTING_MANUAL_CHOICE_REQUIRED. Never the default.
+	QueueUntilReset bool `json:"queueUntilReset,omitempty"`
 }
 
 // AttachmentInput is one file attached to a spawn, delegate, stage, or send
@@ -1805,6 +1810,9 @@ type DelegateTaskResponse struct {
 	WorkerID        domain.SessionID           `json:"workerId"`
 	OrchestratorID  domain.SessionID           `json:"orchestratorId,omitempty"`
 	RoutingDecision *domain.RoutePreviewResult `json:"routingDecision,omitempty"`
+	// QueuedStart is set, and WorkerID empty, when the task was queued to
+	// start by itself once an account has room (queueUntilReset).
+	QueuedStart *domain.QueuedStart `json:"queuedStart,omitempty"`
 	// Pipeline is the workflow that will start on the new task once it is ready,
 	// or the reason it will not. Absent for an ordinary worker.
 	Pipeline *pipelineruns.IntentView `json:"pipeline,omitempty"`
@@ -3238,7 +3246,7 @@ type NotificationResponse struct {
 	SessionID string    `json:"sessionId"`
 	ProjectID string    `json:"projectId"`
 	PRURL     string    `json:"prUrl"`
-	Type      string    `json:"type" enum:"needs_input,ready_to_merge,pr_merged,pr_closed_unmerged,review_completed,review_changes_requested,browser_approval,account_usage_exhausted,usage_limit_stopped"`
+	Type      string    `json:"type" enum:"needs_input,ready_to_merge,pr_merged,pr_closed_unmerged,review_completed,review_changes_requested,browser_approval,account_usage_exhausted,usage_limit_stopped,queued_start_started,queued_start_failed"`
 	Title     string    `json:"title"`
 	Body      string    `json:"body"`
 	Status    string    `json:"status" enum:"unread,read" description:"Seen state. unread means the user has not opened the notification panel since it arrived."`

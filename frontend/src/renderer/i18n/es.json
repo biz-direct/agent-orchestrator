@@ -8108,5 +8108,19 @@
 	"usageLimit.stopped": "no continúa automáticamente",
 	"usageLimit.automaticHelp": "Orchestrator continúa esta sesión por su cuenta y le pide que compruebe lo que ya hizo su último turno antes de repetir nada.",
 	"usageLimit.manualHelp": "El traspaso automático de cuenta está desactivado. Envía un mensaje para continuar tras el reinicio.",
-	"usageLimit.stoppedHelp": "Envía un mensaje para continuar cuando la cuenta tenga margen."
+	"usageLimit.stoppedHelp": "Envía un mensaje para continuar cuando la cuenta tenga margen.",
+	"queuedStart.startAt": "Empezar a las {{time}}",
+	"queuedStart.startWhenRoom": "Empezar cuando una cuenta tenga margen",
+	"queuedStart.startsAt": "Empieza a las {{time}}",
+	"queuedStart.startsWhenRoom": "Empieza cuando una cuenta tenga margen",
+	"queuedStart.queued": "Tarea en cola. {{when}}.",
+	"queuedStart.startedNow": "Una cuenta tenía margen, así que la tarea empezó. Está en la barra lateral.",
+	"queuedStart.listLabel": "Tareas en cola",
+	"queuedStart.untitled": "Tarea sin título",
+	"queuedStart.starting": "Empezando ahora",
+	"queuedStart.cancel": "Cancelar",
+	"queuedStart.dismiss": "Descartar",
+	"queuedStart.ended.cancelled": "Cancelada: {{reason}}",
+	"queuedStart.ended.notStarted": "No empezó: {{reason}}",
+	"queuedStart.delayed": "Espera más: {{reason}}"
 }

@@ -8340,5 +8340,19 @@
 	"usageLimit.stopped": "не продолжится автоматически",
 	"usageLimit.automaticHelp": "Orchestrator сам продолжит этот сеанс и попросит его сначала проверить, что уже сделал последний ход, прежде чем что-либо повторять.",
 	"usageLimit.manualHelp": "Автоматическая передача аккаунта выключена. Отправьте сообщение, чтобы продолжить после сброса.",
-	"usageLimit.stoppedHelp": "Отправьте сообщение, чтобы продолжить, когда у аккаунта появится запас."
+	"usageLimit.stoppedHelp": "Отправьте сообщение, чтобы продолжить, когда у аккаунта появится запас.",
+	"queuedStart.startAt": "Запустить в {{time}}",
+	"queuedStart.startWhenRoom": "Запустить, когда у аккаунта появится запас",
+	"queuedStart.startsAt": "Запустится в {{time}}",
+	"queuedStart.startsWhenRoom": "Запустится, когда у аккаунта появится запас",
+	"queuedStart.queued": "Задача в очереди. {{when}}.",
+	"queuedStart.startedNow": "У аккаунта был запас, поэтому задача запущена. Она на боковой панели.",
+	"queuedStart.listLabel": "Задачи в очереди",
+	"queuedStart.untitled": "Задача без названия",
+	"queuedStart.starting": "Запускается",
+	"queuedStart.cancel": "Отмена",
+	"queuedStart.dismiss": "Скрыть",
+	"queuedStart.ended.cancelled": "Отменена: {{reason}}",
+	"queuedStart.ended.notStarted": "Не запущена: {{reason}}",
+	"queuedStart.delayed": "Ожидание затянулось: {{reason}}"
 }

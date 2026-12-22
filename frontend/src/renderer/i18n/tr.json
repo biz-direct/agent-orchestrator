@@ -7848,5 +7848,19 @@
 	"usageLimit.stopped": "otomatik olarak devam etmez",
 	"usageLimit.automaticHelp": "Orchestrator bu oturumu kendisi sürdürür ve bir şeyi tekrarlamadan önce son turun zaten neyi yaptığını denetlemesini ister.",
 	"usageLimit.manualHelp": "Otomatik hesap devri kapalı. Sıfırlamadan sonra devam etmek için bir mesaj gönderin.",
-	"usageLimit.stoppedHelp": "Hesapta pay olduğunda devam etmek için bir mesaj gönderin."
+	"usageLimit.stoppedHelp": "Hesapta pay olduğunda devam etmek için bir mesaj gönderin.",
+	"queuedStart.startAt": "{{time}} saatinde başlat",
+	"queuedStart.startWhenRoom": "Bir hesapta yer açılınca başlat",
+	"queuedStart.startsAt": "{{time}} saatinde başlar",
+	"queuedStart.startsWhenRoom": "Bir hesapta yer açılınca başlar",
+	"queuedStart.queued": "Görev sıraya alındı. {{when}}.",
+	"queuedStart.startedNow": "Bir hesapta yer vardı, bu yüzden görev başladı. Kenar çubuğunda görebilirsiniz.",
+	"queuedStart.listLabel": "Sıradaki görevler",
+	"queuedStart.untitled": "Başlıksız görev",
+	"queuedStart.starting": "Şimdi başlıyor",
+	"queuedStart.cancel": "İptal",
+	"queuedStart.dismiss": "Kapat",
+	"queuedStart.ended.cancelled": "İptal edildi: {{reason}}",
+	"queuedStart.ended.notStarted": "Başlatılmadı: {{reason}}",
+	"queuedStart.delayed": "Daha uzun bekliyor: {{reason}}"
 }

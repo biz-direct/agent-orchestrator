@@ -67,3 +67,18 @@ type RouteCandidateUsage struct {
 	// weight.
 	PlanSize float64 `json:"planSize,omitempty" minimum:"0"`
 }
+
+// AllUsedUp reports a decision that picked no choice only because every
+// eligible account is used up: such a start may wait until one has room. A
+// category with no choices, or a policy that could not be read, is not.
+func (r RoutePreviewResult) AllUsedUp() bool {
+	if r.Candidate != nil || r.Reason != "no_eligible_choice" || r.CategoryReason == "unconfigured_fast" || len(r.Candidates) == 0 {
+		return false
+	}
+	for _, c := range r.Candidates {
+		if c.Weight > 0 {
+			return false
+		}
+	}
+	return true
+}

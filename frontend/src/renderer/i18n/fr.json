@@ -8108,5 +8108,19 @@
 	"usageLimit.stopped": "ne reprend pas automatiquement",
 	"usageLimit.automaticHelp": "Orchestrator reprend cette session de lui-même et lui demande de vérifier ce que son dernier tour a déjà fait avant de répéter quoi que ce soit.",
 	"usageLimit.manualHelp": "Le transfert automatique de compte est désactivé. Envoyez un message pour reprendre après la réinitialisation.",
-	"usageLimit.stoppedHelp": "Envoyez un message pour reprendre quand le compte a de la marge."
+	"usageLimit.stoppedHelp": "Envoyez un message pour reprendre quand le compte a de la marge.",
+	"queuedStart.startAt": "Démarrer à {{time}}",
+	"queuedStart.startWhenRoom": "Démarrer quand un compte a de la marge",
+	"queuedStart.startsAt": "Démarre à {{time}}",
+	"queuedStart.startsWhenRoom": "Démarre quand un compte a de la marge",
+	"queuedStart.queued": "Tâche mise en file. {{when}}.",
+	"queuedStart.startedNow": "Un compte avait de la marge, la tâche a donc démarré. Elle figure dans la barre latérale.",
+	"queuedStart.listLabel": "Tâches en file",
+	"queuedStart.untitled": "Tâche sans titre",
+	"queuedStart.starting": "Démarrage en cours",
+	"queuedStart.cancel": "Annuler",
+	"queuedStart.dismiss": "Masquer",
+	"queuedStart.ended.cancelled": "Annulée : {{reason}}",
+	"queuedStart.ended.notStarted": "Non démarrée : {{reason}}",
+	"queuedStart.delayed": "Attend plus longtemps : {{reason}}"
 }

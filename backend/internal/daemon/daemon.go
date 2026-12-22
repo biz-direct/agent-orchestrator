@@ -66,6 +66,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecyclelog"
+	"github.com/aoagents/agent-orchestrator/backend/internal/limitrecovery"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notifytelemetry"
@@ -853,7 +854,11 @@ func Run(buildVersion string) (retErr error) {
 	// Terminal sessions have no chat turn to hand off: a turn that ended on a
 	// usage limit is recorded by lifecycle and recovered here, following the
 	// same handoff setting.
-	wireUsageLimitRecovery(ctx, store, agentAccountSvc, wiredSessMgr, settingsSvc.AccountHandoffEnabled, lcStack.LCM, notificationWriter, log)
+	// Resumed workers and queued starts share one pacer: starts on one
+	// account are spaced together, resumed workers first.
+	startPacer := limitrecovery.NewPacer()
+	wireUsageLimitRecovery(ctx, store, agentAccountSvc, wiredSessMgr, settingsSvc.AccountHandoffEnabled, lcStack.LCM, notificationWriter, startPacer, log)
+	queuedStarts := wireQueuedStarts(ctx, store, sessionSvc, cfg.DataDir, startPacer, notificationWriter, log)
 	if wired, ok := sessMgr.(interface {
 		SetAgentAccounts(ports.AgentAccountLaunchEnv)
 	}); ok {
@@ -1628,6 +1633,7 @@ func Run(buildVersion string) (retErr error) {
 		Crews:              crewRoleService(crewssvc.New(store), store, sessMgr),
 		PipelineRuns:       pipelineRunSvc,
 		IssueChains:        issueChains,
+		QueuedStarts:       queuedStarts,
 		ArtifactVersions:   lcStack.ArtifactVersions,
 		HostID:             hostIdentity.HostID,
 		Endpoints:          bs,

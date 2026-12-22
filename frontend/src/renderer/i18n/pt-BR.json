@@ -8108,5 +8108,19 @@
 	"usageLimit.stopped": "não continua automaticamente",
 	"usageLimit.automaticHelp": "O Orchestrator continua esta sessão sozinho e pede que ela verifique o que o último turno já fez antes de repetir qualquer coisa.",
 	"usageLimit.manualHelp": "A transferência automática de conta está desligada. Envie uma mensagem para continuar após a redefinição.",
-	"usageLimit.stoppedHelp": "Envie uma mensagem para continuar quando a conta tiver margem."
+	"usageLimit.stoppedHelp": "Envie uma mensagem para continuar quando a conta tiver margem.",
+	"queuedStart.startAt": "Iniciar às {{time}}",
+	"queuedStart.startWhenRoom": "Iniciar quando uma conta tiver margem",
+	"queuedStart.startsAt": "Inicia às {{time}}",
+	"queuedStart.startsWhenRoom": "Inicia quando uma conta tiver margem",
+	"queuedStart.queued": "Tarefa na fila. {{when}}.",
+	"queuedStart.startedNow": "Uma conta tinha margem, então a tarefa foi iniciada. Ela está na barra lateral.",
+	"queuedStart.listLabel": "Tarefas na fila",
+	"queuedStart.untitled": "Tarefa sem título",
+	"queuedStart.starting": "Iniciando agora",
+	"queuedStart.cancel": "Cancelar",
+	"queuedStart.dismiss": "Dispensar",
+	"queuedStart.ended.cancelled": "Cancelada: {{reason}}",
+	"queuedStart.ended.notStarted": "Não iniciada: {{reason}}",
+	"queuedStart.delayed": "Aguardando mais: {{reason}}"
 }

@@ -24,7 +24,8 @@ func enrich(intent Intent) (domain.NotificationRecord, error) {
 		return domain.NotificationRecord{}, domain.ErrInvalidNotificationType
 	}
 	if intent.Type == domain.NotificationBrowserApproval || intent.Type == domain.NotificationAccountUsageExhausted ||
-		intent.Type == domain.NotificationUsageLimitStopped {
+		intent.Type == domain.NotificationUsageLimitStopped || intent.Type == domain.NotificationQueuedStartStarted ||
+		intent.Type == domain.NotificationQueuedStartFailed {
 		if rec.SourceKey == "" {
 			return domain.NotificationRecord{}, domain.ErrInvalidNotificationRecord
 		}
@@ -65,6 +66,10 @@ func titleForIntent(intent Intent) string {
 		return "Started on an account with no usage left"
 	case domain.NotificationUsageLimitStopped:
 		return "Not continued after a usage limit"
+	case domain.NotificationQueuedStartStarted:
+		return "Queued task started"
+	case domain.NotificationQueuedStartFailed:
+		return "Queued task not started"
 	default:
 		return "Notification"
 	}
@@ -103,6 +108,8 @@ func bodyForIntent(intent Intent) string {
 		return accountUsageBody(intent)
 	case domain.NotificationUsageLimitStopped:
 		return usageLimitStoppedBody(intent)
+	case domain.NotificationQueuedStartStarted, domain.NotificationQueuedStartFailed:
+		return queuedStartBody(intent)
 	default:
 		return ""
 	}
@@ -194,6 +201,29 @@ func accountUsageBody(intent Intent) string {
 		body += ". It resets " + at.Local().Format("Mon Jan 2, 3:04 PM MST")
 	}
 	return body + ". It may not respond until then."
+}
+
+// queuedStartBody says which queued task began or was not made, and why.
+func queuedStartBody(intent Intent) string {
+	name := strings.TrimSpace(intent.QueuedStartName)
+	if name == "" {
+		name = "A task"
+	} else {
+		name = "\"" + name + "\""
+	}
+	reason := strings.TrimSpace(intent.QueuedStartReason)
+	if intent.Type == domain.NotificationQueuedStartStarted {
+		body := name + " waited for an account with room and has started"
+		if reason != "" {
+			body += "; " + reason
+		}
+		return body + "."
+	}
+	body := name + " waited for an account with room and was not started"
+	if reason != "" {
+		body += ": " + reason
+	}
+	return body + "."
 }
 
 // usageLimitStoppedBody names the session, why Orchestrator stopped
