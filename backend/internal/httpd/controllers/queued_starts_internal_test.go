@@ -304,3 +304,15 @@ func TestDelegateToAServerChecksTheApprovalMode(t *testing.T) {
 		}
 	}
 }
+
+// The spawn and delegate starts, live and replayed, pass their pipeline
+// choice to the spawn, where the caller limit reads it.
+func TestStartsPassTheirPipelineChoiceToTheSpawn(t *testing.T) {
+	sel := &domain.PipelineSelection{Mode: domain.PipelineModeWorkflow, WorkflowID: "plan-build"}
+	if cfg := spawnConfigFor(SpawnSessionRequest{Pipeline: sel}, "", nil, "", false, nil); cfg.Pipeline != sel || !cfg.RecordsPipeline {
+		t.Fatalf("spawn pipeline = %+v", cfg.Pipeline)
+	}
+	if in := delegateInputFor(DelegateTaskRequest{Pipeline: sel}, nil, nil, ""); in.Pipeline != sel {
+		t.Fatalf("delegate pipeline = %+v", in.Pipeline)
+	}
+}

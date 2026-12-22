@@ -27,7 +27,9 @@ const (
 // may be empty to open an idle worker that the user can instruct later. Empty
 // RequestedAgent means the spawn uses the project's worker-agent default.
 type DelegateTaskInput struct {
-	WorkerRouting  *ports.WorkerRoutingInput
+	WorkerRouting *ports.WorkerRoutingInput
+	// Pipeline is the request's pipeline choice; see ports.SpawnConfig.
+	Pipeline       *domain.PipelineSelection
 	ProjectID      domain.ProjectID
 	Brief          string
 	BaseBranch     string
@@ -105,6 +107,8 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 	effort, effortOverride := optionalTuningValue(in.Effort)
 	spawnCfg := ports.SpawnConfig{
 		WorkerRouting:     in.WorkerRouting,
+		Pipeline:          in.Pipeline,
+		RecordsPipeline:   true,
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: in.ClientRequestHash,
 		ProjectID:         in.ProjectID,

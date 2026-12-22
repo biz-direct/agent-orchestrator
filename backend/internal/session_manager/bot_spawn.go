@@ -66,9 +66,15 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 	if _, ok := m.agents.Agent(cfg.Harness); !ok {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %q", ErrUnknownHarness, cfg.Harness)
 	}
+	requestedPermission := cfg.AgentConfig.Permissions
 	agentConfig, err := m.botAgentConfig(ctx, cfg, agentChoice)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+	}
+	// The verified caller's limit, as for a project session, with the bot's
+	// own mode for its role in place of the project's.
+	if err := m.holdSpawnToCallerLimit(ctx, &cfg, &agentConfig, agentChoice.AgentConfig.Permissions, requestedPermission); err != nil {
+		return domain.SessionRecord{}, 0, 0, err
 	}
 	repoEnv := mergedRepoEnv(resolved.repos)
 	preflightEnv, err := m.chatPreflightEnv(cfg, repoEnv)

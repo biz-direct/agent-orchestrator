@@ -323,7 +323,7 @@ func spawnConfigFor(in SpawnSessionRequest, displayName string, attachments []po
 		Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode},
 		EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID),
 		ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode,
-		AutoCompactWindow: in.AutoCompactWindow, WorkerRouting: routing,
+		AutoCompactWindow: in.AutoCompactWindow, WorkerRouting: routing, Pipeline: in.Pipeline, RecordsPipeline: true,
 		AccountUsage: domain.AccountUsagePolicyFor(in.AllowExhaustedAccount),
 	}
 }
@@ -333,6 +333,7 @@ func spawnConfigFor(in SpawnSessionRequest, displayName string, attachments []po
 func delegateInputFor(in DelegateTaskRequest, routing *ports.WorkerRoutingInput, attachments []ports.SpawnAttachment, requestHash string) sessionsvc.DelegateTaskInput {
 	return sessionsvc.DelegateTaskInput{
 		WorkerRouting:     routing,
+		Pipeline:          in.Pipeline,
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: requestHash,
 		ProjectID:         in.ProjectID,

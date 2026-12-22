@@ -298,3 +298,20 @@ func TestCreateCountsNameCharactersAndMarksAFailedSave(t *testing.T) {
 		t.Errorf("a create that could not be saved must leave the list as it was: %d tokens, want %d", len(registry.List()), listed)
 	}
 }
+
+// A grant cannot start a workflow or a crew role on a running session: their
+// stages and roles take the session's approval mode on agents of their own,
+// so these routes stay outside the catalog, which a grant is refused.
+func TestGrantsCannotStartStagesOrRolesOnASession(t *testing.T) {
+	for _, route := range []struct{ method, pattern string }{
+		{"POST", "/api/v1/sessions/{sessionId}/pipeline"},
+		{"POST", "/api/v1/sessions/{sessionId}/pipeline/control"},
+		{"POST", "/api/v1/sessions/{sessionId}/crew/roles"},
+		{"PUT", "/api/v1/projects/{id}/pipelines/default"},
+		{"PUT", "/api/v1/projects/{id}/crew/default"},
+	} {
+		if action, ok := ActionForRoute(route.method, route.pattern); ok {
+			t.Errorf("%s %s is grant action %q", route.method, route.pattern, action.ID)
+		}
+	}
+}

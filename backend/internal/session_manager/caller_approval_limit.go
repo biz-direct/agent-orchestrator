@@ -152,6 +152,33 @@ func (m *Manager) holdSpawnToCallerLimit(ctx context.Context, cfg *ports.SpawnCo
 	return nil
 }
 
+// holdWorkflowToCallerLimit refuses a caller with a grant a worker that would
+// run a workflow, named or the project's default, in a mode a stage could go
+// above the limit with. A stage takes the worker's approval mode by name, on
+// its own agent, read from the repository's workflow files when the run
+// starts; that agent may be Codex, which runs default with full access, so
+// the worker's mode is judged as Codex would run it.
+func (m *Manager) holdWorkflowToCallerLimit(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig, mode domain.SessionMode, resolved, projectPermission domain.PermissionMode) error {
+	if !cfg.RecordsPipeline || cfg.Kind != domain.KindWorker || cfg.ProjectID == "" || mode != domain.SessionModeChat || !runsWorkflow(cfg.Pipeline, project) {
+		return nil
+	}
+	limit, ok, err := m.callerLimit(ctx, projectPermission)
+	if err != nil || !ok || !limit.grant || effectiveWithin(domain.HarnessCodex, resolved, limit.mode) {
+		return err
+	}
+	return errors.Errorf("spawn: %w: a workflow's stages run in the worker's mode %q, which is full access for Codex, above %q, %s; ask for no workflow (pipeline mode %q), or have the project's approval mode changed",
+		ErrSpawnPermissionExceedsPolicy, resolved, limit.mode, limit.limit, domain.PipelineModeNormalWorker)
+}
+
+// runsWorkflow reports whether a worker started with the request's pipeline
+// choice runs a workflow: the one it names, else the project's default.
+func runsWorkflow(sel *domain.PipelineSelection, project domain.ProjectConfig) bool {
+	if sel != nil {
+		return sel.Mode == domain.PipelineModeWorkflow
+	}
+	return project.DefaultPipeline != nil && project.DefaultPipeline.Mode == domain.PipelineModeWorkflow
+}
+
 func harnessName(harness domain.AgentHarness) string {
 	if harness == "" {
 		return "the agent"

@@ -120,8 +120,10 @@ func setNonZero(t *testing.T, field reflect.Value) {
 	}
 }
 
-// Role settings: the agent and model may be named, Unreal Agent and a mode
-// above auto may not, nor any other agent setting.
+// Role settings: the agent and model may be named, and a mode of accept-edits
+// or auto. Unreal Agent, bypass and default (full access for Codex, and the
+// role's mode applies to any agent started later) may not, nor any other
+// agent setting.
 func TestGrantAddRoleSettings(t *testing.T) {
 	yes := true
 	for _, tc := range []struct {
@@ -131,6 +133,11 @@ func TestGrantAddRoleSettings(t *testing.T) {
 	}{
 		{name: "agent and model", role: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "gpt-5", Effort: "high", Permissions: domain.PermissionModeAuto}}},
 		{name: "Unreal", role: domain.RoleOverride{Harness: domain.HarnessUnreal}, refused: "worker.agent"},
+		{name: "Codex in default (full access)", role: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Permissions: domain.PermissionModeDefault}}, refused: "worker.agentConfig.permissions"},
+		{name: "no agent, default", role: domain.RoleOverride{AgentConfig: domain.AgentConfig{Permissions: domain.PermissionModeDefault}}, refused: "worker.agentConfig.permissions"},
+		{name: "Claude Code in default: another agent may start under it", role: domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Permissions: domain.PermissionModeDefault}}, refused: "worker.agentConfig.permissions"},
+		{name: "Codex in accept-edits", role: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Permissions: domain.PermissionModeAcceptEdits}}},
+		{name: "no agent, auto", role: domain.RoleOverride{AgentConfig: domain.AgentConfig{Permissions: domain.PermissionModeAuto}}},
 		{name: "bypass", role: domain.RoleOverride{AgentConfig: domain.AgentConfig{Permissions: domain.PermissionModeBypassPermissions}}, refused: "worker.agentConfig.permissions"},
 		{name: "archive on merge", role: domain.RoleOverride{AgentConfig: domain.AgentConfig{TerminateOnPRMerge: &yes}}, refused: "worker.agentConfig.terminateOnPrMerge"},
 	} {

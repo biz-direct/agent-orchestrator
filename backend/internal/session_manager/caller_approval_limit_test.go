@@ -356,3 +356,126 @@ func TestNoModeNamedStartsAsBefore(t *testing.T) {
 		}
 	}
 }
+
+// A bot session gets the same caller limit, with the bot's own mode for the
+// role in place of the project's: a token is held to it, else auto; a calling
+// session only on a mode it names; the desktop is unchanged.
+func TestBotSpawnHoldsTheModeToTheCallersLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		caller    func(home domain.SessionID) context.Context
+		botMode   domain.PermissionMode
+		requested domain.PermissionMode
+		refused   bool
+		mode      domain.PermissionMode
+	}{
+		{name: "token naming bypass", caller: func(domain.SessionID) context.Context { return tokenCaller }, requested: modeBypass, refused: true},
+		{name: "token with no mode", caller: func(domain.SessionID) context.Context { return tokenCaller }, mode: modeAuto},
+		{name: "token naming default", caller: func(domain.SessionID) context.Context { return tokenCaller }, requested: modeDefault, mode: modeDefault},
+		{name: "token, bot set to accept-edits, no mode", caller: func(domain.SessionID) context.Context { return tokenCaller }, botMode: modeEdits, mode: modeEdits},
+		{name: "token, bot set to accept-edits, auto", caller: func(domain.SessionID) context.Context { return tokenCaller }, botMode: modeEdits, requested: modeAuto, refused: true},
+		{name: "token, bot set to bypass, no mode", caller: func(domain.SessionID) context.Context { return tokenCaller }, botMode: modeBypass, mode: modeBypass},
+		{name: "the home session naming bypass", caller: func(home domain.SessionID) context.Context { return sessionCaller(string(home)) }, requested: modeBypass, refused: true},
+		{name: "the home session with no mode", caller: func(home domain.SessionID) context.Context { return sessionCaller(string(home)) }, mode: modeAuto},
+		{name: "the desktop naming bypass", caller: func(domain.SessionID) context.Context { return desktopCaller }, requested: modeBypass, mode: modeBypass},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newBotFixture(t)
+			bot := f.st.bots["bot-1"]
+			bot.Settings.Worker = domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Permissions: tc.botMode}}
+			f.st.bots["bot-1"] = bot
+			home := f.spawnHome(t)
+			before := len(f.chat.started)
+			_, _, _, err := f.m.Spawn(tc.caller(home.ID), ports.SpawnConfig{
+				Kind: domain.KindWorker, ParentSessionID: home.ID, Prompt: "Fix it",
+				AgentConfig: ports.AgentConfig{Permissions: tc.requested},
+			})
+			if tc.refused {
+				if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) || len(f.chat.started) != before {
+					t.Fatalf("spawn error = %v, chats started %d; want a refusal", err, len(f.chat.started)-before)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(f.chat.started) != before+1 || f.chat.started[before].Permissions != tc.mode {
+				t.Fatalf("started %+v, want one chat in %q", f.chat.started[before:], tc.mode)
+			}
+		})
+	}
+}
+
+// A workflow's stages take the worker's approval mode on their own agent,
+// which may be Codex. A grant's worker that would run one, named or the
+// project's default, in a mode Codex runs above the limit is refused, naming
+// what it can do instead. With no workflow, or for a calling session and the
+// desktop, nothing changes.
+func TestWorkflowWorkerHeldToTheCallersLimit(t *testing.T) {
+	workflow := &domain.PipelineSelection{Mode: domain.PipelineModeWorkflow, WorkflowID: "plan-build"}
+	normal := &domain.PipelineSelection{Mode: domain.PipelineModeNormalWorker}
+	for _, tc := range []struct {
+		name            string
+		caller          context.Context
+		project         domain.PermissionMode // the project's worker mode
+		projectWorkflow bool                  // the project's default runs a workflow
+		pipeline        *domain.PipelineSelection
+		requested       domain.PermissionMode
+		terminal        bool
+		noRecord        bool // a start that records no pipeline: a fork, an automation
+		refused         bool
+		mode            domain.PermissionMode
+	}{
+		{name: "token, named workflow, project default", caller: tokenCaller, project: modeDefault, pipeline: workflow, refused: true},
+		{name: "token, the project's default workflow, project default", caller: tokenCaller, project: modeDefault, projectWorkflow: true, refused: true},
+		{name: "token, named workflow, default named", caller: tokenCaller, pipeline: workflow, requested: modeDefault, refused: true},
+		{name: "token, no workflow asked for over the project's", caller: tokenCaller, project: modeDefault, projectWorkflow: true, pipeline: normal, mode: modeDefault},
+		{name: "token, no workflow", caller: tokenCaller, project: modeDefault, mode: modeDefault},
+		{name: "token, named workflow, project accept-edits", caller: tokenCaller, project: modeEdits, pipeline: workflow, mode: modeEdits},
+		{name: "token, named workflow, no mode", caller: tokenCaller, pipeline: workflow, mode: modeAuto},
+		{name: "token, project bypass, workflow in default", caller: tokenCaller, project: modeBypass, pipeline: workflow, requested: modeDefault, mode: modeDefault},
+		{name: "token, terminal worker, workflow, project default", caller: tokenCaller, project: modeDefault, pipeline: workflow, terminal: true, mode: modeDefault},
+		{name: "token, a fork or automation run in a project with a default workflow", caller: tokenCaller, project: modeDefault, projectWorkflow: true, noRecord: true, mode: modeDefault},
+		{name: "a session, named workflow, project default", caller: sessionCaller("orch-1"), project: modeDefault, pipeline: workflow, mode: modeDefault},
+		{name: "the desktop, the project's default workflow in default", caller: desktopCaller, project: modeDefault, projectWorkflow: true, requested: modeDefault, mode: modeDefault},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chat := &recordingLauncher{}
+			m, st, rt := newChatManager(t, chat)
+			project := st.projects["mer"]
+			project.Config.Worker.AgentConfig.Permissions = tc.project
+			if tc.projectWorkflow {
+				project.Config.DefaultPipeline = &domain.PipelineSelection{Mode: domain.PipelineModeWorkflow, WorkflowID: "plan-build"}
+			}
+			st.projects["mer"] = project
+			st.sessions["orch-1"] = domain.SessionRecord{ID: "orch-1", ProjectID: "mer", Kind: domain.KindOrchestrator,
+				Metadata: domain.SessionMetadata{Permissions: modeAuto}}
+			mode := domain.SessionModeChat
+			if tc.terminal {
+				mode = domain.SessionModeTUI
+			}
+			_, _, _, err := m.Spawn(tc.caller, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+				RequestedMode: mode, RecordsPipeline: !tc.noRecord, Pipeline: tc.pipeline, AgentConfig: ports.AgentConfig{Permissions: tc.requested}})
+			if tc.refused {
+				if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) || !strings.Contains(err.Error(), "no workflow") ||
+					len(chat.started) != 0 || rt.created != 0 {
+					t.Fatalf("spawn error = %v, chats %d, runtimes %d; want a refusal saying what to do", err, len(chat.started), rt.created)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := rt.lastCfg.Env[EnvPermissionMode]
+			if !tc.terminal {
+				if len(chat.started) != 1 {
+					t.Fatalf("chats started = %d, want 1", len(chat.started))
+				}
+				got = string(chat.started[0].Permissions)
+			}
+			if got != string(tc.mode) {
+				t.Fatalf("started in %q, want %q", got, tc.mode)
+			}
+		})
+	}
+}

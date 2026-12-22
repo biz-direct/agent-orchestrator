@@ -32,7 +32,7 @@ var grantAddFields = map[string]bool{
 }
 
 // grantRoleAgentFields are the AgentConfig fields such a caller may set for a
-// role; the approval mode only up to grantConfigApprovalLimit.
+// role; the approval mode only from grantRoleModes.
 var grantRoleAgentFields = map[string]bool{
 	"Model":        true,
 	"DefaultModel": true,
@@ -82,8 +82,8 @@ func CheckCallerProjectConfig(ctx context.Context, cfg *domain.ProjectConfig) er
 }
 
 // checkGrantRole allows a role's agent (not Unreal Agent, which runs only in
-// bypass) and its model, effort, session mode and an approval mode up to
-// auto.
+// bypass) and its model, effort, session mode and an approval mode of
+// accept-edits or auto (grantRoleModes).
 func checkGrantRole(name string, role domain.RoleOverride) error {
 	if role.Harness == domain.HarnessUnreal {
 		return grantRefused(name+".agent", "Unreal Agent runs only in bypass-permissions, above "+string(grantConfigApprovalLimit))
@@ -95,11 +95,20 @@ func checkGrantRole(name string, role domain.RoleOverride) error {
 			return grantRefused(name+".agentConfig."+jsonName(field), "changing it needs a grant at manage")
 		}
 	}
-	if mode := role.AgentConfig.Permissions; ports.NormalizePermissionMode(mode) == ports.PermissionModeBypassPermissions {
+	if mode := role.AgentConfig.Permissions; mode != "" && !grantRoleModes[mode] {
 		return grantRefused(name+".agentConfig.permissions",
-			fmt.Sprintf("%q is above %q, the most a grant below %s may set for a project", mode, grantConfigApprovalLimit, access.LevelManage))
+			fmt.Sprintf("%q can mean full access (Codex runs its default mode with no approvals and no sandbox, and any agent may start under a role's mode); a grant below %s may set only accept-edits or auto", mode, access.LevelManage))
 	}
 	return nil
+}
+
+// grantRoleModes are the role approval modes a caller with a grant below
+// manage may set. Bypass is above the limit, and default is full access for
+// Codex; a role's mode also applies to any agent a spawn or Smart Routing
+// starts later, so it cannot be tied to one agent.
+var grantRoleModes = map[domain.PermissionMode]bool{
+	ports.PermissionModeAcceptEdits: true,
+	ports.PermissionModeAuto:        true,
 }
 
 // checkGrantReAdd keeps an archived project's settings when a caller with a
