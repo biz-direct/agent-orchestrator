@@ -518,13 +518,13 @@ describe("HarnessSettingsSection", () => {
 		expect(useHarnessAutoUpdateStore.getState().enabled).toBe(false);
 	});
 
-	it("updates agents automatically until the user turns it off", async () => {
+	it("updates agents automatically only after the user turns it on (fork default)", async () => {
 		localStorage.removeItem(harnessAutoUpdateStorageKey);
 		vi.resetModules();
-		expect((await import("../../stores/harness-auto-update-store")).useHarnessAutoUpdateStore.getState().enabled).toBe(true);
-		localStorage.setItem(harnessAutoUpdateStorageKey, "false");
-		vi.resetModules();
 		expect((await import("../../stores/harness-auto-update-store")).useHarnessAutoUpdateStore.getState().enabled).toBe(false);
+		localStorage.setItem(harnessAutoUpdateStorageKey, "true");
+		vi.resetModules();
+		expect((await import("../../stores/harness-auto-update-store")).useHarnessAutoUpdateStore.getState().enabled).toBe(true);
 		localStorage.removeItem(harnessAutoUpdateStorageKey);
 	});
 

@@ -106,7 +106,8 @@ describe("palette registry", () => {
 		expect(filterCommands(items, "pair phone")[0]?.id).toBe("setting:mobile");
 		for (const query of ["tunnel", "cloudflared", "encryption"]) expect(filterCommands(items, query)[0]?.id, query).toBe("setting:mobile");
 		// "lan" also starts "Language", which ranks first.
-		expect(filterCommands(items, "lan").slice(0, 2).map((item) => item.id)).toEqual(["setting:language", "setting:mobile"]);
+		// Fork: the Servers page also pairs over the LAN.
+		expect(filterCommands(items, "lan").slice(0, 3).map((item) => item.id)).toEqual(["setting:language", "setting:servers", "setting:mobile"]);
 		expect(filterCommands(items, "color theme")[0]?.id).toBe("setting:color-theme");
 		expect(filterCommands(items, "dark mode")[0]?.id).toBe("setting:theme");
 		// Sound lives with the rest of this computer's notifications.

@@ -195,7 +195,8 @@ const EARLY_AGENT_DELAY_MS = 400;
 /** The agent choices a send and an early start both give the host. */
 function agentSelectionBody(input: Pick<CreateTaskInput, "agent" | "model" | "effort" | "mode" | "approvalMode" | "accountId" | "fastMode" | "autoCompactWindow">) {
 	return {
-		agent: input.agent,
+		// Left out, the daemon routes the task or uses the project's agent.
+		...(input.agent ? { agent: input.agent } : {}),
 		...(input.model ? { model: input.model } : {}),
 		...(input.effort !== undefined ? { effort: input.effort } : {}),
 		...(input.mode ? { mode: input.mode } : {}),

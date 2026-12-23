@@ -2536,6 +2536,8 @@ function SessionRowDetail({ session, project, cloud, hostLabel }: {
 				<span className="inline-flex shrink-0" data-session-where="cloud" title={t("shell.runsInCloud")}>
 					<CloudMark />
 				</span>
+			) : session.workerHost ? (
+				<WorkerHostMark className="text-caption" variant="label" workerHost={session.workerHost} />
 			) : hostLabel ? (
 				<span className="inline-flex min-w-0 max-w-1/2 shrink items-center gap-1 text-passive" data-session-where="host" title={t("shell.runsOnHost", { host: hostLabel })}>
 					<Monitor aria-hidden="true" className="size-icon-xs shrink-0" />
