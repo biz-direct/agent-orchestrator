@@ -16,6 +16,10 @@ const ServerRetry = 2 * time.Minute
 // ended session's request id. Past it a second worker could be made.
 const UnknownResendWindow = 24 * time.Hour
 
+// ServerStepDeadline bounds one server step, long enough for a slow clone:
+// past it the outcome is unknown and follows the usual path.
+const ServerStepDeadline = 30 * time.Minute
+
 // MinCancelAge is how long after a request was sent a server's "not made and
 // not in progress" proves a cancel clean: a younger request may still be on
 // its way there.

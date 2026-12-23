@@ -33,34 +33,46 @@ func (s *Service) stepOnServer(ctx context.Context, starter Starter, q domain.Qu
 	if fresh {
 		s.cfg.Pacer.Started(key, now)
 	}
-	s.runServerStep(ctx, q.ID, func(ctx context.Context) error {
+	s.runServerStep(ctx, q.ID, func(ctx, call context.Context) error {
 		if fresh {
-			return s.sendFresh(ctx, starter, server, q, request)
+			return s.sendFresh(ctx, call, starter, server, q, request)
 		}
-		return s.resolveSent(ctx, starter, server, q, request)
+		return s.resolveSent(ctx, call, starter, server, q, request)
 	})
 	return nil
 }
 
+// serverStep is one start's server step running in the background.
+type serverStep struct {
+	stop func()
+	done chan struct{}
+}
+
 // runServerStep runs one start's server step in the background, at most one
-// per start; the pass skips a start whose step still runs.
-func (s *Service) runServerStep(ctx context.Context, id string, fn func(context.Context) error) {
+// per start; the pass skips a start whose step still runs. Its server calls
+// run under call, which ends at the deadline or when the step is stopped;
+// the row is written under ctx.
+func (s *Service) runServerStep(ctx context.Context, id string, fn func(ctx, call context.Context) error) {
 	s.mu.Lock()
-	if s.onServer[id] {
+	if s.onServer[id] != nil {
 		s.mu.Unlock()
 		return
 	}
-	s.onServer[id] = true
+	call, stop := context.WithTimeout(ctx, s.cfg.ServerStepDeadline)
+	step := &serverStep{stop: stop, done: make(chan struct{})}
+	s.onServer[id] = step
 	s.serverSteps.Add(1)
 	s.mu.Unlock()
 	go func() {
 		defer func() {
+			stop()
 			s.mu.Lock()
 			delete(s.onServer, id)
 			s.mu.Unlock()
+			close(step.done)
 			s.serverSteps.Done()
 		}()
-		if err := fn(ctx); err != nil && !errors.Is(err, errRowChanged) && ctx.Err() == nil {
+		if err := fn(ctx, call); err != nil && !errors.Is(err, errRowChanged) && ctx.Err() == nil {
 			s.cfg.Logger.Warn("queued start: server step failed", "id", id, "err", err)
 		}
 	}()
@@ -69,11 +81,37 @@ func (s *Service) runServerStep(ctx context.Context, id string, fn func(context.
 func (s *Service) stepRunning(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.onServer[id]
+	return s.onServer[id] != nil
+}
+
+// stopServerStep stops a start's running server step and waits for it to
+// record its outcome; false when none runs.
+func (s *Service) stopServerStep(id string) bool {
+	s.mu.Lock()
+	step := s.onServer[id]
+	s.mu.Unlock()
+	if step == nil {
+		return false
+	}
+	step.stop()
+	<-step.done
+	return true
+}
+
+// cutShort is the outcome of a server call that ran past its deadline or was
+// stopped: unknown once the request may have been sent, else it waits.
+func cutShort(call context.Context, q domain.QueuedStart, err error) error {
+	if err == nil || call.Err() == nil {
+		return err
+	}
+	if q.SentTo != nil {
+		return &rules.ServerAttemptError{Outcome: rules.ServerUnknown, Server: q.SentTo.Host, Reason: rules.NoAnswer(q.SentTo.Host), Err: err}
+	}
+	return &rules.ServerAttemptError{Outcome: rules.ServerWait, Server: q.Server, Reason: "the start on server " + q.Server + " took too long or was stopped; it is tried again", Err: err}
 }
 
 // sendFresh claims q and sends its request, recording it before it goes.
-func (s *Service) sendFresh(ctx context.Context, starter Starter, server ServerStarter, q domain.QueuedStart, request []byte) error {
+func (s *Service) sendFresh(ctx, call context.Context, starter Starter, server ServerStarter, q domain.QueuedStart, request []byte) error {
 	claimed := rules.Claim(q, s.cfg.Clock())
 	if err := s.save(ctx, claimed); err != nil {
 		return err
@@ -100,8 +138,8 @@ func (s *Service) sendFresh(ctx context.Context, starter Starter, server ServerS
 		claimed = next
 		return nil
 	}
-	session, err := server.StartOnServer(ctx, claimed, request, record, unsent)
-	return s.serverAttempt(ctx, starter, claimed, request, session, err)
+	session, err := server.StartOnServer(call, claimed, request, record, unsent)
+	return s.serverAttempt(ctx, starter, claimed, request, session, cutShort(call, claimed, err))
 }
 
 // resolveSent settles a request that may have reached its server, there and
@@ -111,11 +149,11 @@ func (s *Service) sendFresh(ctx context.Context, starter Starter, server ServerS
 // gets the same request again, which the server answers with the worker it
 // already made under that id; only while it surely remembers the id. Only a
 // refusal that proves no worker lets the start go to another server.
-func (s *Service) resolveSent(ctx context.Context, starter Starter, server ServerStarter, q domain.QueuedStart, request []byte) error {
+func (s *Service) resolveSent(ctx, call context.Context, starter Starter, server ServerStarter, q domain.QueuedStart, request []byte) error {
 	host := q.SentTo.Host
-	lookup, err := server.LookupOnServer(ctx, q)
+	lookup, err := server.LookupOnServer(call, q)
 	if err != nil {
-		return s.serverAttempt(ctx, starter, q, request, "", err)
+		return s.serverAttempt(ctx, starter, q, request, "", cutShort(call, q, err))
 	}
 	now := s.cfg.Clock()
 	window := rules.ResendWindow(lookup.RetentionDays, lookup.Supported)
@@ -126,7 +164,7 @@ func (s *Service) resolveSent(ctx context.Context, starter Starter, server Serve
 		case lookup.Exists && lookup.Ended && !lookup.Committed:
 			return s.failedAttempt(ctx, rules.Unsent(q, now), "server "+host+" could not finish starting it", true)
 		case lookup.Exists:
-			return s.save(ctx, rules.Held(q, "server "+host+" holds a start under this request that did not finish or is not this computer's; "+rules.MayBeRunning(host), now))
+			return s.save(ctx, rules.Held(q, "server "+host+" holds a start under this request that neither finished nor ended, or is not this computer's; "+rules.MayBeRunning(host)+": check that server, or cancel it here", now))
 		case lookup.InProgress:
 			return s.save(ctx, rules.ServerWaits(q, "server "+host+" is still handling this start; it is asked again there, and only there", now))
 		}
@@ -139,8 +177,8 @@ func (s *Service) resolveSent(ctx context.Context, starter Starter, server Serve
 		return err
 	}
 	claimed.Revision++
-	session, err := server.ResendOnServer(ctx, claimed, request)
-	return s.serverAttempt(ctx, starter, claimed, request, session, err)
+	session, err := server.ResendOnServer(call, claimed, request)
+	return s.serverAttempt(ctx, starter, claimed, request, session, cutShort(call, claimed, err))
 }
 
 // serverAttempt acts on what a start on a server came to. Only a real refusal

@@ -122,9 +122,12 @@ type Outcome struct {
 
 // Config wires the service.
 type Config struct {
-	Store   Store
-	Checker Checker
-	Files   Files
+	// ServerStepDeadline bounds one server step; zero uses
+	// rules.ServerStepDeadline.
+	ServerStepDeadline time.Duration
+	Store              Store
+	Checker            Checker
+	Files              Files
 	// Pacer spaces automatic starts on one account, shared with the
 	// usage-limit recovery's continues.
 	Pacer *limitrecovery.Pacer
@@ -149,7 +152,7 @@ type Service struct {
 	sweeping bool
 	// onServer holds the starts whose server step runs outside the pass,
 	// so a slow server never holds up the others.
-	onServer    map[string]bool
+	onServer    map[string]*serverStep
 	serverSteps sync.WaitGroup
 }
 
@@ -164,7 +167,10 @@ func New(cfg Config) *Service {
 	if cfg.Pacer == nil {
 		cfg.Pacer = limitrecovery.NewPacer()
 	}
-	return &Service{cfg: cfg, wake: make(chan struct{}, 1), onServer: map[string]bool{}}
+	if cfg.ServerStepDeadline <= 0 {
+		cfg.ServerStepDeadline = rules.ServerStepDeadline
+	}
+	return &Service{cfg: cfg, wake: make(chan struct{}, 1), onServer: map[string]*serverStep{}}
 }
 
 // SetStarter wires the start a queued start replays.
@@ -345,6 +351,11 @@ func (s *Service) Cancel(ctx context.Context, id string) (domain.QueuedStart, er
 		case domain.QueuedStartCancelled:
 			return q, nil
 		case domain.QueuedStartStarting:
+			// A start on a server whose call still runs is stopped: its outcome
+			// is then unknown, and the cancel asks the server as for one.
+			if q.Server != "" && s.stopServerStep(q.ID) {
+				continue
+			}
 			return domain.QueuedStart{}, apierr.Conflict("QUEUED_START_STARTING", "This task is starting now and can no longer be cancelled.", nil)
 		case domain.QueuedStartQueued:
 		default:

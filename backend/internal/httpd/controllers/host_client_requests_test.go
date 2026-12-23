@@ -22,11 +22,16 @@ type requestBook struct {
 	byRequest map[string]domain.SessionRecord
 	placedBy  map[domain.SessionID]string
 	lookedUp  int
+	// afterRead runs once the row was read, to finish a request then.
+	afterRead func()
 }
 
 func (b *requestBook) GetSessionByClientRequestID(_ context.Context, key string) (domain.SessionRecord, bool, error) {
 	b.lookedUp++
 	rec, ok := b.byRequest[key]
+	if b.afterRead != nil {
+		b.afterRead()
+	}
 	return rec, ok, nil
 }
 
@@ -126,5 +131,37 @@ func TestOnlyThePairedControllerLooksUpItsRequests(t *testing.T) {
 func TestTheRequestLookupIsNotAGrantAction(t *testing.T) {
 	if action, ok := access.ActionForRoute(http.MethodGet, "/api/v1/remote-host/client-requests/abc"); ok {
 		t.Fatalf("the lookup is grant action %+v", action)
+	}
+}
+
+// K6: a request that writes its row and finishes right after the row was read
+// is still seen as being handled, never as neither made nor in progress.
+func TestALookupNeverMissesARequestThatFinishesMeanwhile(t *testing.T) {
+	const owner, token = "controller:h_controller", "fixture-account-token"
+	paired := mobilebridge.Path(t.TempDir())
+	if err := mobilebridge.Save(paired, mobilebridge.State{Enabled: true, AccountTokenOwner: owner, AccountTokenHash: mobilebridge.HashPassword(token)}); err != nil {
+		t.Fatal(err)
+	}
+	inFlight := NewClientRequestsInFlight()
+	release := inFlight.Hold("late")
+	book := &requestBook{byRequest: map[string]domain.SessionRecord{}, placedBy: map[domain.SessionID]string{}}
+	book.afterRead = func() {
+		book.byRequest["late"] = domain.SessionRecord{ID: "app-9", ClientRequestCommitted: true}
+		release()
+	}
+	c := &HostClientRequestsController{Store: book, Sessions: book, MessageRelay: workerhost.NewMessageRelay(noDelegations{}, paired), InFlight: inFlight}
+	r := chi.NewRouter()
+	c.Register(r)
+	req := httptest.NewRequest(http.MethodGet, "/remote-host/client-requests/late", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req = req.WithContext(requestscope.WithCredential(requestscope.WithLAN(req.Context()), requestscope.Credential{Kind: requestscope.CredentialAccount}))
+	res := httptest.NewRecorder()
+	r.ServeHTTP(res, req)
+	var out ClientRequestLookupResponse
+	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil || res.Code != http.StatusOK {
+		t.Fatalf("%d %s", res.Code, res.Body)
+	}
+	if !out.Exists && !out.InProgress {
+		t.Fatalf("a request finishing meanwhile read as neither made nor in progress: %+v", out)
 	}
 }

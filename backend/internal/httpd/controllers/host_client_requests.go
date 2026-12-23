@@ -118,6 +118,10 @@ func (c *HostClientRequestsController) lookup(w http.ResponseWriter, r *http.Req
 		envelope.WriteError(w, r, err)
 		return
 	}
+	// Read what is being handled before the row: a request that writes its
+	// row and finishes between the two reads is then seen as one or the
+	// other, never as neither.
+	inProgress := c.InFlight.Has(id)
 	rec, found, err := c.Store.GetSessionByClientRequestID(r.Context(), id)
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -125,7 +129,7 @@ func (c *HostClientRequestsController) lookup(w http.ResponseWriter, r *http.Req
 	}
 	out := ClientRequestLookupResponse{
 		Exists: found, Committed: found && rec.ClientRequestCommitted, Ended: found && rec.IsTerminated,
-		InProgress: c.InFlight.Has(id), RetentionDays: days,
+		InProgress: inProgress, RetentionDays: days,
 	}
 	if found {
 		placedBy, ok, err := c.Store.DelegatingController(r.Context(), rec.ID)

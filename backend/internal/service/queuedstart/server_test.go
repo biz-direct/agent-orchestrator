@@ -25,9 +25,12 @@ type fakeServer struct {
 	// is one whose start failed there after the row was made.
 	handling map[string]bool
 	ended    map[string]bool
-	starts   int
-	resends  int
-	lookups  int
+	// hang records the request, then answers only when the call ends.
+	hang    bool
+	hanging chan struct{}
+	starts  int
+	resends int
+	lookups int
 }
 
 type serverStarter struct {
@@ -35,8 +38,16 @@ type serverStarter struct {
 	server *fakeServer
 }
 
-func (s serverStarter) StartOnServer(_ context.Context, q domain.QueuedStart, _ []byte, record func(string, string, []byte) error, _ func() error) (domain.SessionID, error) {
+func (s serverStarter) StartOnServer(ctx context.Context, q domain.QueuedStart, _ []byte, record func(string, string, []byte) error, _ func() error) (domain.SessionID, error) {
 	s.server.starts++
+	if s.server.hang {
+		if err := record("host-a", "hid-a", []byte(`{}`)); err != nil {
+			return "", err
+		}
+		s.server.hanging <- struct{}{}
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
 	if s.server.start != nil {
 		return s.server.start(q, record)
 	}
@@ -498,6 +509,47 @@ func TestAServerStartThatExpiresSaysWhyItWaited(t *testing.T) {
 	h.sweepAt(t, q.ExpiresAt)
 	if got := h.store.row(t, q.ID); got.State != domain.QueuedStartExpired || !strings.Contains(got.Reason, "cannot be reached") {
 		t.Fatalf("expired = %+v", got)
+	}
+}
+
+// K7: a server step that runs past its deadline is an unknown outcome on
+// that server, not a start stuck in "starting".
+func TestAServerStepPastItsDeadlineIsAnUnknownOutcome(t *testing.T) {
+	h, server := newServerHarness(t)
+	h.svc.cfg.ServerStepDeadline = 50 * time.Millisecond
+	server.hang, server.hanging = true, make(chan struct{}, 1)
+	q := h.queueOnServer(t, "host-a", true, nil)
+	h.sweepAt(t, q.NextCheckAt)
+	got := h.store.row(t, q.ID)
+	if got.State != domain.QueuedStartQueued || got.SentTo == nil || got.StartTries != 0 || got.Reason != rules.NoAnswer("host-a") {
+		t.Fatalf("after the deadline = %+v", got)
+	}
+}
+
+// K7: a cancel while a server step runs stops it and answers as for an
+// unknown outcome: it may already be running there.
+func TestCancelStopsARunningServerStep(t *testing.T) {
+	h, server := newServerHarness(t)
+	server.hang, server.hanging = true, make(chan struct{}, 1)
+	q := h.queueOnServer(t, "host-a", true, nil)
+	h.now = q.NextCheckAt
+	if err := h.svc.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	<-server.hanging
+	if got := h.store.row(t, q.ID); got.State != domain.QueuedStartStarting {
+		t.Fatalf("while the call runs = %+v", got)
+	}
+	got, err := h.svc.Cancel(context.Background(), q.ID)
+	if err != nil {
+		t.Fatalf("cancel during a running step: %v", err)
+	}
+	if got.State != domain.QueuedStartCancelled || !strings.Contains(got.Reason, "may already be running on server host-a") {
+		t.Fatalf("cancelled = %+v", got)
+	}
+	h.svc.serverSteps.Wait()
+	if row := h.store.row(t, q.ID); row.State != domain.QueuedStartCancelled {
+		t.Fatalf("row after the step ended = %+v", row)
 	}
 }
 
