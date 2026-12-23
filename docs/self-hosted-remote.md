@@ -21,11 +21,12 @@ Cloudflare tunnel.
 2. Install AO:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- -- --tunnel
+   sudo loginctl enable-linger "$(id -un)" && curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- -- --tunnel
    ```
 
-   This installs the latest release of this fork after checking its SHA-256, a
-   user service that keeps running after you log out, and the tunnel. Add
+   This keeps your user's services running after you log out (`loginctl
+   enable-linger`), then installs the latest release of this fork after
+   checking its SHA-256, a user service and the tunnel. Add
    `--version X.Y.Z` before the second `--` to install the release your
    desktop runs. Upstream's `bootstrap-self-hosted.sh` installs upstream's
    build, not this fork's: do not use it on a fork host.
@@ -51,8 +52,9 @@ Cloudflare tunnel.
    new machines only while its window is open.
 
 The VM keeps your sign-in, so `ao hosts` and `--host` work there;
-`~/.local/bin/ao logout` removes it and the VM stays on your account. Re-run the install command to upgrade without deleting sessions; a
-linked VM stays linked and skips the sign-in. The
+`~/.local/bin/ao logout` removes it and the VM stays on your account. To upgrade without deleting sessions, re-run the install command without
+`-- --tunnel` (an installed host keeps its access); a linked VM stays linked
+and skips the sign-in. The
 installer uses `~/.ao/host`; it does not copy agent or GitHub credentials from
 your laptop.
 
@@ -115,7 +117,7 @@ session.
 1. Install:
 
    ```bash
-   ssh USER@HOST 'set -o pipefail; curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- -- --tunnel'
+   ssh USER@HOST 'set -o pipefail; sudo loginctl enable-linger "$(id -un)" && curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- -- --tunnel'
    ```
 
    `pipefail` makes a failed download exit non-zero. The output ends with a

@@ -180,10 +180,13 @@ fi
 [[ -n "$claude_have" ]] || changes+=("Claude Code: run Anthropic's installer $claude_installer_url as $target_user (into ~/.local/bin). That installer script has no published checksum or signature; it is trusted on its https download.")
 [[ -n "$codex_have" ]] || changes+=("Codex: install the latest release binary from github.com/openai/codex into ~/.local/bin/codex, checked against the SHA-256 GitHub records for it")
 [[ -e "$linger_file" ]] || { changes+=("keep $target_user's services running after logout: loginctl enable-linger $target_user (sudo)"); needs_sudo=true; }
+fw_planned=false
 if "$ufw_active" && [[ "$fw_change" == unknown ]]; then
+	fw_planned=true
 	changes+=("firewall (ufw is active): sudo $fw_rule, unless ufw already has a rule for port $port")
 	needs_sudo=true
 elif [[ "$fw_change" == add ]]; then
+	fw_planned=true
 	changes+=("firewall (ufw is active): sudo $fw_rule")
 	needs_sudo=true
 fi
@@ -281,6 +284,11 @@ if "$ufw_active"; then
 	elif [[ "$fw_change" == present ]]; then
 		fw_summary="ufw already has a rule for port $port; left as it is"
 		note "already present: $fw_summary"
+	elif [[ "$fw_change" == unknown ]]; then
+		die "could not read the firewall rules (sudo ufw status failed); nothing was changed in ufw"
+	elif ! "$fw_planned"; then
+		fw_summary="no rule added: it was not in the list of changes you confirmed; run the command again to add it"
+		note "$fw_summary"
 	else
 		note "sudo $fw_rule"
 		as_root ufw allow proto tcp from "$fw_source" to any port "$port" comment 'AO worker host'
@@ -422,8 +430,9 @@ host_version() {
 
 firewall_change() {
 	local status
-	status="$(as_root ufw status 2>/dev/null || true)"
-	if [[ "$(head -n1 <<<"$status")" != "Status: active" ]]; then
+	if ! status="$(as_root ufw status 2>/dev/null)" || [[ -z "$status" ]]; then
+		printf 'unknown\n'
+	elif [[ "$(head -n1 <<<"$status")" != "Status: active" ]]; then
 		printf 'inactive\n'
 	elif grep -Eq "(^|[[:space:]])$port(/(tcp|udp))?([[:space:]]|$)" <<<"$status"; then
 		printf 'present\n'

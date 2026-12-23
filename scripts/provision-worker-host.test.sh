@@ -39,6 +39,7 @@ case " $* " in *" gh "*) echo 2.80.0 > "$FAKE_STATE/gh-version"; cp "$FAKE_STATE
 stub loginctl "$log"'
 mkdir -p "$AO_PROVISION_SYSROOT/var/lib/systemd/linger"; touch "$AO_PROVISION_SYSROOT/var/lib/systemd/linger/$2"'
 stub ufw "$log"'
+[ "$1" = status ] && [ -f "$FAKE_STATE/ufw-unreadable" ] && exit 1
 if [ "$1" = status ]; then
 	if [ -f "$FAKE_STATE/ufw-active" ]; then printf "Status: active\n\nTo                         Action      From\n--                         ------      ----\n"; cat "$FAKE_STATE/ufw-rules" 2>/dev/null; else echo "Status: inactive"; fi
 	exit 0
@@ -207,7 +208,11 @@ grep -q '^ufw allow proto tcp from 172.31.0.0/16 to any port 3011' "$b/calls" ||
 b="$(fw_box fw-public-named)"
 out="$(FAKE_SUBNET=203.0.113.0/24 run "$b" --version 9.9.9 --yes --firewall-source 10.8.0.0/24)" || fail "named range on a public server: $out"
 grep -q '^ufw allow proto tcp from 10.8.0.0/24 to any port 3011' "$b/calls" || fail "named range on a public server not used: $(cat "$b/calls")"
-pass "ufw: a rule from the subnet or a named range only when active; existing rules, everyone-ranges and public subnets are left alone"
+b="$(fw_box fw-unreadable)"; touch "$b/ufw-unreadable"
+out="$(run "$b" --version 9.9.9 --yes)" && fail "an unreadable ufw status was accepted"
+[[ "$out" == *"unless ufw already has a rule for port 3011"* && "$out" == *"could not read the firewall rules"* && "$out" == *'the step "firewall" failed'* ]] || fail "unreadable ufw: $out"
+grep -q 'ufw allow' "$b/calls" && fail "a rule was added while ufw status could not be read"
+pass "ufw: a rule from the subnet or a named range only when active; existing rules, everyone-ranges, public subnets and unreadable states are left alone"
 
 # 8. Never downgrade: a newer gh and a newer worker host stay; an old gh is replaced.
 b="$(box newer)"

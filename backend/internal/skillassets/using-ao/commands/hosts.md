@@ -75,10 +75,11 @@ user with `sudo`. No inbound ports.
    a failed download exit non-zero:
 
    ```bash
-   ssh USER@HOST 'set -o pipefail; curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- -- --tunnel'
+   ssh USER@HOST 'set -o pipefail; sudo loginctl enable-linger "$(id -un)" && curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- -- --tunnel'
    ```
 
-   This installs the latest release of this fork after checking its SHA-256.
+   `enable-linger` keeps the host running after this SSH command returns. This
+   installs the latest release of this fork after checking its SHA-256.
    Never use upstream's `bootstrap-self-hosted.sh`: it installs upstream's build.
 
    If the user's network does not allow a Cloudflare tunnel, end it with
