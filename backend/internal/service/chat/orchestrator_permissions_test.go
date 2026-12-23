@@ -34,6 +34,12 @@ func resumeWithSavedAuto(t *testing.T, kind domain.SessionKind, v2 bool) (*chats
 // session of parentKind (none when empty).
 func resumeChildWithSavedAuto(t *testing.T, kind, parentKind domain.SessionKind, v2 bool) (*chatsvc.Service, domain.SessionID, ports.ChatResumeConfig, *[]domain.SessionID) {
 	t.Helper()
+	return resumeGatedWithSavedAuto(t, kind, parentKind, v2, nil)
+}
+
+// resumeGatedWithSavedAuto is resumeChildWithSavedAuto with the fork's project gate on V2's bypass.
+func resumeGatedWithSavedAuto(t *testing.T, kind, parentKind domain.SessionKind, v2 bool, bypassAllowed func(context.Context, domain.ProjectID) (bool, error)) (*chatsvc.Service, domain.SessionID, ports.ChatResumeConfig, *[]domain.SessionID) {
+	t.Helper()
 	ctx := context.Background()
 	st := openStore(t)
 	now := time.Now()
@@ -76,6 +82,7 @@ func resumeChildWithSavedAuto(t *testing.T, kind, parentKind domain.SessionKind,
 		Log:                          slog.New(slog.DiscardHandler),
 		NewID:                        uuid.NewString,
 		OrchestratorPermissionsFixed: func(context.Context) (bool, error) { return v2, nil },
+		OrchestratorBypassAllowed:    bypassAllowed,
 		StopProviderHost: func(_ context.Context, id domain.SessionID) error {
 			stopped = append(stopped, id)
 			return nil
@@ -90,6 +97,34 @@ func resumeChildWithSavedAuto(t *testing.T, kind, parentKind domain.SessionKind,
 		t.Fatalf("Start: %v", err)
 	}
 	return svc, created.ID, resumed, &stopped
+}
+
+func TestV2OrchestratorKeepsItsModeUnlessItsProjectChoseBypass(t *testing.T) {
+	ctx := context.Background()
+	var asked []domain.ProjectID
+	notBypass := func(_ context.Context, project domain.ProjectID) (bool, error) {
+		asked = append(asked, project)
+		return false, nil
+	}
+	svc, id, resumed, stopped := resumeGatedWithSavedAuto(t, domain.KindOrchestrator, "", true, notBypass)
+	if resumed.Permissions != ports.PermissionModeAuto {
+		t.Fatalf("resume permissions = %q, want the saved auto", resumed.Permissions)
+	}
+	if len(*stopped) != 0 {
+		t.Fatalf("stopped provider hosts = %v, want none", *stopped)
+	}
+	if len(asked) == 0 || asked[0] != testProject {
+		t.Fatalf("bypass gate asked for %v, want %s", asked, testProject)
+	}
+	controller, err := svc.Controller(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := controller.Settings()
+	settings.ApprovalMode = domain.PermissionModeDefault
+	if _, err := svc.SetTurnSettings(ctx, id, settings); err != nil {
+		t.Fatalf("changing the approval mode: %v", err)
+	}
 }
 
 func TestV2OrchestratorResumesWithPermissionsBypassed(t *testing.T) {

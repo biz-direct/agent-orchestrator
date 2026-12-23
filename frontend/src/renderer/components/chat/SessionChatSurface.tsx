@@ -557,7 +557,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// The daemon that runs the chat fixes its permissions, so read that daemon's mode,
 	// not this desktop's, for a session on another host.
 	const ownerSettings = useSettings(hostId, session.kind === "orchestrator" && !session.cloud).settings;
-	const fixedPermissionsCandidate = ownerSettings?.orchestratorMode === "v2" && session.kind === "orchestrator" && !session.cloud;
+	// Fork: only where the project chose bypass for its orchestrator; otherwise the picker stays.
+	const fixedPermissionsCandidate = ownerSettings?.orchestratorMode === "v2" && session.kind === "orchestrator" && !session.cloud &&
+		projectPermissions.savedMode === "bypass-permissions";
 	const orchestratorAgentModes = useChatPermissionModes(hostId, fixedPermissionsCandidate ? currentHarness : undefined);
 	const orchestratorModesKnown = currentHarness ? orchestratorAgentModes?.modes.get(currentHarness) : undefined;
 	const permissionsFixed = fixedPermissionsCandidate && (!orchestratorModesKnown || orchestratorModesKnown.includes("bypass-permissions"));

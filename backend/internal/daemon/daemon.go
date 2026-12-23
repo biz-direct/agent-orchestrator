@@ -634,6 +634,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			mode, err := settingsSvc.LoadOrchestratorMode(ctx)
 			return mode == domain.OrchestratorModeV2, err
 		},
+		// Fork: that bypass applies only where the project chose bypass for its orchestrator.
+		OrchestratorBypassAllowed: func(ctx context.Context, projectID domain.ProjectID) (bool, error) {
+			project, ok, err := store.GetProject(ctx, string(projectID))
+			if err != nil || !ok {
+				return false, err
+			}
+			mode := cmp.Or(project.Config.Orchestrator.AgentConfig.Permissions, project.Config.AgentConfig.Permissions)
+			return mode == domain.PermissionModeBypassPermissions, nil
+		},
 		VersionRefresh: func() (time.Duration, bool) {
 			return cfg.VersionRefreshIdle, cfg.VersionRefresh && settingsSvc.VersionRefreshEnabled(ctx)
 		},

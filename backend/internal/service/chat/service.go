@@ -108,6 +108,8 @@ type Service struct {
 	hibernationEnabled    func() bool
 	// orchestratorsBypass reports Orchestrator V2, whose orchestrators always run with permissions bypassed.
 	orchestratorsBypass func(context.Context) (bool, error)
+	// orchestratorBypassAllowed is the fork's gate on that bypass: the project chose it.
+	orchestratorBypassAllowed func(context.Context, domain.ProjectID) (bool, error)
 	// versionRefresh reports whether open sessions move to a newly installed
 	// harness release, and how long they must be quiet first.
 	versionRefresh func() (time.Duration, bool)
@@ -417,6 +419,10 @@ type Options struct {
 	// with permissions bypassed (Orchestrator V2). Nil leaves the mode to the user;
 	// an error (the mode could not be read) fails the start.
 	OrchestratorPermissionsFixed func(context.Context) (bool, error)
+	// OrchestratorBypassAllowed is the fork's override of that bypass: a V2
+	// orchestrator runs bypassed only when its project's orchestrator
+	// permissions are bypass, and otherwise keeps the mode picker. Nil allows it.
+	OrchestratorBypassAllowed func(context.Context, domain.ProjectID) (bool, error)
 	// VersionRefresh reports whether an idle session still on a replaced
 	// harness release moves to the installed one on its next message, and the
 	// quiet time required first. Nil never moves a session.
@@ -483,6 +489,7 @@ func New(opts Options) *Service {
 		backgroundWakes:        make(map[domain.SessionID]*backgroundWake),
 		promptSuggestionSlots:  make(chan struct{}, 2),
 	}
+	svc.orchestratorBypassAllowed = opts.OrchestratorBypassAllowed
 	svc.sides = newSideManager(svc, newMemorySideStore(), opts.AppRunID)
 	return svc
 }
@@ -3461,7 +3468,7 @@ func (s *Service) SetConfigOption(
 		}
 	}
 	previous := controller.Settings()
-	_, approvalFixed, err := s.fixedPermissionsFor(ctx, record.Kind, controller.harness)
+	_, approvalFixed, err := s.fixedPermissionsFor(ctx, record.Kind, record.ProjectID, controller.harness)
 	if err != nil {
 		// A mode pick needs the answer; any other pick just keeps the saved mode.
 		if configID == "mode" {
@@ -3778,7 +3785,7 @@ func (s *Service) fixedOrchestratorPermissions(ctx context.Context, cfg StartCon
 	if cfg.Kind != domain.KindOrchestrator || conversationOwner(cfg).Kind != domain.ConversationOwnerSession {
 		return "", false, nil
 	}
-	return s.fixedPermissionsFor(ctx, domain.KindOrchestrator, cfg.Harness)
+	return s.fixedPermissionsFor(ctx, domain.KindOrchestrator, cfg.ProjectID, cfg.Harness)
 }
 
 // subagentModeOutsideV2 is the mode a subagent starts in: no looser than the
@@ -3859,7 +3866,7 @@ func (s *Service) releasedSettings(ctx context.Context, source *Controller) doma
 
 // heldByV2 reports whether V2 still sets this session's mode.
 func (s *Service) heldByV2(ctx context.Context, record domain.SessionRecord, harness domain.AgentHarness) (bool, error) {
-	_, fixed, err := s.fixedPermissionsFor(ctx, record.Kind, harness)
+	_, fixed, err := s.fixedPermissionsFor(ctx, record.Kind, record.ProjectID, harness)
 	return fixed, err
 }
 
@@ -3919,12 +3926,12 @@ func (s *Service) sessionPermissionsFixed(ctx context.Context, controller *Contr
 	if !ok {
 		return false, nil
 	}
-	_, fixed, err := s.fixedPermissionsFor(ctx, record.Kind, controller.harness)
+	_, fixed, err := s.fixedPermissionsFor(ctx, record.Kind, record.ProjectID, controller.harness)
 	// An unknown answer keeps the mode: the picker is hidden for this chat.
 	return fixed || err != nil, nil
 }
 
-func (s *Service) fixedPermissionsFor(ctx context.Context, kind domain.SessionKind, harness domain.AgentHarness) (ports.PermissionMode, bool, error) {
+func (s *Service) fixedPermissionsFor(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, harness domain.AgentHarness) (ports.PermissionMode, bool, error) {
 	if kind != domain.KindOrchestrator || s.orchestratorsBypass == nil {
 		return "", false, nil
 	}
@@ -3934,6 +3941,15 @@ func (s *Service) fixedPermissionsFor(ctx context.Context, kind domain.SessionKi
 	}
 	if !v2 {
 		return "", false, nil
+	}
+	if s.orchestratorBypassAllowed != nil {
+		allowed, err := s.orchestratorBypassAllowed(ctx, projectID)
+		if err != nil {
+			return "", false, errors.Errorf("read orchestrator permissions of project %s: %w", projectID, err)
+		}
+		if !allowed {
+			return "", false, nil
+		}
 	}
 	modes, err := s.PermissionModes(ctx, harness)
 	if err != nil {
