@@ -74,6 +74,7 @@ func v2Wording(text string, keep ...string) string {
 
 var v2Words = []string{
 	"the active project orchestrator", "your orchestrator",
+	"To message the orchestrator for this project,", "To message your orchestrator,",
 	"An active orchestrator session exists for this project.", "Your orchestrator has an active session.",
 	"{project-id}", "{orchestrator-id}",
 	"when the project has a configured remote", "when your repo has a configured remote",

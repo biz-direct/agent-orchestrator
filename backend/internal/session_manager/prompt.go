@@ -284,7 +284,7 @@ func buildSystemPromptSections(cfg systemPromptConfig) []PromptSection {
 		usersOwn := cfg.V2 && cfg.StartedByUser && !hasParent
 		builtin(words(workerSystemPrompt(cfg.Project, orchestratorID != "", parentID, hasParent, cfg.Automation, cfg.V2, v2Worker || usersOwn, usersOwn)))
 		if cfg.CodexChat {
-			builtin(codexWorkerToolsPrompt)
+			builtin(words(codexWorkerToolsPrompt))
 		}
 		switch {
 		case cfg.CodexChat && orchestratorID != "":
@@ -292,13 +292,13 @@ func buildSystemPromptSections(cfg systemPromptConfig) []PromptSection {
 			if cfg.RemoteWorker {
 				location = "on the controller"
 			}
-			builtin(fmt.Sprintf("## Orchestrator Agent Coordination\n\nTo message the orchestrator %s, call the Orchestrator MCP tool `session_send` with `sessionId` set to `%s` and your `message`. Use it for blockers, coordination, or decisions you cannot resolve locally. Use `report` for durable progress and completion.", location, orchestratorID))
+			builtin(words(fmt.Sprintf("## Orchestrator Agent Coordination\n\nTo message the orchestrator %s, call the Orchestrator MCP tool `session_send` with `sessionId` set to `%s` and your `message`. Use it for blockers, coordination, or decisions you cannot resolve locally. Use `report` for durable progress and completion.", location, orchestratorID)))
 		case cfg.CodexChat && cfg.RemoteWorker:
-			builtin("## Orchestrator Agent Coordination\n\nNo orchestrator was active on the controller when this worker started. Use the Orchestrator MCP tool `report` for progress, blockers, and completion.")
+			builtin(words("## Orchestrator Agent Coordination\n\nNo orchestrator was active on the controller when this worker started. Use the Orchestrator MCP tool `report` for progress, blockers, and completion."))
 		case cfg.RemoteWorker && orchestratorID == "":
-			builtin("## Orchestrator Agent Coordination\n\nNo orchestrator was active on the controller when this worker started. Use `ao report` for progress, blockers, and completion.")
+			builtin(words("## Orchestrator Agent Coordination\n\nNo orchestrator was active on the controller when this worker started. Use `ao report` for progress, blockers, and completion."))
 		case cfg.RemoteWorker:
-			builtin(fmt.Sprintf("## Orchestrator Agent Coordination\n\nThis worker runs on a worker host. To message the orchestrator on the controller, use `ao send --session %s --message \"<message>\"`. Use `ao report` for durable progress, blockers, and completion.", orchestratorID))
+			builtin(words(fmt.Sprintf("## Orchestrator Agent Coordination\n\nThis worker runs on a worker host. To message the orchestrator on the controller, use `ao send --session %s --message \"<message>\"`. Use `ao report` for durable progress, blockers, and completion.", orchestratorID)))
 		case orchestratorID != "":
 			builtin(words(orchestratorv2.OrchestratorCoordination(orchestratorID, usersOwn)))
 		}

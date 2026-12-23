@@ -691,6 +691,9 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 			return newestSession(existing), 0, 0, nil
 		}
 	}
+	if cfg.Harness == "" {
+		ctx = context.WithValue(ctx, harnessDefaultedKey{}, true)
+	}
 	return s.spawnUnlessAutoPaused(ctx, cfg, s.spawnForProject)
 }
 

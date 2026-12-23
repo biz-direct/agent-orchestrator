@@ -52,7 +52,7 @@ func TestSpawnWorker_GlobalRulesLayerOrder(t *testing.T) {
 	}
 	order := []string{
 		"## Worker Role",
-		"## Docker Containers Started By This Session",
+		"## Docker Containers",
 		"## Global Worker Rules\nGlobal rule.",
 		"## Project Rules\nInline rule.\n\nFile rule.",
 		"## Publishing Scope",

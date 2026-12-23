@@ -1586,12 +1586,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		projectPermission = rolePermission
 	}
 	requestedPermission := cfg.AgentConfig.Permissions
-	permission, inheritsOrchestrator, err := m.parentSpawnPermission(ctx, cfg, project, resolvedHarness, projectPermission)
+	appPermissions := m.defaultPermissions(ctx, resolvedHarness, cfg.Kind, project.Config)
+	permission, inheritsOrchestrator, err := m.parentSpawnPermission(ctx, cfg, project, resolvedHarness, projectPermission, appPermissions)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
 	if permission == "" && !inheritsOrchestrator {
-		permission = m.defaultPermissions(ctx, resolvedHarness, cfg.Kind, project.Config)
+		permission = appPermissions
 	}
 	cfg.AgentConfig.Permissions = permission
 	// A per-project role override picks the harness when the spawn names none,
@@ -3006,11 +3007,10 @@ func containsString(values []string, value string) bool {
 // parentSpawnPermission applies a parent session's approval rules to a spawn:
 // a same-project spawn cannot exceed the ceiling, and an orchestrator's worker
 // inherits its mode when neither the spawn nor the project sets one.
-func (m *Manager) parentSpawnPermission(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord, resolvedHarness domain.AgentHarness, projectPermission domain.PermissionMode) (domain.PermissionMode, bool, error) {
+func (m *Manager) parentSpawnPermission(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord, resolvedHarness domain.AgentHarness, projectPermission, appPermissions domain.PermissionMode) (domain.PermissionMode, bool, error) {
 	if cfg.ParentSessionID == "" {
 		return cfg.AgentConfig.Permissions, false, nil
 	}
-	appPermissions := m.defaultPermissions(ctx, resolvedHarness, cfg.Kind, project.Config)
 	parentHarness, parentPermission, isOrchestrator, sameProject, err := m.inheritedSpawnPermissions(ctx, cfg.ProjectID, cfg.ParentSessionID)
 	if err != nil {
 		return "", false, errors.Errorf("spawn: %w", err)
@@ -3088,7 +3088,7 @@ func (m *Manager) RemoteSpawnPermission(ctx context.Context, cfg ports.SpawnConf
 		projectPermission = rolePermission
 	}
 	harness := effectiveHarness(cfg.Harness, cfg.Kind, project.Config)
-	permission, _, err := m.parentSpawnPermission(ctx, cfg, project, harness, projectPermission)
+	permission, _, err := m.parentSpawnPermission(ctx, cfg, project, harness, projectPermission, m.defaultPermissions(ctx, harness, cfg.Kind, project.Config))
 	if err != nil {
 		return "", err
 	}

@@ -84,6 +84,15 @@ func (s *promptLaunches) OrchestratorPromptLaunch(_ context.Context, id domain.S
 	return saved[1], ok && saved[0] == generation, nil
 }
 
+// waitForPromptRestarts lets a restart's launch finish writing before the test's data dir is removed.
+func waitForPromptRestarts(t *testing.T, mgr *Manager) {
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = mgr.WaitBackgroundWorkers(ctx)
+	})
+}
+
 func startOrchestrator(t *testing.T, mgr *Manager, store *fakeStore) {
 	t.Helper()
 	rec := store.sessions["mer-orchestrator"]
@@ -357,6 +366,7 @@ func TestWriteProjectFilesKeepsTheIdentityFileInSync(t *testing.T) {
 func TestRefreshOrchestratorPromptsRestartsOnlyWhenThePromptChanged(t *testing.T) {
 	restarter := &promptRestarter{recordingLauncher: &recordingLauncher{live: true}}
 	mgr, store, _ := newChatManager(t, restarter)
+	waitForPromptRestarts(t, mgr)
 	seedV2Orchestrator(store, domain.ActivityIdle)
 	seedChatResumeSession(store, domain.ActivityIdle) // a worker: never restarted
 	mode := domain.OrchestratorModeV2
@@ -385,6 +395,7 @@ func TestRefreshOrchestratorPromptsRestartsOnlyWhenThePromptChanged(t *testing.T
 func TestRefreshOrchestratorPromptsFollowsTheModeOnly(t *testing.T) {
 	restarter := &promptRestarter{recordingLauncher: &recordingLauncher{live: true}}
 	mgr, store, _ := newChatManager(t, restarter)
+	waitForPromptRestarts(t, mgr)
 	seedV2Orchestrator(store, domain.ActivityIdle)
 	mode := domain.OrchestratorModeV1
 	mgr.SetOrchestratorMode(modeSetting(&mode))

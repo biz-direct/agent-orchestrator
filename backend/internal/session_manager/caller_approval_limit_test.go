@@ -314,6 +314,10 @@ func TestNoModeNamedStartsAsBefore(t *testing.T) {
 				return refused
 			}
 			if project == "" {
+				// Codex's default is full access, above the orchestrator's default.
+				if h == domain.HarnessCodex {
+					return refused
+				}
 				return modeDefault
 			}
 			return project
