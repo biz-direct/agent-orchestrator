@@ -437,10 +437,12 @@ type SessionMove struct {
 // facts: identity, agent harness, activity_state, is_terminated, and operational
 // metadata. The user-facing Status is derived from these facts plus PR facts.
 type SessionRecord struct {
-	DelegatedAutoParkIdleMinutes *int      `json:"-"`
-	DelegatedControllerAccount   string    `json:"-"`
-	ID                           SessionID `json:"id"`
-	ProjectID                    ProjectID `json:"projectId,omitempty"`
+	DelegatedAutoParkIdleMinutes *int   `json:"-"`
+	DelegatedControllerAccount   string `json:"-"`
+	// DelegatedAccountHandoff is the placing controller's handoff setting; nil when it sent none.
+	DelegatedAccountHandoff *bool     `json:"-"`
+	ID                      SessionID `json:"id"`
+	ProjectID               ProjectID `json:"projectId,omitempty"`
 	// AutomationRunID is the optional durable origin for an unattended spawn.
 	// It is internal lifecycle data, not part of the session API read model.
 	AutomationRunID *AutomationRunID `json:"-"`

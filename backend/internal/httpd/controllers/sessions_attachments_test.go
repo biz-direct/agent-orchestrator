@@ -250,3 +250,41 @@ func TestDelegatedParkingPolicyRequiresAccountPlacement(t *testing.T) {
 		})
 	}
 }
+
+// A worker follows a handoff setting only a placing controller sent, as "1"
+// or "0"; anything else, or any other caller, leaves it to this host.
+func TestDelegatedAccountHandoffRequiresAccountPlacement(t *testing.T) {
+	controller := func(ctx context.Context) context.Context {
+		return requestscope.WithCredential(requestscope.WithLAN(ctx), requestscope.Credential{Kind: requestscope.CredentialAccount})
+	}
+	for _, tc := range []struct {
+		name   string
+		ctx    func(context.Context) context.Context
+		placed bool
+		header string
+		want   *bool
+	}{
+		{name: "controller with handoff on", ctx: controller, placed: true, header: "1", want: new(true)},
+		{name: "controller with handoff off", ctx: controller, placed: true, header: "0", want: new(false)},
+		{name: "older controller", ctx: controller, placed: true},
+		{name: "unknown value", ctx: controller, placed: true, header: "yes"},
+		{name: "not placed", ctx: controller, header: "1"},
+		{name: "loopback", ctx: func(ctx context.Context) context.Context { return ctx }, placed: true, header: "1"},
+		{name: "phone on the LAN", ctx: func(ctx context.Context) context.Context {
+			return requestscope.WithCredential(requestscope.WithLAN(ctx), requestscope.Credential{Kind: requestscope.CredentialDevice, DeviceID: "phone"})
+		}, placed: true, header: "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions", nil)
+			if tc.placed {
+				req.Header.Set(domain.WorkerPlacementHeader, "1")
+			}
+			req.Header.Set(domain.WorkerAccountHandoffHeader, tc.header)
+			req = req.WithContext(tc.ctx(req.Context()))
+			got := delegatedAccountHandoff(req)
+			if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+				t.Fatalf("delegated handoff = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

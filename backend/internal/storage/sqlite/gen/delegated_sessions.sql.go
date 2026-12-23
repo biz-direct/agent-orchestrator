@@ -13,6 +13,32 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const anyLiveDelegatedAccountHandoff = `-- name: AnyLiveDelegatedAccountHandoff :one
+SELECT EXISTS (
+    SELECT 1 FROM delegated_sessions d
+    JOIN sessions s ON s.id = d.session_id
+    WHERE d.account_handoff = 1 AND s.is_terminated = 0
+)
+`
+
+func (q *Queries) AnyLiveDelegatedAccountHandoff(ctx context.Context) (bool, error) {
+	row := q.db.QueryRowContext(ctx, anyLiveDelegatedAccountHandoff)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const delegatedAccountHandoff = `-- name: DelegatedAccountHandoff :one
+SELECT account_handoff FROM delegated_sessions WHERE session_id = ?1
+`
+
+func (q *Queries) DelegatedAccountHandoff(ctx context.Context, sessionID string) (sql.NullInt64, error) {
+	row := q.db.QueryRowContext(ctx, delegatedAccountHandoff, sessionID)
+	var account_handoff sql.NullInt64
+	err := row.Scan(&account_handoff)
+	return account_handoff, err
+}
+
 const delegatingController = `-- name: DelegatingController :one
 SELECT controller_account FROM delegated_sessions WHERE session_id = ?1
 `
@@ -104,20 +130,27 @@ func (q *Queries) ListTerminatedDelegatedSessions(ctx context.Context) ([]ListTe
 }
 
 const markSessionDelegated = `-- name: MarkSessionDelegated :exec
-INSERT INTO delegated_sessions (session_id, auto_park_idle_minutes, controller_account)
-VALUES (?1, ?2, ?3)
+INSERT INTO delegated_sessions (session_id, auto_park_idle_minutes, controller_account, account_handoff)
+VALUES (?1, ?2, ?3, ?4)
 ON CONFLICT (session_id) DO UPDATE SET
     auto_park_idle_minutes = excluded.auto_park_idle_minutes,
-    controller_account = COALESCE(NULLIF(delegated_sessions.controller_account, ''), excluded.controller_account)
+    controller_account = COALESCE(NULLIF(delegated_sessions.controller_account, ''), excluded.controller_account),
+    account_handoff = COALESCE(excluded.account_handoff, delegated_sessions.account_handoff)
 `
 
 type MarkSessionDelegatedParams struct {
 	SessionID           string
 	AutoParkIdleMinutes int64
 	ControllerAccount   string
+	AccountHandoff      sql.NullInt64
 }
 
 func (q *Queries) MarkSessionDelegated(ctx context.Context, arg MarkSessionDelegatedParams) error {
-	_, err := q.db.ExecContext(ctx, markSessionDelegated, arg.SessionID, arg.AutoParkIdleMinutes, arg.ControllerAccount)
+	_, err := q.db.ExecContext(ctx, markSessionDelegated,
+		arg.SessionID,
+		arg.AutoParkIdleMinutes,
+		arg.ControllerAccount,
+		arg.AccountHandoff,
+	)
 	return err
 }

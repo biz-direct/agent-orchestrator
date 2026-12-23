@@ -43,8 +43,25 @@ type AccountHandoffMover interface {
 	StartAccountTransition(context.Context, domain.SessionID, string, domain.SessionInterfaceTransitionPolicy) (domain.SessionInterfaceTransition, error)
 }
 
+// AccountHandoffSetting is the "Move to another account at a usage limit"
+// setting. A worker a controller placed follows that controller's setting.
+type AccountHandoffSetting interface {
+	Enabled(context.Context, domain.SessionID) bool
+	// AnyEnabled reports whether the setting is on for any session.
+	AnyEnabled(context.Context) bool
+}
+
+// GlobalAccountHandoff is the setting with one value for every session.
+type GlobalAccountHandoff func(context.Context) bool
+
+// Enabled implements AccountHandoffSetting.
+func (g GlobalAccountHandoff) Enabled(ctx context.Context, _ domain.SessionID) bool { return g(ctx) }
+
+// AnyEnabled implements AccountHandoffSetting.
+func (g GlobalAccountHandoff) AnyEnabled(ctx context.Context) bool { return g(ctx) }
+
 type accountHandoffDeps struct {
-	enabled  func(context.Context) bool
+	enabled  AccountHandoffSetting
 	accounts AccountHandoffAccounts
 	mover    AccountHandoffMover
 }
@@ -66,7 +83,7 @@ type accountHandoff struct {
 }
 
 // SetAccountHandoff wires the automatic usage-limit account handoff.
-func (s *Service) SetAccountHandoff(enabled func(context.Context) bool, accounts AccountHandoffAccounts, mover AccountHandoffMover) {
+func (s *Service) SetAccountHandoff(enabled AccountHandoffSetting, accounts AccountHandoffAccounts, mover AccountHandoffMover) {
 	s.handoffMu.Lock()
 	defer s.handoffMu.Unlock()
 	s.handoff = accountHandoffDeps{enabled: enabled, accounts: accounts, mover: mover}
@@ -105,7 +122,7 @@ func (s *Service) HandoffUsageLimitedTurns(ctx context.Context) error {
 
 	var claimed []*accountHandoff
 	var err error
-	if deps.enabled(ctx) {
+	if deps.enabled.AnyEnabled(ctx) {
 		claimed, err = s.claimAccountHandoffs(ctx, store, deps)
 	}
 	s.handoffMu.Lock()
@@ -175,7 +192,7 @@ func (s *Service) MoveUsageLimitedSession(ctx context.Context, id domain.Session
 	s.handoffMu.Lock()
 	deps := s.handoff
 	s.handoffMu.Unlock()
-	if own == nil || deps.enabled == nil || deps.accounts == nil || deps.mover == nil || !deps.enabled(ctx) {
+	if own == nil || deps.enabled == nil || deps.accounts == nil || deps.mover == nil || !deps.enabled.Enabled(ctx, id) {
 		return false
 	}
 	record, err := s.requireChatSession(ctx, id)
@@ -231,7 +248,7 @@ func (s *Service) claimAccountHandoffs(ctx context.Context, store accountHandoff
 		if err != nil {
 			return claimed, err
 		}
-		if _, accounts := domain.AgentAccountProviderFor(record.Harness); !found || !accounts {
+		if _, accounts := domain.AgentAccountProviderFor(record.Harness); !found || !accounts || !deps.enabled.Enabled(ctx, record.ID) {
 			continue
 		}
 		if account, err := deps.accounts.SessionAccountID(ctx, record.ID, record.Harness); err != nil || account == "" {
@@ -293,7 +310,7 @@ func (s *Service) selectAccountHandoff(ctx context.Context, store accountHandoff
 	if target == "" {
 		return s.stayOnAccount(ctx, h, source, "No other signed-in account has room for this request.")
 	}
-	if !deps.enabled(ctx) {
+	if !deps.enabled.Enabled(ctx, h.sessionID) {
 		return true, nil
 	}
 	transition, err := deps.mover.StartAccountTransition(ctx, h.sessionID, target, domain.SessionInterfaceTransitionDrain)

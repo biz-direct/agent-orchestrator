@@ -3842,6 +3842,9 @@ type IdentityResponse struct {
 	// controller never sends that request to a host without it.
 	WorkerHostUpdate   int `json:"workerHostUpdate,omitempty" description:"1 when POST /api/v1/remote-host/update installs a named, checksum-verified release of this fork; absent on older hosts."`
 	WorkerHostCapacity int `json:"workerHostCapacity,omitempty" description:"1 when this host supports worker auto limits; absent on older hosts."`
+	// FORK: WorkerHostLimitRecovery is set when workers a controller places
+	// follow that controller's usage-limit account handoff setting.
+	WorkerHostLimitRecovery int `json:"workerHostLimitRecovery,omitempty" description:"1 when workers placed by a controller follow its usage-limit account handoff setting, sent on placement and restore; absent on older hosts."`
 }
 
 // RemoteHostUpdateResponse is the body of GET and POST /api/v1/remote-host/update.

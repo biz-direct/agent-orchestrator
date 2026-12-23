@@ -415,6 +415,7 @@ func (s *Service) UpdateRemoteSession(ctx context.Context, sessionID, method, ac
 				map[string]any{"action": action})
 		}
 		c.autoLimit = identity.WorkerHostCapacity == CapacityCapability
+		c.limitRecovery = identity.WorkerHostLimitRecovery >= LimitRecoveryCapability
 		if action == "wake" && c.autoLimit && host.Settings.AutoLimit.MemoryTarget > 0 {
 			release, err := s.claimSlot(ctx, c, host, sessionID)
 			if err != nil {

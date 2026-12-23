@@ -368,6 +368,7 @@ var shippedMigrations = map[int64]string{
 	20261222050000000: "20261222050000000_fork_usage_limit_notifications.sql",
 	20261222060000000: "20261222060000000_fork_queued_starts.sql",
 	20261222070000000: "20261222070000000_fork_queued_start_notifications.sql",
+	20261223010000000: "20261223010000000_fork_delegated_account_handoff.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

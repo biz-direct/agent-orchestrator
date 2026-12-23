@@ -41,8 +41,12 @@ type fakeHost struct {
 	sendReceipt func(map[string]any) (int, map[string]any)
 	actions     []string
 	// placed lists the calls that carried the worker-placement header.
-	placed         []string
-	autoPark       []string
+	placed   []string
+	autoPark []string
+	handoffs []string
+	// limitRecovery advertises that placed workers follow the placing
+	// computer's handoff setting.
+	limitRecovery  bool
 	zones          []string
 	reports        []remoteReport
 	messages       []RelayMessage
@@ -183,6 +187,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		f.identityCalls++
 		id, protocol, legacy, refusal, hold := f.identity, f.protocol, f.legacy, f.identityRefusal, f.identityHold
 		supportsCapacity := f.capacity != nil
+		limitRecovery := f.limitRecovery
 		f.mu.Unlock()
 		if hold != nil {
 			<-hold
@@ -204,6 +209,9 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		}
 		if supportsCapacity {
 			identity["workerHostCapacity"] = 1
+		}
+		if limitRecovery {
+			identity["workerHostLimitRecovery"] = 1
 		}
 		write(w, http.StatusOK, identity)
 	})
@@ -442,6 +450,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			f.placed = append(f.placed, "spawn")
 			f.zones = append(f.zones, r.Header.Get(clienttz.Header))
 			f.autoPark = append(f.autoPark, r.Header.Get(domain.WorkerAutoParkIdleHeader))
+			f.handoffs = append(f.handoffs, r.Header.Get(domain.WorkerAccountHandoffHeader))
 		}
 		if refusal := f.spawnRefusal; refusal != nil {
 			f.mu.Unlock()
@@ -542,6 +551,7 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			f.placed = append(f.placed, r.PathValue("action"))
 			f.zones = append(f.zones, r.Header.Get(clienttz.Header))
 			f.autoPark = append(f.autoPark, r.Header.Get(domain.WorkerAutoParkIdleHeader))
+			f.handoffs = append(f.handoffs, r.Header.Get(domain.WorkerAccountHandoffHeader))
 		}
 		f.calls = append(f.calls, r.PathValue("action"))
 		switch r.PathValue("action") {
@@ -752,10 +762,11 @@ type fakeRules struct {
 	rules   string
 	enabled bool
 	idle    int
+	handoff bool
 }
 
 func (r *fakeRules) Get(context.Context) (settingssvc.Snapshot, error) {
-	return settingssvc.Snapshot{GlobalWorkerRules: r.rules, AutoPark: r.enabled, AutoParkIdleMinutes: r.idle}, nil
+	return settingssvc.Snapshot{GlobalWorkerRules: r.rules, AutoPark: r.enabled, AutoParkIdleMinutes: r.idle, AccountHandoff: r.handoff}, nil
 }
 
 type fakeOrchestrators struct {
@@ -1781,5 +1792,39 @@ func TestRestoreCanRetryAfterProxyNotFound(t *testing.T) {
 	host.set(func(f *fakeHost) { f.sessionRouteNotFound = false })
 	if _, mode, err := svc.RestoreRemoteSession(ctx, id, RestoreInput{}); err != nil || mode != "resumed" {
 		t.Fatalf("restore after the proxy recovered = %q, %v", mode, err)
+	}
+}
+
+// A server that follows the placing computer's handoff setting is sent it on
+// spawn and restore; an older one is sent nothing and keeps its own.
+func TestRemoteSpawnAndRestoreSendTheHandoffSettingToServersThatFollowIt(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		follows bool
+		want    string
+	}{
+		{name: "a server that follows it", follows: true, want: "1,0"},
+		{name: "an older server", follows: false, want: ","},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, host, _, _ := pairedWithClone(t)
+			host.set(func(h *fakeHost) { h.limitRecovery = tc.follows })
+			rules := &fakeRules{handoff: true}
+			svc.workerRules = rules
+			ctx := context.Background()
+			spawned, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rules.handoff = false
+			if _, _, err := svc.RestoreRemoteSession(ctx, spawned.ID, RestoreInput{}); err != nil {
+				t.Fatal(err)
+			}
+			host.mu.Lock()
+			defer host.mu.Unlock()
+			if got := strings.Join(host.handoffs, ","); got != tc.want {
+				t.Fatalf("handoff settings sent on spawn and restore = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

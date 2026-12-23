@@ -321,6 +321,9 @@ type identityResponse struct {
 	// install this fork's release; see hostupdate.UpdateCapability.
 	WorkerHostUpdate   int `json:"workerHostUpdate"`
 	WorkerHostCapacity int `json:"workerHostCapacity"`
+	// WorkerHostLimitRecovery is absent (0) on a host that applies only its
+	// own handoff setting; see LimitRecoveryCapability.
+	WorkerHostLimitRecovery int `json:"workerHostLimitRecovery"`
 }
 
 // Pair verifies the host, exchanges the connection password for a scoped

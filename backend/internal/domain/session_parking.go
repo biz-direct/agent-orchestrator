@@ -30,6 +30,9 @@ const WorkerOrchestratorHeader = "X-AO-Worker-Orchestrator"
 // WorkerAutoParkIdleHeader carries the controller's effective idle minutes, with zero meaning disabled.
 const WorkerAutoParkIdleHeader = "X-AO-Worker-Auto-Park-Idle-Minutes"
 
+// WorkerAccountHandoffHeader carries the controller's usage-limit account handoff setting, "1" or "0".
+const WorkerAccountHandoffHeader = "X-AO-Worker-Account-Handoff"
+
 // MaxAutoParkIdleMinutes bounds both global settings and worker idle overrides.
 const MaxAutoParkIdleMinutes = 24 * 60
 

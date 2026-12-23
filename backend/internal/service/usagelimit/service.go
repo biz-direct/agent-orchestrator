@@ -88,9 +88,9 @@ type Config struct {
 	Store    Store
 	Accounts Accounts
 	Sessions Sessions
-	// Enabled is the account-handoff setting. Off, AO records the limit and
-	// shows the reset but moves and continues nothing.
-	Enabled func(context.Context) bool
+	// Enabled is the account-handoff setting for a session. Off, AO records
+	// the limit and shows the reset but moves and continues nothing.
+	Enabled func(context.Context, domain.SessionID) bool
 	// Pressured reports critical memory pressure; a parked session is not
 	// woken under it.
 	Pressured func(context.Context) (bool, error)
@@ -123,7 +123,7 @@ func New(cfg Config) *Service {
 		cfg.Logger = slog.Default()
 	}
 	if cfg.Enabled == nil {
-		cfg.Enabled = func(context.Context) bool { return false }
+		cfg.Enabled = func(context.Context, domain.SessionID) bool { return false }
 	}
 	if cfg.Pacer == nil {
 		cfg.Pacer = limitrecovery.NewPacer()
@@ -457,7 +457,7 @@ const (
 // says room may come.
 func (s *Service) tryMove(ctx context.Context, w *domain.LimitWait, rec domain.SessionRecord, facts limitrecovery.Session, p *pass) (moveResult, *time.Time, error) {
 	now := s.cfg.Clock()
-	if !s.cfg.Enabled(ctx) || limitrecovery.CapReached(*w, now) || w.MoveTries >= limitrecovery.MaxMoveTries {
+	if !s.cfg.Enabled(ctx, rec.ID) || limitrecovery.CapReached(*w, now) || w.MoveTries >= limitrecovery.MaxMoveTries {
 		return moveNone, nil, nil
 	}
 	if p.started >= movesPerPass {
@@ -489,7 +489,7 @@ func (s *Service) tryMove(ctx context.Context, w *domain.LimitWait, rec domain.S
 		s.cfg.Logger.Info("usage limit: woke the parked session to move it", "session", rec.ID, "to", outlook.Target)
 		return moveNone, &after, nil
 	}
-	if !s.cfg.Enabled(ctx) {
+	if !s.cfg.Enabled(ctx, rec.ID) {
 		return moveNone, nil, nil
 	}
 	transition, err := s.cfg.Sessions.StartAccountTransition(ctx, rec.ID, outlook.Target, domain.SessionInterfaceTransitionDrain)
@@ -587,7 +587,7 @@ func (s *Service) settleMove(ctx context.Context, w domain.LimitWait, rec domain
 // is made, so a restart never types it twice.
 func (s *Service) continueSession(ctx context.Context, w domain.LimitWait, rec domain.SessionRecord, facts limitrecovery.Session, moved bool) error {
 	now := s.cfg.Clock()
-	if !s.cfg.Enabled(ctx) {
+	if !s.cfg.Enabled(ctx, rec.ID) {
 		return s.stop(ctx, w, "automatic account handoff is off", false, rec)
 	}
 	if limitrecovery.CapReached(w, now) {
@@ -681,7 +681,7 @@ func (s *Service) waitFor(ctx context.Context, w domain.LimitWait, reset, look *
 
 func (s *Service) waitAt(ctx context.Context, w domain.LimitWait, at, look *time.Time) error {
 	w.Phase, w.ResumeAt, w.LookAt, w.UpdatedAt = domain.LimitWaitWaiting, at, look, s.cfg.Clock()
-	w.Automatic = s.cfg.Enabled(ctx)
+	w.Automatic = s.cfg.Enabled(ctx, w.SessionID)
 	return s.save(ctx, &w)
 }
 

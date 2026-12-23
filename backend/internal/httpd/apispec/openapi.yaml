@@ -35237,6 +35237,11 @@ components:
           description: 1 when this host supports worker auto limits; absent on older
             hosts.
           type: integer
+        workerHostLimitRecovery:
+          description: 1 when workers placed by a controller follow its usage-limit
+            account handoff setting, sent on placement and restore; absent on older
+            hosts.
+          type: integer
         workerHostProtocol:
           type: integer
         workerHostUpdate:

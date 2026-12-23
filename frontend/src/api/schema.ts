@@ -11907,6 +11907,8 @@ export interface components {
             hostId: string;
             /** @description 1 when this host supports worker auto limits; absent on older hosts. */
             workerHostCapacity?: number;
+            /** @description 1 when workers placed by a controller follow its usage-limit account handoff setting, sent on placement and restore; absent on older hosts. */
+            workerHostLimitRecovery?: number;
             workerHostProtocol: number;
             /** @description 1 when POST /api/v1/remote-host/update installs a named, checksum-verified release of this fork; absent on older hosts. */
             workerHostUpdate?: number;

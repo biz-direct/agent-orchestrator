@@ -525,6 +525,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	cfg.ControllerPlaced = controllerPlaced(r)
 	cfg.DelegatedAutoParkIdleMinutes = delegatedAutoParkIdleMinutes(r)
 	cfg.DelegatedControllerAccount = c.delegatedControllerAccount(r)
+	cfg.DelegatedAccountHandoff = delegatedAccountHandoff(r)
 	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(workerPlacementContext(r), cfg)
 	if err != nil {
 		if in.QueueUntilReset && !cfg.ControllerPlaced && c.queueRefusedStart(w, r, err, queuedRequest{
@@ -2627,6 +2628,7 @@ func (c *SessionsController) restore(w http.ResponseWriter, r *http.Request) {
 	}
 	picks.DelegatedAutoParkIdleMinutes = delegatedAutoParkIdleMinutes(r)
 	picks.DelegatedControllerAccount = c.delegatedControllerAccount(r)
+	picks.DelegatedAccountHandoff = delegatedAccountHandoff(r)
 	out, err := c.Svc.RestoreWithSettings(workerPlacementContext(r), sessionID(r), picks)
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -4350,6 +4352,23 @@ func delegatedAutoParkIdleMinutes(r *http.Request) *int {
 		minutes = 0
 	}
 	return &minutes
+}
+
+// delegatedAccountHandoff is the placing controller's usage-limit handoff
+// setting, or nil when it sent none (a release before the setting).
+func delegatedAccountHandoff(r *http.Request) *bool {
+	if !controllerPlaced(r) {
+		return nil
+	}
+	var on bool
+	switch r.Header.Get(domain.WorkerAccountHandoffHeader) {
+	case "1":
+		on = true
+	case "0":
+	default:
+		return nil
+	}
+	return &on
 }
 
 func workerPlacementContext(r *http.Request) context.Context {

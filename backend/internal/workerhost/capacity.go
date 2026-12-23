@@ -16,8 +16,11 @@ import (
 const (
 	// CapacityCapability is advertised by hosts that support auto worker limits.
 	CapacityCapability = 1
-	capacityPath       = "/api/v1/remote-host/capacity"
-	footprintWindow    = 24 * time.Hour
+	// LimitRecoveryCapability is advertised by hosts whose workers follow the
+	// placing computer's usage-limit account handoff setting.
+	LimitRecoveryCapability = 1
+	capacityPath            = "/api/v1/remote-host/capacity"
+	footprintWindow         = 24 * time.Hour
 )
 
 // AutoLimitChange replaces the auto policy fields supplied by the caller.
