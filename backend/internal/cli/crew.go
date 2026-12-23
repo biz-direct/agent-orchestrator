@@ -134,7 +134,7 @@ func newCrewListCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", crewProjectFlagHelp)
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON, including every diagnostic")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON, including every diagnostic")
 	return cmd
 }
 
@@ -168,7 +168,7 @@ func newCrewValidateCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", crewProjectFlagHelp)
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -202,7 +202,7 @@ func newCrewDefaultGetCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", crewProjectFlagHelp)
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -235,7 +235,7 @@ func newCrewDefaultSetCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&project, "project", "", crewProjectFlagHelp)
 	cmd.Flags().BoolVar(&noCrew, "no-crew", false, "Explicitly choose tasks without a crew instead of a workflow")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -251,7 +251,7 @@ func newCrewDefaultClearCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", crewProjectFlagHelp)
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -408,7 +408,7 @@ func newCrewAddCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&session, "session", "", crewSessionFlagHelp)
 	cmd.Flags().StringVar(&harness, "harness", "", "Chat-capable harness (default: the role's harness, then the task's)")
 	cmd.Flags().StringVar(&model, "model", "", "Model override")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -440,7 +440,7 @@ func newCrewRolesCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&session, "session", "", crewSessionFlagHelp)
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 

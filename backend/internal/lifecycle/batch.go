@@ -185,7 +185,7 @@ func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error 
 	if err != nil {
 		return err
 	}
-	if !found || rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+	if !found || m.undeliverable(ctx, rec) {
 		m.batch.mu.Lock()
 		delete(m.batch.sessions, id)
 		m.batch.mu.Unlock()
@@ -366,6 +366,20 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	}
 	var due []item
 	sent := map[string]string{}
+	target, deliver, err := m.batonNudgeTarget(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !deliver {
+		// Fork: the human holds the crew baton; the next observation queues these again.
+		for _, pr := range prs {
+			for _, n := range pr.nudges {
+				sent[n.key] = n.sig
+			}
+		}
+		m.forget(id, prs, sent, false, false)
+		return nil
+	}
 	dueKeys := map[string]bool{}
 	for _, pr := range prs {
 		for _, n := range pr.nudges {
@@ -503,7 +517,11 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 			return m.guard.NudgeUrgent(ctx, id, msg, m.urgentNudgeWaitingInputSafe)
 		}
 	}
-	outcome, err := nudge(ctx, id, text)
+	wakeKeys := make([]string, 0, len(due))
+	for _, d := range due {
+		wakeKeys = append(wakeKeys, d.n.key+"\x00"+d.n.sig)
+	}
+	outcome, err := nudge(withWakeKey(ctx, strings.Join(wakeKeys, "\x00")), target, text)
 	if errors.Is(err, ports.ErrDeliveryUnconfirmed) {
 		// The paste reached the pane; only its acceptance went unconfirmed, as
 		// DeliverReviewDoneNotices treats it. Pasting again would repeat it.

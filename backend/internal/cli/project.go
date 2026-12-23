@@ -417,7 +417,7 @@ func newProjectRoutingCommand(ctx *commandContext) *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output the policy as JSON")
+	markJSON(cmd).Flags().BoolVar(&asJSON, "json", false, "Output the policy as JSON")
 	return cmd
 }
 
@@ -534,7 +534,7 @@ func newProjectRoutingEditCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringArrayVar(&choiceFlags, "choice", nil, "Approved choice harness=<id>,model=<id>[,effort=<id>][,higherEffort=<id>] (repeatable, in order; replaces all choices)")
 	cmd.Flags().BoolVar(&clearChoices, "clear-choices", false, "Remove a built-in category's choices so it uses the defaults")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Validate and show the change without writing it")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output the result as JSON")
+	markJSON(cmd).Flags().BoolVar(&asJSON, "json", false, "Output the result as JSON")
 	return cmd
 }
 
@@ -662,7 +662,7 @@ func newProjectRoutePreviewCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().String("model", "", "Manual model pin (bypasses routing)")
 	cmd.Flags().String("effort", "", "Manual effort pin (bypasses routing)")
 	cmd.Flags().String("account", "", "Manual account ID pin (bypasses routing)")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output the route preview as JSON")
+	markJSON(cmd).Flags().BoolVar(&asJSON, "json", false, "Output the route preview as JSON")
 	return cmd
 }
 

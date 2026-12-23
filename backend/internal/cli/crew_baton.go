@@ -84,7 +84,7 @@ func newCrewStatusCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&session, "session", "", crewSessionFlagHelp)
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -149,7 +149,7 @@ func newCrewBatonGiveCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&session, "session", "", crewSessionFlagHelp)
 	cmd.Flags().StringVar(&reason, "reason", "", "Why the baton is moving (recorded in the crew history)")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -166,7 +166,7 @@ func newCrewBatonTakeCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&session, "session", "", crewSessionFlagHelp)
 	cmd.Flags().StringVar(&reason, "reason", "", "Why the baton is moving (recorded in the crew history)")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 

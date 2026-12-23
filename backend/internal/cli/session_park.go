@@ -85,7 +85,7 @@ func newSessionParkCommand(ctx *commandContext) *cobra.Command {
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	cmd.Flags().StringVar(&note, "note", "", "Why the worker is parked; it reads this when it wakes")
 	cmd.Flags().StringVar(&wakeAt, "wake-at", "", "Wake it then and deliver the note: a duration (30m, 2h), a local clock time (15:30) or an RFC 3339 time")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	markJSON(cmd).Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
 
@@ -104,7 +104,7 @@ func newSessionWakeCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	markJSON(cmd).Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
 
@@ -168,7 +168,7 @@ func newSessionPinToggleCommand(ctx *commandContext, pin bool) *cobra.Command {
 		cmd.Long = ""
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	markJSON(cmd).Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
 

@@ -21,6 +21,7 @@ var orchestratorRefusedCommands = []string{
 	"connector remove", "connector test", "daemon", "dev", "device setup", "hooks", "import", "launch", "login", "logout",
 	"mcp", "opencode-v2-auth", "pane run", "pane send", "pty-host", "remote", "remote-host", "review post-github", "serve",
 	"service", "setup", "skills", "start", "stop", "token create", "token revoke", "triage", "unreal-provider", "update",
+	"chain", "crew", "pipeline", "queue", "worker-host",
 }
 
 func TestEveryCommandIsAllowedOrRefusedForAnOrchestrator(t *testing.T) {

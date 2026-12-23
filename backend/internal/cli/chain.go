@@ -76,6 +76,6 @@ func newIssueChainAction(ctx *commandContext, name, short, method string, input 
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOut, "json", false, "Output JSON")
 	return cmd
 }

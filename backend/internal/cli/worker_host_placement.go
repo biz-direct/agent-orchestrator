@@ -151,7 +151,7 @@ func newWorkerHostPlacementCommand(ctx *commandContext) *cobra.Command {
 			return printWorkerPlacement(cmd.OutOrStdout(), view)
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	markJSON(cmd).Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
 	cmd.AddCommand(newWorkerHostPlacementSetCommand(ctx))
 	return cmd
 }
@@ -196,6 +196,6 @@ func newWorkerHostPlacementSetCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&project, "project", "p", "", "Project id to set; omitted sets the global default")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	markJSON(cmd).Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
 	return cmd
 }

@@ -156,7 +156,7 @@ func newPipelineListCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", pipelineProjectFlagHelp)
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON, including every diagnostic")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON, including every diagnostic")
 	return cmd
 }
 
@@ -190,7 +190,7 @@ func newPipelineValidateCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", pipelineProjectFlagHelp)
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -224,7 +224,7 @@ func newPipelineDefaultGetCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", pipelineProjectFlagHelp)
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -257,7 +257,7 @@ func newPipelineDefaultSetCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&project, "project", "", pipelineProjectFlagHelp)
 	cmd.Flags().BoolVar(&normalWorker, "normal-worker", false, "Explicitly choose the ordinary single worker instead of a workflow")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -273,7 +273,7 @@ func newPipelineDefaultClearCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", pipelineProjectFlagHelp)
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -420,6 +420,6 @@ func newPipelineTrustCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&project, "project", "", pipelineProjectFlagHelp)
 	cmd.Flags().BoolVar(&revoke, "revoke", false, "Revoke the authorization")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
