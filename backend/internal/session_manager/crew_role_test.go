@@ -505,3 +505,55 @@ func TestACodexRoleIsRefusedWhenItsOwnerAsksBeforeActing(t *testing.T) {
 		t.Fatalf("a Claude Code role keeps the owner's %q, got %q", domain.PermissionModeDefault, role.Metadata.Permissions)
 	}
 }
+
+// A role started again after its owner was narrowed starts within the owner's
+// current mode, and its record and chat setting agree with the launch.
+func TestARoleStartedAgainRunsWithinItsOwnersCurrentMode(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		agent   domain.AgentHarness
+		launch  domain.PermissionMode
+		refused bool
+	}{
+		{name: "claude narrows to asking before every action", agent: domain.HarnessClaudeCode, launch: domain.PermissionModeDefault},
+		{name: "codex has no such mode and is refused", agent: domain.HarnessCodex, refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			m, st, launcher, _, owner := newCrewRoleManager(t)
+			role, err := m.StartCrewRole(ctx, ports.CrewRoleStart{Owner: owner.ID, RoleID: "builder", Instructions: "INSTRUCTIONS", Harness: tc.agent})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := st.sessions[role.ID]
+			rec.Metadata.ProviderConversationID = "provider-role"
+			st.sessions[role.ID] = rec
+			st.conversations[role.ID] = domain.ConversationRecord{ID: "conv-role", Settings: domain.ConversationSettings{ApprovalMode: domain.PermissionModeAcceptEdits}}
+			narrowed := st.sessions[owner.ID]
+			narrowed.Metadata.Permissions = domain.PermissionModeDefault
+			st.sessions[owner.ID] = narrowed
+			launcher.live, launcher.started = false, nil
+
+			err = m.RestoreExecutor(ctx, role.ID)
+			if tc.refused {
+				var refusal *ports.AttachedApprovalRefusal
+				if !errors.As(err, &refusal) || refusal.Kind != "role" || refusal.Name != "builder" || len(launcher.started) != 0 {
+					t.Fatalf("restore = %v (%+v) with %d launches, want the role refused before launch", err, refusal, len(launcher.started))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := launcher.started[0].Permissions; got != tc.launch {
+				t.Fatalf("role launched in %q, want %q", got, tc.launch)
+			}
+			if got := st.conversations[role.ID].Settings.ApprovalMode; got != tc.launch {
+				t.Fatalf("role's chat setting is %q, want %q", got, tc.launch)
+			}
+			if got := st.sessions[role.ID].Metadata.Permissions; got != tc.launch {
+				t.Fatalf("role recorded %q, want %q", got, tc.launch)
+			}
+		})
+	}
+}

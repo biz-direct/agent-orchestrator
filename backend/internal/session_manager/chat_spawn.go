@@ -673,6 +673,18 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	if err != nil {
 		return RestoreResult{}, err
 	}
+	// A step or role starts again within its owner's current approval mode.
+	narrowedMode := domain.PermissionMode("")
+	if !reconnectOnly {
+		mode, narrowed, holdErr := m.attachedResumeMode(ctx, rec, project.Config, agentConfig.Permissions)
+		if holdErr != nil {
+			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, holdErr)
+		}
+		agentConfig.Permissions = mode
+		if narrowed {
+			narrowedMode = mode
+		}
+	}
 	if rec.NeedsImportResume() && !reconnectOnly {
 		if rec.Metadata.Model == "" && roleOverride(rec.Kind, project.Config).Harness == rec.Harness {
 			rec.Metadata.Model = effectiveAgentConfig(rec.Harness, rec.Kind, project.Config).Model
@@ -790,6 +802,9 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 			}
 
 			metadata := rec.Metadata
+			if narrowedMode != "" {
+				metadata.Permissions = narrowedMode
+			}
 			if metadata.ImportSource != nil {
 				adopted := *metadata.ImportSource
 				if !adopted.Adopted {

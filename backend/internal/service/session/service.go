@@ -2301,7 +2301,10 @@ func mapSessionError(err error) error {
 	var cleanupRefused *sessionmanager.CleanupRefusedError
 	var parkRefused *sessionmanager.ParkRefusedError
 	var stepRefusal *ports.AttachedApprovalRefusal
+	var modesUnreadable *ports.ApprovalModesUnreadable
 	switch {
+	case errors.As(err, &modesUnreadable):
+		return apierr.Unavailable("APPROVAL_MODES_UNREADABLE", modesUnreadable.Message())
 	case err == nil:
 		return nil
 	case errors.As(err, &parkRefused):

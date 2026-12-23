@@ -21,6 +21,17 @@ type attachedStore struct {
 	afterAttachedCreate func(domain.SessionRecord)
 }
 
+func (s *attachedStore) SetConversationSettings(_ context.Context, id string, settings domain.ConversationSettings, _ time.Time) error {
+	for session, conversation := range s.conversations {
+		if conversation.ID == id {
+			conversation.Settings = settings
+			s.conversations[session] = conversation
+			return nil
+		}
+	}
+	return domain.ErrNoConversation
+}
+
 func (s *attachedStore) FindAttachedSessionForAttempt(_ context.Context, attemptID string) (domain.SessionID, bool, error) {
 	id, ok := s.forAttempt[attemptID]
 	return id, ok, nil
@@ -706,20 +717,54 @@ func TestAStepOnAnotherAgentTakesTheOwnersModeByMeaning(t *testing.T) {
 	}
 }
 
-func TestARetainedStepKeepsTheModeItWasCreatedWith(t *testing.T) {
-	m, st, launcher, _, owner := newPipelineStageManager(t)
-	stage := addAttachedStage(st, owner)
-	stage.Harness = domain.HarnessCodex
-	stage.Metadata.Permissions = domain.PermissionModeAuto
-	st.sessions[stage.ID] = stage
-	owner.Metadata.Permissions = domain.PermissionModeDefault
-	st.sessions[owner.ID] = owner
-	if _, err := m.StartStage(context.Background(), ports.PipelineStageStart{
-		RunID: "r1", StageID: "test", AttemptID: "a2", Owner: owner.ID, ExistingSessionID: stage.ID, Harness: domain.HarnessCodex, Prompt: "PROMPT",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if got := launcher.started[0].Permissions; got != domain.PermissionModeAuto {
-		t.Fatalf("retained step launched in %q, want its stored auto", got)
+func TestARetainedStepRunsWithinItsOwnersCurrentMode(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		stepAgent                   domain.AgentHarness
+		stored, chat, owner, launch domain.PermissionMode
+		refused                     bool
+	}{
+		{name: "an owner widened since keeps the step's own mode", stepAgent: domain.HarnessClaudeCode, stored: domain.PermissionModeAcceptEdits, owner: domain.PermissionModeBypassPermissions, launch: domain.PermissionModeAcceptEdits},
+		{name: "an owner narrowed since narrows the step", stepAgent: domain.HarnessClaudeCode, stored: domain.PermissionModeBypassPermissions, owner: domain.PermissionModeAcceptEdits, launch: domain.PermissionModeAcceptEdits},
+		{name: "the step's own chat setting is what is held to the owner", stepAgent: domain.HarnessClaudeCode, stored: domain.PermissionModeAcceptEdits, chat: domain.PermissionModeBypassPermissions, owner: domain.PermissionModeAuto, launch: domain.PermissionModeAuto},
+		{name: "a codex step under an owner now asking before every action is refused", stepAgent: domain.HarnessCodex, stored: domain.PermissionModeAuto, owner: domain.PermissionModeDefault, refused: true},
+		{name: "an empty stored mode on codex is full access and is refused under an asking owner", stepAgent: domain.HarnessCodex, owner: domain.PermissionModeDefault, refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, launcher, _, owner := newPipelineStageManager(t)
+			stage := addAttachedStage(st, owner)
+			stage.Harness = tc.stepAgent
+			stage.Metadata.Permissions = tc.stored
+			st.sessions[stage.ID] = stage
+			if tc.chat != "" {
+				st.conversations[stage.ID] = domain.ConversationRecord{ID: "conv-stage", Settings: domain.ConversationSettings{ApprovalMode: tc.chat}}
+			}
+			owner.Metadata.Permissions = tc.owner
+			st.sessions[owner.ID] = owner
+			_, err := m.StartStage(context.Background(), ports.PipelineStageStart{
+				RunID: "r1", StageID: "test", AttemptID: "a2", Owner: owner.ID, ExistingSessionID: stage.ID, Harness: tc.stepAgent, Prompt: "PROMPT",
+			})
+			if tc.refused {
+				var refusal *ports.AttachedApprovalRefusal
+				if !errors.As(err, &refusal) || len(launcher.started) != 0 {
+					t.Fatalf("start = %v with %d launches, want a refusal before launch", err, len(launcher.started))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := launcher.started[0].Permissions; got != tc.launch {
+				t.Fatalf("retained step launched in %q, want %q", got, tc.launch)
+			}
+			if got := st.sessions[stage.ID].Metadata.Permissions; got != tc.launch {
+				t.Fatalf("retained step recorded %q, want %q", got, tc.launch)
+			}
+			if tc.chat != "" {
+				if got := st.conversations[stage.ID].Settings.ApprovalMode; got != tc.launch {
+					t.Fatalf("retained step's chat setting is %q, want %q so a resume cannot widen it", got, tc.launch)
+				}
+			}
+		})
 	}
 }

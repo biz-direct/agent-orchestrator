@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/accountusage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -79,7 +80,7 @@ func (m *Manager) carryApprovalMode(ctx context.Context, ownerAgent domain.Agent
 	if lister, ok := m.chat.(chatPermissionModeLister); ok {
 		modes, err := lister.PermissionModes(ctx, agent)
 		if err != nil {
-			return "", errors.Errorf("could not check which approval modes %s supports, try again: %w", accountusage.AgentLabel(agent), err)
+			return "", &ports.ApprovalModesUnreadable{Agent: accountusage.AgentLabel(agent), Err: err}
 		}
 		available = modes
 	}
@@ -153,3 +154,64 @@ func projectNotFound(id domain.ProjectID, err error) error {
 
 // ErrProjectNotFound means a session's project is no longer registered.
 var ErrProjectNotFound = errors.New("project not found")
+
+// attachedResumeMode is the approval mode an existing step or role starts
+// again with: the mode it runs in now (its chat's setting, else base) while
+// that is within its owner's current mode, else the owner's mode carried by
+// meaning, saved to its chat so the resume cannot fall back to the wider one.
+// narrowed is true when it changed. A session that is not attached keeps base.
+func (m *Manager) attachedResumeMode(ctx context.Context, rec domain.SessionRecord, project domain.ProjectConfig, base domain.PermissionMode) (mode domain.PermissionMode, narrowed bool, err error) {
+	ownerID, err := m.attachedOwner(ctx, rec.ID)
+	if err != nil {
+		return "", false, errors.Errorf("read the owner of %s: %w", rec.ID, err)
+	}
+	if ownerID == "" {
+		return base, false, nil
+	}
+	kind, name := "step", strings.TrimSuffix(rec.DisplayName, " stage")
+	if roles, ok := m.store.(crewRoleStore); ok {
+		role, rerr := roles.GetSessionCrewRole(ctx, rec.ID)
+		if rerr != nil {
+			return "", false, errors.Errorf("crew role lookup: %w", rerr)
+		}
+		if role != "" {
+			kind, name = "role", role
+		}
+	}
+	carried, err := m.attachedApprovalMode(ctx, ownerID, project, rec.Harness, kind)
+	if err != nil {
+		if refusal := (*ports.AttachedApprovalRefusal)(nil); errors.As(err, &refusal) && refusal.Name == "" {
+			refusal.Name = name
+		}
+		return "", false, err
+	}
+	current := base
+	var conversation domain.ConversationRecord
+	conversations, hasConversations := m.store.(conversationSettingsStore)
+	if hasConversations {
+		conversation, err = conversations.ConversationForSession(ctx, rec.ID)
+		switch {
+		case err == nil && conversation.Settings.ApprovalMode != "":
+			current = conversation.Settings.ApprovalMode
+		case err != nil && !errors.Is(err, domain.ErrNoConversation):
+			return "", false, errors.Errorf("read the approval mode of %s: %w", rec.ID, err)
+		}
+	}
+	if effectiveWithin(rec.Harness, current, domain.PortablePermissionMode(rec.Harness, ports.NormalizePermissionMode(carried))) {
+		return current, false, nil
+	}
+	if hasConversations && err == nil && conversation.Settings.ApprovalMode != "" {
+		writer, ok := m.store.(interface {
+			SetConversationSettings(context.Context, string, domain.ConversationSettings, time.Time) error
+		})
+		if !ok {
+			return "", false, errors.Errorf("%s cannot be narrowed to its owner's approval mode here", rec.ID)
+		}
+		settings := conversation.Settings
+		settings.ApprovalMode = carried
+		if err := writer.SetConversationSettings(ctx, conversation.ID, settings, m.clock()); err != nil {
+			return "", false, errors.Errorf("narrow the approval mode of %s: %w", rec.ID, err)
+		}
+	}
+	return carried, true, nil
+}

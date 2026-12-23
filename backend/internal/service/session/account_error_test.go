@@ -46,3 +46,12 @@ func TestMapSessionErrorKeepsAStepRefusalsDetails(t *testing.T) {
 		t.Fatalf("mapped = %+v", apiErr)
 	}
 }
+
+func TestMapSessionErrorSaysToTryAgainWhenAnAgentsModesCannotBeRead(t *testing.T) {
+	err := mapSessionError(fmt.Errorf("spawn: workflow %q: %w", "build-test", &ports.ApprovalModesUnreadable{Agent: "Codex", Err: errors.New("driver busy")}))
+	var api *apierr.Error
+	if !errors.As(err, &api) || api.Code != "APPROVAL_MODES_UNREADABLE" || api.Kind != apierr.KindUnavailable ||
+		api.Message != "Orchestrator could not check which approval modes Codex supports. Try again." {
+		t.Fatalf("mapped = %#v", err)
+	}
+}

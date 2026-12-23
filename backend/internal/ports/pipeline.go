@@ -212,6 +212,24 @@ func (e *AttachedApprovalRefusal) Details() map[string]any {
 	}
 }
 
+// ApprovalModesUnreadable is a start refused because the list of approval
+// modes its agent supports could not be read: it may be tried again.
+type ApprovalModesUnreadable struct {
+	Agent string
+	Err   error
+}
+
+func (e *ApprovalModesUnreadable) Error() string {
+	return fmt.Sprintf("could not check which approval modes %s supports, try again: %v", e.Agent, e.Err)
+}
+
+func (e *ApprovalModesUnreadable) Unwrap() error { return e.Err }
+
+// Message is the refusal for people, without the cause.
+func (e *ApprovalModesUnreadable) Message() string {
+	return fmt.Sprintf("Orchestrator could not check which approval modes %s supports. Try again.", e.Agent)
+}
+
 // ApprovalModeLabel is the name the app shows for mode.
 func ApprovalModeLabel(mode domain.PermissionMode) string {
 	switch NormalizePermissionMode(mode) {

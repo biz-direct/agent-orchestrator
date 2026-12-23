@@ -352,10 +352,8 @@ func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart
 	if start.Model != "" {
 		agentConfig.Model = start.Model
 	}
-	if start.ExistingSessionID == "" {
-		if agentConfig.Permissions, err = m.attachedApprovalMode(ctx, owner.ID, project.Config, start.Harness, "step"); err != nil {
-			return ports.PipelineStageStarted{}, err
-		}
+	if agentConfig.Permissions, err = m.attachedApprovalMode(ctx, owner.ID, project.Config, start.Harness, "step"); err != nil {
+		return ports.PipelineStageStarted{}, err
 	}
 
 	// A session already created for this very attempt (the daemon stopped before
@@ -376,7 +374,10 @@ func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart
 		if err != nil {
 			return ports.PipelineStageStarted{}, errors.Errorf("load the stage's retained conversation: %w", err)
 		}
-		agentConfig.Permissions = rec.Metadata.Permissions
+		if agentConfig.Permissions, _, err = m.attachedResumeMode(ctx, rec, project.Config, rec.Metadata.Permissions); err != nil {
+			return ports.PipelineStageStarted{}, err
+		}
+		rec.Metadata.Permissions = agentConfig.Permissions
 	} else {
 		maker, ok := m.store.(attachedAttemptStore)
 		if !ok {
@@ -436,6 +437,7 @@ func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart
 		},
 		ControllerReady: func(started ChatStarted) (ChatControllerCommit, error) {
 			metadata := rec.Metadata
+			metadata.Permissions = agentConfig.Permissions
 			metadata.ProviderConversationID = started.ProviderConversationID
 			metadata.ControllerGeneration = started.ControllerGeneration
 			metadata.BrowserCapabilityVerifier = rec.Metadata.BrowserCapabilityVerifier
