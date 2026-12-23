@@ -848,8 +848,9 @@ func Run(buildVersion string) (retErr error) {
 	// The mode-aware messenger, so a Chat original is told as a chat message.
 	sessionForkSvc := wireSessionFork(cfg.DataDir, store, sessionSvc, wiredSessMgr, chatSvc, chatDrivers, agentAccountSvc, lcStack.ArtifactVersions, lifecycleMessenger, log)
 	chatSvc.SetUsageLimitAccounts(agentAccountSvc)
+	handoffPolicy := accountHandoffPolicy{global: settingsSvc.AccountHandoffEnabled, store: store, log: log}
 	if mover, ok := wiredSessMgr.(chatsvc.AccountHandoffMover); ok {
-		chatSvc.SetAccountHandoff(settingsSvc.AccountHandoffEnabled, agentAccountSvc, mover)
+		chatSvc.SetAccountHandoff(handoffPolicy, agentAccountSvc, mover)
 	}
 	// Terminal sessions have no chat turn to hand off: a turn that ended on a
 	// usage limit is recorded by lifecycle and recovered here, following the
@@ -857,7 +858,7 @@ func Run(buildVersion string) (retErr error) {
 	// Resumed workers and queued starts share one pacer: starts on one
 	// account are spaced together, resumed workers first.
 	startPacer := limitrecovery.NewPacer()
-	wireUsageLimitRecovery(ctx, store, agentAccountSvc, wiredSessMgr, settingsSvc.AccountHandoffEnabled, lcStack.LCM, notificationWriter, startPacer, log)
+	wireUsageLimitRecovery(ctx, store, agentAccountSvc, wiredSessMgr, handoffPolicy.Enabled, lcStack.LCM, notificationWriter, startPacer, log)
 	queuedStarts := wireQueuedStarts(ctx, store, sessionSvc, cfg.DataDir, startPacer, notificationWriter, log)
 	if wired, ok := sessMgr.(interface {
 		SetAgentAccounts(ports.AgentAccountLaunchEnv)
@@ -2088,7 +2089,7 @@ func Run(buildVersion string) (retErr error) {
 					}
 				})
 				wait := time.Second
-				if chatSvc.AutoResumeIdle() && chatSvc.AccountHandoffIdle() && !settingsSvc.AccountHandoffEnabled(ctx) {
+				if chatSvc.AutoResumeIdle() && chatSvc.AccountHandoffIdle() && !handoffPolicy.AnyEnabled(ctx) {
 					wait = usageLimitIdleRescan
 				}
 				timer.Reset(wait)

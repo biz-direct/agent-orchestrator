@@ -144,15 +144,51 @@ func parkingFromRow(row gen.SessionParking) domain.SessionParking {
 
 // MarkSessionDelegated records that another AO daemon started the session
 // through the LAN listener.
-func (s *Store) MarkSessionDelegated(ctx context.Context, id domain.SessionID, idleMinutes int, controllerAccount string) error {
+// A nil accountHandoff keeps the setting already recorded.
+func (s *Store) MarkSessionDelegated(ctx context.Context, id domain.SessionID, idleMinutes int, controllerAccount string, accountHandoff *bool) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.MarkSessionDelegated(ctx, gen.MarkSessionDelegatedParams{
 		SessionID: string(id), AutoParkIdleMinutes: int64(idleMinutes), ControllerAccount: controllerAccount,
+		AccountHandoff: handoffColumn(accountHandoff),
 	}); err != nil {
 		return errors.Errorf("mark session %s delegated: %w", id, err)
 	}
 	return nil
+}
+
+// DelegatedAccountHandoff reads the usage-limit handoff setting the placing
+// controller sent for the session; set is false when it sent none or the
+// session was not placed by a controller.
+func (s *Store) DelegatedAccountHandoff(ctx context.Context, id domain.SessionID) (on, set bool, err error) {
+	value, err := s.qr.DelegatedAccountHandoff(ctx, string(id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, errors.Errorf("read the handoff setting of session %s: %w", id, err)
+	}
+	return value.Int64 == 1, value.Valid, nil
+}
+
+// AnyLiveDelegatedAccountHandoff reports whether a live session's placing
+// controller turned the usage-limit handoff on.
+func (s *Store) AnyLiveDelegatedAccountHandoff(ctx context.Context) (bool, error) {
+	on, err := s.qr.AnyLiveDelegatedAccountHandoff(ctx)
+	if err != nil {
+		return false, errors.Errorf("read delegated handoff settings: %w", err)
+	}
+	return on, nil
+}
+
+func handoffColumn(on *bool) sql.NullInt64 {
+	if on == nil {
+		return sql.NullInt64{}
+	}
+	if *on {
+		return sql.NullInt64{Int64: 1, Valid: true}
+	}
+	return sql.NullInt64{Valid: true}
 }
 
 // DelegatingController reads which paired controller placed the session.

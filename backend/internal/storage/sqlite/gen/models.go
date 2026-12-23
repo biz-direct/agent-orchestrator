@@ -531,6 +531,7 @@ type DelegatedSession struct {
 	SessionID           string
 	AutoParkIdleMinutes int64
 	ControllerAccount   string
+	AccountHandoff      sql.NullInt64
 }
 
 type DeletedSessionAccountUsage struct {

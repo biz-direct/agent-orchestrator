@@ -41,6 +41,8 @@ func (c *IdentityController) identity(w http.ResponseWriter, r *http.Request) {
 		APIVersion:         MobileAPIVersion,
 		WorkerHostProtocol: workerhost.ProtocolVersion,
 		WorkerHostUpdate:   hostupdate.UpdateCapability,
+		// Every host of this release follows a placing controller's handoff setting.
+		WorkerHostLimitRecovery: workerhost.LimitRecoveryCapability,
 	}
 	if c.AutoLimit {
 		out.WorkerHostCapacity = workerhost.CapacityCapability

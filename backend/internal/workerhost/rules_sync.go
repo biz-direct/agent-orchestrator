@@ -70,7 +70,17 @@ func (s *Service) syncWorkerRules(ctx context.Context, c *client, hostName, loca
 		idle = local.Config.AutoPark.IdlePeriod(time.Duration(settings.AutoParkIdleMinutes) * time.Minute)
 	}
 	headers[domain.WorkerAutoParkIdleHeader] = strconv.Itoa(int(idle / time.Minute))
+	if c.limitRecovery && s.workerRules != nil {
+		headers[domain.WorkerAccountHandoffHeader] = handoffHeader(settings.AccountHandoff)
+	}
 	return headers, nil
+}
+
+func handoffHeader(on bool) string {
+	if on {
+		return "1"
+	}
+	return "0"
 }
 
 // settingsTooNew reports a host that refused the synced settings as a body it

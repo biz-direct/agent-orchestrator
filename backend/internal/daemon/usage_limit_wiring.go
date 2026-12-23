@@ -35,7 +35,7 @@ func wireUsageLimitRecovery(
 	store *sqlite.Store,
 	accounts *agentaccounts.Service,
 	sessMgr any,
-	enabled func(context.Context) bool,
+	enabled func(context.Context, domain.SessionID) bool,
 	lcm *lifecycle.Manager,
 	notifications notificationSink,
 	pacer *limitrecovery.Pacer,

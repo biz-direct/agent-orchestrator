@@ -324,6 +324,9 @@ type harness struct {
 	accounts *fakeAccounts
 	sessions *fakeSessions
 	enabled  bool
+	// placed is the handoff setting a placing controller sent for a session,
+	// which wins over enabled for it.
+	placed   map[domain.SessionID]bool
 	pressure bool
 	notices  []StopNotice
 	svc      *Service
@@ -342,7 +345,12 @@ func newHarness(t *testing.T) *harness {
 func (h *harness) newService() *Service {
 	return New(Config{
 		Store: h.store, Accounts: h.accounts, Sessions: h.sessions,
-		Enabled:   func(context.Context) bool { return h.enabled },
+		Enabled: func(_ context.Context, id domain.SessionID) bool {
+			if on, ok := h.placed[id]; ok {
+				return on
+			}
+			return h.enabled
+		},
 		Pressured: func(context.Context) (bool, error) { return h.pressure, nil },
 		Notify:    func(_ context.Context, n StopNotice) { h.notices = append(h.notices, n) },
 		Clock:     func() time.Time { return h.now },
@@ -1073,5 +1081,91 @@ func TestAnUndeliveredContinueIsClearedBeforeAHold(t *testing.T) {
 	h.sweep()
 	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitContinued || len(h.sessions.sends) != 2 {
 		t.Fatalf("%+v, sends %d; want the continue typed again", w, len(h.sessions.sends))
+	}
+}
+
+// A worker another computer placed follows that computer's handoff setting:
+// its off wins over this server's on, and its on moves a worker although the
+// server's own setting is off. The server's other sessions keep its own.
+func TestAPlacedWorkerFollowsItsControllersHandoffSetting(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		server bool
+		placed *bool
+		moves  bool
+	}{
+		{name: "placed with handoff off, server on", server: true, placed: new(false), moves: false},
+		{name: "placed with handoff on, server off", server: false, placed: new(true), moves: true},
+		{name: "placed by an older controller, server on", server: true, moves: true},
+		{name: "placed by an older controller, server off", server: false, moves: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.enabled = tc.server
+			if tc.placed != nil {
+				h.placed = map[domain.SessionID]bool{"w1": *tc.placed}
+			}
+			h.accounts.used = map[string]float64{"a": 100, "b": 10}
+			h.worker("w1", "a")
+			h.limit("w1")
+			h.sweep()
+			w := h.store.wait("w1")
+			if moved := w.Phase == domain.LimitWaitMoving && len(h.sessions.moves) == 1; moved != tc.moves {
+				t.Fatalf("wait %+v, moves %v; want moved = %v", w, h.sessions.moves, tc.moves)
+			}
+		})
+	}
+}
+
+// The setting turned off while a move runs: the move is not undone halfway.
+// It settles on its own (here it commits), and then AO stops without
+// continuing the session.
+func TestHandoffTurnedOffDuringAMoveLetsItSettleAndContinuesNothing(t *testing.T) {
+	h := newHarness(t)
+	h.placed = map[domain.SessionID]bool{"w1": true}
+	h.accounts.used = map[string]float64{"a": 100, "b": 10}
+	h.worker("w1", "a")
+	h.limit("w1")
+	h.sweep()
+	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitMoving {
+		t.Fatalf("after the limit: %+v, want a move", w)
+	}
+	h.placed["w1"] = false
+	h.sweep()
+	if w := h.store.wait("w1"); w.Phase != domain.LimitWaitMoving {
+		t.Fatalf("while the move runs: %+v, want it left to settle", w)
+	}
+	h.advance(30 * time.Second)
+	h.sessions.finishMove("w1")
+	h.sweep()
+	w := h.store.wait("w1")
+	if w.Phase != domain.LimitWaitStopped || !strings.Contains(w.StopReason, "handoff is off") || len(h.sessions.sends) != 0 {
+		t.Fatalf("after the move settled: %+v, sends %v", w, h.sessions.sends)
+	}
+	if got := h.accounts.bound["w1"]; got != "b" {
+		t.Fatalf("session on %q, want the committed move's account b", got)
+	}
+}
+
+// A server with one signed-in account has nowhere to move a worker: it waits
+// for that account's reset and then continues it there.
+func TestAServerWithOneAccountResumesAfterTheReset(t *testing.T) {
+	h := newHarness(t)
+	h.enabled = false
+	h.placed = map[domain.SessionID]bool{"w1": true}
+	h.accounts.used = map[string]float64{"only": 100}
+	h.worker("w1", "only")
+	h.limit("w1")
+	h.sweep()
+	w := h.store.wait("w1")
+	if w.Phase != domain.LimitWaitWaiting || w.ResumeAt == nil || len(h.sessions.moves) != 0 {
+		t.Fatalf("one account: %+v, moves %v; want a wait for the reset", w, h.sessions.moves)
+	}
+	h.advance(2*time.Hour + 2*time.Minute)
+	h.accounts.used["only"] = 0
+	h.sweep()
+	w = h.store.wait("w1")
+	if w.Phase != domain.LimitWaitContinued || len(h.sessions.moves) != 0 || len(h.sessions.sends) != 1 || !strings.Contains(h.sessions.sends[0], "has reset") {
+		t.Fatalf("after the reset: %+v, moves %v, sends %v", w, h.sessions.moves, h.sessions.sends)
 	}
 }

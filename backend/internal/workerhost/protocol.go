@@ -121,5 +121,6 @@ func (s *Service) requireProtocol(ctx context.Context, c *client, hostName strin
 		return needsUpdateError(hostName, identity.WorkerHostProtocol, s.version)
 	}
 	c.autoLimit = identity.WorkerHostCapacity == CapacityCapability
+	c.limitRecovery = identity.WorkerHostLimitRecovery >= LimitRecoveryCapability
 	return nil
 }

@@ -37,6 +37,7 @@ type SpawnConfig struct {
 	OnRouteRecorded              func()
 	DelegatedAutoParkIdleMinutes *int
 	DelegatedControllerAccount   string
+	DelegatedAccountHandoff      *bool
 	ProjectID                    domain.ProjectID
 	IssueID                      domain.IssueID
 	// AutomationRunID makes one scheduled occurrence idempotent across daemon

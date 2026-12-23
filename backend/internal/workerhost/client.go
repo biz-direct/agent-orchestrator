@@ -53,6 +53,8 @@ type client struct {
 	hostID    string
 	timeout   time.Duration
 	autoLimit bool
+	// limitRecovery is set for a host that follows this computer's handoff setting.
+	limitRecovery bool
 }
 
 // setupCall returns a copy of c without a per-call timeout, for a clone, a

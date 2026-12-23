@@ -1455,6 +1455,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		seed := m.seedRecord(cfg, project.Config, m.clock())
 		seed.DelegatedAutoParkIdleMinutes = cfg.DelegatedAutoParkIdleMinutes
 		seed.DelegatedControllerAccount = cfg.DelegatedControllerAccount
+		seed.DelegatedAccountHandoff = cfg.DelegatedAccountHandoff
 		seed.Metadata.Model = resolvedSelection.Model
 		seed.Metadata.Effort = resolvedSelection.Effort
 		if cfg.ParentSessionID != "" {
@@ -4058,6 +4059,7 @@ type RestoreSettings struct {
 	Effort                       string
 	DelegatedAutoParkIdleMinutes *int
 	DelegatedControllerAccount   string
+	DelegatedAccountHandoff      *bool
 	// AccountID and AccountUsage are applied by the session service before the
 	// manager restores: the account to move the session to first, and what a
 	// restore on an account with no usage left does.
@@ -4158,10 +4160,10 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
 	}
 	marker, canMark := m.store.(interface {
-		MarkSessionDelegated(context.Context, domain.SessionID, int, string) error
+		MarkSessionDelegated(context.Context, domain.SessionID, int, string, *bool) error
 	})
 	if idle := picks.DelegatedAutoParkIdleMinutes; idle != nil && canMark {
-		if err := marker.MarkSessionDelegated(ctx, id, *idle, picks.DelegatedControllerAccount); err != nil {
+		if err := marker.MarkSessionDelegated(ctx, id, *idle, picks.DelegatedControllerAccount, picks.DelegatedAccountHandoff); err != nil {
 			return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
 		}
 	}

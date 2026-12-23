@@ -138,7 +138,7 @@ func handoffHarnessFor(t *testing.T, h *harness, agentHarness domain.AgentHarnes
 }
 
 func (hh *handoffHarness) wire(svc *chatsvc.Service) {
-	svc.SetAccountHandoff(func(context.Context) bool { return hh.enabled.Load() }, hh.accounts, hh.mover)
+	svc.SetAccountHandoff(chatsvc.GlobalAccountHandoff(func(context.Context) bool { return hh.enabled.Load() }), hh.accounts, hh.mover)
 }
 
 func (hh *handoffHarness) limitOwnAccount(usedPercent float64) {
@@ -862,5 +862,80 @@ func TestWakeKnowsWhetherTheChatIsOpen(t *testing.T) {
 	}
 	if !<-open {
 		t.Fatal("opening the chat did not count as open")
+	}
+}
+
+// placedHandoff is the setting of a server whose session another computer
+// placed: the placing computer's value for that session, else the server's.
+type placedHandoff struct {
+	server bool
+	placed map[domain.SessionID]*atomic.Bool
+}
+
+func (p placedHandoff) Enabled(_ context.Context, id domain.SessionID) bool {
+	if on, ok := p.placed[id]; ok {
+		return on.Load()
+	}
+	return p.server
+}
+
+func (p placedHandoff) AnyEnabled(context.Context) bool {
+	if p.server {
+		return true
+	}
+	for _, on := range p.placed {
+		if on.Load() {
+			return true
+		}
+	}
+	return false
+}
+
+// A chat session another computer placed follows that computer's handoff
+// setting, not the server's.
+func TestAccountHandoffFollowsThePlacingComputersSetting(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		server bool
+		placed bool
+		moves  bool
+	}{
+		{name: "placing computer off, server on", server: true, placed: false, moves: false},
+		{name: "placing computer on, server off", server: false, placed: true, moves: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hh := newHandoffHarness(t, domain.HarnessCodex)
+			on := &atomic.Bool{}
+			on.Store(tc.placed)
+			hh.svc.SetAccountHandoff(placedHandoff{server: tc.server, placed: map[domain.SessionID]*atomic.Bool{testSession: on}}, hh.accounts, hh.mover)
+			failUsageLimitedTurn(t, hh.harness, usageLimitMessage(domain.HarnessCodex, true, hh.now()))
+			hh.tick(t)
+			if moved := len(hh.mover.moves()) == 1; moved != tc.moves {
+				t.Fatalf("moves = %+v, want moved = %v", hh.mover.moves(), tc.moves)
+			}
+		})
+	}
+}
+
+// The placing computer's setting turned off while a chat move runs: the move
+// finishes as it started. It commits, and its one retry of the cut-off turn
+// is sent on the new account; nothing is left half-moved.
+func TestAccountHandoffTurnedOffDuringAMoveFinishesIt(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	on := &atomic.Bool{}
+	on.Store(true)
+	hh.svc.SetAccountHandoff(placedHandoff{placed: map[domain.SessionID]*atomic.Bool{testSession: on}}, hh.accounts, hh.mover)
+	failUsageLimitedTurn(t, hh.harness, usageLimitMessage(domain.HarnessCodex, true, hh.now()))
+	hh.tick(t)
+	if len(hh.mover.moves()) != 1 {
+		t.Fatalf("moves = %+v, want one", hh.mover.moves())
+	}
+	on.Store(false)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	hh.tick(t)
+	hh.tick(t)
+	if hh.boundAccount(t) != handoffTarget || len(hh.conv.sentMessages()) != 2 || len(hh.mover.moves()) != 1 {
+		t.Fatalf("account %s, dispatches %d, moves %d; want the move finished with its one retry",
+			hh.boundAccount(t), len(hh.conv.sentMessages()), len(hh.mover.moves()))
 	}
 }
