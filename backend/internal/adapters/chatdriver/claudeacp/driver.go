@@ -552,6 +552,8 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		options["tools"] = []string{}
 		options["strictMcpConfig"] = true
 		options["disallowedTools"] = []string{"mcp__*"}
+		options["settingSources"] = []string{}
+		options["persistSession"] = false
 	} else if cfg.ReadOnly {
 		// The adapter passes these to Claude Code as --allowedTools and
 		// --disallowedTools; deny rules hold in every permission mode.

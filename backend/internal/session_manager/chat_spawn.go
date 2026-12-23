@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -146,15 +147,11 @@ func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.Sessio
 			m.augmentAgentRuntimeEnv(agent, env)
 		}
 	}
-	// This provider call is not the worker session. Suppress session-scoped hooks
-	// so its prompt and response cannot be projected into the worker's history.
-	deleteProtectedEnv(env, EnvSessionID, envKeysCaseInsensitive)
-	pinRuntimePermissionEnv(env, config.Permissions)
-
 	out, err := run(ctx, rec.Harness, ports.ChatStartConfig{
 		DataDir:       m.dataDir,
 		WorkspacePath: workspace,
-		Env:           env,
+		Env:           processenv.Confine(env),
+		IsolatedEnv:   true,
 		Model:         config.Model,
 		Effort:        config.Effort,
 		Permissions:   config.Permissions,

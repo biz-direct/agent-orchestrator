@@ -1258,6 +1258,55 @@ func TestBackgroundReadOnlySandboxPersistsAcrossTurnOverrides(t *testing.T) {
 	}
 }
 
+func TestTextOnlyStartTurnsOffToolsHooksAndConfiguredMCPServers(t *testing.T) {
+	d, srv := newTestDriver(t)
+	srv.respondTo("config/read", `{"config":{"mcp_servers":{"user-tools":{"command":"x"},"ao":{"url":"http://127.0.0.1:1"}}}}`)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), ReadOnly: true, DisableNetwork: true, Ephemeral: true, DisableTools: true,
+		MCPServers: []ports.ChatMCPServerConfig{{Name: "ao", Type: "http", URL: "http://127.0.0.1:1"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.Close() }()
+	start := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
+	var params struct {
+		Ephemeral    bool  `json:"ephemeral"`
+		Environments []any `json:"environments"`
+		Config       struct {
+			Features   map[string]bool           `json:"features"`
+			WebSearch  string                    `json:"web_search"`
+			ApplyPatch *bool                     `json:"include_apply_patch_tool"`
+			Notify     []string                  `json:"notify"`
+			MCPServers map[string]map[string]any `json:"mcp_servers"`
+		} `json:"config"`
+	}
+	if err := json.Unmarshal(start.Params, &params); err != nil {
+		t.Fatal(err)
+	}
+	if !params.Ephemeral || params.Environments == nil || len(params.Environments) != 0 {
+		t.Fatalf("text-only thread keeps a transcript or an execution environment: %s", start.Params)
+	}
+	for _, feature := range []string{"shell_tool", "unified_exec", "hooks", "plugins", "apps", "multi_agent", "browser_use", "computer_use", "image_generation"} {
+		if enabled, set := params.Config.Features[feature]; !set || enabled {
+			t.Fatalf("feature %s not turned off: %s", feature, start.Params)
+		}
+	}
+	if params.Config.WebSearch != "disabled" || params.Config.ApplyPatch == nil || *params.Config.ApplyPatch || params.Config.Notify == nil || len(params.Config.Notify) != 0 {
+		t.Fatalf("text-only thread config = %s", start.Params)
+	}
+	want := map[string]map[string]any{"ao": {"enabled": false}, "user-tools": {"enabled": false}}
+	if !reflect.DeepEqual(params.Config.MCPServers, want) {
+		t.Fatalf("MCP servers = %#v, want every configured server off", params.Config.MCPServers)
+	}
+
+	d, srv = newTestDriver(t)
+	srv.replyError("config/read", -32600, "unavailable")
+	if _, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), DisableTools: true}); err == nil || srv.sentMethod("thread/start") {
+		t.Fatalf("text-only start without the MCP server list = %v, want refused before thread/start", err)
+	}
+}
+
 func TestBackgroundRefusesNetworkPermissionAndApprovalRequests(t *testing.T) {
 	for _, method := range []string{
 		"item/permissions/requestApproval",

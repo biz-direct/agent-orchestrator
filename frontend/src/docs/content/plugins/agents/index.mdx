@@ -122,9 +122,13 @@ requires restarting it. Native session history is loaded when the session is
 reopened. Restart existing Grok Chat providers after updating to apply these
 session-creation settings.
 
-Grok Chat does not yet support tool-free background tasks. Automatic task naming
-uses the prompt-derived fallback because the driver refuses launches that cannot
-enforce disabled native tools.
+Automatic task naming, delegated task titles and generated next-message
+suggestions use a short text-only model call. Only Claude Code and Codex run it:
+AO starts them with no tools, MCP servers or hooks, saves no transcript, and
+passes only the environment the provider needs. Claude Code also loads no user
+or project settings; Codex still reads its model provider and user instructions
+from its own configuration. Other agents, Grok included, keep the
+prompt-derived name and title and offer no generated suggestion.
 
 ```bash
 ao spawn --project my-app --name auth-fix --agent claude-code --mode chat

@@ -48,6 +48,7 @@ type LaunchConfig struct {
 	Permissions     ports.PermissionMode
 	SystemPrompt    string
 	DisableTools    bool
+	IsolatedEnv     bool
 	ReadOnly        bool // a review-owned session; see Config.ReadOnly
 	ProviderScopeID string
 	// PromptSuggestions: see ports.ChatStartConfig.PromptSuggestions.
@@ -632,6 +633,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
 		DisableTools:      cfg.DisableTools,
+		IsolatedEnv:       cfg.IsolatedEnv,
 		ReadOnly:          cfg.ReadOnly,
 		ProviderScopeID:   cfg.ProviderScopeID,
 		SkillSessionID:    ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
@@ -1285,8 +1287,12 @@ func (d *Driver) connectProcess(
 			if launch.Command == "" {
 				return persistenthost.PreparedProvider{}, errors.Errorf("%w: ACP launch command is empty", ports.ErrChatDriverUnavailable)
 			}
+			env := processenv.Merge(launch.Env)
+			if cfg.IsolatedEnv {
+				env = processenv.Exact(launch.Env)
+			}
 			return persistenthost.PreparedProvider{
-				Env:  processenv.Merge(launch.Env),
+				Env:  env,
 				Argv: append([]string{launch.Command}, launch.Args...),
 			}, nil
 		},

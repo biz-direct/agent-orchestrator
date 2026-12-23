@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -406,7 +407,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	}
 
 	conv, reconnected, err := d.connectSession(
-		ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, false,
+		ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.IsolatedEnv, cfg.PrepareEnv, cfg.ProviderScopeID, false,
 	)
 	if err != nil {
 		return nil, err
@@ -418,7 +419,9 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		return nil, errors.New("persistent chat host already owns a provider conversation for a fresh session")
 	}
 
-	d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
+	if !cfg.DisableTools {
+		d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
+	}
 	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
 	conv.readOnly = cfg.ReadOnly
 	conv.disableNetwork = cfg.DisableNetwork
@@ -438,7 +441,17 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	// thread/start has no top-level effort field either; carry the durable AO
 	// choice as a config override like thread/resume does, so a fresh thread
 	// does not silently fall back to the provider default.
-	if config := threadConfig(cfg.Effort, cfg.MCPServers); len(config) > 0 {
+	config := threadConfig(cfg.Effort, cfg.MCPServers)
+	if cfg.DisableTools {
+		servers, err := conv.configuredMCPServers(ctx, cfg.WorkspacePath)
+		if err != nil {
+			_ = conv.Terminate()
+			return nil, errors.Errorf("read Codex MCP servers for a text-only thread: %w", err)
+		}
+		textOnlyThreadConfig(config, servers)
+		params["environments"] = []any{}
+	}
+	if len(config) > 0 {
 		params["config"] = config
 	}
 	if cfg.SystemPrompt != "" {
@@ -506,7 +519,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	}
 
 	conv, reconnected, err := d.connectSession(
-		ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, cfg.ReconnectOnly,
+		ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, false, cfg.PrepareEnv, cfg.ProviderScopeID, cfg.ReconnectOnly,
 	)
 	if err != nil {
 		return nil, err
@@ -663,6 +676,60 @@ func threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string
 	return config
 }
 
+// ConfinesTextOnlyTurns reports that a DisableTools start is ephemeral and
+// gets textOnlyThreadConfig with no execution environment.
+func (d *Driver) ConfinesTextOnlyTurns() bool { return true }
+
+var textOnlyDisabledFeatures = []string{
+	"shell_tool", "unified_exec", "view_image", "image_generation", "in_app_browser", "browser_use",
+	"browser_use_external", "computer_use", "apps", "plugins", "hooks", "goals", "multi_agent", "multi_agent_v2",
+	"sleep_tool", "tool_suggest", "memories", "code_mode_host", "skill_mcp_dependency_install", "tool_call_mcp_elicitation",
+}
+
+// textOnlyThreadConfig turns off every Codex tool family, the user's hooks and
+// notify program, and each configured MCP server, AO's included.
+func textOnlyThreadConfig(config map[string]any, configuredServers []string) {
+	features := make(map[string]any, len(textOnlyDisabledFeatures))
+	for _, feature := range textOnlyDisabledFeatures {
+		features[feature] = false
+	}
+	config["features"] = features
+	config["web_search"] = "disabled"
+	config["include_apply_patch_tool"] = false
+	config["tools"] = map[string]any{"view_image": false}
+	config["notify"] = []string{}
+	delete(config, "mcp_servers")
+	if len(configuredServers) == 0 {
+		return
+	}
+	servers := make(map[string]any, len(configuredServers))
+	for _, name := range configuredServers {
+		servers[name] = map[string]any{"enabled": false}
+	}
+	config["mcp_servers"] = servers
+}
+
+// configuredMCPServers names every MCP server Codex's merged configuration
+// would start in cwd.
+func (c *conversation) configuredMCPServers(ctx context.Context, cwd string) ([]string, error) {
+	readCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	var resp struct {
+		Config struct {
+			MCPServers map[string]json.RawMessage `json:"mcp_servers"`
+		} `json:"config"`
+	}
+	if err := c.conn.request(readCtx, "config/read", map[string]any{"includeLayers": false, "cwd": cwd}, &resp); err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(resp.Config.MCPServers))
+	for name := range resp.Config.MCPServers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
 // connect spawns app-server and completes the initialize handshake.
 func (d *Driver) connect(ctx context.Context, workdir string, env map[string]string, providerScopeID string) (*conversation, error) {
 	bin, err := d.plugin.ResolveBinary(ctx)
@@ -689,6 +756,7 @@ func (d *Driver) connectSession(
 	sessionID domain.SessionID,
 	dataDir, workdir string,
 	env map[string]string,
+	isolatedEnv bool,
 	prepareEnv func(context.Context) (map[string]string, error),
 	providerScopeID string,
 	reconnectOnly bool,
@@ -722,12 +790,16 @@ func (d *Driver) connectSession(
 			return nil, false, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 		}
 	}
+	hostEnv := envSlice(env)
+	if isolatedEnv {
+		hostEnv = isolatedProcessEnv(ctx, bin, env)
+	}
 	hostConfig := persistenthost.Config{
 		SessionID:     string(sessionID),
 		ReconnectOnly: reconnectOnly,
 		DataDir:       dataDir,
 		Workdir:       workdir,
-		Env:           envSlice(env),
+		Env:           hostEnv,
 		Argv:          append([]string{bin}, appServerArgs(env)...),
 	}
 	if prepareEnv != nil {
@@ -990,6 +1062,17 @@ func codexProcessEnv(ctx context.Context, bin string, env map[string]string) []s
 	return envSlice(overlay)
 }
 
+// isolatedProcessEnv is env alone, with PATH given the launch binary's
+// directory and, for a Node launcher, Node's.
+func isolatedProcessEnv(ctx context.Context, bin string, env map[string]string) []string {
+	exact := make(map[string]string, len(env))
+	for key, value := range env {
+		exact[key] = value
+	}
+	agentlaunch.AugmentRuntimePATHForLaunchBinary(ctx, exact, []string{bin}, exec.LookPath, "")
+	return processenv.Exact(exact)
+}
+
 // ForkIntoHost starts an inclusive native fork in an independent provider host.
 func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID, lastProviderTurnID string, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
 	if sourceProviderConversationID == "" || lastProviderTurnID == "" {
@@ -998,7 +1081,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 	if !filepath.IsAbs(cfg.WorkspacePath) {
 		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
 	}
-	conv, reconnected, err := d.connectSession(ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, false)
+	conv, reconnected, err := d.connectSession(ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, false, cfg.PrepareEnv, cfg.ProviderScopeID, false)
 	if err != nil {
 		return nil, err
 	}
