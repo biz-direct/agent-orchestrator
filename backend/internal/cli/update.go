@@ -11,13 +11,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// Fork: ao update installs this fork's releases, never upstream's.
 const (
-	installScriptURL    = "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.sh"
-	selfHostedScriptURL = "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/setup-self-hosted.sh"
-	updateScript        = `script="$(curl --proto =https --tlsv1.2 -fsSL --retry 3 --connect-timeout 20 --max-time 120 "$1")" || exit
+	installScriptURL = "https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install.sh"
+	updateScript     = `script="$(curl --proto =https --tlsv1.2 -fsSL --retry 3 --connect-timeout 20 --max-time 120 "$1")" || exit
 shell="$2"
 shift 2
-printf '%s\n' "$script" | "$shell" -s -- "$@"`
+printf '%s\n' "$script" | AO_INSTALL_BASE_URL=https://github.com/biz-direct/agent-orchestrator/releases AO_INSTALL_API_URL=https://api.github.com/repos/biz-direct/agent-orchestrator "$shell" -s -- "$@"`
 )
 
 func newUpdateCommand(ctx *commandContext) *cobra.Command {
@@ -25,8 +25,8 @@ func newUpdateCommand(ctx *commandContext) *cobra.Command {
 		Use:   "update",
 		Short: "Update ao to the newest release",
 		Long: "Run the CLI installer again: it downloads the newest release (the newest nightly\n" +
-			"when the installed ao is one), checks it, and switches ao to it. On a self-hosted\n" +
-			"host it runs the host's upgrade, which also restarts the service. An ao that\n" +
+			"when the installed ao is one), checks it, and switches ao to it. A self-hosted\n" +
+			"server updates from the computer that added it (Settings > Servers). An ao that\n" +
 			"comes with the Orchestrator app updates with the app instead.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -38,10 +38,10 @@ func newUpdateCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("read the version of %s: %w", current, err)
 			}
-			args := []string{"-c", updateScript, "ao-update", installScriptURL, "sh"}
 			if selfHostedServiceInstalled() {
-				args = []string{"-c", updateScript, "ao-update", selfHostedScriptURL, "bash", "--upgrade"}
+				return errors.New("this server updates from the computer that added it: Settings > Servers > Update server")
 			}
+			args := []string{"-c", updateScript, "ao-update", installScriptURL, "sh"}
 			if strings.Contains(string(version), "-nightly.") {
 				args = append(args, "--nightly")
 			}

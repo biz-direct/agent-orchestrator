@@ -57,8 +57,7 @@ func TestUpdateRunsTheInstallerForAHostInstall(t *testing.T) {
 		{"nightly", hostAO, "0.15.20-nightly.202612110641", false, []string{"-c", updateScript, "ao-update", installScriptURL, "sh", "--nightly"}, ""},
 		{"retained release of a nightly", retainedAO, "0.15.20-nightly.202612110641", false, []string{"-c", updateScript, "ao-update", installScriptURL, "sh", "--nightly"}, ""},
 		{"app", appAO, "0.15.20", false, nil, "update the app"},
-		{"self-hosted", hostAO, "0.15.20", true, []string{"-c", updateScript, "ao-update", selfHostedScriptURL, "bash", "--upgrade"}, ""},
-		{"self-hosted nightly", hostAO, "0.15.20-nightly.202612110641", true, []string{"-c", updateScript, "ao-update", selfHostedScriptURL, "bash", "--upgrade", "--nightly"}, ""},
+		{"self-hosted", hostAO, "0.15.20", true, nil, "Settings > Servers"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.selfHosted {
