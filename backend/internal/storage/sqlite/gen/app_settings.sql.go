@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, global_orchestrator_rules, harness_defaults, version_refresh, global_worker_rules, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, suggest_next_message, auto_park, auto_park_idle_minutes, auto_park_pressure FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications, standalone_default FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -27,22 +27,22 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.DefaultSessionMode,
 		&i.UpdatedAt,
 		&i.CloudOffering,
-		&i.GlobalOrchestratorRules,
 		&i.HarnessDefaults,
 		&i.VersionRefresh,
-		&i.GlobalWorkerRules,
 		&i.ComputerUse,
 		&i.SessionRetentionDays,
 		&i.AccountHandoff,
 		&i.LimitHistory,
 		&i.CommitAttribution,
 		&i.SkillSharing,
-		&i.BotsExperience,
 		&i.Canvas,
-		&i.SuggestNextMessage,
-		&i.AutoPark,
-		&i.AutoParkIdleMinutes,
-		&i.AutoParkPressure,
+		&i.ClaudeInChrome,
+		&i.ArchiveOnMerge,
+		&i.OrchestratorMode,
+		&i.NotificationsRevamp,
+		&i.OrchestratorNeedsYouNotifications,
+		&i.OrchestratorRoutineNotifications,
+		&i.StandaloneDefault,
 	)
 	return i, err
 }
@@ -89,46 +89,17 @@ func (q *Queries) SetAccountHandoff(ctx context.Context, arg SetAccountHandoffPa
 	return err
 }
 
-const setAutoPark = `-- name: SetAutoPark :exec
-UPDATE app_settings SET auto_park = ?, auto_park_idle_minutes = ?, updated_at = ? WHERE id = 1
+const setArchiveOnMerge = `-- name: SetArchiveOnMerge :exec
+UPDATE app_settings SET archive_on_merge = ?, updated_at = ? WHERE id = 1
 `
 
-type SetAutoParkParams struct {
-	AutoPark            bool
-	AutoParkIdleMinutes int64
-	UpdatedAt           time.Time
-}
-
-func (q *Queries) SetAutoPark(ctx context.Context, arg SetAutoParkParams) error {
-	_, err := q.db.ExecContext(ctx, setAutoPark, arg.AutoPark, arg.AutoParkIdleMinutes, arg.UpdatedAt)
-	return err
-}
-
-const setAutoParkPressure = `-- name: SetAutoParkPressure :exec
-UPDATE app_settings SET auto_park_pressure = ?, updated_at = ? WHERE id = 1
-`
-
-type SetAutoParkPressureParams struct {
-	AutoParkPressure bool
-	UpdatedAt        time.Time
-}
-
-func (q *Queries) SetAutoParkPressure(ctx context.Context, arg SetAutoParkPressureParams) error {
-	_, err := q.db.ExecContext(ctx, setAutoParkPressure, arg.AutoParkPressure, arg.UpdatedAt)
-	return err
-}
-
-const setBotsExperience = `-- name: SetBotsExperience :exec
-UPDATE app_settings SET bots_experience = ?, updated_at = ? WHERE id = 1
-`
-
-type SetBotsExperienceParams struct {
-	BotsExperience bool
+type SetArchiveOnMergeParams struct {
+	ArchiveOnMerge bool
 	UpdatedAt      time.Time
 }
 
-func (q *Queries) SetBotsExperience(ctx context.Context, arg SetBotsExperienceParams) error {
-	_, err := q.db.ExecContext(ctx, setBotsExperience, arg.BotsExperience, arg.UpdatedAt)
+func (q *Queries) SetArchiveOnMerge(ctx context.Context, arg SetArchiveOnMergeParams) error {
+	_, err := q.db.ExecContext(ctx, setArchiveOnMerge, arg.ArchiveOnMerge, arg.UpdatedAt)
 	return err
 }
 
@@ -143,6 +114,20 @@ type SetCanvasParams struct {
 
 func (q *Queries) SetCanvas(ctx context.Context, arg SetCanvasParams) error {
 	_, err := q.db.ExecContext(ctx, setCanvas, arg.Canvas, arg.UpdatedAt)
+	return err
+}
+
+const setClaudeInChrome = `-- name: SetClaudeInChrome :exec
+UPDATE app_settings SET claude_in_chrome = ?, updated_at = ? WHERE id = 1
+`
+
+type SetClaudeInChromeParams struct {
+	ClaudeInChrome string
+	UpdatedAt      time.Time
+}
+
+func (q *Queries) SetClaudeInChrome(ctx context.Context, arg SetClaudeInChromeParams) error {
+	_, err := q.db.ExecContext(ctx, setClaudeInChrome, arg.ClaudeInChrome, arg.UpdatedAt)
 	return err
 }
 
@@ -188,34 +173,6 @@ func (q *Queries) SetDefaultSessionMode(ctx context.Context, arg SetDefaultSessi
 	return err
 }
 
-const setGlobalOrchestratorRules = `-- name: SetGlobalOrchestratorRules :exec
-UPDATE app_settings SET global_orchestrator_rules = ?, updated_at = ? WHERE id = 1
-`
-
-type SetGlobalOrchestratorRulesParams struct {
-	GlobalOrchestratorRules string
-	UpdatedAt               time.Time
-}
-
-func (q *Queries) SetGlobalOrchestratorRules(ctx context.Context, arg SetGlobalOrchestratorRulesParams) error {
-	_, err := q.db.ExecContext(ctx, setGlobalOrchestratorRules, arg.GlobalOrchestratorRules, arg.UpdatedAt)
-	return err
-}
-
-const setGlobalWorkerRules = `-- name: SetGlobalWorkerRules :exec
-UPDATE app_settings SET global_worker_rules = ?, updated_at = ? WHERE id = 1
-`
-
-type SetGlobalWorkerRulesParams struct {
-	GlobalWorkerRules string
-	UpdatedAt         time.Time
-}
-
-func (q *Queries) SetGlobalWorkerRules(ctx context.Context, arg SetGlobalWorkerRulesParams) error {
-	_, err := q.db.ExecContext(ctx, setGlobalWorkerRules, arg.GlobalWorkerRules, arg.UpdatedAt)
-	return err
-}
-
 const setHarnessDefault = `-- name: SetHarnessDefault :exec
 UPDATE app_settings
 SET harness_defaults = json_set(harness_defaults, ?1, json(?2)),
@@ -248,6 +205,51 @@ func (q *Queries) SetLimitHistory(ctx context.Context, arg SetLimitHistoryParams
 	return err
 }
 
+const setNotificationsRevamp = `-- name: SetNotificationsRevamp :exec
+UPDATE app_settings SET notifications_revamp = ?, updated_at = ? WHERE id = 1
+`
+
+type SetNotificationsRevampParams struct {
+	NotificationsRevamp bool
+	UpdatedAt           time.Time
+}
+
+func (q *Queries) SetNotificationsRevamp(ctx context.Context, arg SetNotificationsRevampParams) error {
+	_, err := q.db.ExecContext(ctx, setNotificationsRevamp, arg.NotificationsRevamp, arg.UpdatedAt)
+	return err
+}
+
+const setOrchestratorMode = `-- name: SetOrchestratorMode :exec
+UPDATE app_settings SET orchestrator_mode = ?, updated_at = ? WHERE id = 1
+`
+
+type SetOrchestratorModeParams struct {
+	OrchestratorMode string
+	UpdatedAt        time.Time
+}
+
+func (q *Queries) SetOrchestratorMode(ctx context.Context, arg SetOrchestratorModeParams) error {
+	_, err := q.db.ExecContext(ctx, setOrchestratorMode, arg.OrchestratorMode, arg.UpdatedAt)
+	return err
+}
+
+const setOrchestratorNotifications = `-- name: SetOrchestratorNotifications :exec
+UPDATE app_settings
+SET orchestrator_needs_you_notifications = ?, orchestrator_routine_notifications = ?, updated_at = ?
+WHERE id = 1
+`
+
+type SetOrchestratorNotificationsParams struct {
+	OrchestratorNeedsYouNotifications bool
+	OrchestratorRoutineNotifications  bool
+	UpdatedAt                         time.Time
+}
+
+func (q *Queries) SetOrchestratorNotifications(ctx context.Context, arg SetOrchestratorNotificationsParams) error {
+	_, err := q.db.ExecContext(ctx, setOrchestratorNotifications, arg.OrchestratorNeedsYouNotifications, arg.OrchestratorRoutineNotifications, arg.UpdatedAt)
+	return err
+}
+
 const setSessionRetentionDays = `-- name: SetSessionRetentionDays :exec
 UPDATE app_settings SET session_retention_days = ?, updated_at = ? WHERE id = 1
 `
@@ -276,17 +278,17 @@ func (q *Queries) SetSkillSharing(ctx context.Context, arg SetSkillSharingParams
 	return err
 }
 
-const setSuggestNextMessage = `-- name: SetSuggestNextMessage :exec
-UPDATE app_settings SET suggest_next_message = ?, updated_at = ? WHERE id = 1
+const setStandaloneDefault = `-- name: SetStandaloneDefault :exec
+UPDATE app_settings SET standalone_default = ?, updated_at = ? WHERE id = 1
 `
 
-type SetSuggestNextMessageParams struct {
-	SuggestNextMessage bool
-	UpdatedAt          time.Time
+type SetStandaloneDefaultParams struct {
+	StandaloneDefault string
+	UpdatedAt         time.Time
 }
 
-func (q *Queries) SetSuggestNextMessage(ctx context.Context, arg SetSuggestNextMessageParams) error {
-	_, err := q.db.ExecContext(ctx, setSuggestNextMessage, arg.SuggestNextMessage, arg.UpdatedAt)
+func (q *Queries) SetStandaloneDefault(ctx context.Context, arg SetStandaloneDefaultParams) error {
+	_, err := q.db.ExecContext(ctx, setStandaloneDefault, arg.StandaloneDefault, arg.UpdatedAt)
 	return err
 }
 

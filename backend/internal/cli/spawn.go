@@ -14,8 +14,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 // maxDisplayNameLen caps the sidebar label set by `--name`. Mirrored by the
@@ -255,12 +253,6 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if cmd.Flags().Changed("repo") {
 				return usageError{errRepoFlagRemoved}
 			}
-			botWorker := botWorkerSpawn(opts)
-			if botWorker {
-				if err := checkBotSpawn(&opts); err != nil {
-					return err
-				}
-			}
 			if opts.standalone {
 				if opts.kind == "orchestrator" {
 					return usageError{fmt.Errorf("standalone sessions must be workers")}
@@ -295,7 +287,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			opts.trackerProvider = tp
 
 			var project projectDetails
-			if !opts.standalone && !botWorker {
+			if !opts.standalone {
 				project, err = ctx.resolveSpawnProject(cmd.Context(), opts.project)
 				if err != nil {
 					return err
@@ -304,7 +296,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 
 			var defaultHarness string
-			if strings.TrimSpace(opts.harness) == "" && !opts.standalone && !botWorker && !remote &&
+			if strings.TrimSpace(opts.harness) == "" && !opts.standalone && !remote &&
 				opts.kind != "orchestrator" && opts.claimPR == "" &&
 				strings.TrimSpace(opts.model) == "" && strings.TrimSpace(opts.effort) == "" && strings.TrimSpace(opts.account) == "" &&
 				project.Config != nil && project.Config.SmartRouting != nil &&
@@ -312,7 +304,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				opts.pipeline == "" && (opts.noPipeline || project.Config.DefaultPipeline == nil || project.Config.DefaultPipeline.Mode != "workflow") {
 				defaultHarness = resolveSpawnHarness("", opts.kind, project)
 				opts.harness = ""
-			} else if !botWorker {
+			} else {
 				if strings.TrimSpace(opts.harness) == "" {
 					defaultHarness = resolveSpawnHarness("", opts.kind, project)
 				}
@@ -337,19 +329,14 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			if !opts.skipAgentCheck && preflightHarness != "" && !remote {
 				if err := ctx.preflightSpawnAgentAuth(cmd.Context(), cmd, preflightHarness); err != nil {
-					if !errors.As(err, new(agentNotInstalledError)) || !ctx.placedOnServer(cmd.Context(), opts, workerHost, botWorker) {
+					if !errors.As(err, new(agentNotInstalledError)) || !ctx.placedOnServer(cmd.Context(), opts, workerHost) {
 						return err
 					}
 				}
 			}
 			claimRef := ""
 			if opts.claimPR != "" {
-				if botWorker {
-					// The daemon resolves a number against the worker's repos.
-					claimRef, err = ctx.resolveSessionPRRef(cmd.Context(), opts.claimPR, "")
-				} else {
-					claimRef, err = ctx.resolvePRRef(cmd.Context(), opts.claimPR, project)
-				}
+				claimRef, err = ctx.resolvePRRef(cmd.Context(), opts.claimPR, project)
 				if err != nil {
 					return err
 				}
@@ -378,7 +365,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				RequestedOutput:       opts.output,
 				DisplayName:           name,
 				DisplayNameExplicit:   true,
-				Async:                 !opts.standalone && !botWorker,
+				Async:                 !opts.standalone,
 				WorkerHost:            workerHost,
 			}
 			switch {
@@ -505,11 +492,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 		}
 		return pflag.NormalizedName(name)
 	})
-	f.StringVarP(&opts.project, "project", "p", "", "Project id to spawn the session in (default: AO_PROJECT_ID or the current registered repo)")
-	f.StringArrayVar(&opts.removedRepo, "repo", nil, "Removed: inside a bot's session a worker always gets every one of the bot's repos")
+	f.StringVarP(&opts.project, "project", "p", "", "Project id to spawn the session in; --orchestrator is an alias (default: AO_PROJECT_ID or the current registered repo)")
+	aliasOrchestratorFlag(f)
+	f.StringArrayVar(&opts.removedRepo, "repo", nil, "Removed: a worker gets every one of its project's repos")
 	_ = f.MarkHidden("repo")
 	f.BoolVar(&opts.standalone, "standalone", false, "Spawn a projectless worker in an Orchestrator-managed plain directory (requires --agent)")
-	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: claude-code, codex, aider, opencode, opencode-v2, grok, droid, amp, agy, crush, cursor, qwen, gemini, copilot, goose, auggie, continue, devin, cline, kimi, muse, kiro, kilocode, vibe, pi, kimchi, prime-agent, autohand, omp, fx, unreal-agent, codewhale, mimo-code, deepseek-harness, openhands, command-code, mastra-code, docker-agent, minimax-code, memcode, hermes, stakpak, open-interpreter, tau (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; when the project has none, the daemon selects a default agent)")
+	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: claude-code, codex, aider, opencode, opencode-v2, grok, droid, amp, agy, crush, cursor, qwen, gemini, copilot, goose, auggie, continue, devin, cline, kimi, muse, kiro, kilocode, vibe, pi, kimchi, prime-agent, autohand, omp, fx, unreal-agent, codewhale, mimo-code, deepseek-harness, openhands, command-code, mastra-code, docker-agent, minimax-code, memcode, hermes, stakpak, open-interpreter, tau, perplexity (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; when the project has none, the daemon selects a default agent)")
 	f.StringVar(&opts.kind, "kind", "", "Session role: worker or orchestrator (default: worker)")
 	f.StringVar(&opts.mode, "mode", "", "Initial session interface: chat (structured agent connection) or tui (the agent's native terminal). Omitted uses the daemon default; compatible sessions can switch later.")
 	f.StringVar(&opts.branch, "branch", "", "Branch for git project sessions (default: orchestrator/<session-id>/root; unsupported for standalone or Scratch sessions)")
@@ -536,7 +524,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")
-	f.BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -803,32 +791,7 @@ type rollbackSessionResponse struct {
 }
 
 // errRepoFlagRemoved is the usage error for the removed --repo flag.
-var errRepoFlagRemoved = errors.New("--repo was removed: inside a bot's session a worker always gets a worktree, on its own branch, in every one of the bot's repos (a scratch folder when it has none); run `ao spawn --name <title> --prompt <task>` without --repo")
-
-// botWorkerSpawn reports `ao spawn` inside a bot's session: the worker gets
-// every one of the bot's repos, or a scratch folder when the bot has none.
-// The daemon derives the bot from the calling session. --project and
-// --standalone keep their usual meaning there.
-func botWorkerSpawn(opts spawnOptions) bool {
-	return strings.TrimSpace(os.Getenv(sessionenv.EnvBotID)) != "" &&
-		strings.TrimSpace(os.Getenv("AO_SESSION_ID")) != "" &&
-		!opts.standalone && strings.TrimSpace(opts.project) == ""
-}
-
-// checkBotSpawn refuses flags a bot's worker has no use for: the bot picks
-// its branch, and it starts from an issue only through its prompt.
-func checkBotSpawn(opts *spawnOptions) error {
-	if opts.kind != "" && opts.kind != "worker" {
-		return usageError{fmt.Errorf("a bot's session starts worker sessions only")}
-	}
-	// --claim-pr passes: the daemon claims the PR on the worker's repos, and
-	// refuses it for a scratch worker, which rolls the worker back.
-	if strings.TrimSpace(opts.branch) != "" || strings.TrimSpace(opts.issue) != "" {
-		return usageError{fmt.Errorf("a bot's worker does not support --branch or --issue")}
-	}
-	opts.kind = "worker"
-	return nil
-}
+var errRepoFlagRemoved = errors.New("--repo was removed: a worker gets a worktree, on its own branch, in every one of its project's repos; run `ao spawn --name <title> --prompt <task>` without --repo")
 
 // spawnWorkerHost turns the placement flags into the request's workerHost. A
 // PR claim is made on this Mac, so a claiming spawn stays here unless told
@@ -850,8 +813,8 @@ func spawnWorkerHost(opts spawnOptions) (string, error) {
 // placedOnServer reports whether the daemon would place this spawn on a
 // server, whose own agent the daemon checks, so a failed local agent check
 // does not stop it. Any doubt keeps the failure.
-func (c *commandContext) placedOnServer(ctx context.Context, opts spawnOptions, workerHost string, botWorker bool) bool {
-	if workerHost != "" || botWorker || opts.standalone || opts.project == "" || (opts.kind != "" && opts.kind != "worker") ||
+func (c *commandContext) placedOnServer(ctx context.Context, opts spawnOptions, workerHost string) bool {
+	if workerHost != "" || opts.standalone || opts.project == "" || (opts.kind != "" && opts.kind != "worker") ||
 		opts.output != "" || opts.account != "" || opts.pipeline != "" {
 		return false
 	}

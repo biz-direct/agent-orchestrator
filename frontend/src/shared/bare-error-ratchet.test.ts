@@ -5,8 +5,8 @@ import path from "node:path";
 import ts from "typescript";
 import { expect, it } from "vitest";
 
-// Upstream is at 917; the fork adds 2 in the Prompts page save path.
-const BASELINE = 919;
+// Upstream is at 916; the fork adds 2 in the Prompts page save path.
+const BASELINE = 918;
 
 /** Source files the ratchet counts: app code, not tests or their doubles. */
 function isCountedFile(file: string): boolean {

@@ -16,6 +16,7 @@ import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { CloudSuggestionsSettingRow } from "../cloud-suggestions/CloudSuggestionsSettingRow";
 import { NudgeTipsSettingRow } from "../nudges/Nudges";
+import { CloudSkillsRows } from "./CloudSkillsSettings";
 
 /** A menu value naming one of the org's own compute connections (built-in providers are their own names). */
 const CONNECTION = "connection:";
@@ -74,6 +75,7 @@ function DefaultCloudSandboxSectionInner() {
 		<SettingsSection title={t("settings.cloud")} sectionId="cloudSandbox" grouped>
 			{sandboxChoice ? <DefaultCloudSandboxRowInner /> : null}
 			{forkPolicy.cloudPromotion ? <><CloudSuggestionsSettingRow /><NudgeTipsSettingRow /></> : null}
+			<CloudSkillsRows />
 		</SettingsSection>
 	);
 }

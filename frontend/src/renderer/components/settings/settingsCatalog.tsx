@@ -1,7 +1,6 @@
 import { forkPolicy } from "../../lib/fork-policy";
-import { BrowserApprovalsSection } from "./BrowserApprovalsSection";
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, MousePointerClick, Plug, RefreshCw, ScrollText, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, ScrollText, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
@@ -11,7 +10,9 @@ import { BrowserChromeSection } from "./BrowserChromeSection";
 import { BrowserDownloadsSection } from "./BrowserDownloadsSection";
 import { BrowserPasswordsSection } from "./BrowserPasswordsSection";
 import { BrowserProfilesSection } from "./BrowserProfilesSection";
+import { OtherComputersSection } from "./OtherComputersSection";
 import { CoderSettingsSection } from "./CoderSettingsSection";
+import { DictationSection } from "./DictationSection";
 import { ComputeSettingsSection } from "./ComputeSettingsSection";
 import { ComputerUseSection } from "./ComputerUseSection";
 import { ConnectMobileContent } from "./ConnectMobileContent";
@@ -26,6 +27,7 @@ import { NotificationsSection } from "./NotificationsSection";
 import { ReportProblemContent } from "./ReportProblemContent";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
 import { ServersSection } from "./ServersSection";
+import { PersonalSecretsSection } from "./PersonalSecretsSection";
 import { SettingsSection } from "./SettingsSection";
 import { teamsUnavailable } from "../../hooks/useTeams";
 import { TeamsSection } from "./TeamsSection";
@@ -75,6 +77,8 @@ type CatalogContext = {
 	byoCompute?: boolean;
 	/** The org is on self-serve billing: gates the Upgrade (plans and usage) page. */
 	selfServeBilling: boolean;
+	/** Not signed in to AO Cloud: Upgrade shows the plans to sign in for. */
+	signedOut?: boolean;
 	/**
 	 * Teams: "manage" in a workspace with sharing on, "member" when it is off
 	 * but the person is in teams of other workspaces (to see or leave them),
@@ -85,6 +89,8 @@ type CatalogContext = {
 	notifications?: boolean;
 	/** The person may make API keys in the signed-in org. */
 	apiKeys?: boolean;
+	/** The control plane keeps write-only secrets for Cloud sessions (offering feature secrets). */
+	secrets?: boolean;
 	focusAgentId?: string;
 	hostId?: string;
 	harnessView?: "local" | "cloud";
@@ -142,9 +148,8 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "notifications",
 		icon: Bell,
 		label: (t) => t("settings.notifications"),
-		// Mention alerts: signed in, against a control plane that has mentions
-		// (one from before them has no preferences).
-		visible: ({ cloudEnabled, notifications }) => cloudEnabled && notifications === true,
+		// Always listed: this computer's notifications live here. The mention
+		// switches join them once a control plane with mentions answered.
 		render: (_t, titleHidden) => <NotificationsSection titleHidden={titleHidden} />,
 	},
 	{
@@ -161,10 +166,17 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		render: (_t, titleHidden) => <PromptsSettingsSection titleHidden={titleHidden} />,
 	},
 	{
+		id: "secrets",
+		icon: Lock,
+		label: (t) => t("settings.secrets.title"),
+		visible: ({ cloudEnabled, secrets }) => cloudEnabled && secrets === true,
+		render: (_t, titleHidden) => <PersonalSecretsSection titleHidden={titleHidden} />,
+	},
+	{
 		id: "billing",
 		icon: CreditCard,
 		label: (t) => t("settings.billing.navLabel"),
-		visible: ({ cloudEnabled, selfServeBilling }) => forkPolicy.cloudPromotion && cloudEnabled && selfServeBilling,
+		visible: ({ cloudEnabled, selfServeBilling, signedOut }) => forkPolicy.cloudPromotion && cloudEnabled && (selfServeBilling || signedOut === true),
 		render: (_t, titleHidden, { singlePage }) => <BillingSection titleHidden={titleHidden || Boolean(singlePage)} />,
 	},
 	{
@@ -177,7 +189,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				<BrowserPasswordsSection />
 				<BrowserDownloadsSection />
 				<BrowserChromeSection />
-				<BrowserApprovalsSection />
+				<OtherComputersSection kind="browser" />
 			</>
 		),
 	},
@@ -230,6 +242,12 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				<UseTailscaleSection />
 			</>
 		),
+	},
+	{
+		id: "dictation",
+		icon: Mic,
+		label: (t) => t("settings.dictation"),
+		render: (_t, titleHidden) => <DictationSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "shortcuts",

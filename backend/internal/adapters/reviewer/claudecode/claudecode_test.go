@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -639,4 +641,9 @@ func TestReviewCommandIgnoresARequestedApprovalMode(t *testing.T) {
 	if agent.got.Permissions != ports.PermissionModeDefault {
 		t.Fatalf("reviewer started in %q, want AO's default mode", agent.got.Permissions)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := pinDefaultMode([]string{"claude", "--settings", "{"})
+	errorstest.RequireOriginStack(t, err, "adapters/reviewer/claudecode")
 }
