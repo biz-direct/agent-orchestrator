@@ -1,14 +1,19 @@
 -- +goose Up
+-- Fork copy (decision 8 of sync d850408e59e0): the notifications rebuild keeps
+-- the fork's types and session-less rows, which a fork database already holds.
 -- +goose StatementBegin
 CREATE TABLE notifications_next (
     id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    -- Fork: NULL only for a queued start that failed with no session behind it.
+    session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
     project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
     pr_url TEXT NOT NULL DEFAULT '',
     type TEXT NOT NULL CHECK (type IN (
         'needs_input', 'ready_to_merge', 'pr_merged', 'pr_closed_unmerged',
         'review_completed', 'review_changes_requested', 'orchestrator_message',
-        'turn_finished'
+        'turn_finished',
+        'account_usage_exhausted', 'usage_limit_stopped',
+        'queued_start_started', 'queued_start_failed'
     )),
     title TEXT NOT NULL,
     body TEXT NOT NULL DEFAULT '',
@@ -16,7 +21,8 @@ CREATE TABLE notifications_next (
     created_at TIMESTAMP NOT NULL,
     resolved_at TIMESTAMP,
     dismissed_at TIMESTAMP,
-    source_key TEXT NOT NULL DEFAULT ''
+    source_key TEXT NOT NULL DEFAULT '',
+    CHECK (session_id IS NOT NULL OR type = 'queued_start_failed')
 );
 
 INSERT INTO notifications_next
