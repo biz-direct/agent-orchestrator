@@ -15,11 +15,12 @@ function storage() {
 	return window.localStorage;
 }
 
+// Fork policy: automatic agent updates stay off until turned on in Settings (upstream #11881).
 function initialEnabled(): boolean {
 	try {
-		return storage()?.getItem(harnessAutoUpdateStorageKey) !== "false";
+		return storage()?.getItem(harnessAutoUpdateStorageKey) === "true";
 	} catch {
-		return true;
+		return false;
 	}
 }
 
