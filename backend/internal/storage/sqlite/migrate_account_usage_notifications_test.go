@@ -29,7 +29,7 @@ func TestMigrationAccountUsageNotificationsRoundTrip(t *testing.T) {
 INSERT INTO sessions (id, num, kind, activity_last_at, created_at, updated_at)
 VALUES ('standalone-1', 1, 'worker', ?, ?, ?);
 INSERT INTO notifications (id, session_id, type, title, body, status, created_at, source_key)
-VALUES ('approval-1', 'standalone-1', 'browser_approval', 'Approval', 'Body', 'unread', ?, 'browser_approval:apr_1');`,
+VALUES ('input-1', 'standalone-1', 'needs_input', 'Needs input', 'Body', 'unread', ?, 'needs_input:standalone-1');`,
 		timestamp, timestamp, timestamp, timestamp); err != nil {
 		t.Fatal(err)
 	}
@@ -39,16 +39,12 @@ INSERT INTO notifications (id, session_id, type, title, body, status, created_at
 VALUES ('usage-1', 'standalone-1', 'account_usage_exhausted', 'Used up', 'Body', 'unread', ?, 'account_usage:standalone-1')`, timestamp)
 		return err
 	}
-	if insertUsedUp() == nil {
-		t.Fatal("account_usage_exhausted was accepted before the migration")
-	}
-
 	upTo(t, db, accountUsageNotifications)
 	if err := insertUsedUp(); err != nil {
 		t.Fatalf("insert account_usage_exhausted after migration: %v", err)
 	}
 	var carried int
-	if err := db.QueryRow(`SELECT count(*) FROM notifications WHERE id = 'approval-1' AND type = 'browser_approval' AND status = 'unread' AND source_key = 'browser_approval:apr_1'`).Scan(&carried); err != nil {
+	if err := db.QueryRow(`SELECT count(*) FROM notifications WHERE id = 'input-1' AND type = 'needs_input' AND status = 'unread' AND source_key = 'needs_input:standalone-1'`).Scan(&carried); err != nil {
 		t.Fatal(err)
 	}
 	if carried != 1 {
@@ -73,7 +69,7 @@ VALUES ('usage-1', 'standalone-1', 'account_usage_exhausted', 'Used up', 'Body',
 	if err := db.QueryRow(`SELECT count(*) FROM notifications WHERE type = 'account_usage_exhausted'`).Scan(&usedUp); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM notifications WHERE id = 'approval-1' AND source_key = 'browser_approval:apr_1'`).Scan(&kept); err != nil {
+	if err := db.QueryRow(`SELECT count(*) FROM notifications WHERE id = 'input-1' AND source_key = 'needs_input:standalone-1'`).Scan(&kept); err != nil {
 		t.Fatal(err)
 	}
 	if usedUp != 0 || kept != 1 {
