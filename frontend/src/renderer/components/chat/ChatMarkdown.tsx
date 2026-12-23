@@ -1035,7 +1035,7 @@ export const WorkspaceFileLinkedText = memo(function WorkspaceFileLinkedText({ t
 	for (const link of links) {
 		if (link.start > cursor) content.push(text.slice(cursor, link.start));
 		content.push(
-			<button
+			<Pressable
 				key={`${link.start}:${link.text}`}
 				type="button"
 				onClick={() => {
@@ -1046,7 +1046,7 @@ export const WorkspaceFileLinkedText = memo(function WorkspaceFileLinkedText({ t
 				className="inline text-left text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75"
 			>
 				{link.text}
-			</button>,
+			</Pressable>,
 		);
 		cursor = link.end;
 	}
@@ -1511,7 +1511,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 					<li key={href} className="w-40 min-w-0">
 						<HoverCard>
 							<HoverCardTrigger asChild>
-								<button
+								<Pressable
 									type="button"
 									onClick={() => openSession?.(href)}
 									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface text-left transition-colors hover:bg-interactive-hover"
@@ -1524,7 +1524,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 										<span className="min-w-0 flex-1 truncate text-xs text-foreground">{artifact.name}</span>
 										<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 									</span>
-								</button>
+								</Pressable>
 							</HoverCardTrigger>
 							<ArtifactLinkPreviewCard href={href} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
 						</HoverCard>

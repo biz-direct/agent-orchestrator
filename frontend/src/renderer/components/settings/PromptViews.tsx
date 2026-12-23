@@ -1,4 +1,5 @@
-import { ChevronRight, Copy } from "lucide-react";
+import { Pressable } from "../ui/pressable";
+import { ChevronRight, Copy } from "../app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useBuiltinPrompts, useEffectivePrompt, type PromptRole, type PromptSection } from "../../hooks/usePromptViews";
@@ -48,7 +49,7 @@ export function PromptDisclosure({
 	return (
 		<section className="flex flex-col gap-2" aria-label={title}>
 			<div className="flex items-center justify-between gap-3">
-				<button
+				<Pressable
 					type="button"
 					className="flex min-w-0 items-center gap-1.5 text-left text-sm font-medium text-foreground"
 					aria-expanded={open}
@@ -60,7 +61,7 @@ export function PromptDisclosure({
 					<ChevronRight className={cn("size-icon-sm shrink-0 transition-transform", open && "rotate-90")} aria-hidden="true" />
 					<span className="truncate">{title}</span>
 					{hint}
-				</button>
+				</Pressable>
 				{open ? actions : null}
 			</div>
 			{open ? children : null}

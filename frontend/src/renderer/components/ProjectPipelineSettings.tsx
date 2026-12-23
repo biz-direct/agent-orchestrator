@@ -1,7 +1,8 @@
+import { Pressable } from "./ui/pressable";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ProjectSettingsSection } from "@aoagents/product-ui";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown } from "./app-icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
@@ -178,7 +179,7 @@ export function ProjectPipelineSettings({ projectId, hostId }: { projectId: stri
 			) : null}
 			{problems.length > 0 ? (
 				<div className="py-2">
-					<button
+					<Pressable
 						type="button"
 						className="inline-flex items-center gap-1 text-sm text-settings-muted transition-colors hover:text-settings-label focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
 						aria-expanded={showProblems}
@@ -186,7 +187,7 @@ export function ProjectPipelineSettings({ projectId, hostId }: { projectId: stri
 					>
 						{t("settings.project.pipeline.problems", { count: problems.length })}
 						<ChevronDown className={cn("size-icon-sm transition-transform", showProblems && "rotate-180")} aria-hidden="true" />
-					</button>
+					</Pressable>
 					{showProblems ? (
 						<ul className="mt-2 flex flex-col gap-1.5 text-sm">
 							{problems.map((problem, index) => (

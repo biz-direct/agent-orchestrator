@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "./app-icons";
 import { useTranslation } from "react-i18next";
 import { fetchOrchestratorRulesFile, orchestratorRulesFileQueryKey } from "../hooks/useOrchestratorRulesFile";
 import { agentRulesFileQueryKey, fetchAgentRulesFile, invalidatePromptViews, type PromptRole } from "../hooks/usePromptViews";
