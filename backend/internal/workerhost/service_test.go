@@ -781,6 +781,7 @@ func (p fakeProjects) WorkerHostProject(_ context.Context, id string) (LocalProj
 
 // fakeRules are this computer's global worker rules.
 type fakeRules struct {
+	mu      sync.Mutex
 	rules   string
 	enabled bool
 	idle    int
@@ -788,7 +789,15 @@ type fakeRules struct {
 }
 
 func (r *fakeRules) Get(context.Context) (settingssvc.Snapshot, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return settingssvc.Snapshot{GlobalWorkerRules: r.rules, AutoPark: r.enabled, AutoParkIdleMinutes: r.idle, AccountHandoff: r.handoff}, nil
+}
+
+func (r *fakeRules) setHandoff(on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.handoff = on
 }
 
 type fakeOrchestrators struct {
@@ -1900,5 +1909,104 @@ func TestServersTakeTheHandoffSettingAtTheirCheckAndWhenItChanges(t *testing.T) 
 	host.set(func(h *fakeHost) { h.pushFails = false })
 	if view, _ = svc.Check(ctx, "vm"); view.AccountHandoff != HandoffFollows || !slices.Equal(pushed(), []bool{true, false, true}) {
 		t.Fatalf("next check: %q, pushed %v; want it sent then", view.AccountHandoff, pushed())
+	}
+}
+
+// A setting changed while a spawn is open can reach the server before the new
+// worker exists; once the spawn returns, the server is sent the current
+// setting again, also when the spawn's outcome is unknown.
+func TestASettingChangedDuringASpawnIsSentAgainAfterIt(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		lost bool
+	}{
+		{name: "spawn returns"},
+		{name: "outcome unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, host, _, _ := pairedWithClone(t)
+			arrived, hold := make(chan struct{}), make(chan struct{})
+			host.set(func(h *fakeHost) { h.limitRecovery, h.spawnArrived, h.spawnHold = true, arrived, hold })
+			rules := &fakeRules{handoff: true}
+			svc.workerRules = rules
+			ctx := context.Background()
+			if _, err := svc.Check(ctx, "vm"); err != nil {
+				t.Fatal(err)
+			}
+			spawnCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := svc.SpawnRemoteSession(spawnCtx, SpawnInput{Host: "vm", LocalProjectID: "app"})
+				done <- err
+			}()
+			<-arrived
+			rules.setHandoff(false)
+			svc.PushAccountHandoff(ctx)
+			if tc.lost {
+				cancel()
+				if err := <-done; err == nil {
+					t.Fatal("a spawn whose reply was lost returned no error")
+				}
+				close(hold)
+			} else {
+				close(hold)
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+			}
+			host.mu.Lock()
+			defer host.mu.Unlock()
+			if got := host.pushed; !slices.Equal(got, []bool{true, false, false}) {
+				t.Fatalf("pushed %v, want the off sent again after the spawn", got)
+			}
+		})
+	}
+}
+
+// A server removed and paired again is sent the setting at its next check,
+// with no state left from before.
+func TestARePairedServerIsSentTheSettingAgain(t *testing.T) {
+	svc, host, _, url, _ := newTestService(t, "https://github.com/acme/app.git")
+	host.set(func(h *fakeHost) { h.limitRecovery = true })
+	svc.workerRules = &fakeRules{handoff: true}
+	ctx := context.Background()
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Remove(ctx, "vm", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := svc.handoffs.get("vm"); ok {
+		t.Fatal("a removed server kept its handoff state")
+	}
+	if _, err := svc.Pair(ctx, PairInput{Name: "vm", URL: url, Password: testPassword}); err != nil {
+		t.Fatal(err)
+	}
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if !slices.Equal(host.pushed, []bool{true, true}) {
+		t.Fatalf("pushed %v, want it sent again after pairing", host.pushed)
+	}
+}
+
+// Sends to one server are held in order by its own lock, so a server that
+// stalls a send does not hold up another's.
+func TestEachServerHasItsOwnHandoffSendLock(t *testing.T) {
+	var h handoffSyncs
+	stalled := h.sendLock("vm")
+	stalled.Lock()
+	defer stalled.Unlock()
+	if h.sendLock("vm") != stalled {
+		t.Fatal("one server got two send locks")
+	}
+	other := h.sendLock("box")
+	if !other.TryLock() {
+		t.Fatal("a stalled server held up another server's send")
+	}
+	other.Unlock()
+	h.forget("vm")
+	if h.sendLock("vm") != stalled {
+		t.Fatal("forgetting a server dropped the lock an in-flight send holds")
 	}
 }

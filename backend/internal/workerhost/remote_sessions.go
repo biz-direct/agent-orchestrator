@@ -489,6 +489,7 @@ func (s *Service) RestoreRemoteSession(ctx context.Context, sessionID string, in
 	if err != nil {
 		return RemoteSession{}, "", err
 	}
+	defer s.settleAccountHandoff(ctx, c, host.Name, headers)
 	body := map[string]any{}
 	if in.AccountUsage != domain.AccountUsageGuard {
 		body["allowExhaustedAccount"] = true
@@ -653,6 +654,7 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 	if err != nil {
 		return RemoteSession{}, true, err
 	}
+	defer s.settleAccountHandoff(ctx, c, host.Name, headers)
 	clientRequestID := in.ClientRequestID
 	if clientRequestID == "" {
 		clientRequestID = uuid.NewString()

@@ -45,7 +45,7 @@ func (c *HostAccountHandoffController) set(w http.ResponseWriter, r *http.Reques
 		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "not_implemented", "NOT_IMPLEMENTED", "This host cannot store a controller's handoff setting", nil)
 		return
 	}
-	if !requestscope.IsLAN(r.Context()) || requestscope.CredentialFrom(r.Context()).Kind != requestscope.CredentialAccount {
+	if c.MessageRelay == nil || !requestscope.IsLAN(r.Context()) || requestscope.CredentialFrom(r.Context()).Kind != requestscope.CredentialAccount {
 		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "WORKER_HOST_CONTROLLER_REQUIRED", "Only the paired worker-host controller can set the handoff setting of the workers it placed", nil)
 		return
 	}
@@ -55,7 +55,16 @@ func (c *HostAccountHandoffController) set(w http.ResponseWriter, r *http.Reques
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "A JSON body with enabled is required", nil)
 		return
 	}
-	n, err := c.Store.SetControllerAccountHandoff(r.Context(), placingControllerAccount(r, c.MessageRelay), *in.Enabled)
+	owner, err := controllerAccount(r, c.MessageRelay)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if owner == "" {
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "WORKER_CONTROLLER_REQUIRED", "The paired controller credential is required", nil)
+		return
+	}
+	n, err := c.Store.SetControllerAccountHandoff(r.Context(), owner, *in.Enabled)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

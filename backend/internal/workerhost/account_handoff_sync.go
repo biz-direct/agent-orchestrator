@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"sync"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const accountHandoffPath = "/api/v1/remote-host/account-handoff"
@@ -24,11 +26,26 @@ const (
 // handoff setting. It is kept in memory: after a restart every host is sent
 // the setting at its first check.
 type handoffSyncs struct {
-	// sending holds each send with the read of the setting it sends, so two
-	// quick changes never reach a host in the wrong order.
-	sending sync.Mutex
-	mu      sync.Mutex
-	hosts   map[string]handoffSync
+	mu    sync.Mutex
+	hosts map[string]handoffSync
+	// sending holds, per host, each send with the read of the setting it
+	// sends, so two quick changes never reach a host in the wrong order and a
+	// stalled host does not hold up the others.
+	sending map[string]*sync.Mutex
+}
+
+func (h *handoffSyncs) sendLock(name string) *sync.Mutex {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sending == nil {
+		h.sending = map[string]*sync.Mutex{}
+	}
+	lock, ok := h.sending[name]
+	if !ok {
+		lock = &sync.Mutex{}
+		h.sending[name] = lock
+	}
+	return lock
 }
 
 type handoffSync struct {
@@ -41,6 +58,14 @@ func (h *handoffSyncs) get(name string) (handoffSync, bool) {
 	defer h.mu.Unlock()
 	state, ok := h.hosts[name]
 	return state, ok
+}
+
+// forget drops what this computer knows of a host's copy, after the host is
+// removed or paired again, so it is sent the setting at its next check.
+func (h *handoffSyncs) forget(name string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.hosts, name)
 }
 
 func (h *handoffSyncs) set(name string, state handoffSync) {
@@ -74,8 +99,9 @@ func (s *Service) syncAccountHandoff(ctx context.Context, c *client, name string
 		s.handoffs.set(name, handoffSync{})
 		return
 	}
-	s.handoffs.sending.Lock()
-	defer s.handoffs.sending.Unlock()
+	lock := s.handoffs.sendLock(name)
+	lock.Lock()
+	defer lock.Unlock()
 	on, known := s.accountHandoffSetting(ctx)
 	if !known {
 		return
@@ -91,6 +117,24 @@ func (s *Service) syncAccountHandoff(ctx context.Context, c *client, name string
 		state.sent = &on
 	}
 	s.handoffs.set(name, state)
+}
+
+// settleAccountHandoff runs after a spawn or restore that sent the handoff
+// setting in its headers, whatever its outcome. A setting that changed
+// meanwhile may have reached the host before the new worker existed, so the
+// host is sent the current one again.
+func (s *Service) settleAccountHandoff(ctx context.Context, c *client, name string, headers map[string]string) {
+	sent, ok := headers[domain.WorkerAccountHandoffHeader]
+	if !ok {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	on, known := s.accountHandoffSetting(ctx)
+	if !known || handoffHeader(on) == sent {
+		return
+	}
+	s.handoffs.forget(name)
+	s.syncAccountHandoff(ctx, c, name, true)
 }
 
 // PushAccountHandoff sends this computer's handoff setting to every host that

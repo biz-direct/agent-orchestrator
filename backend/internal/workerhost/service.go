@@ -407,6 +407,7 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 	if err := s.credentials.put(name, issued.Token); err != nil {
 		return HostView{}, err
 	}
+	s.handoffs.forget(name)
 	host := existing
 	if exists {
 		if err := s.registry.UpdateWorkerHostAddress(ctx, name, base); err != nil {
