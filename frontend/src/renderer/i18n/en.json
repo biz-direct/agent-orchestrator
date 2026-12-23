@@ -7864,5 +7864,8 @@
 	"queuedStart.dismiss": "Dismiss",
 	"queuedStart.ended.cancelled": "Cancelled: {{reason}}",
 	"queuedStart.ended.notStarted": "Not started: {{reason}}",
-	"queuedStart.delayed": "Waiting longer: {{reason}}"
+	"queuedStart.delayed": "Waiting longer: {{reason}}",
+	"queuedStart.onServer": "On {{server}}",
+	"queuedStart.onAnyServer": "On a server",
+	"queuedStart.wakeNote": "If this computer is asleep then, it starts when it wakes."
 }

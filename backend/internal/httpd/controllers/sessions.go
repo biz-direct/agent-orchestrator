@@ -455,6 +455,29 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	if c.answerQueuedRequest(w, r, domain.QueuedStartSpawn, in.ClientRequestID, queuedHash) {
 		return
 	}
+	asked := in
+	// A start on a server whose accounts are all used up may wait there for
+	// the first reset, as one here does; one a controller placed may not.
+	queueOnServer := func(server string, named bool) func(error) bool {
+		if c.QueuedStarts == nil || controllerPlaced(r) || asked.Kind != domain.KindWorker || strings.TrimSpace(asked.AccountID) != "" {
+			return nil
+		}
+		return func(err error) bool {
+			if !asked.QueueUntilReset {
+				return c.offerQueue(w, r, err)
+			}
+			return c.queueRefusedStart(w, r, err, queuedRequest{
+				kind: domain.QueuedStartSpawn, project: asked.ProjectID, clientRequestID: asked.ClientRequestID, hash: queuedHash, parent: asked.ParentSessionID,
+				issue: asked.IssueID, tracker: asked.TrackerProvider, displayName: strings.TrimSpace(asked.DisplayName), category: asked.Category, brief: asked.Prompt,
+				kindOK: asked.Kind == domain.KindWorker && strings.TrimSpace(asked.AccountID) == "", server: server, serverNamed: named,
+				encode: func(files []AttachmentInput) ([]byte, error) {
+					keep := asked
+					keep.ClientRequestID, keep.QueueUntilReset, keep.Attachments, keep.Async = "", false, files, false
+					return json.Marshal(keep)
+				},
+			})
+		}
+	}
 	var placement *SpawnPlacement
 	if c.Placement != nil {
 		placed, err := c.Placement.Place(r.Context(), workerhost.PlacementInput{
@@ -467,12 +490,12 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		}
 		placement, in.WorkerHost = spawnPlacement(placed), placed.Host
 		if len(placed.Pool) > 0 {
-			c.spawnRemote(w, r, in, "", placed.Pool, placement)
+			c.spawnRemote(w, r, in, "", placed.Pool, placement, queueOnServer(workerhost.RunsOnPool, false))
 			return
 		}
 	}
 	if host := remoteSpawnHost(in); host != "" {
-		c.spawnRemote(w, r, in, host, nil, placement)
+		c.spawnRemote(w, r, in, host, nil, placement, queueOnServer(host, namesServer(asked.WorkerHost)))
 		return
 	}
 	in.Pipeline = withoutPipelines(c.Pipelines, in.Pipeline)
@@ -3079,6 +3102,27 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 	if c.answerQueuedRequest(w, r, domain.QueuedStartDelegate, in.ClientRequestID, queuedHash) {
 		return
 	}
+	askedTask := in
+	queueTaskOnServer := func(server string, named bool) func(error) bool {
+		if c.QueuedStarts == nil || controllerPlaced(r) || strings.TrimSpace(askedTask.AccountID) != "" {
+			return nil
+		}
+		return func(err error) bool {
+			if !askedTask.QueueUntilReset {
+				return c.offerQueue(w, r, err)
+			}
+			return c.queueRefusedStart(w, r, err, queuedRequest{
+				kind: domain.QueuedStartDelegate, project: askedTask.ProjectID, clientRequestID: askedTask.ClientRequestID, hash: queuedHash,
+				displayName: delegatedTaskName(askedTask.Brief), category: askedTask.Category, brief: askedTask.Brief,
+				kindOK: strings.TrimSpace(askedTask.AccountID) == "", server: server, serverNamed: named,
+				encode: func(files []AttachmentInput) ([]byte, error) {
+					keep := askedTask
+					keep.ClientRequestID, keep.QueueUntilReset, keep.Attachments, keep.TaskPreparation = "", false, files, ""
+					return json.Marshal(keep)
+				},
+			})
+		}
+	}
 	in.Pipeline = withoutPipelines(c.Pipelines, in.Pipeline)
 	if in.Pipeline != nil {
 		if c.Pipelines == nil {
@@ -3108,12 +3152,12 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		}
 		placement, remoteHost = spawnPlacement(placed), placed.Host
 		if len(placed.Pool) > 0 {
-			c.delegateRemote(w, r, in, "", placed.Pool, placement)
+			c.delegateRemote(w, r, in, "", placed.Pool, placement, queueTaskOnServer(workerhost.RunsOnPool, false))
 			return
 		}
 	}
 	if remoteHost != "" && remoteHost != LocalWorkerHost {
-		c.delegateRemote(w, r, in, remoteHost, nil, placement)
+		c.delegateRemote(w, r, in, remoteHost, nil, placement, queueTaskOnServer(remoteHost, namesServer(askedTask.WorkerHost)))
 		return
 	}
 	in.WorkerHost = ""

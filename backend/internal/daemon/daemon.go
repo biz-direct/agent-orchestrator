@@ -1628,6 +1628,10 @@ func Run(buildVersion string) (retErr error) {
 	workerHosts := startWorkerHosts(ctx, cfg.DataDir, store, store.ListAgentAccounts, hostIdentity.HostID, cfg.Telemetry.AppVersion, projectSvc, sessionSvc, settingsSvc, cfg.TerminateOnPRMerge, cfg.UnpackagedBuild,
 		cfg.WorkerHostLiveDialTimeout, cfg.WorkerHostLiveResponseTimeout, log)
 	if workerHosts != nil {
+		if queuedStarts != nil {
+			// A start sent to a server that is removed or paired again never moves.
+			workerHosts.SetHostResetHook(queuedStarts.HostReset)
+		}
 		pushHandoff := func() {
 			go func() {
 				defer sentryobs.RecoverBackground()
@@ -1641,21 +1645,22 @@ func Run(buildVersion string) (retErr error) {
 	hostUpdater.SetLiveSessions(liveSessionIDs(sessionSvc))
 	hostParker, _ := wiredSessMgr.(controllers.HostCapacityParker)
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
-		SessionForks:     sessionForkSvc,
-		Awake:            awakeSvc,
-		Projects:         projectSvc,
-		RoutingLogReader: store,
-		RoutingLogSink:   routingLog,
-		Pipelines:        pipelinessvc.New(store),
-		Crews:            crewRoleService(crewssvc.New(store), store, sessMgr),
-		PipelineRuns:     pipelineRunSvc,
-		IssueChains:      issueChains,
-		QueuedStarts:     queuedStarts,
-		ArtifactVersions: lcStack.ArtifactVersions,
-		HostID:           hostIdentity.HostID,
-		Endpoints:        bs,
-		HostUpdate:       hostUpdater,
-		HostCapacity:     controllers.HostCapacityController{Parker: hostParker, RSS: memoryReader.WorkerRSS},
+		SessionForks:       sessionForkSvc,
+		Awake:              awakeSvc,
+		Projects:           projectSvc,
+		RoutingLogReader:   store,
+		RoutingLogSink:     routingLog,
+		Pipelines:          pipelinessvc.New(store),
+		Crews:              crewRoleService(crewssvc.New(store), store, sessMgr),
+		PipelineRuns:       pipelineRunSvc,
+		IssueChains:        issueChains,
+		QueuedStarts:       queuedStarts,
+		ArtifactVersions:   lcStack.ArtifactVersions,
+		HostID:             hostIdentity.HostID,
+		Endpoints:          bs,
+		HostUpdate:         hostUpdater,
+		HostCapacity:       controllers.HostCapacityController{Parker: hostParker, RSS: memoryReader.WorkerRSS},
+		HostClientRequests: clientRequestStore{Store: store, settings: settingsSvc},
 		HostAccountHandoff: controllers.HostAccountHandoffController{Store: store, Changed: func() {
 			handoffPolicy.Invalidate()
 			select {

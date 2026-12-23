@@ -7884,5 +7884,8 @@
 	"queuedStart.dismiss": "닫기",
 	"queuedStart.ended.cancelled": "취소됨: {{reason}}",
 	"queuedStart.ended.notStarted": "시작되지 않음: {{reason}}",
-	"queuedStart.delayed": "대기가 길어지는 중: {{reason}}"
+	"queuedStart.delayed": "대기가 길어지는 중: {{reason}}",
+	"queuedStart.onServer": "{{server}}에서",
+	"queuedStart.onAnyServer": "서버에서",
+	"queuedStart.wakeNote": "그때 이 컴퓨터가 잠자기 상태이면 깨어날 때 시작합니다."
 }

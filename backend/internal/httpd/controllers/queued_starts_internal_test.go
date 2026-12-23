@@ -292,7 +292,7 @@ func TestDelegateToAServerChecksTheApprovalMode(t *testing.T) {
 		c := &SessionsController{Svc: &spawnCapture{}, Remote: remote}
 		w := httptest.NewRecorder()
 		c.delegateRemote(w, httptest.NewRequest(http.MethodPost, "/api/v1/orchestrators/delegate", nil),
-			DelegateTaskRequest{ProjectID: "proj", Brief: "x", ApprovalMode: tc.mode}, "host-a", nil, nil)
+			DelegateTaskRequest{ProjectID: "proj", Brief: "x", ApprovalMode: tc.mode}, "host-a", nil, nil, nil)
 		if tc.refused {
 			if w.Code != http.StatusForbidden || len(remote.spawned) != 0 {
 				t.Fatalf("%s: %d %s, spawned %d", tc.mode, w.Code, w.Body, len(remote.spawned))

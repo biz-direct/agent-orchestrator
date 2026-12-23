@@ -3845,6 +3845,9 @@ type IdentityResponse struct {
 	// FORK: WorkerHostLimitRecovery is set when workers a controller places
 	// follow that controller's usage-limit account handoff setting.
 	WorkerHostLimitRecovery int `json:"workerHostLimitRecovery,omitempty" description:"1 when workers placed by a controller follow its usage-limit account handoff setting, sent on placement and restore; absent on older hosts."`
+	// FORK: WorkerHostRequestLookup is set when the host answers whether a
+	// session request id made a session, without making one.
+	WorkerHostRequestLookup int `json:"workerHostRequestLookup,omitempty" description:"1 when the host answers GET /api/v1/remote-host/client-requests/{clientRequestId}; absent on older hosts."`
 }
 
 // RemoteHostUpdateResponse is the body of GET and POST /api/v1/remote-host/update.

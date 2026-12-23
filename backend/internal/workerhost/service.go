@@ -128,6 +128,8 @@ type Service struct {
 	rotation poolRotation
 	// requests keeps the server a pool spawn's request id went to.
 	requests poolRequests
+	// onHostReset is told a server was paired again or removed.
+	onHostReset func(ctx context.Context, host string, removed bool)
 
 	mirrorOnce sync.Once
 	mirror     *mirror
@@ -329,6 +331,9 @@ type identityResponse struct {
 	// WorkerHostLimitRecovery is absent (0) on a host that applies only its
 	// own handoff setting; see LimitRecoveryCapability.
 	WorkerHostLimitRecovery int `json:"workerHostLimitRecovery"`
+	// WorkerHostRequestLookup is absent (0) on a host that cannot say whether
+	// a session request id made a session; see RequestLookupCapability.
+	WorkerHostRequestLookup int `json:"workerHostRequestLookup"`
 }
 
 // Pair verifies the host, exchanges the connection password for a scoped
@@ -408,6 +413,7 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 		return HostView{}, err
 	}
 	s.handoffs.forget(name)
+	s.hostReset(ctx, name, false)
 	host := existing
 	if exists {
 		if err := s.registry.UpdateWorkerHostAddress(ctx, name, base); err != nil {

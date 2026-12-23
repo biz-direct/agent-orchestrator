@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"context"
 	"log/slog"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
@@ -22,4 +24,21 @@ func openStore(cfg config.Config, log *slog.Logger) (*sqlite.Store, error) {
 		return nil, errors.Errorf("open store: %w", err)
 	}
 	return store, nil
+}
+
+// clientRequestStore answers a placing controller's lookup of a session
+// request id, with this daemon's session retention.
+type clientRequestStore struct {
+	*sqlite.Store
+	settings interface {
+		Get(ctx context.Context) (settingssvc.Snapshot, error)
+	}
+}
+
+func (c clientRequestStore) SessionRetentionDays(ctx context.Context) (int, error) {
+	snapshot, err := c.settings.Get(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return snapshot.SessionRetentionDays, nil
 }

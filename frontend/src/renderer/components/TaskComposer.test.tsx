@@ -506,6 +506,26 @@ describe("TaskComposer", () => {
 			expect(await screen.findByRole("status")).toHaveTextContent("Task queued. Starts when an account has room.");
 		});
 
+		it("offers to wait for a server whose accounts are all used up, and not for one with an account left", async () => {
+			let delegates = 0;
+			h.post.mockImplementation(async (path: string) => {
+				if (path !== "/api/v1/orchestrators/delegate") return { data: {} };
+				delegates += 1;
+				return delegates === 1
+					? { error: { code: "AGENT_ACCOUNT_USAGE_EXHAUSTED", message: "Every codex account on server host-a is used up", details: { allExhausted: true, queueable: true } } }
+					: { error: { code: "AGENT_ACCOUNT_USAGE_EXHAUSTED", message: "This account is used up", details: { allExhausted: false } } };
+			});
+			render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+			await waitForTaskReady();
+			fireEvent.change(task(), { target: { value: "Fix it" } });
+			fireEvent.click(startTask());
+			expect(await screen.findByRole("button", { name: "Start when an account has room" })).toBeInTheDocument();
+			fireEvent.change(task(), { target: { value: "Fix it again" } });
+			fireEvent.click(startTask());
+			expect(await screen.findByText("This account is used up")).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: /^Start (at|when)/ })).not.toBeInTheDocument();
+		});
+
 		it("offers no queueing for a refusal that waiting would not fix", async () => {
 			h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
 				? { error: { code: "ROUTING_MANUAL_CHOICE_REQUIRED", message: "No choice fits", details: { queueable: false } } }

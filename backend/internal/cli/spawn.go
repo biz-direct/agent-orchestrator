@@ -224,8 +224,8 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if opts.review && opts.claimPR == "" {
 				return usageError{fmt.Errorf("--review requires --claim-pr")}
 			}
-			if opts.queueUntilReset && (remote || opts.standalone || opts.kind == "orchestrator" || opts.claimPR != "" || strings.TrimSpace(opts.account) != "") {
-				return usageError{fmt.Errorf("--queue-until-reset waits for a Smart Routing choice of a local project worker; it cannot be combined with --worker-host, --standalone, --kind orchestrator, --claim-pr or --account")}
+			if opts.queueUntilReset && (opts.standalone || opts.kind == "orchestrator" || opts.claimPR != "" || strings.TrimSpace(opts.account) != "") {
+				return usageError{fmt.Errorf("--queue-until-reset waits for an account with room for a project worker; it cannot be combined with --standalone, --kind orchestrator, --claim-pr or --account")}
 			}
 			name := strings.TrimSpace(opts.name)
 			if name == "" {
@@ -518,7 +518,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.model, "model", "", "Agent model override for this session only (e.g. sonnet, gpt-5.6-sol); overrides project/role config without changing it")
 	f.StringVar(&opts.output, "output", "", "Deliverable for the session: artifact asks the agent to write a file in its artifact directory instead of opening a PR (default: ordinary task)")
 	f.StringVar(&opts.account, "account", "", "Claude Code, Codex or Antigravity (agy) account id to start on, from ao account ls; empty uses the agent's default account. With --worker-host, one of the server's accounts by id, name or email (ao worker-host account ls); empty picks the server account with the most usage left")
-	f.BoolVar(&opts.queueUntilReset, "queue-until-reset", false, "When Smart Routing refuses the start because every eligible account is used up, queue it to start by itself once one has room (see ao queue ls); never used otherwise")
+	f.BoolVar(&opts.queueUntilReset, "queue-until-reset", false, "When every eligible account is used up, here or on the server it starts on, queue the start to begin by itself once one has room (see ao queue ls); never used otherwise")
 	f.BoolVar(&opts.allowExhausted, "allow-exhausted-account", false, "Start even when the account has no usage left in a window that applies to the model (refused otherwise with AGENT_ACCOUNT_USAGE_EXHAUSTED, which names the reset time and accounts with usage)")
 	f.StringVar(&opts.effort, "effort", "", "Reasoning effort override for this session only (e.g. low, medium, high); empty defers to the agent/model default")
 	f.StringVar(&opts.permission, "permission", "", "Permission mode for this session only: default, accept-edits, auto, or bypass-permissions; a same-project parent cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none")

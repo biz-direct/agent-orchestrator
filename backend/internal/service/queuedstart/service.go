@@ -56,6 +56,32 @@ type Starter interface {
 	RecordPipeline(ctx context.Context, q domain.QueuedStart, request []byte, session domain.SessionID) error
 }
 
+// ServerStarter makes and checks the starts that wait for a server: the HTTP
+// controllers implement it beside Starter.
+type ServerStarter interface {
+	// StartOnServer makes q's start on its server. record is given the
+	// server and exact request just before it is sent, and unsent is told a
+	// pool server proved it made no worker; an error from either stops the
+	// send. A failure is a *rules.ServerAttemptError.
+	StartOnServer(ctx context.Context, q domain.QueuedStart, request []byte, record func(host, hostID string, body []byte) error, unsent func() error) (domain.SessionID, error)
+	// ResendOnServer sends q.SentTo's request to its server again.
+	ResendOnServer(ctx context.Context, q domain.QueuedStart, request []byte) (domain.SessionID, error)
+	// LookupOnServer asks q.SentTo's server whether its request made a
+	// worker, without making one.
+	LookupOnServer(ctx context.Context, q domain.QueuedStart) (ServerLookup, error)
+}
+
+// ServerLookup is what a server said about a sent request.
+type ServerLookup struct {
+	// Supported is false for a server that cannot be asked.
+	Supported bool
+	Exists    bool
+	Committed bool
+	// Session is set when the worker is this computer's to follow.
+	Session       domain.SessionID
+	RetentionDays int
+}
+
 // Checker reads what a start checks just before it is made.
 type Checker interface {
 	QueuedStartFacts(ctx context.Context, q domain.QueuedStart) (rules.Facts, error)
@@ -158,8 +184,12 @@ func (s *Service) signal() {
 // QueueInput is a start to keep waiting.
 type QueueInput struct {
 	// Start carries the request's facts: project, kind, client request id,
-	// parent, issue, name, category and the uploads it names.
+	// parent, issue, name, category, server and the uploads it names.
 	Start domain.QueuedStart
+	// ServerUsedUp is a start every account on its server refused, with
+	// ResetsAt the earliest reset the server named.
+	ServerUsedUp bool
+	ResetsAt     *time.Time
 	// Request is the start to replay. It holds no credential: the
 	// controllers store the request body, which carries none.
 	Request []byte
@@ -171,7 +201,7 @@ type QueueInput struct {
 // Asking again under the same client request id returns the same queued
 // start.
 func (s *Service) Queue(ctx context.Context, in QueueInput) (domain.QueuedStart, error) {
-	if !in.Decision.AllUsedUp() {
+	if !in.Decision.AllUsedUp() && !in.ServerUsedUp {
 		return domain.QueuedStart{}, apierr.Conflict("QUEUED_START_NOT_USED_UP", "Only a start refused because every eligible account is used up can wait for one to have room.", nil)
 	}
 	if existing, found, err := s.ForClientRequest(ctx, in.Start.ClientRequestID, in.Start.ClientRequestHash); err != nil || found {
@@ -183,7 +213,11 @@ func (s *Service) Queue(ctx context.Context, in QueueInput) (domain.QueuedStart,
 	}
 	q := in.Start
 	q.ID, q.Files = id, len(q.Uploads) > 0
-	q = rules.New(q, in.Decision.EarliestResetAt, s.cfg.Clock())
+	resetsAt := in.Decision.EarliestResetAt
+	if in.ServerUsedUp {
+		resetsAt = in.ResetsAt
+	}
+	q = rules.New(q, resetsAt, s.cfg.Clock())
 	if q.Files {
 		if s.cfg.Files == nil {
 			return domain.QueuedStart{}, apierr.Conflict("QUEUED_START_FILES_UNSUPPORTED", "Files cannot be kept for a start that waits here. Start the task without them, or choose an account.", nil)
@@ -315,10 +349,67 @@ func (s *Service) Cancel(ctx context.Context, id string) (domain.QueuedStart, er
 		if ok {
 			s.release(ended)
 			ended.Revision = q.Revision + 1
+			if ended.SentTo != nil {
+				// Re-sending stopped; the server says whether it already made it.
+				return s.cancelSent(ctx, ended), nil
+			}
 			return ended, nil
 		}
 	}
 	return domain.QueuedStart{}, apierr.Conflict("QUEUED_START_BUSY", "This queued start changed while it was cancelled; try again.", nil)
+}
+
+// cancelSent asks the server a cancelled start was sent to whether it made
+// the worker: one that exists is adopted and said to have started already;
+// one the server cannot rule out is said to maybe run there.
+func (s *Service) cancelSent(ctx context.Context, q domain.QueuedStart) domain.QueuedStart {
+	host := q.SentTo.Host
+	outcome := q
+	server, _ := s.currentStarter().(ServerStarter)
+	var lookup ServerLookup
+	var err error
+	if server != nil {
+		lookup, err = server.LookupOnServer(ctx, q)
+	}
+	switch {
+	case server != nil && err == nil && lookup.Supported && lookup.Exists && lookup.Session != "":
+		outcome = rules.Started(q, lookup.Session, s.cfg.Clock())
+		outcome.Reason = "it had already started on server " + host + " before it was cancelled"
+	case server != nil && err == nil && lookup.Supported && !lookup.Exists && !rules.ResendClosed(q, rules.ResendWindow(lookup.RetentionDays, true), s.cfg.Clock()):
+		return q
+	default:
+		outcome.Reason = "cancelled, but " + rules.MayBeRunning(host) + ": the server could not say whether it started"
+	}
+	if ok, uerr := s.cfg.Store.UpdateQueuedStart(ctx, outcome, q.Revision); uerr != nil || !ok {
+		s.cfg.Logger.Warn("queued start: record what a cancelled start's server said", "id", q.ID, "err", uerr)
+		return q
+	}
+	outcome.Revision = q.Revision + 1
+	if outcome.State == domain.QueuedStartStarted {
+		s.notify(ctx, Outcome{Start: outcome, Session: domain.SessionRecord{ID: lookup.Session}})
+	}
+	return outcome
+}
+
+// HostReset ends the starts sent to a server that was removed or paired
+// again, and, when it was removed, the ones a person named it for: they never
+// move to another server.
+func (s *Service) HostReset(ctx context.Context, host string, removed bool) {
+	active, err := s.cfg.Store.ListActiveQueuedStarts(ctx)
+	if err != nil {
+		s.cfg.Logger.Warn("queued start: list starts for a reset server", "host", host, "err", err)
+		return
+	}
+	for _, q := range active {
+		sent := q.SentTo != nil && q.SentTo.Host == host
+		namedAndRemoved := removed && q.ServerNamed && q.Server == host
+		if !sent && !namedAndRemoved {
+			continue
+		}
+		if err := s.end(ctx, q, domain.QueuedStartFailed, rules.HostGoneReason(q, host, removed)); err != nil {
+			s.cfg.Logger.Warn("queued start: end a start of a reset server", "id", q.ID, "host", host, "err", err)
+		}
+	}
 }
 
 // Dismiss hides a queued start that ended.
@@ -396,7 +487,7 @@ func (s *Service) step(ctx context.Context, starter Starter, q domain.QueuedStar
 	case q.State == domain.QueuedStartStarting:
 		return s.settle(ctx, starter, q)
 	case rules.Expired(q, now):
-		return s.end(ctx, q, domain.QueuedStartExpired, "no eligible account had room within 8 days")
+		return s.end(ctx, q, domain.QueuedStartExpired, rules.ExpiredReason(q))
 	case !rules.Due(q, now):
 		return nil
 	}
@@ -420,6 +511,9 @@ func (s *Service) step(ctx context.Context, starter Starter, q domain.QueuedStar
 	}
 	if len(request) == 0 {
 		return s.end(ctx, q, domain.QueuedStartFailed, "its request is no longer stored")
+	}
+	if q.Server != "" {
+		return s.stepOnServer(ctx, starter, q, request, p, now)
 	}
 	if rec, ok := s.revivedAttempt(ctx, q); ok {
 		// A person started an earlier attempt's failed session again: that
@@ -487,6 +581,13 @@ func (s *Service) attempt(ctx context.Context, starter Starter, q domain.QueuedS
 // settle resolves a start a crash left claimed: the request id says whether
 // its session was made.
 func (s *Service) settle(ctx context.Context, starter Starter, q domain.QueuedStart) error {
+	if q.Server != "" {
+		// A sent request is asked about on the next pass; one never sent
+		// made nothing.
+		now := s.cfg.Clock()
+		s.cfg.Logger.Info("queued start: settling a server start a restart interrupted", "id", q.ID, "sent", q.SentTo != nil)
+		return s.save(ctx, rules.Requeue(q, now, now))
+	}
 	rec, found, err := s.cfg.Store.GetSessionByClientRequestID(ctx, q.StartRequestID())
 	if err != nil {
 		return err
@@ -504,9 +605,12 @@ func (s *Service) settle(ctx context.Context, starter Starter, q domain.QueuedSt
 // recorded is told, not hidden.
 func (s *Service) started(ctx context.Context, starter Starter, q domain.QueuedStart, request []byte, rec domain.SessionRecord) error {
 	pipelineErr := ""
-	if err := starter.RecordPipeline(ctx, q, request, rec.ID); err != nil {
-		pipelineErr = errorText(err)
-		s.cfg.Logger.Error("queued start: record its workflow", "id", q.ID, "session", rec.ID, "err", err)
+	// A worker on a server runs no workflow, so none is recorded for it.
+	if q.Server == "" {
+		if err := starter.RecordPipeline(ctx, q, request, rec.ID); err != nil {
+			pipelineErr = errorText(err)
+			s.cfg.Logger.Error("queued start: record its workflow", "id", q.ID, "session", rec.ID, "err", err)
+		}
 	}
 	done := rules.Started(q, rec.ID, s.cfg.Clock())
 	if err := s.save(ctx, done); err != nil {

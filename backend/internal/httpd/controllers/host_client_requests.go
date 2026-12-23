@@ -1,0 +1,101 @@
+package controllers
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
+)
+
+// ClientRequestStore reads which session a request id made, who placed it,
+// and how long ended sessions are kept.
+type ClientRequestStore interface {
+	GetSessionByClientRequestID(ctx context.Context, key string) (domain.SessionRecord, bool, error)
+	DelegatingController(ctx context.Context, id domain.SessionID) (string, bool, error)
+	SessionRetentionDays(ctx context.Context) (int, error)
+}
+
+// HostClientRequestsController lets the controller that sent a session
+// request ask whether it made a session here, without making one.
+type HostClientRequestsController struct {
+	Store    ClientRequestStore
+	Sessions interface {
+		Get(context.Context, domain.SessionID) (domain.Session, error)
+	}
+	MessageRelay *workerhost.MessageRelay
+	HostID       string
+}
+
+// ClientRequestIDParam names a session request id.
+type ClientRequestIDParam struct {
+	ClientRequestID string `path:"clientRequestId" description:"The clientRequestId the session request carried."`
+}
+
+// ClientRequestLookupResponse says whether a request id made a session here.
+type ClientRequestLookupResponse struct {
+	Exists        bool         `json:"exists" description:"A session holds the request id."`
+	Committed     bool         `json:"committed" description:"Its start finished."`
+	Session       *SessionView `json:"session,omitempty" description:"The session, when the caller placed it."`
+	RetentionDays int          `json:"retentionDays" description:"Days an ended session's request id is kept; 0 keeps it."`
+}
+
+// Register mounts the route.
+func (c *HostClientRequestsController) Register(r chi.Router) {
+	r.Get("/remote-host/client-requests/{clientRequestId}", c.lookup)
+}
+
+func (c *HostClientRequestsController) lookup(w http.ResponseWriter, r *http.Request) {
+	if c.Store == nil || c.Sessions == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/remote-host/client-requests/{clientRequestId}")
+		return
+	}
+	owner, err := controllerAccount(r, c.MessageRelay)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if owner == "" {
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "WORKER_HOST_CONTROLLER_REQUIRED", "Only the paired worker-host controller can look up the sessions it requested", nil)
+		return
+	}
+	id := strings.TrimSpace(chi.URLParam(r, "clientRequestId"))
+	if id == "" || len(id) > 128 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "CLIENT_REQUEST_ID_INVALID", "A clientRequestId of at most 128 characters is required", nil)
+		return
+	}
+	days, err := c.Store.SessionRetentionDays(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	rec, found, err := c.Store.GetSessionByClientRequestID(r.Context(), id)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	out := ClientRequestLookupResponse{Exists: found, Committed: found && rec.ClientRequestCommitted, RetentionDays: days}
+	if found {
+		placedBy, ok, err := c.Store.DelegatingController(r.Context(), rec.ID)
+		if err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		// Another controller's session is named only as taken.
+		if ok && placedBy == owner {
+			sess, err := c.Sessions.Get(r.Context(), rec.ID)
+			if err != nil {
+				envelope.WriteError(w, r, err)
+				return
+			}
+			view := sessionView(r, c.HostID, sess)
+			out.Session = &view
+		}
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
+}

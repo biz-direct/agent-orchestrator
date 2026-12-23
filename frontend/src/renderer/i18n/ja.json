@@ -7884,5 +7884,8 @@
 	"queuedStart.dismiss": "閉じる",
 	"queuedStart.ended.cancelled": "キャンセル済み: {{reason}}",
 	"queuedStart.ended.notStarted": "開始されませんでした: {{reason}}",
-	"queuedStart.delayed": "待機が長引いています: {{reason}}"
+	"queuedStart.delayed": "待機が長引いています: {{reason}}",
+	"queuedStart.onServer": "{{server}} 上",
+	"queuedStart.onAnyServer": "サーバー上",
+	"queuedStart.wakeNote": "その時このコンピュータがスリープ中なら、復帰したときに開始します。"
 }

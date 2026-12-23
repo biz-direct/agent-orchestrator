@@ -156,6 +156,7 @@ func (s *Service) deleteHost(ctx context.Context, name string) error {
 	s.cutLive(name)
 	s.counts.forget(name)
 	s.handoffs.forget(name)
+	s.hostReset(ctx, name, true)
 	m := s.mirrorState()
 	m.mu.Lock()
 	delete(m.owned, name)

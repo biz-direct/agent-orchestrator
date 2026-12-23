@@ -1444,6 +1444,17 @@ func hostUpdateOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/remote-host/client-requests/{clientRequestId}", id: "lookupRemoteHostClientRequest", tag: "identity",
+			summary:    "Say whether a session request id the calling controller sent made a session here, without making one",
+			pathParams: []any{controllers.ClientRequestIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ClientRequestLookupResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/remote-host/update", id: "getRemoteHostUpdate", tag: "identity",
 			summary: "Report this host's version and the state of its last self-hosted update",
 			resps: []respUnit{

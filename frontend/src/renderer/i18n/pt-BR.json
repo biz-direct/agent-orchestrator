@@ -8124,5 +8124,8 @@
 	"queuedStart.dismiss": "Dispensar",
 	"queuedStart.ended.cancelled": "Cancelada: {{reason}}",
 	"queuedStart.ended.notStarted": "Não iniciada: {{reason}}",
-	"queuedStart.delayed": "Aguardando mais: {{reason}}"
+	"queuedStart.delayed": "Aguardando mais: {{reason}}",
+	"queuedStart.onServer": "Em {{server}}",
+	"queuedStart.onAnyServer": "Em um servidor",
+	"queuedStart.wakeNote": "Se este computador estiver em repouso nesse momento, ela começa quando ele despertar."
 }

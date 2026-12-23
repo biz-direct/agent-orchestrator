@@ -7866,5 +7866,8 @@
 	"queuedStart.dismiss": "关闭",
 	"queuedStart.ended.cancelled": "已取消：{{reason}}",
 	"queuedStart.ended.notStarted": "未开始：{{reason}}",
-	"queuedStart.delayed": "等待时间较长：{{reason}}"
+	"queuedStart.delayed": "等待时间较长：{{reason}}",
+	"queuedStart.onServer": "在 {{server}} 上",
+	"queuedStart.onAnyServer": "在服务器上",
+	"queuedStart.wakeNote": "如果届时这台电脑处于睡眠状态，它会在电脑唤醒后开始。"
 }

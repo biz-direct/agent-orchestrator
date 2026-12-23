@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -100,12 +101,31 @@ type QueuedStart struct {
 	LookFailures int `json:"lookFailures,omitempty"`
 	// ParentEnded says the session that asked for it had ended when it
 	// started: the user is told instead.
-	ParentEnded bool      `json:"parentEnded,omitempty"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	ParentEnded bool `json:"parentEnded,omitempty"`
+	// Server is where it starts: the server a person named (ServerNamed),
+	// which it never leaves, or the server placement chose, chosen again when
+	// it is due. Empty starts on this computer.
+	Server      string `json:"server,omitempty"`
+	ServerNamed bool   `json:"serverNamed,omitempty"`
+	// SentTo is the server its last request may have reached, with no
+	// answer that proves no worker was made: it is asked there again, under
+	// the same request id, and never sent anywhere else.
+	SentTo    *SentStart `json:"sentTo,omitempty"`
+	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt time.Time  `json:"updatedAt"`
 	// Revision is the stored row's revision when it was read; writes are
 	// made at it, so two writers never overwrite each other.
 	Revision int64 `json:"-"`
+}
+
+// SentStart is a session request sent to a server: the server as it was
+// paired then, when, and the exact body, re-sent as it was so the server's
+// request fingerprint matches.
+type SentStart struct {
+	Host   string          `json:"host"`
+	HostID string          `json:"hostId,omitempty"`
+	At     time.Time       `json:"at"`
+	Body   json.RawMessage `json:"body,omitempty"`
 }
 
 // StartRequestID is the client request id the replayed start uses: the
