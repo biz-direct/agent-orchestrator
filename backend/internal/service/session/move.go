@@ -294,6 +294,9 @@ func (s *Service) moveSource(ctx context.Context, id domain.SessionID, stopped b
 	if !found {
 		return rec, domain.ProjectRecord{}, "", apierr.NotFound("SESSION_NOT_FOUND", "Session not found")
 	}
+	if err := s.refuseDelegatedMove(ctx, id); err != nil {
+		return rec, domain.ProjectRecord{}, "", err
+	}
 	switch {
 	case rec.MovedTo != nil:
 		return rec, domain.ProjectRecord{}, "", apierr.Conflict("SESSION_MOVED", "This session already moved to the cloud.", nil)

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -1246,4 +1247,36 @@ func TestAbandonMoveDoesNotClearANewerMove(t *testing.T) {
 	if got := st.sessions["mer-2"].MoveStarted; got != "move-b" {
 		t.Fatalf("move_started = %q, want the newer move-b kept", got)
 	}
+}
+
+// delegatedStore says every session was placed here by another computer.
+type delegatedStore struct{ *fakeStore }
+
+func (delegatedStore) IsSessionDelegated(context.Context, domain.SessionID) (bool, error) {
+	return true, nil
+}
+
+// Fork decision 7: a session another computer placed on this server never
+// moves from here, by any of the move paths.
+func TestMovesRefuseASessionAnotherComputerPlacedHere(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["srv-1"] = domain.SessionRecord{ID: "srv-1", ProjectID: "srv", Kind: domain.KindWorker,
+		Activity: domain.Activity{State: domain.ActivityExited}, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}}
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: delegatedStore{fakeStore: st}})
+	ctx := context.Background()
+	refused := func(name string, err error) {
+		t.Helper()
+		var got *apierr.Error
+		if !errors.As(err, &got) || got.Code != "MOVE_DELEGATED_SESSION" {
+			t.Errorf("%s: err = %v, want MOVE_DELEGATED_SESSION", name, err)
+		}
+	}
+	_, err := svc.PreviewMove(ctx, "srv-1")
+	refused("cloud move", err)
+	_, err = svc.PrepareTransfer(ctx, "srv-1", "tr-1", "", domain.SessionTransferDestination{HostID: "h"}, false)
+	refused("transfer", err)
+	_, err = svc.StartHostMove(ctx, "srv-1", HostMoveRequest{
+		Destination: hostcall.Host{HostID: "h", URL: "http://127.0.0.1:1", Token: "t"}, ProjectID: "p",
+	})
+	refused("computer move", err)
 }

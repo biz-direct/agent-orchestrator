@@ -50,6 +50,9 @@ func (s *Service) transfers() (transferCommander, error) {
 // dest names the machine the session is moving to, for the pending marker.
 // stopTurn ends a turn in progress instead of refusing.
 func (s *Service) PrepareTransfer(ctx context.Context, id domain.SessionID, transferID, sourceLabel string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error) {
+	if err := s.refuseDelegatedMove(ctx, id); err != nil {
+		return domain.SessionTransfer{}, err
+	}
 	tc, err := s.transfers()
 	if err != nil {
 		return domain.SessionTransfer{}, err
