@@ -46,7 +46,7 @@ func (m *Manager) PreflightCrewRole(ctx context.Context, owner domain.SessionID,
 	if err := m.preflightCrewRoleHarness(ctx, harness); err != nil {
 		return err
 	}
-	return m.checkAttachedMode(ctx, owner, harness, "the role")
+	return m.checkAttachedMode(ctx, owner, harness, "role")
 }
 
 func (m *Manager) preflightCrewRoleHarness(ctx context.Context, harness domain.AgentHarness) error {
@@ -121,7 +121,7 @@ func (m *Manager) StartCrewRole(ctx context.Context, start ports.CrewRoleStart) 
 	if start.Model != "" {
 		agentConfig.Model = start.Model
 	}
-	if agentConfig.Permissions, err = m.attachedApprovalMode(ctx, owner, project.Config, start.Harness, "the role"); err != nil {
+	if agentConfig.Permissions, err = m.attachedApprovalMode(ctx, owner.ID, project.Config, start.Harness, "role"); err != nil {
 		return domain.SessionRecord{}, err
 	}
 	now := m.clock()

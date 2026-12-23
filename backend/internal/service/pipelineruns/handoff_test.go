@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/pipelineruns"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -662,9 +663,12 @@ func TestStartRefusesAnAttachedSpecialistAsTheTarget(t *testing.T) {
 
 func TestAStepWithNoApprovalModeWithinItsOwnersIsRefusedAtStartWithTheSettingToChange(t *testing.T) {
 	s := newStaged(t)
-	s.exec.preflightErr = fmt.Errorf("%w: the step runs on codex; start the task in \"accept-edits\" or a wider approval mode", ports.ErrAttachedApprovalMode)
+	s.exec.preflightErr = &ports.AttachedApprovalRefusal{Kind: "step", Agent: "Codex", OwnerAgent: "Claude Code",
+		OwnerMode: ports.PermissionModeDefault, Needed: ports.PermissionModeAcceptEdits}
 	_, err := s.svc.Start(context.Background(), pipelineruns.StartInput{SessionID: s.sessionID, WorkflowID: "build-test", RequestedBy: "user"})
-	if code(t, err) != "PIPELINE_STAGE_APPROVAL_MODE" || !strings.Contains(err.Error(), "accept-edits") {
-		t.Fatalf("start = %v, want PIPELINE_STAGE_APPROVAL_MODE naming the mode to set", err)
+	var api *apierr.Error
+	if code(t, err) != "PIPELINE_STAGE_APPROVAL_MODE" || !errors.As(err, &api) || !strings.Contains(err.Error(), `the "test" step runs on Codex`) ||
+		api.Details["name"] != "test" || api.Details["neededMode"] != "accept-edits" || api.Details["agent"] != "Codex" {
+		t.Fatalf("start = %v, want PIPELINE_STAGE_APPROVAL_MODE naming the step and the mode to set", err)
 	}
 }

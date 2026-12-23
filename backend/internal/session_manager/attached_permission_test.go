@@ -1,7 +1,11 @@
 package sessionmanager
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -93,5 +97,93 @@ func TestTheRefusalNamesTheModeTheStepsAgentNeeds(t *testing.T) {
 	}
 	if got := strictestMeaning(domain.HarnessClaudeCode, nil); got != stepAsk {
 		t.Fatalf("Claude Code needs %q, want default", got)
+	}
+}
+
+func writeCodexStepWorkflow(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		".ao/pipelines/workflows/build-test.yaml": "version: 1\nid: build-test\ndescription: Build then Test\nstages:\n  - {id: build, kind: build}\n  - {id: test, kind: specialist, profile: tester, repairTo: build}\n",
+		".ao/pipelines/profiles/tester.yaml":      "version: 1\nid: tester\ndescription: Writes tests\ninstructions: Only change tests.\nharness: codex\n",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// A worker whose workflow has a step its owner's mode cannot carry is refused
+// at spawn, before anything exists, with the step and the mode to set.
+func TestASpawnWhoseWorkflowHasAStepItsModeCannotCarryIsRefused(t *testing.T) {
+	workflow := &domain.PipelineSelection{Mode: domain.PipelineModeWorkflow, WorkflowID: "build-test"}
+	for _, tc := range []struct {
+		name     string
+		mode     domain.PermissionMode
+		pipeline *domain.PipelineSelection
+		projectW bool
+		refused  bool
+	}{
+		{name: "named workflow, asks before acting", mode: stepAsk, pipeline: workflow, refused: true},
+		{name: "the project's default workflow, asks before acting", mode: stepAsk, projectW: true, refused: true},
+		{name: "named workflow, accept-edits", mode: stepAcceptEdits, pipeline: workflow},
+		{name: "no workflow", mode: stepAsk, pipeline: &domain.PipelineSelection{Mode: domain.PipelineModeNormalWorker}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chat := &recordingLauncher{}
+			m, st, rt := newChatManager(t, chat)
+			project := st.projects["mer"]
+			project.Path = writeCodexStepWorkflow(t)
+			if tc.projectW {
+				project.Config.DefaultPipeline = workflow
+			}
+			st.projects["mer"] = project
+			before := len(st.sessions)
+			_, _, _, err := m.Spawn(desktopCaller, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+				RequestedMode: domain.SessionModeChat, RecordsPipeline: true, Pipeline: tc.pipeline, AgentConfig: ports.AgentConfig{Permissions: tc.mode}})
+			if !tc.refused {
+				if errors.Is(err, ports.ErrAttachedApprovalMode) {
+					t.Fatalf("spawn = %v, want no step refusal", err)
+				}
+				return
+			}
+			var refusal *ports.AttachedApprovalRefusal
+			if !errors.As(err, &refusal) || refusal.Name != "test" || refusal.Agent != "Codex" || refusal.OwnerAgent != "Claude Code" ||
+				refusal.Needed != stepAcceptEdits || !strings.Contains(err.Error(), "Accept edits") {
+				t.Fatalf("spawn = %v (%+v), want the test step's refusal naming Accept edits", err, refusal)
+			}
+			if len(st.sessions) != before || len(chat.started) != 0 || rt.created != 0 {
+				t.Fatalf("a refused spawn leaves nothing: %d sessions, %d chats, %d runtimes", len(st.sessions)-before, len(chat.started), rt.created)
+			}
+		})
+	}
+}
+
+// The owner's mode is read when the step is made, and a mode that cannot be
+// read refuses instead of falling back to a default.
+func TestAStepReadsItsOwnersModeWhenItIsMadeAndRefusesOneItCannotRead(t *testing.T) {
+	m, st, launcher, _, owner := newPipelineStageManager(t)
+	owner.Metadata.Permissions = "full-steam"
+	st.sessions[owner.ID] = owner
+	if _, err := m.StartStage(context.Background(), ports.PipelineStageStart{
+		RunID: "r1", StageID: "test", AttemptID: "a1", Owner: owner.ID, Harness: domain.HarnessCodex, Prompt: "PROMPT",
+	}); err == nil || !strings.Contains(err.Error(), "full-steam") || len(launcher.started) != 0 {
+		t.Fatalf("start = %v, %d controllers; want a refusal for a mode that cannot be read", err, len(launcher.started))
+	}
+	owner.Metadata.Permissions = stepBypass
+	st.sessions[owner.ID] = owner
+	mode, err := m.attachedApprovalMode(context.Background(), owner.ID, domain.ProjectConfig{}, domain.HarnessCodex, "step")
+	if err != nil || mode != stepBypass {
+		t.Fatalf("mode = %q, %v; want the stored bypass", mode, err)
+	}
+	owner.Metadata.Permissions = stepAsk
+	st.sessions[owner.ID] = owner
+	if _, err := m.attachedApprovalMode(context.Background(), owner.ID, domain.ProjectConfig{}, domain.HarnessCodex, "step"); !errors.Is(err, ports.ErrAttachedApprovalMode) {
+		t.Fatalf("after the owner changed to default the step is refused: %v", err)
 	}
 }

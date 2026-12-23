@@ -1705,3 +1705,29 @@ func TestBotHomeStartPlacesTheReposCurrentUnderTheLock(t *testing.T) {
 		t.Fatalf("removed repo was copied: %v", err)
 	}
 }
+
+// A bot started on another agent than its own takes its approval mode by
+// meaning; a mode the request names wins, and a bot on its own agent keeps
+// its mode as it is.
+func TestABotOnAnotherAgentTakesItsApprovalModeByMeaning(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	claudeAsks := domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Permissions: ports.PermissionModeDefault}}
+	if _, err := f.m.botAgentConfig(ctx, ports.SpawnConfig{Harness: domain.HarnessCodex}, claudeAsks); !errors.Is(err, ErrSpawnPermissionExceedsPolicy) ||
+		!strings.Contains(err.Error(), "name an approval mode for this start") {
+		t.Fatalf("a Codex start of a bot that asks before acting = %v, want a refusal that says what to change", err)
+	}
+	got, err := f.m.botAgentConfig(ctx, ports.SpawnConfig{Harness: domain.HarnessCodex, AgentConfig: ports.AgentConfig{Permissions: ports.PermissionModeAuto}}, claudeAsks)
+	if err != nil || got.Permissions != ports.PermissionModeAuto {
+		t.Fatalf("a named mode = %q, %v; want auto", got.Permissions, err)
+	}
+	got, err = f.m.botAgentConfig(ctx, ports.SpawnConfig{Harness: domain.HarnessClaudeCode}, claudeAsks)
+	if err != nil || got.Permissions != ports.PermissionModeDefault {
+		t.Fatalf("the bot's own agent = %q, %v; want default", got.Permissions, err)
+	}
+	claudeEdits := domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Permissions: ports.PermissionModeAcceptEdits}}
+	got, err = f.m.botAgentConfig(ctx, ports.SpawnConfig{Harness: domain.HarnessCodex}, claudeEdits)
+	if err != nil || got.Permissions != ports.PermissionModeAcceptEdits {
+		t.Fatalf("accept-edits carried to Codex = %q, %v; want accept-edits", got.Permissions, err)
+	}
+}

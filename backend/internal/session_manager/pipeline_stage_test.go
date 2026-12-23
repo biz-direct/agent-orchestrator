@@ -658,7 +658,7 @@ func TestAStepOnCodexIsRefusedBeforeAnythingStartsWhenItsOwnerAsksBeforeActing(t
 	st.sessions[owner.ID] = owner
 	before := len(st.sessions)
 	if err := m.PreflightStage(context.Background(), owner.ID, domain.HarnessCodex); !errors.Is(err, ports.ErrAttachedApprovalMode) ||
-		!strings.Contains(err.Error(), `"accept-edits"`) {
+		!strings.Contains(err.Error(), "Accept edits") {
 		t.Fatalf("preflight = %v, want a refusal that names accept-edits", err)
 	}
 	_, err := m.StartStage(context.Background(), ports.PipelineStageStart{

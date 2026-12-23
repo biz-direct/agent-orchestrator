@@ -1355,6 +1355,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err := m.holdWorkflowToCallerLimit(ctx, cfg, project.Config, mode, agentConfig.Permissions, projectPermission); err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
+	if err := m.holdWorkflowToStepModes(ctx, cfg, project, mode, agentConfig.Permissions); err != nil {
+		return domain.SessionRecord{}, 0, 0, err
+	}
 	if mode == domain.SessionModeChat {
 		if m.chat == nil {
 			if modeExplicitlyRequested {

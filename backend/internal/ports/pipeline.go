@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -179,3 +180,47 @@ var (
 	// task's pipeline reached its Review stage.
 	ErrPipelineReviewNotReady = errors.New("the task's pipeline has not reached its review stage")
 )
+
+// AttachedApprovalRefusal is ErrAttachedApprovalMode for one workflow step or
+// crew role, with the names people see.
+type AttachedApprovalRefusal struct {
+	// Kind is "step" or "role"; Name is the step's or role's id, when known.
+	Kind, Name string
+	// Agent and OwnerAgent are the agents' names for people ("Codex").
+	Agent, OwnerAgent string
+	// OwnerMode is the task's approval mode; Needed is the strictest mode
+	// Agent can take, which the task needs at least.
+	OwnerMode, Needed domain.PermissionMode
+}
+
+func (e *AttachedApprovalRefusal) Error() string {
+	what := "the " + e.Kind
+	if e.Name != "" {
+		what = fmt.Sprintf("the %q %s", e.Name, e.Kind)
+	}
+	return fmt.Sprintf("%s runs on %s, which has no approval mode that asks as often as this task (%s on %s); choose another agent for %s, or set the task's approval mode to %s or wider",
+		what, e.Agent, ApprovalModeLabel(e.OwnerMode), e.OwnerAgent, what, ApprovalModeLabel(e.Needed))
+}
+
+func (e *AttachedApprovalRefusal) Unwrap() error { return ErrAttachedApprovalMode }
+
+// Details is the refusal for an API error body, which the app words itself.
+func (e *AttachedApprovalRefusal) Details() map[string]any {
+	return map[string]any{
+		"kind": e.Kind, "name": e.Name, "agent": e.Agent, "ownerAgent": e.OwnerAgent,
+		"ownerMode": string(NormalizePermissionMode(e.OwnerMode)), "neededMode": string(NormalizePermissionMode(e.Needed)),
+	}
+}
+
+// ApprovalModeLabel is the name the app shows for mode.
+func ApprovalModeLabel(mode domain.PermissionMode) string {
+	switch NormalizePermissionMode(mode) {
+	case PermissionModeAcceptEdits:
+		return "Accept edits"
+	case PermissionModeAuto:
+		return "Auto"
+	case PermissionModeBypassPermissions:
+		return "Bypass permissions"
+	}
+	return "Ask before every action"
+}

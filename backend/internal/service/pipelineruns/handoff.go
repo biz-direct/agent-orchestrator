@@ -191,8 +191,9 @@ func (s *Service) driveRun(ctx context.Context, runID string) error {
 	}
 	if stage.Kind == pipeline.StageSpecialist {
 		if err := s.executor.PreflightStage(ctx, run.SessionID, domain.AgentHarness(stage.Harness)); err != nil {
-			if errors.Is(err, ports.ErrAttachedApprovalMode) {
-				return s.pauseHandoff(ctx, run, pending, PauseStageUnsupported, fmt.Sprintf("Stage %q cannot start: %v", stage.ID, err))
+			if refusal := (*ports.AttachedApprovalRefusal)(nil); errors.As(err, &refusal) {
+				refusal.Name = stage.ID
+				return s.pauseHandoff(ctx, run, pending, PauseStageUnsupported, refusal.Error())
 			}
 			return s.pauseHandoff(ctx, run, pending, PauseStageUnsupported, fmt.Sprintf("Stage %q cannot run as a Chat specialist: %v", stage.ID, err))
 		}

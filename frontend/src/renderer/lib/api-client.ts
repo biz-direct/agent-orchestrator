@@ -1,6 +1,7 @@
 import createClient from "openapi-fetch";
 import type { components, paths } from "../../api/schema";
 import type { DaemonStatus } from "../../shared/daemon-status";
+import { approvalModeRefusalMessage } from "./approval-mode-refusal";
 import { daemonFailureMessage } from "./daemon-failure";
 import { freshMachineSimActive, simulateFreshMachine } from "./fresh-machine-sim";
 import { IS_DEV } from "./is-dev";
@@ -543,10 +544,12 @@ export function apiErrorMessage(error: unknown, fallback = "Request failed"): st
 	if (error instanceof Error) return error.message;
 	if (typeof error === "string" && error !== "") return error;
 	if (typeof error === "object" && error !== null) {
-		const body = error as { code?: unknown; message?: unknown; error?: unknown };
+		const body = error as { code?: unknown; message?: unknown; error?: unknown; details?: unknown };
 		if (typeof body.error === "object" && body.error !== null) {
 			return apiErrorMessage(body.error, fallback);
 		}
+		const refusal = approvalModeRefusalMessage(body.code, body.details);
+		if (refusal) return refusal;
 		if (typeof body.message === "string" && body.message !== "") {
 			return body.message;
 		}

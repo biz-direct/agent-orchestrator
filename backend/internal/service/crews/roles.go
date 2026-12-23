@@ -122,6 +122,10 @@ func (s *Service) AddRole(ctx context.Context, ownerID domain.SessionID, in AddR
 		model = strings.TrimSpace(in.Model)
 	}
 	if err := s.host.PreflightCrewRole(ctx, owner.ID, harness); err != nil {
+		if refusal := (*ports.AttachedApprovalRefusal)(nil); errors.As(err, &refusal) {
+			refusal.Name = role.ID
+			return RoleSession{}, apierr.Conflict("CREW_ROLE_APPROVAL_MODE", refusal.Error(), refusal.Details())
+		}
 		return RoleSession{}, roleError(err)
 	}
 	rec, err := s.host.StartCrewRole(ctx, ports.CrewRoleStart{

@@ -197,7 +197,7 @@ func (m *Manager) PreflightStage(ctx context.Context, owner domain.SessionID, ha
 	if err := m.preflightStageHarness(ctx, harness); err != nil {
 		return err
 	}
-	return m.checkAttachedMode(ctx, owner, harness, "the step")
+	return m.checkAttachedMode(ctx, owner, harness, "step")
 }
 
 // checkAttachedMode refuses harness for a session id owns when it has no
@@ -211,7 +211,7 @@ func (m *Manager) checkAttachedMode(ctx context.Context, id domain.SessionID, ha
 	if err != nil || !ok {
 		return errors.Errorf("load project %s: %w", owner.ProjectID, err)
 	}
-	_, err = m.attachedApprovalMode(ctx, owner, project.Config, harness, what)
+	_, err = m.attachedApprovalMode(ctx, owner.ID, project.Config, harness, what)
 	return err
 }
 
@@ -353,7 +353,7 @@ func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart
 		agentConfig.Model = start.Model
 	}
 	if start.ExistingSessionID == "" {
-		if agentConfig.Permissions, err = m.attachedApprovalMode(ctx, owner, project.Config, start.Harness, "the step"); err != nil {
+		if agentConfig.Permissions, err = m.attachedApprovalMode(ctx, owner.ID, project.Config, start.Harness, "step"); err != nil {
 			return ports.PipelineStageStarted{}, err
 		}
 	}

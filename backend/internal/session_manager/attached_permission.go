@@ -3,9 +3,12 @@ package sessionmanager
 import (
 	"context"
 	"slices"
+	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/accountusage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/pipeline"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -49,13 +52,26 @@ func strictestMeaning(agent domain.AgentHarness, available []domain.PermissionMo
 	return ports.PermissionModeBypassPermissions
 }
 
-// attachedApprovalMode is the approval mode a workflow step or crew role on
-// agent starts with: its owner's current mode, carried by meaning
-// (attachedPermission). what names the session for the refusal.
-func (m *Manager) attachedApprovalMode(ctx context.Context, owner domain.SessionRecord, project domain.ProjectConfig, agent domain.AgentHarness, what string) (domain.PermissionMode, error) {
+// attachedApprovalMode is the approval mode a workflow step or crew role
+// (kind) on agent starts with: its owner's mode, read now, carried by meaning
+// (attachedPermission). A mode that cannot be read refuses.
+func (m *Manager) attachedApprovalMode(ctx context.Context, ownerID domain.SessionID, project domain.ProjectConfig, agent domain.AgentHarness, kind string) (domain.PermissionMode, error) {
+	owner, err := m.getRecord(ctx, ownerID)
+	if err != nil {
+		return "", errors.Errorf("read the approval mode of %s: %w", ownerID, err)
+	}
 	ownerMode, err := m.ownerRunningMode(ctx, owner, project)
 	if err != nil {
 		return "", err
+	}
+	return m.carryApprovalMode(ctx, owner.Harness, ownerMode, agent, kind)
+}
+
+// carryApprovalMode is attachedPermission for agent with the modes it can run
+// in, or the refusal that says what to change.
+func (m *Manager) carryApprovalMode(ctx context.Context, ownerAgent domain.AgentHarness, ownerMode domain.PermissionMode, agent domain.AgentHarness, kind string) (domain.PermissionMode, error) {
+	if !ownerMode.Valid() {
+		return "", errors.Errorf("the task's approval mode %q is not one Orchestrator knows", ownerMode)
 	}
 	var available []domain.PermissionMode
 	if lister, ok := m.chat.(chatPermissionModeLister); ok {
@@ -63,11 +79,13 @@ func (m *Manager) attachedApprovalMode(ctx context.Context, owner domain.Session
 			available = modes
 		}
 	}
-	if mode, ok := attachedPermission(owner.Harness, ownerMode, agent, available); ok {
+	if mode, ok := attachedPermission(ownerAgent, ownerMode, agent, available); ok {
 		return mode, nil
 	}
-	return "", errors.Errorf("%w: %s runs on %s, which has no approval mode that asks as often as the task's %q on %s; give the %s another agent, or start the task in %q or a wider approval mode",
-		ports.ErrAttachedApprovalMode, what, harnessName(agent), ports.NormalizePermissionMode(ownerMode), harnessName(owner.Harness), what, strictestMeaning(agent, available))
+	return "", &ports.AttachedApprovalRefusal{
+		Kind: kind, Agent: accountusage.AgentLabel(agent), OwnerAgent: accountusage.AgentLabel(ownerAgent),
+		OwnerMode: ownerMode, Needed: strictestMeaning(agent, available),
+	}
 }
 
 // ownerRunningMode is the approval mode owner runs in now, by name: its
@@ -81,8 +99,42 @@ func (m *Manager) ownerRunningMode(ctx context.Context, owner domain.SessionReco
 		case err == nil && conversation.Settings.ApprovalMode != "":
 			mode = conversation.Settings.ApprovalMode
 		case err != nil && !errors.Is(err, domain.ErrNoConversation):
-			return "", errors.Errorf("load owner conversation %s: %w", owner.ID, err)
+			return "", errors.Errorf("read the approval mode of %s: %w", owner.ID, err)
 		}
 	}
 	return mode, nil
+}
+
+// holdWorkflowToStepModes refuses, before anything is created, a worker whose
+// workflow (named, else the project's default) has a step on an agent with no
+// approval mode within the one the worker starts in. The run reads the same
+// files from the project's folder when it starts, and checks again then.
+func (m *Manager) holdWorkflowToStepModes(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord, mode domain.SessionMode, permission domain.PermissionMode) error {
+	if !cfg.RecordsPipeline || cfg.Kind != domain.KindWorker || mode != domain.SessionModeChat || !runsWorkflow(cfg.Pipeline, project.Config) || project.Path == "" {
+		return nil
+	}
+	id := ""
+	if cfg.Pipeline != nil {
+		id = cfg.Pipeline.WorkflowID
+	} else if project.Config.DefaultPipeline != nil {
+		id = project.Config.DefaultPipeline.WorkflowID
+	}
+	catalog := pipeline.Discover(project.Path)
+	entry, ok := catalog.FindWorkflow(strings.TrimSpace(id))
+	if !ok || !entry.Valid || entry.Workflow == nil {
+		return nil
+	}
+	for _, st := range entry.Workflow.Stages {
+		profile, found := catalog.FindProfile(st.Profile)
+		if st.Kind != pipeline.StageSpecialist || !found || profile.Profile == nil || profile.Profile.Harness == "" {
+			continue
+		}
+		if _, err := m.carryApprovalMode(ctx, cfg.Harness, permission, domain.AgentHarness(profile.Profile.Harness), "step"); err != nil {
+			if refusal := (*ports.AttachedApprovalRefusal)(nil); errors.As(err, &refusal) {
+				refusal.Name = st.ID
+			}
+			return errors.Errorf("spawn: workflow %q: %w", id, err)
+		}
+	}
+	return nil
 }
