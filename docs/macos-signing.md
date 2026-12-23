@@ -117,6 +117,18 @@ xcrun stapler validate "out/Agent Orchestrator.app"
 
 Use `ditto`, not `unzip`; `unzip` adds `._*` files that break the seal.
 
+### Which SDK to build with
+
+Any installed SDK works, including one newer than the oldest macOS the app
+supports (11.0 on Apple silicon, 10.15 on Intel). The bundled tmux build reads
+the selected SDK, treats each function it marks as newer than that version as
+missing, and refuses to compile or link one. Packaging then fails if tmux, the
+daemon, a Swift helper or a Node addon weakly imports a function that may be
+missing on the oldest macOS (`frontend/scripts/mac-weak-imports.mjs`), whatever
+macOS the build machine runs. If packaging fails there, fix the build that
+produced the named file; add a symbol to the allowlist only after checking the
+oldest supported macOS has it.
+
 ## Troubleshooting
 
 - *Build fails: "partially configured"*: one of the six secrets is missing or empty.

@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertNoUnsafeWeakImports, configurePresets, sdkFunctionsNewerThan } from "./mac-weak-imports.mjs";
 import { BUNDLED_TMUX_SHA256, BUNDLED_TMUX_VERSION } from "./tmux-version.mjs";
 
 const TMUX = {
@@ -54,7 +55,7 @@ const SOURCES = [TMUX, LIBEVENT, NCURSES, UTF8PROC];
 // Linux intentionally links glibc dynamically. A fully static glibc tmux can
 // enter __libc_early_init with an unset page size and SIGFPE on new-session
 // even though `tmux -V` succeeds (#4616).
-const BUILD_REVISION = 5;
+const BUILD_REVISION = 6;
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const frontendRoot = resolve(scriptsDir, "..");
@@ -130,13 +131,12 @@ async function build() {
 		run("tar", ["-xzf", archivePath(source), "-C", sourceRoot]);
 	}
 
+	const deploymentTarget = process.arch === "arm64" ? "11.0" : "10.15";
 	const commonEnv = {
 		...process.env,
-		...(process.platform === "darwin"
-			? { MACOSX_DEPLOYMENT_TARGET: process.arch === "arm64" ? "11.0" : "10.15" }
-			: {}),
+		...(process.platform === "darwin" ? macAvailabilityEnv(deploymentTarget) : {}),
 		CPPFLAGS: `-I${join(prefix, "include")} -I${join(prefix, "include", "ncursesw")}`,
-		LDFLAGS: `-L${join(prefix, "lib")}`,
+		LDFLAGS: `-L${join(prefix, "lib")}${process.platform === "darwin" ? " -Wl,-no_weak_imports" : ""}`,
 		PKG_CONFIG_PATH: [join(prefix, "lib", "pkgconfig"), join(prefix, "lib64", "pkgconfig")].join(":"),
 	};
 	const jobs = String(Math.max(2, Math.min(cpus().length, 8)));
@@ -222,9 +222,26 @@ async function build() {
 
 	const builtBinary = join(tmuxDir, "tmux");
 	verifyPortableLinkage(builtBinary, prefix);
+	if (process.platform === "darwin") assertNoUnsafeWeakImports([builtBinary]);
 	copyFileSync(builtBinary, cachedBinary);
 	chmodSync(cachedBinary, 0o755);
 	writeFileSync(stampPath, expectedStamp);
+}
+
+// Whatever SDK the build machine selects, the bundled tmux must not use a
+// function the oldest supported macOS lacks (#272): configure is told each
+// newer function it checks for is missing, a call that slips through is a
+// compile error, and any weak import is a link error.
+function macAvailabilityEnv(target) {
+	const sdk = process.env.SDKROOT || run("xcrun", ["--show-sdk-path"], { capture: true }).stdout.trim();
+	const configureScripts = [TMUX, LIBEVENT, NCURSES].map((source) => readFileSync(join(sourceRoot, source.directory, "configure"), "utf8"));
+	const presets = configurePresets(sdkFunctionsNewerThan(sdk, target), configureScripts);
+	if (Object.keys(presets).length > 0) console.log(`Treating as missing on macOS ${target}: ${Object.keys(presets).map((key) => key.replace("ac_cv_func_", "")).join(", ")}`);
+	return {
+		MACOSX_DEPLOYMENT_TARGET: target,
+		CFLAGS: `${process.env.CFLAGS ?? "-g -O2"} -Werror=unguarded-availability`,
+		...presets,
+	};
 }
 
 async function download(source) {

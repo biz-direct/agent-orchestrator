@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { BUNDLED_TMUX_VERSION } from "./scripts/tmux-version.mjs";
 import { checkMacDmgLayout } from "./scripts/build-mac-dmg.mjs";
+import { assertNoUnsafeWeakImports, packagedNativeFiles } from "./scripts/mac-weak-imports.mjs";
 import { assertPackagingNode } from "./scripts/packaging-node-guard.mjs";
 
 // Before anything else: a Node newer than 24 makes `electron-forge package`
@@ -351,6 +352,8 @@ const config: ForgeConfig = {
 					if (!existsSync(cloudflared)) throw new Error(`packaged cloudflared missing from ${cloudflared}`);
 					const cloudflaredVersion = spawnSync(cloudflared, ["--version"], { encoding: "utf8", timeout: 10_000 });
 					if (cloudflaredVersion.status !== 0) throw new Error(`packaged cloudflared failed to run at ${cloudflared}: ${cloudflaredVersion.error?.message || cloudflaredVersion.stderr}`);
+					// A newer SDK on the build machine must not ship code that crashes on the oldest supported macOS (#272).
+					assertNoUnsafeWeakImports(packagedNativeFiles(resourcesPath));
 				}
 				const binary = path.join(resourcesPath, "tmux", "bin", "tmux");
 				if (!existsSync(binary)) throw new Error(`packaged tmux missing from ${binary}`);
