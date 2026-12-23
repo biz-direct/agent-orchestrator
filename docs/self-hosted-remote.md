@@ -5,10 +5,12 @@ AO account sign-in is required for desktop remote hosts; Cloud sandbox execution
 
 ## Set up a VM
 
-You need a fresh Ubuntu 24.04 or Amazon Linux 2023 machine, x64 or arm64 (for
-example an AWS Graviton instance), with outbound internet and a non-root user
-with `sudo`. Other Linux works too with glibc 2.34 or newer and `apt-get` or
-`dnf`. No inbound ports: devices reach the VM through a Cloudflare tunnel.
+You need a fresh Linux x64 machine with glibc as new as Ubuntu 22.04 (this
+fork publishes host packages for Linux x64 only), outbound internet, `curl`,
+`git`, `python3` and `tar`, and a non-root user with `sudo`. On Ubuntu 22.04 or
+24.04, [provision-worker-host.sh](#prepare-an-ubuntu-server) installs those and
+the coding agents for you. No inbound ports: devices reach the VM through a
+Cloudflare tunnel.
 
 1. SSH in:
 
@@ -19,22 +21,14 @@ with `sudo`. Other Linux works too with glibc 2.34 or newer and `apt-get` or
 2. Install AO:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/bootstrap-self-hosted.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- -- --tunnel
    ```
 
-   This installs the prerequisites, the latest stable AO, a user service that
-   keeps running after you log out, and the tunnel. For the newest nightly
-   instead, end the command with `bash -s -- --nightly`. On an image without
-   curl, install it first (`sudo apt-get install -y curl` or
-   `sudo dnf install -y curl`).
-
-   On arm64, if the installer stops with `No verified release asset:
-   ao-host-linux-arm64.tar.gz`, that release predates arm64 support. Build
-   from the main branch instead (this takes several minutes):
-
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/bootstrap-self-hosted.sh | bash -s -- --source-ref main
-   ```
+   This installs the latest release of this fork after checking its SHA-256, a
+   user service that keeps running after you log out, and the tunnel. Add
+   `--version X.Y.Z` before the second `--` to install the release your
+   desktop runs. Upstream's `bootstrap-self-hosted.sh` installs upstream's
+   build, not this fork's: do not use it on a fork host.
 
 3. Sign in. The installer ends with a sign-in link and a QR code. Open the link
    on any device, or scan the QR code with your phone, check that the page
@@ -93,21 +87,11 @@ pairing code.
 
 ### Other install options
 
-**Nightly** (the newest published nightly; experimental):
+This fork publishes no nightly and no arm64 host package. For a package you
+built yourself, use `scripts/setup-self-hosted.sh --bundle <package>`.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/bootstrap-self-hosted.sh | bash -s -- --nightly
-```
-
-**An unreleased branch** (builds from that branch): replace both
-`codex/your-pr-branch` with the branch name published on GitHub.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/codex/your-pr-branch/scripts/bootstrap-self-hosted.sh | bash -s -- --source-ref codex/your-pr-branch
-```
-
-**A trusted LAN/VPN** instead of the tunnel: append `--lan` to the script
-arguments (`bash -s -- --lan`, or `bash -s -- --nightly --lan`). This uses plaintext HTTP and pairing
+**A trusted LAN/VPN** instead of the tunnel: end the command with
+`bash -s -- -- --lan` (the default for a new install). This uses plaintext HTTP and pairing
 by hand; never expose the port publicly. The VM must stay powered on.
 
 ## Set up a VM as an agent
@@ -120,21 +104,19 @@ in the background and read its output.
 Check the machine first:
 
 ```bash
-ssh USER@HOST 'uname -m; getconf GNU_LIBC_VERSION; command -v apt-get dnf; sudo -n true && echo sudo ok'
+ssh USER@HOST 'uname -m; getconf GNU_LIBC_VERSION; command -v curl git python3 tar; sudo -n true && echo sudo ok'
 ```
 
-It needs `x86_64` or `aarch64`, glibc 2.34 or newer, `apt-get` or `dnf`, and
-`sudo ok`. Without `sudo ok`, `sudo` needs a password the agent cannot type, so
+It needs `x86_64`, glibc 2.34 or newer, `curl`, `git`, `python3` and `tar`,
+and `sudo ok`. Without `sudo ok`, `sudo` needs a password the agent cannot type, so
 the user runs the step 1 command (without `ssh USER@HOST`) in their own SSH
 session.
 
 1. Install:
 
    ```bash
-   ssh USER@HOST 'set -o pipefail; curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/bootstrap-self-hosted.sh | bash'
+   ssh USER@HOST 'set -o pipefail; curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- -- --tunnel'
    ```
-
-   For nightly, end it with `bash -s -- --nightly`.
 
    `pipefail` makes a failed download exit non-zero. The output ends with a
    `Pairing code:` line (`Password:` from an older release). Do not write it
