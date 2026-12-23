@@ -21,9 +21,13 @@ type fakeServer struct {
 	lookup    *ServerLookup
 	lookupErr error
 	resendErr error
-	starts    int
-	resends   int
-	lookups   int
+	// handling is a request the server holds before its row exists; ended
+	// is one whose start failed there after the row was made.
+	handling map[string]bool
+	ended    map[string]bool
+	starts   int
+	resends  int
+	lookups  int
 }
 
 type serverStarter struct {
@@ -62,6 +66,10 @@ func (s serverStarter) LookupOnServer(_ context.Context, q domain.QueuedStart) (
 	if id, ok := s.server.made[q.StartRequestID()]; ok {
 		out.Exists, out.Committed, out.Session = true, true, id
 	}
+	if s.server.ended[q.StartRequestID()] {
+		out.Exists, out.Ended = true, true
+	}
+	out.InProgress = s.server.handling[q.StartRequestID()]
 	return out, nil
 }
 
@@ -196,9 +204,9 @@ func TestAnUncertainAnswerIsHeldUnderTheSameRequest(t *testing.T) {
 	}
 }
 
-// A server that can be asked and made nothing under the request lets it start
-// afresh, under the same request id and without counting a try.
-func TestAServerThatMadeNothingLetsTheStartBeginAfresh(t *testing.T) {
+// A server that can be asked and made nothing under the request is sent the
+// same request again, there and only there: the start is not placed again.
+func TestAServerThatMadeNothingIsSentTheSameRequestAgain(t *testing.T) {
 	h, server := newServerHarness(t)
 	server.start = func(q domain.QueuedStart, record func(string, string, []byte) error) (domain.SessionID, error) {
 		_ = record("host-a", "hid-a", []byte(`{}`))
@@ -209,13 +217,8 @@ func TestAServerThatMadeNothingLetsTheStartBeginAfresh(t *testing.T) {
 	server.lookup = &ServerLookup{Supported: true}
 	server.start = nil
 	h.sweepAt(t, h.store.row(t, q.ID).NextCheckAt)
-	fresh := h.store.row(t, q.ID)
-	if fresh.State != domain.QueuedStartQueued || fresh.SentTo != nil || fresh.StartTries != 0 {
-		t.Fatalf("after the server said it made nothing = %+v", fresh)
-	}
-	h.sweepAt(t, fresh.NextCheckAt)
-	if done := h.store.row(t, q.ID); done.State != domain.QueuedStartStarted || server.starts != 2 || len(server.made) != 1 {
-		t.Fatalf("fresh start = %+v, starts %d, workers %d", done, server.starts, len(server.made))
+	if done := h.store.row(t, q.ID); done.State != domain.QueuedStartStarted || server.starts != 1 || server.resends != 1 || len(server.made) != 1 {
+		t.Fatalf("after the server said it made nothing = %+v, starts %d, resends %d, workers %d", done, server.starts, server.resends, len(server.made))
 	}
 }
 
@@ -260,11 +263,17 @@ func TestCancellingASentStartAsksItsServer(t *testing.T) {
 		made      bool
 		lookup    *ServerLookup
 		lookupErr error
+		age       time.Duration
+		handling  bool
+		ended     bool
 		state     domain.QueuedStartState
 		reason    string
 	}{
 		{name: "a worker that exists is adopted", made: true, lookup: &ServerLookup{Supported: true}, state: domain.QueuedStartStarted, reason: "it had already started on server host-a before it was cancelled"},
-		{name: "a server that made nothing gives a clean cancel", lookup: &ServerLookup{Supported: true}, state: domain.QueuedStartCancelled, reason: domain.QueuedStartCancelledByPerson},
+		{name: "a server that made nothing gives a clean cancel", lookup: &ServerLookup{Supported: true}, age: rules.MinCancelAge, state: domain.QueuedStartCancelled, reason: domain.QueuedStartCancelledByPerson},
+		{name: "too soon after sending it may still be on its way", lookup: &ServerLookup{Supported: true}, age: time.Second, state: domain.QueuedStartCancelled, reason: "cancelled, but it may already be running on server host-a"},
+		{name: "one the server still handles may still start", lookup: &ServerLookup{Supported: true}, handling: true, age: rules.MinCancelAge, state: domain.QueuedStartCancelled, reason: "cancelled, but it may already be running on server host-a"},
+		{name: "one whose start failed there gives a clean cancel", lookup: &ServerLookup{Supported: true}, ended: true, state: domain.QueuedStartCancelled, reason: domain.QueuedStartCancelledByPerson},
 		{name: "an unreachable server may still run it", lookupErr: &rules.ServerAttemptError{Outcome: rules.ServerWait, Server: "host-a", Reason: "unreachable"}, state: domain.QueuedStartCancelled, reason: "cancelled, but it may already be running on server host-a"},
 		{name: "an older server may still run it", state: domain.QueuedStartCancelled, reason: "cancelled, but it may already be running on server host-a"},
 	} {
@@ -277,6 +286,9 @@ func TestCancellingASentStartAsksItsServer(t *testing.T) {
 				server.made = map[string]domain.SessionID{}
 			}
 			server.lookup, server.lookupErr = tc.lookup, tc.lookupErr
+			server.handling = map[string]bool{q.StartRequestID(): tc.handling}
+			server.ended = map[string]bool{q.StartRequestID(): tc.ended}
+			h.now = h.now.Add(tc.age)
 			got, err := h.svc.Cancel(context.Background(), q.ID)
 			if err != nil {
 				t.Fatal(err)
@@ -361,6 +373,131 @@ func TestAServerStillUsedUpWaitsForItsNewReset(t *testing.T) {
 	got := h.store.row(t, q.ID)
 	if got.State != domain.QueuedStartQueued || got.ResetsAt == nil || !got.ResetsAt.Equal(reset) || got.StartTries != 0 {
 		t.Fatalf("still used up = %+v", got)
+	}
+}
+
+// K1: a request the server still handles before its row exists is waited
+// for there; a free second server is never tried, and only one worker runs.
+func TestARequestTheServerStillHandlesIsWaitedForThere(t *testing.T) {
+	h, server := newServerHarness(t)
+	server.start = func(q domain.QueuedStart, record func(string, string, []byte) error) (domain.SessionID, error) {
+		_ = record("host-a", "hid-a", []byte(`{}`))
+		server.handling = map[string]bool{q.StartRequestID(): true}
+		return "", &rules.ServerAttemptError{Outcome: rules.ServerUnknown, Server: "host-a", Reason: rules.NoAnswer("host-a")}
+	}
+	server.lookup = &ServerLookup{Supported: true}
+	q := h.queueOnServer(t, workerhostPool, false, nil)
+	h.sweepAt(t, q.NextCheckAt)
+	for range 3 {
+		h.sweepAt(t, h.store.row(t, q.ID).NextCheckAt)
+	}
+	waiting := h.store.row(t, q.ID)
+	if waiting.State != domain.QueuedStartQueued || waiting.SentTo == nil || waiting.StartTries != 0 || !strings.Contains(waiting.Reason, "still handling") {
+		t.Fatalf("while the server handles it = %+v", waiting)
+	}
+	if server.starts != 1 || server.resends != 0 {
+		t.Fatalf("starts %d, resends %d while the server handles it", server.starts, server.resends)
+	}
+	server.handling = nil
+	server.made[q.StartRequestID()] = "host-a-proj-1"
+	h.sweepAt(t, waiting.NextCheckAt)
+	if done := h.store.row(t, q.ID); done.State != domain.QueuedStartStarted || done.SessionID != "host-a-proj-1" || server.starts != 1 {
+		t.Fatalf("once it made it = %+v, starts %d", done, server.starts)
+	}
+}
+
+// K2: a refusal that proves no worker forgets the send, on a first send to a
+// named server as on a re-send, so a later wait is not read as "may run".
+func TestAProvenRefusalForgetsTheSend(t *testing.T) {
+	h, server := newServerHarness(t)
+	server.start = server.lostReply
+	q := h.queueOnServer(t, "host-a", true, nil)
+	h.sweepAt(t, q.NextCheckAt)
+	server.made = map[string]domain.SessionID{}
+	server.resendErr = &rules.ServerAttemptError{Outcome: rules.ServerWait, Server: "host-a", Reason: "it waits for server host-a: full", NoWorker: true}
+	h.sweepAt(t, h.store.row(t, q.ID).NextCheckAt)
+	got := h.store.row(t, q.ID)
+	if got.SentTo != nil || got.State != domain.QueuedStartQueued || got.StartTries != 0 {
+		t.Fatalf("after a proven refusal of the re-send = %+v", got)
+	}
+	server.start = nil
+	h.sweepAt(t, got.NextCheckAt)
+	if done := h.store.row(t, q.ID); done.State != domain.QueuedStartStarted || server.starts != 2 {
+		t.Fatalf("after it = %+v, starts %d", done, server.starts)
+	}
+}
+
+// A start that failed on the server after its row was made is a failed try,
+// made again under a new request id, not held until it expires.
+func TestAStartThatFailedOnTheServerIsTriedAgainUnderANewID(t *testing.T) {
+	h, server := newServerHarness(t)
+	server.start = server.lostReply
+	server.lookup = &ServerLookup{Supported: true}
+	q := h.queueOnServer(t, "host-a", true, nil)
+	h.sweepAt(t, q.NextCheckAt)
+	first := q.StartRequestID()
+	delete(server.made, first)
+	server.ended = map[string]bool{first: true}
+	h.sweepAt(t, h.store.row(t, q.ID).NextCheckAt)
+	got := h.store.row(t, q.ID)
+	if got.State != domain.QueuedStartQueued || got.SentTo != nil || got.StartTries != 1 || got.StartRequestID() == first {
+		t.Fatalf("after it failed there = %+v", got)
+	}
+}
+
+// K3: a server that does not answer holds up no other start: a start here
+// in the same pass is made at once.
+func TestAStuckServerDoesNotHoldUpOtherStarts(t *testing.T) {
+	h, server := newServerHarness(t)
+	release := make(chan struct{})
+	server.start = func(domain.QueuedStart, func(string, string, []byte) error) (domain.SessionID, error) {
+		<-release
+		return "", &rules.ServerAttemptError{Outcome: rules.ServerWait, Server: "host-a", Reason: "down"}
+	}
+	onServer := h.queueOnServer(t, "host-a", true, nil)
+	here := h.queue(t, domain.QueuedStart{Kind: domain.QueuedStartSpawn}, nil)
+	h.now = here.NextCheckAt
+	if onServer.NextCheckAt.After(h.now) {
+		h.now = onServer.NextCheckAt
+	}
+	done := make(chan error, 1)
+	go func() { done <- h.svc.Sweep(context.Background()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("the pass waited for a stuck server")
+	}
+	if got := h.store.row(t, here.ID); got.State != domain.QueuedStartStarted {
+		t.Fatalf("the start here = %+v", got)
+	}
+	if err := h.svc.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	h.svc.serverSteps.Wait()
+	if server.starts != 1 {
+		t.Fatalf("a start whose step still ran was stepped again: %d", server.starts)
+	}
+	if got := h.store.row(t, onServer.ID); got.State != domain.QueuedStartQueued || got.Reason == "" {
+		t.Fatalf("the server start once it answered = %+v", got)
+	}
+}
+
+// K5: a start on a server that expires says the last reason it waited.
+func TestAServerStartThatExpiresSaysWhyItWaited(t *testing.T) {
+	h, server := newServerHarness(t)
+	server.start = func(domain.QueuedStart, func(string, string, []byte) error) (domain.SessionID, error) {
+		return "", &rules.ServerAttemptError{Outcome: rules.ServerWait, Server: "host-a", Reason: "it waits for server host-a: it cannot be reached"}
+	}
+	q := h.queueOnServer(t, "host-a", true, nil)
+	h.sweepAt(t, q.NextCheckAt)
+	h.sweepAt(t, q.ExpiresAt)
+	if got := h.store.row(t, q.ID); got.State != domain.QueuedStartExpired || !strings.Contains(got.Reason, "cannot be reached") {
+		t.Fatalf("expired = %+v", got)
 	}
 }
 

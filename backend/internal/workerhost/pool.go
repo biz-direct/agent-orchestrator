@@ -140,11 +140,6 @@ func (s *Service) spawnInPool(ctx context.Context, in SpawnInput) (RemoteSession
 		if request != nil {
 			request.host = ""
 		}
-		if in.Unsent != nil {
-			if uerr := in.Unsent(host.Name); uerr != nil {
-				return RemoteSession{}, uerr
-			}
-		}
 		if accountUsedUp(err) {
 			// The server is healthy: its accounts for this agent are used up,
 			// and other agents may still have room there, so it is not

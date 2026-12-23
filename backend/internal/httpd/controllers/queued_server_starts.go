@@ -44,44 +44,13 @@ func (s QueuedStarter) StartOnServer(ctx context.Context, q domain.QueuedStart, 
 }
 
 // serverInput is the server start q's stored request asks for, under q's own
-// request id and with the approval mode its caller may give it now.
+// request id and with the approval mode its caller may give it now, on the
+// server a person named or where placement puts it now.
 func (s QueuedStarter) serverInput(ctx context.Context, q domain.QueuedStart, request []byte) (workerhost.SpawnInput, error) {
 	c := s.C
-	var input workerhost.SpawnInput
-	var override string
-	var pipeline *domain.PipelineSelection
-	output := domain.RequestedOutput("")
-	switch q.Kind {
-	case domain.QueuedStartSpawn:
-		var in SpawnSessionRequest
-		if err := json.Unmarshal(request, &in); err != nil {
-			return input, refusedOnServer(q, "its request could not be read", err)
-		}
-		if in.Harness == "" {
-			in.Harness = in.DefaultHarness
-		}
-		in.ClientRequestID = q.StartRequestID()
-		approval, err := c.remoteSpawnApproval(ctx, in)
-		if err != nil {
-			return input, refusedOnServer(q, "its approval mode is no longer allowed: "+errorMessage(err), err)
-		}
-		input, override, pipeline, output = remoteSpawnInput(in, "", nil, approval), in.WorkerHost, in.Pipeline, in.RequestedOutput
-	case domain.QueuedStartDelegate:
-		var in DelegateTaskRequest
-		if err := json.Unmarshal(request, &in); err != nil {
-			return input, refusedOnServer(q, "its request could not be read", err)
-		}
-		in.ClientRequestID, in.TaskPreparation = q.StartRequestID(), ""
-		approval, err := c.remoteDelegateApproval(ctx, in)
-		if err != nil {
-			return input, refusedOnServer(q, "its approval mode is no longer allowed: "+errorMessage(err), err)
-		}
-		input, override, pipeline = remoteDelegateInput(in, "", nil, approval), in.WorkerHost, in.Pipeline
-	default:
-		return input, refusedOnServer(q, "its kind of start is unknown", nil)
-	}
-	if unsupported := remoteSpawnUnsupported(domain.KindWorker, false, runsPipeline(pipeline), output); unsupported != "" {
-		return input, refusedOnServer(q, unsupported, nil)
+	input, override, pipeline, err := s.requestedInput(ctx, q, request)
+	if err != nil {
+		return input, err
 	}
 	if q.ServerNamed {
 		input.Host = q.Server
@@ -103,6 +72,49 @@ func (s QueuedStarter) serverInput(ctx context.Context, q domain.QueuedStart, re
 		return input, refusedOnServer(q, "its project no longer starts workers on a server; it was not started on this computer", nil)
 	}
 	return input, nil
+}
+
+// requestedInput reads q's stored request and the approval mode its caller
+// may give it now, with no destination.
+func (s QueuedStarter) requestedInput(ctx context.Context, q domain.QueuedStart, request []byte) (workerhost.SpawnInput, string, *domain.PipelineSelection, error) {
+	c := s.C
+	var input workerhost.SpawnInput
+	var override string
+	var pipeline *domain.PipelineSelection
+	output := domain.RequestedOutput("")
+	switch q.Kind {
+	case domain.QueuedStartSpawn:
+		var in SpawnSessionRequest
+		if err := json.Unmarshal(request, &in); err != nil {
+			return input, override, pipeline, refusedOnServer(q, "its request could not be read", err)
+		}
+		if in.Harness == "" {
+			in.Harness = in.DefaultHarness
+		}
+		in.ClientRequestID = q.StartRequestID()
+		approval, err := c.remoteSpawnApproval(ctx, in)
+		if err != nil {
+			return input, override, pipeline, refusedOnServer(q, "its approval mode is no longer allowed: "+errorMessage(err), err)
+		}
+		input, override, pipeline, output = remoteSpawnInput(in, "", nil, approval), in.WorkerHost, in.Pipeline, in.RequestedOutput
+	case domain.QueuedStartDelegate:
+		var in DelegateTaskRequest
+		if err := json.Unmarshal(request, &in); err != nil {
+			return input, override, pipeline, refusedOnServer(q, "its request could not be read", err)
+		}
+		in.ClientRequestID, in.TaskPreparation = q.StartRequestID(), ""
+		approval, err := c.remoteDelegateApproval(ctx, in)
+		if err != nil {
+			return input, override, pipeline, refusedOnServer(q, "its approval mode is no longer allowed: "+errorMessage(err), err)
+		}
+		input, override, pipeline = remoteDelegateInput(in, "", nil, approval), in.WorkerHost, in.Pipeline
+	default:
+		return input, override, pipeline, refusedOnServer(q, "its kind of start is unknown", nil)
+	}
+	if unsupported := remoteSpawnUnsupported(domain.KindWorker, false, runsPipeline(pipeline), output); unsupported != "" {
+		return input, override, pipeline, refusedOnServer(q, unsupported, nil)
+	}
+	return input, override, pipeline, nil
 }
 
 // ResendOnServer sends q's request again, exactly as it was sent, to the
@@ -138,12 +150,10 @@ func (s QueuedStarter) sentWiderThanAllowed(ctx context.Context, q domain.Queued
 	if err := json.Unmarshal(q.SentTo.Body, &sent); err != nil {
 		return true, err
 	}
-	input, err := s.serverInput(ctx, q, request)
+	// The destination is fixed: only the approval is compared, and one that
+	// cannot be read or given holds the start.
+	input, _, _, err := s.requestedInput(ctx, q, request)
 	if err != nil {
-		var attempt *rules.ServerAttemptError
-		if errors.As(err, &attempt) && attempt.Outcome != rules.ServerRefused {
-			return false, nil
-		}
 		return true, err
 	}
 	return looserThan(sent.Harness, sent.ApprovalMode, domain.PermissionMode(input.ApprovalMode)), nil
@@ -167,7 +177,10 @@ func (s QueuedStarter) LookupOnServer(ctx context.Context, q domain.QueuedStart)
 	if err != nil {
 		return queuedstartsvc.ServerLookup{}, serverAttemptOf(q, err, true)
 	}
-	out := queuedstartsvc.ServerLookup{Supported: found.Supported, Exists: found.Exists, Committed: found.Committed, RetentionDays: found.RetentionDays}
+	out := queuedstartsvc.ServerLookup{
+		Supported: found.Supported, Exists: found.Exists, Committed: found.Committed,
+		Ended: found.Ended, InProgress: found.InProgress, RetentionDays: found.RetentionDays,
+	}
 	if found.Session != nil {
 		out.Session = domain.SessionID(found.Session.ID)
 	}
@@ -195,8 +208,26 @@ func refusedOnServer(q domain.QueuedStart, reason string, err error) error {
 
 // serverAttemptOf says what a failed start on a server came to. sent is a
 // request that may have reached the server before: anything that does not
-// say otherwise keeps it there.
+// prove otherwise keeps it there.
 func serverAttemptOf(q domain.QueuedStart, err error, sent bool) error {
+	attempt := sortServerFailure(q, err, sent)
+	var none *workerhost.NoWorkerError
+	if errors.As(err, &none) {
+		var sorted *rules.ServerAttemptError
+		if errors.As(attempt, &sorted) {
+			sorted.NoWorker = true
+		}
+	}
+	return attempt
+}
+
+func sortServerFailure(q domain.QueuedStart, err error, sent bool) error {
+	// A refusal of a request sent again that proves no worker is a real
+	// answer, like one to a first send.
+	var none *workerhost.NoWorkerError
+	if errors.As(err, &none) {
+		sent = false
+	}
 	server := q.Server
 	if q.SentTo != nil {
 		server = q.SentTo.Host

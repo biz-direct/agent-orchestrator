@@ -31,6 +31,13 @@ type SpawnUnknownError struct {
 func (e *SpawnUnknownError) Error() string { return e.Err.Error() }
 func (e *SpawnUnknownError) Unwrap() error { return e.Err }
 
+// NoWorkerError is a refusal of a request sent again that proves the server
+// holds no worker under its request id: it may be sent anew, or elsewhere.
+type NoWorkerError struct{ Err error }
+
+func (e *NoWorkerError) Error() string { return e.Err.Error() }
+func (e *NoWorkerError) Unwrap() error { return e.Err }
+
 // ErrSentHostChanged is a start sent to a server that was since removed, paired
 // again or replaced by another machine under the same name.
 var ErrSentHostChanged = errors.New("the server the start was sent to was removed or paired again")
@@ -45,11 +52,11 @@ func spawnAnswer(host string, err, forwarded error) error {
 }
 
 // provesNoSession reports a refusal of a session request that the server
-// gave before or instead of making a session: any 4xx but the answers that
-// the request id already holds a start.
+// gave before or instead of making a session: any 4xx but a timeout and the
+// answers that the request id already holds a start.
 func provesNoSession(err error) bool {
 	var remote *RemoteError
-	if !errors.As(err, &remote) || remote.Status < 400 || remote.Status > 499 {
+	if !errors.As(err, &remote) || remote.Status < 400 || remote.Status > 499 || remote.Status == http.StatusRequestTimeout {
 		return false
 	}
 	return !uncertainAnswer(err)
@@ -127,7 +134,11 @@ func (s *Service) ResendRemoteSession(ctx context.Context, to SentTarget, body [
 		Session json.RawMessage `json:"session"`
 	}
 	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", headers, json.RawMessage(body), &spawned); err != nil {
-		return RemoteSession{}, spawnAnswer(host.Name, err, serverUsageFailure(host.Name, forwardFailure(err)))
+		answer := spawnAnswer(host.Name, err, serverUsageFailure(host.Name, forwardFailure(err)))
+		if provesNoSession(err) {
+			return RemoteSession{}, &NoWorkerError{Err: answer}
+		}
+		return RemoteSession{}, answer
 	}
 	return s.adoptSpawned(ctx, c, host, nil, to.LocalProjectID, to.DisplayName, sent.ProjectID, spawned.Session)
 }
@@ -137,12 +148,16 @@ type RequestLookup struct {
 	// Supported is false for a server that cannot be asked.
 	Supported bool
 	// Exists says a session holds the id there; Session is set when it is
-	// this computer's to follow, Committed when its start finished.
-	Exists    bool
-	Committed bool
-	Session   *RemoteSession
-	// RetentionDays is how long the server keeps an ended session's request
-	// id (0 keeps it).
+	// this computer's to follow, Committed when its start finished, Ended
+	// when that session ended. InProgress is a request with this id the
+	// server is still handling, which may yet make a session.
+	Exists     bool
+	Committed  bool
+	Ended      bool
+	InProgress bool
+	Session    *RemoteSession
+	// RetentionDays is how long the server surely keeps an ended session's
+	// request id: the shorter of its own retention and this computer's for it.
 	RetentionDays int
 }
 
@@ -163,13 +178,22 @@ func (s *Service) LookupRemoteRequest(ctx context.Context, to SentTarget, client
 	var out struct {
 		Exists        bool            `json:"exists"`
 		Committed     bool            `json:"committed"`
+		Ended         bool            `json:"ended"`
+		InProgress    bool            `json:"inProgress"`
 		Session       json.RawMessage `json:"session"`
 		RetentionDays int             `json:"retentionDays"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/api/v1/remote-host/client-requests/"+url.PathEscape(clientRequestID), nil, nil, &out); err != nil {
 		return RequestLookup{}, forwardFailure(err)
 	}
-	result := RequestLookup{Supported: true, Exists: out.Exists, Committed: out.Committed, RetentionDays: out.RetentionDays}
+	// This computer also has the server delete the ended sessions it placed,
+	// after its own retention for that server: the shorter of the two is how
+	// long a request id surely stays known there.
+	days := out.RetentionDays
+	if own := retentionDays(host); days <= 0 || own < days {
+		days = own
+	}
+	result := RequestLookup{Supported: true, Exists: out.Exists, Committed: out.Committed, Ended: out.Ended, InProgress: out.InProgress, RetentionDays: days}
 	if out.Exists && len(out.Session) > 0 && strings.TrimSpace(string(out.Session)) != "null" {
 		var project struct {
 			ProjectID string `json:"projectId"`

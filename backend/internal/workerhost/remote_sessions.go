@@ -584,8 +584,8 @@ func (s *Service) placementHeaders(ctx context.Context, projectID string) map[st
 // SpawnInput describes a worker to start on a host for a local project.
 type SpawnInput struct {
 	// Sending, when set, is given the server and the exact session request
-	// just before it is sent; an error stops the send. Unsent is told a
-	// pool server refused in a way that proves no worker was made there.
+	// just before it is sent; an error stops the send. Unsent is told the
+	// server refused in a way that proves no worker was made there.
 	Sending func(host domain.WorkerHost, body []byte) error
 	Unsent  func(host string) error
 	// Host is the server to start on; with Host empty, Pool lists the
@@ -714,6 +714,13 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 		}
 	}
 	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", headers, json.RawMessage(body), &spawned); err != nil {
+		// A refusal that proves no worker was made forgets the record, on a
+		// named server as in a pool.
+		if in.Unsent != nil && provesNoSession(err) {
+			if uerr := in.Unsent(host.Name); uerr != nil {
+				return RemoteSession{}, false, uerr
+			}
+		}
 		if translated, refusal := hostAccountRefusal(host.Name, in.Harness, err); translated {
 			return RemoteSession{}, true, refusal
 		}
@@ -739,7 +746,7 @@ func (s *Service) adoptSpawned(ctx context.Context, c *client, host domain.Worke
 	if facts.ID == "" {
 		return RemoteSession{}, apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The server did not return a session")
 	}
-	if known, err := s.GetRemoteSession(ctx, facts.ID); err == nil {
+	if known, err := s.GetRemoteSession(ctx, facts.ID); err == nil && known.Host == host.Name {
 		return known, nil
 	}
 	worker := domain.MirroredRemoteWorker{RemoteWorker: domain.RemoteWorker{

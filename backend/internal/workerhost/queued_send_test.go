@@ -91,6 +91,7 @@ func TestServerAnswersAreReadForWhatTheyProve(t *testing.T) {
 		{refusal: &RemoteError{Status: 409, Code: "CLIENT_REQUEST_INCOMPLETE", Message: "still starting"}, unknown: true, uncertain: true},
 		{refusal: &RemoteError{Status: 500, Code: "SPAWN_COMMIT_FAILED", Message: "x"}, unknown: true},
 		{refusal: &RemoteError{Status: 503, Message: "busy"}, unknown: true},
+		{refusal: &RemoteError{Status: 408, Message: "request timeout"}, unknown: true},
 	} {
 		svc, hosts := newPool(t, map[string]int{"a": 3})
 		hosts["a"].fake.set(func(h *fakeHost) { h.spawnRefusal = tc.refusal })
@@ -131,8 +132,16 @@ func TestARequestIsLookedUpOnTheServerItWasSentTo(t *testing.T) {
 		t.Fatalf("%d workers after the lookup", live)
 	}
 	none, err := svc.LookupRemoteRequest(context.Background(), target, "q-2")
-	if err != nil || !none.Supported || none.Exists || none.Session != nil {
+	if err != nil || !none.Supported || none.Exists || none.Session != nil || none.InProgress {
 		t.Fatalf("an id it never saw = %+v, %v", none, err)
+	}
+	fake.set(func(h *fakeHost) { h.handling = map[string]bool{"q-2": true} })
+	if handled, err := svc.LookupRemoteRequest(context.Background(), target, "q-2"); err != nil || !handled.InProgress || handled.Exists {
+		t.Fatalf("an id it still handles = %+v, %v", handled, err)
+	}
+	fake.set(func(h *fakeHost) { h.byRequest["q-1"]["isTerminated"] = true })
+	if ended, err := svc.LookupRemoteRequest(context.Background(), target, "q-1"); err != nil || !ended.Ended {
+		t.Fatalf("an id whose session ended = %+v, %v", ended, err)
 	}
 
 	moved := target
@@ -186,5 +195,83 @@ func TestPairingAgainAndRemovingAServerAreTold(t *testing.T) {
 	}
 	if len(told) != 2 || told[0] != (reset{"a", false}) || told[1] != (reset{"a", true}) {
 		t.Fatalf("told %+v", told)
+	}
+}
+
+// K2: a refusal that proves no worker forgets the send on a named server
+// too; one sent again that is refused so says it holds no worker.
+func TestAProvenRefusalIsToldOnANamedServerAndOnAResend(t *testing.T) {
+	svc, hosts := newPool(t, map[string]int{"a": 3})
+	fake := hosts["a"].fake
+	fake.set(func(h *fakeHost) {
+		h.spawnRefusal = &RemoteError{Status: 409, Code: "WORKSPACE_CREATE_FAILED", Message: "no room"}
+	})
+	var sent []sentRecord
+	var unsent []string
+	_, err := svc.SpawnRemoteSession(context.Background(), recordingInput(SpawnInput{Host: "a", LocalProjectID: "app", ClientRequestID: "q-1"}, &sent, &unsent))
+	if err == nil || len(sent) != 1 || len(unsent) != 1 || unsent[0] != "a" {
+		t.Fatalf("named refusal: %v, sent %d, unsent %v", err, len(sent), unsent)
+	}
+	target := SentTarget{Host: "a", HostID: sent[0].hostID, LocalProjectID: "app"}
+	var none *NoWorkerError
+	if _, err := svc.ResendRemoteSession(context.Background(), target, sent[0].body); !errors.As(err, &none) {
+		t.Fatalf("a refused re-send = %v, want a NoWorkerError", err)
+	}
+	fake.set(func(h *fakeHost) {
+		h.spawnRefusal = &RemoteError{Status: 409, Code: "CLIENT_REQUEST_INCOMPLETE", Message: "still starting"}
+	})
+	if _, err := svc.ResendRemoteSession(context.Background(), target, sent[0].body); errors.As(err, &none) {
+		t.Fatalf("an incomplete answer proves no worker: %v", err)
+	}
+}
+
+// A2: the lookup's window is the shorter of the server's retention and this
+// computer's for that server, which deletes the sessions it placed sooner;
+// it also passes on what the server still handles and what ended there.
+func TestALookupUsesTheShorterRetention(t *testing.T) {
+	for _, tc := range []struct {
+		server, here int
+		want         int
+	}{
+		{server: 0, here: 3, want: 3},
+		{server: 30, here: 3, want: 3},
+		{server: 2, here: 3, want: 2},
+	} {
+		svc, hosts := newPool(t, map[string]int{"a": 3})
+		fake := hosts["a"].fake
+		fake.set(func(h *fakeHost) { h.requestLookup, h.retentionDays = true, tc.server })
+		if _, err := svc.UpdateSettings(context.Background(), "a", SettingsChange{RetentionDays: intPtr(tc.here)}); err != nil {
+			t.Fatal(err)
+		}
+		host, ok, err := svc.registry.GetWorkerHost(context.Background(), "a")
+		if err != nil || !ok {
+			t.Fatal(err)
+		}
+		found, err := svc.LookupRemoteRequest(context.Background(), SentTarget{Host: "a", HostID: host.HostID, LocalProjectID: "app"}, "q-1")
+		if err != nil || found.RetentionDays != tc.want {
+			t.Errorf("server %d, here %d: %+v, %v; want %d days", tc.server, tc.here, found, err, tc.want)
+		}
+	}
+}
+
+// K4: a session id another server already uses is not taken for this one's.
+func TestAnAdoptedSessionIsTheOneOnItsOwnServer(t *testing.T) {
+	svc, hosts := newPool(t, map[string]int{"a": 3, "b": 3})
+	first, err := svc.SpawnRemoteSession(context.Background(), SpawnInput{Host: "a", LocalProjectID: "app", ClientRequestID: "a-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts["b"].fake.set(func(h *fakeHost) { h.dedupe, h.dropReplies = true, 1 })
+	var sent []sentRecord
+	var unsent []string
+	_, _ = svc.SpawnRemoteSession(context.Background(), recordingInput(SpawnInput{Host: "b", LocalProjectID: "app", ClientRequestID: "q-1"}, &sent, &unsent))
+	if len(sent) != 1 {
+		t.Fatalf("sent %+v", sent)
+	}
+	// Server b answers with the id server a already uses.
+	hosts["b"].fake.set(func(h *fakeHost) { h.byRequest["q-1"]["id"] = first.ID })
+	rs, err := svc.ResendRemoteSession(context.Background(), SentTarget{Host: "b", HostID: sent[0].hostID, LocalProjectID: "app"}, sent[0].body)
+	if err != nil || rs.Host != "b" || rs.ID != first.ID {
+		t.Fatalf("adopted %+v, %v; first on a was %s", rs, err, first.ID)
 	}
 }

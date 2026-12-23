@@ -310,6 +310,7 @@ func workerHostLive(svc controllers.WorkerHostService) WorkerHostLive {
 
 func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 	remoteHistory, _ := deps.RemoteSessions.(controllers.RemoteSessionHistory)
+	inFlight := controllers.NewClientRequestsInFlight()
 	api := &API{
 		cfg:  cfg,
 		deps: deps,
@@ -329,6 +330,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks, HostID: deps.HostID},
 		queuedStarts: &controllers.QueuedStartsController{Svc: deps.QueuedStarts},
 		sessions: &controllers.SessionsController{
+			InFlight:                 inFlight,
 			Pipelines:                pipelineSelector(deps.PipelineRuns),
 			QueuedStarts:             deps.QueuedStarts,
 			Svc:                      deps.Sessions,
@@ -391,7 +393,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		hostUpdate:    &controllers.HostUpdateController{Updater: deps.HostUpdate},
 		hostCapacity:  &deps.HostCapacity,
 		hostHandoff:   hostAccountHandoff(deps),
-		hostRequests:  &controllers.HostClientRequestsController{Store: deps.HostClientRequests, Sessions: deps.Sessions, MessageRelay: deps.WorkerMessageRelay, HostID: deps.HostID},
+		hostRequests:  &controllers.HostClientRequestsController{Store: deps.HostClientRequests, Sessions: deps.Sessions, MessageRelay: deps.WorkerMessageRelay, HostID: deps.HostID, InFlight: inFlight},
 		hostProjects:  &controllers.HostProjectsController{Projects: deps.HostClones, Sessions: deps.HostCloneLive},
 		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions, LifetimeWork: deps.LifetimeWork, DaemonVersion: deps.DaemonVersion},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},

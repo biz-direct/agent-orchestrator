@@ -10,10 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/accountusage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	rules "github.com/aoagents/agent-orchestrator/backend/internal/queuedstart"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
@@ -236,5 +238,115 @@ func TestAShownQueuedStartHidesTheRequestSentToItsServer(t *testing.T) {
 	q := shownQueuedStart(domain.QueuedStart{ID: "qs-1", Server: "host-a", SentTo: &domain.SentStart{Host: "host-a", HostID: "hid", Body: json.RawMessage(`{"prompt":"secret"}`)}})
 	if q.SentTo == nil || q.SentTo.Host != "host-a" || q.SentTo.Body != nil || q.SentTo.HostID != "" {
 		t.Fatalf("shown %+v", q.SentTo)
+	}
+}
+
+// poolBusy answers every placement with a pool that has no free server.
+type poolBusy struct{ WorkerPlacementService }
+
+func (poolBusy) Place(context.Context, workerhost.PlacementInput) (workerhost.Placement, error) {
+	return workerhost.Placement{}, apierr.Conflict("WORKER_HOST_POOL_UNAVAILABLE", "no server is free", nil)
+}
+
+// A1: the re-send's check compares approval modes only and never places: a
+// pool that is full does not let a wider mode through, and a project placed
+// here now does not hold a start whose mode is unchanged.
+func TestAResendComparesTheModeWithoutPlacingIt(t *testing.T) {
+	sentPool := func(mode string) domain.QueuedStart {
+		return domain.QueuedStart{ID: "qs-1", ProjectID: "proj", Kind: domain.QueuedStartDelegate, Server: workerhost.RunsOnPool,
+			SentTo: &domain.SentStart{Host: "host-a", HostID: "hid", Body: json.RawMessage(`{"projectId":"p","harness":"claude-code","approvalMode":"` + mode + `"}`)}}
+	}
+	request := []byte(`{"projectId":"proj","brief":"x","agent":"claude-code","approvalMode":"accept-edits"}`)
+	for _, tc := range []struct {
+		name      string
+		placement WorkerPlacementService
+		sent      string
+		held      bool
+	}{
+		{name: "pool full, mode tightened", placement: poolBusy{}, sent: "bypass-permissions", held: true},
+		{name: "placed here now, mode unchanged", placement: localPlacement{}, sent: "accept-edits"},
+		{name: "no placement, mode unchanged", sent: "accept-edits"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			remote := &sender{}
+			starter := QueuedStarter{C: &SessionsController{Svc: &spawnCapture{}, Remote: remote, Placement: tc.placement}}
+			_, err := starter.ResendOnServer(context.Background(), sentPool(tc.sent), request)
+			var attempt *rules.ServerAttemptError
+			if held := errors.As(err, &attempt) && attempt.Outcome == rules.ServerUncertain; held != tc.held || (len(remote.resent) == 0) != tc.held {
+				t.Fatalf("held %v (%v), resent %d", held, err, len(remote.resent))
+			}
+		})
+	}
+	// An approval that cannot be given now holds it too, never re-sends.
+	remote := &sender{}
+	starter := QueuedStarter{C: &SessionsController{Svc: &spawnCapture{}, Remote: remote}}
+	refused := []byte(`{"projectId":"proj","brief":"x","agent":"claude-code","approvalMode":"bypass-permissions"}`)
+	var attempt *rules.ServerAttemptError
+	if _, err := starter.ResendOnServer(context.Background(), sentPool("bypass-permissions"), refused); !errors.As(err, &attempt) || attempt.Outcome != rules.ServerUncertain || len(remote.resent) != 0 {
+		t.Fatalf("a mode its caller can no longer give = %v, resent %d", err, len(remote.resent))
+	}
+}
+
+// K2: a refusal of a request sent again that proves no worker is a real
+// answer: it forgets the send, and a definitive 4xx counts as a refusal.
+func TestAProvenResendRefusalIsARealAnswer(t *testing.T) {
+	q := domain.QueuedStart{ID: "qs-1", Server: "host-a", ServerNamed: true, SentTo: &domain.SentStart{Host: "host-a"}}
+	for _, tc := range []struct {
+		err      error
+		want     rules.ServerOutcome
+		noWorker bool
+	}{
+		{err: &workerhost.NoWorkerError{Err: apierr.Invalid("UNKNOWN_HARNESS", "no", nil)}, want: rules.ServerRefused, noWorker: true},
+		{err: &workerhost.NoWorkerError{Err: apierr.Conflict("WORKER_HOST_FULL", "full", nil)}, want: rules.ServerWait, noWorker: true},
+		{err: &workerhost.NoWorkerError{Err: serverUsedUpRefusal(true, "")}, want: rules.ServerUsedUp, noWorker: true},
+		{err: apierr.Invalid("UNKNOWN_HARNESS", "no", nil), want: rules.ServerUnknown},
+		{err: &workerhost.SpawnUnknownError{Host: "host-a", Err: errors.New("timeout")}, want: rules.ServerUnknown},
+	} {
+		var attempt *rules.ServerAttemptError
+		if err := serverAttemptOf(q, tc.err, true); !errors.As(err, &attempt) || attempt.Outcome != tc.want || attempt.NoWorker != tc.noWorker {
+			t.Errorf("%v = %+v, want %v (no worker %v)", tc.err, attempt, tc.want, tc.noWorker)
+		}
+	}
+}
+
+// K5: a caller with a grant cannot queue a start, so its refusal offers none.
+func TestAGrantCallerIsNotOfferedToQueue(t *testing.T) {
+	queues := &queueCapture{byRequest: map[string]domain.QueuedStart{}}
+	c := &SessionsController{Svc: &spawnCapture{}, Remote: &serverRefusing{err: serverUsedUpRefusal(true, "")}, QueuedStarts: queues}
+	grant := access.Caller{Kind: access.CallerToken, ID: "tok-1", Grant: &access.Grant{Level: access.LevelOperate}}
+	w := postSpawn(t, c, `{"projectId":"proj","prompt":"x","workerHost":"host-a","clientRequestId":"r1"}`, &grant)
+	if strings.Contains(w.Body.String(), `"queueable"`) || len(queues.queued) != 0 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+// heldDuringSpawn records whether the request was held while it was handled.
+type heldDuringSpawn struct {
+	spawnCapture
+	inFlight *ClientRequestsInFlight
+	held     []bool
+}
+
+func (f *heldDuringSpawn) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+	f.held = append(f.held, f.inFlight.Has(cfg.ClientRequestID))
+	return f.spawnCapture.Spawn(ctx, cfg)
+}
+
+// K1: the server holds a request a controller placed while it handles it,
+// before its row exists, and lets go when it answers; others are not held.
+func TestAPlacedRequestIsHeldWhileItIsHandled(t *testing.T) {
+	inFlight := NewClientRequestsInFlight()
+	for _, placed := range []bool{true, false} {
+		svc := &heldDuringSpawn{inFlight: inFlight}
+		c := &SessionsController{Svc: svc, InFlight: inFlight}
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/sessions", strings.NewReader(`{"projectId":"proj","prompt":"x","clientRequestId":"req-9"}`))
+		if placed {
+			r.Header.Set(domain.WorkerPlacementHeader, "1")
+			r = r.WithContext(requestscope.WithCredential(requestscope.WithLAN(r.Context()), requestscope.Credential{Kind: requestscope.CredentialAccount}))
+		}
+		c.spawn(httptest.NewRecorder(), r)
+		if len(svc.held) != 1 || svc.held[0] != placed || inFlight.Has("req-9") {
+			t.Fatalf("placed %v: held during the spawn %v, held after %v", placed, svc.held, inFlight.Has("req-9"))
+		}
 	}
 }

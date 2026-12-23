@@ -137,6 +137,7 @@ type fakeHost struct {
 	requestLookup bool
 	retentionDays int
 	lookups       int
+	handling      map[string]bool
 	// restoreRefusal, when set, is how the host answers a restore.
 	restoreRefusal       *RemoteError
 	sessionRouteNotFound bool
@@ -245,9 +246,10 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			return
 		}
 		session, ok := f.byRequest[r.PathValue("id")]
-		out := map[string]any{"exists": ok, "committed": ok, "retentionDays": f.retentionDays}
+		out := map[string]any{"exists": ok, "committed": ok, "retentionDays": f.retentionDays, "inProgress": f.handling[r.PathValue("id")]}
 		if ok {
 			out["session"] = session
+			out["ended"] = session["isTerminated"] == true
 		}
 		write(w, http.StatusOK, out)
 	}))

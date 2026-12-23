@@ -58,8 +58,9 @@ func TestOnlyThePairedControllerLooksUpItsRequests(t *testing.T) {
 			"mine":   {ID: "app-1", ClientRequestCommitted: true},
 			"theirs": {ID: "app-2", ClientRequestCommitted: true},
 			"half":   {ID: "app-3"},
+			"failed": {ID: "app-4", IsTerminated: true},
 		},
-		placedBy: map[domain.SessionID]string{"app-1": owner, "app-2": "controller:h_other", "app-3": owner},
+		placedBy: map[domain.SessionID]string{"app-1": owner, "app-2": "controller:h_other", "app-3": owner, "app-4": owner},
 	}
 	for _, tc := range []struct {
 		name      string
@@ -70,11 +71,16 @@ func TestOnlyThePairedControllerLooksUpItsRequests(t *testing.T) {
 		exists    bool
 		committed bool
 		session   bool
+		ended     bool
+		// inProgress is a request the server is handling now.
+		inProgress bool
 	}{
 		{name: "its own session", id: "mine", ctx: account, bearer: token, status: http.StatusOK, exists: true, committed: true, session: true},
 		{name: "another controller's", id: "theirs", ctx: account, bearer: token, status: http.StatusOK, exists: true, committed: true},
 		{name: "one still starting", id: "half", ctx: account, bearer: token, status: http.StatusOK, exists: true, session: true},
 		{name: "an id never seen", id: "none", ctx: account, bearer: token, status: http.StatusOK},
+		{name: "an id still being handled", id: "handling", ctx: account, bearer: token, status: http.StatusOK, inProgress: true},
+		{name: "a start that failed there", id: "failed", ctx: account, bearer: token, status: http.StatusOK, exists: true, ended: true, session: true},
 		{name: "an id too long", id: strings.Repeat("x", 129), ctx: account, bearer: token, status: http.StatusBadRequest},
 		{name: "unknown credential", id: "mine", ctx: account, bearer: "other-token", status: http.StatusForbidden},
 		{name: "loopback", id: "mine", ctx: func(ctx context.Context) context.Context { return ctx }, bearer: token, status: http.StatusForbidden},
@@ -84,7 +90,9 @@ func TestOnlyThePairedControllerLooksUpItsRequests(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := book.lookedUp
-			c := &HostClientRequestsController{Store: book, Sessions: book, MessageRelay: workerhost.NewMessageRelay(noDelegations{}, paired)}
+			inFlight := NewClientRequestsInFlight()
+			defer inFlight.Hold("handling")()
+			c := &HostClientRequestsController{Store: book, Sessions: book, MessageRelay: workerhost.NewMessageRelay(noDelegations{}, paired), InFlight: inFlight}
 			r := chi.NewRouter()
 			c.Register(r)
 			req := httptest.NewRequest(http.MethodGet, "/remote-host/client-requests/"+tc.id, nil)
@@ -105,7 +113,8 @@ func TestOnlyThePairedControllerLooksUpItsRequests(t *testing.T) {
 			if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
 				t.Fatal(err)
 			}
-			if out.Exists != tc.exists || out.Committed != tc.committed || (out.Session != nil) != tc.session || out.RetentionDays != 5 {
+			if out.Exists != tc.exists || out.Committed != tc.committed || (out.Session != nil) != tc.session || out.RetentionDays != 5 ||
+				out.Ended != tc.ended || out.InProgress != tc.inProgress {
 				t.Fatalf("answer %+v", out)
 			}
 		})

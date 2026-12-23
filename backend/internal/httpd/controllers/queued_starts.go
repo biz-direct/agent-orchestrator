@@ -131,7 +131,8 @@ func namesServer(workerHost string) bool {
 func (c *SessionsController) offerQueue(w http.ResponseWriter, r *http.Request, refusal error) bool {
 	usedUp, resetsAt := serverUsedUp(refusal)
 	var api *apierr.Error
-	if !usedUp || !errors.As(refusal, &api) {
+	// A caller with a grant cannot queue a start, so it is not offered one.
+	if !usedUp || !errors.As(refusal, &api) || access.CallerFrom(r.Context()).Grant != nil {
 		return false
 	}
 	offered := *api

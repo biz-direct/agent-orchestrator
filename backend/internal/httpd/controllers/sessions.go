@@ -217,6 +217,9 @@ type UsageHookRecorder interface {
 // returns OpenAPI-backed 501s.
 type SessionsController struct {
 	RoutingLog domain.RoutingLogSink
+	// InFlight holds each session request a controller placed while it is
+	// handled, for that controller's request lookup.
+	InFlight *ClientRequestsInFlight
 	// Pipelines applies a task's creation-time pipeline selection (explicit or
 	// the project default). Nil leaves every spawn an ordinary worker.
 	Pipelines PipelineSelector
@@ -415,6 +418,10 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	if !validClientRequestID(in.ClientRequestID) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_CLIENT_REQUEST_ID", "clientRequestId must be 1-128 visible characters", nil)
 		return
+	}
+	// The placing controller may ask about the request while it is handled.
+	if c.InFlight != nil && in.ClientRequestID != "" && controllerPlaced(r) {
+		defer c.InFlight.Hold(in.ClientRequestID)()
 	}
 	mode, err := domain.ParseSessionMode(string(in.Mode))
 	if err != nil {

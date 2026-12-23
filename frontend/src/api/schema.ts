@@ -10471,8 +10471,12 @@ export interface components {
         ControllersClientRequestLookupResponse: {
             /** @description Its start finished. */
             committed: boolean;
+            /** @description That session ended. */
+            ended: boolean;
             /** @description A session holds the request id. */
             exists: boolean;
+            /** @description A request with this id is being handled now and may yet make a session. */
+            inProgress: boolean;
             /** @description Days an ended session's request id is kept; 0 keeps it. */
             retentionDays: number;
             /** @description The session, when the caller placed it. */

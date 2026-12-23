@@ -16,6 +16,11 @@ const ServerRetry = 2 * time.Minute
 // ended session's request id. Past it a second worker could be made.
 const UnknownResendWindow = 24 * time.Hour
 
+// MinCancelAge is how long after a request was sent a server's "not made and
+// not in progress" proves a cancel clean: a younger request may still be on
+// its way there.
+const MinCancelAge = 2 * time.Minute
+
 // ServerOutcome is what a start on a server came to.
 type ServerOutcome int
 
@@ -46,6 +51,9 @@ type ServerAttemptError struct {
 	// Reason says why, for people.
 	Reason   string
 	ResetsAt *time.Time
+	// NoWorker is an answer that proves the server holds no worker under the
+	// request id: the record of it being sent is dropped.
+	NoWorker bool
 	Err      error
 }
 
@@ -112,18 +120,29 @@ func MayBeRunning(server string) string {
 	return "it may already be running on server " + server
 }
 
-// ExpiredReason is why q expired.
+// ExpiredReason is why q expired: for a start on a server, the last reason
+// it waited.
 func ExpiredReason(q domain.QueuedStart) string {
-	if q.SentTo != nil {
+	switch {
+	case q.SentTo != nil:
 		return "it expired without an answer from server " + q.SentTo.Host + "; " + MayBeRunning(q.SentTo.Host)
+	case q.Server != "" && q.Reason != "":
+		return "it waited 8 days and expired; last: " + q.Reason
 	}
 	return "no eligible account had room within 8 days"
+}
+
+// ProvenNotMade reports a lookup answer that proves the server made no worker under
+// q's request: nothing holds the id, nothing is handling it, and the server
+// must still remember it (window from ResendWindow).
+func ProvenNotMade(q domain.QueuedStart, exists, inProgress bool, window time.Duration, now time.Time) bool {
+	return !exists && !inProgress && !ResendClosed(q, window, now)
 }
 
 // HostGoneReason is why a start sent to, or named for, a server that was
 // removed or paired again ended.
 func HostGoneReason(q domain.QueuedStart, host string, removed bool) string {
-	what := "paired again"
+	what := "paired again, and the new pairing may not see sessions made under the old one"
 	if removed {
 		what = "removed"
 	}

@@ -31563,8 +31563,15 @@ components:
         committed:
           description: Its start finished.
           type: boolean
+        ended:
+          description: That session ended.
+          type: boolean
         exists:
           description: A session holds the request id.
+          type: boolean
+        inProgress:
+          description: A request with this id is being handled now and may yet make
+            a session.
           type: boolean
         retentionDays:
           description: Days an ended session's request id is kept; 0 keeps it.
@@ -31575,6 +31582,8 @@ components:
       required:
       - exists
       - committed
+      - ended
+      - inProgress
       - retentionDays
       type: object
     ControllersConversationTurnArtifactResponse:

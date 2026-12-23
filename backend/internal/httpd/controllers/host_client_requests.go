@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 
@@ -21,6 +22,44 @@ type ClientRequestStore interface {
 	SessionRetentionDays(ctx context.Context) (int, error)
 }
 
+// ClientRequestsInFlight counts the session requests a controller placed
+// that this server is handling now, by request id: one may yet make a session
+// before its row exists.
+type ClientRequestsInFlight struct {
+	mu  sync.Mutex
+	ids map[string]int
+}
+
+// NewClientRequestsInFlight makes an empty tracker.
+func NewClientRequestsInFlight() *ClientRequestsInFlight {
+	return &ClientRequestsInFlight{ids: map[string]int{}}
+}
+
+// Hold marks id as handled until the returned release is called.
+func (f *ClientRequestsInFlight) Hold(id string) func() {
+	f.mu.Lock()
+	f.ids[id]++
+	f.mu.Unlock()
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.ids[id]--
+		if f.ids[id] <= 0 {
+			delete(f.ids, id)
+		}
+	}
+}
+
+// Has reports a request with id being handled now.
+func (f *ClientRequestsInFlight) Has(id string) bool {
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ids[id] > 0
+}
+
 // HostClientRequestsController lets the controller that sent a session
 // request ask whether it made a session here, without making one.
 type HostClientRequestsController struct {
@@ -30,6 +69,9 @@ type HostClientRequestsController struct {
 	}
 	MessageRelay *workerhost.MessageRelay
 	HostID       string
+	// InFlight is shared with the sessions controller, which holds each
+	// placed request while it handles it.
+	InFlight *ClientRequestsInFlight
 }
 
 // ClientRequestIDParam names a session request id.
@@ -41,6 +83,8 @@ type ClientRequestIDParam struct {
 type ClientRequestLookupResponse struct {
 	Exists        bool         `json:"exists" description:"A session holds the request id."`
 	Committed     bool         `json:"committed" description:"Its start finished."`
+	Ended         bool         `json:"ended" description:"That session ended."`
+	InProgress    bool         `json:"inProgress" description:"A request with this id is being handled now and may yet make a session."`
 	Session       *SessionView `json:"session,omitempty" description:"The session, when the caller placed it."`
 	RetentionDays int          `json:"retentionDays" description:"Days an ended session's request id is kept; 0 keeps it."`
 }
@@ -79,7 +123,10 @@ func (c *HostClientRequestsController) lookup(w http.ResponseWriter, r *http.Req
 		envelope.WriteError(w, r, err)
 		return
 	}
-	out := ClientRequestLookupResponse{Exists: found, Committed: found && rec.ClientRequestCommitted, RetentionDays: days}
+	out := ClientRequestLookupResponse{
+		Exists: found, Committed: found && rec.ClientRequestCommitted, Ended: found && rec.IsTerminated,
+		InProgress: c.InFlight.Has(id), RetentionDays: days,
+	}
 	if found {
 		placedBy, ok, err := c.Store.DelegatingController(r.Context(), rec.ID)
 		if err != nil {

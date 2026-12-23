@@ -77,8 +77,13 @@ type ServerLookup struct {
 	Supported bool
 	Exists    bool
 	Committed bool
+	// Ended is a session under the id that ended; InProgress a request with
+	// the id the server is still handling.
+	Ended      bool
+	InProgress bool
 	// Session is set when the worker is this computer's to follow.
-	Session       domain.SessionID
+	Session domain.SessionID
+	// RetentionDays is how long the server surely remembers the id.
 	RetentionDays int
 }
 
@@ -142,6 +147,10 @@ type Service struct {
 	mu       sync.Mutex
 	starter  Starter
 	sweeping bool
+	// onServer holds the starts whose server step runs outside the pass,
+	// so a slow server never holds up the others.
+	onServer    map[string]bool
+	serverSteps sync.WaitGroup
 }
 
 // New builds the service. SetStarter wires the start once HTTP is up.
@@ -155,7 +164,7 @@ func New(cfg Config) *Service {
 	if cfg.Pacer == nil {
 		cfg.Pacer = limitrecovery.NewPacer()
 	}
-	return &Service{cfg: cfg, wake: make(chan struct{}, 1)}
+	return &Service{cfg: cfg, wake: make(chan struct{}, 1), onServer: map[string]bool{}}
 }
 
 // SetStarter wires the start a queued start replays.
@@ -371,11 +380,17 @@ func (s *Service) cancelSent(ctx context.Context, q domain.QueuedStart) domain.Q
 	if server != nil {
 		lookup, err = server.LookupOnServer(ctx, q)
 	}
+	now := s.cfg.Clock()
+	asked := server != nil && err == nil && lookup.Supported
 	switch {
-	case server != nil && err == nil && lookup.Supported && lookup.Exists && lookup.Session != "":
-		outcome = rules.Started(q, lookup.Session, s.cfg.Clock())
+	case asked && lookup.Exists && lookup.Committed && lookup.Session != "":
+		outcome = rules.Started(q, lookup.Session, now)
 		outcome.Reason = "it had already started on server " + host + " before it was cancelled"
-	case server != nil && err == nil && lookup.Supported && !lookup.Exists && !rules.ResendClosed(q, rules.ResendWindow(lookup.RetentionDays, true), s.cfg.Clock()):
+	case asked && lookup.Exists && lookup.Ended && !lookup.Committed:
+		// Its start failed there: nothing runs.
+		return q
+	case asked && now.Sub(q.SentTo.At) >= rules.MinCancelAge &&
+		rules.ProvenNotMade(q, lookup.Exists, lookup.InProgress, rules.ResendWindow(lookup.RetentionDays, true), now):
 		return q
 	default:
 		outcome.Reason = "cancelled, but " + rules.MayBeRunning(host) + ": the server could not say whether it started"
@@ -482,6 +497,9 @@ func (s *Service) Sweep(ctx context.Context) error {
 type pass struct{ started int }
 
 func (s *Service) step(ctx context.Context, starter Starter, q domain.QueuedStart, p *pass) error {
+	if s.stepRunning(q.ID) {
+		return nil
+	}
 	now := s.cfg.Clock()
 	switch {
 	case q.State == domain.QueuedStartStarting:
