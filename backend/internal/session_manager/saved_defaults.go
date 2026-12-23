@@ -34,6 +34,10 @@ func (m *Manager) withSavedModelDefault(ctx context.Context, cfg ports.SpawnConf
 		strings.TrimSpace(cfg.AgentConfig.Model) != "" || strings.TrimSpace(cfg.AgentConfig.Mode) != "" {
 		return cfg
 	}
+	// Fork: a Smart Routing pick that names no model runs the agent's default.
+	if cfg.RoutingDecision != nil && cfg.RoutingDecision.Applied {
+		return cfg
+	}
 	base := effectiveAgentConfig(harness, cfg.Kind, project)
 	if base.Model != "" || base.DefaultModel || base.Mode != "" {
 		return cfg

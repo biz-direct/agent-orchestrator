@@ -74,6 +74,11 @@ func TestSavedModelDefaultPrecedence(t *testing.T) {
 			project:   domain.ProjectConfig{AgentConfig: domain.AgentConfig{Effort: "medium"}},
 			wantModel: "gpt-agent", wantMarked: true},
 		{name: "restore keeps its saved choice", cfg: func() ports.SpawnConfig { c := worker("p", ""); c.AgentConfigResolved = true; return c }()},
+		{name: "fork: a routed pick without a model runs the agent default", cfg: func() ports.SpawnConfig {
+			c := worker("p", "")
+			c.RoutingDecision = &domain.RoutePreviewResult{Applied: true}
+			return c
+		}()},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
