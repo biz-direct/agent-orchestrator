@@ -44,7 +44,7 @@ if [ "$1" = status ]; then
 	exit 0
 fi
 [ "$1" = allow ] && printf "%s/tcp                   ALLOW       %s\n" "$9" "$5" >> "$FAKE_STATE/ufw-rules"'
-stub ip 'case "$*" in "-4 route show default") echo "default via 192.168.64.1 dev eth0 proto dhcp src 192.168.64.5 metric 100";; "-4 route show dev eth0 proto kernel scope link") echo "192.168.64.0/24 proto kernel scope link src 192.168.64.5";; esac'
+stub ip 'case "$*" in "-4 route show default") echo "default via 192.168.64.1 dev eth0 proto dhcp src 192.168.64.5 metric 100";; "-4 route show dev eth0 proto kernel scope link") echo "${FAKE_SUBNET:-192.168.64.0/24} proto kernel scope link src 192.168.64.5";; esac'
 stub gpg 'printf "pub:-:4096:1:23F3D4EA75716059:1:::-:::scESC::::::23::0:\nfpr:::::::::${FAKE_GPG_FPR:-2C6106201985B60E6C7AC87323F3D4EA75716059}:\nuid:-::::1::x::GitHub CLI::::::::::0:\nsub:-:4096:1:E5FAF19590714157:1:::::e::::::23:\nfpr:::::::::5700BAB26C8DE75F3EE323FEE5FAF19590714157:\n"'
 stub curl "$log"'
 out=""; url=""
@@ -90,7 +90,7 @@ box() { # name [os-release VERSION_ID] -> a fresh server: Ubuntu, 8 GiB, ufw ina
 run() { # box, args... (TTY, UNAME, FAKE_ROOT, FAKE_GPG_FPR from the caller)
 	local b="$1"; shift
 	env -i PATH="$root/bin:$b/sysbin:$root/sys" HOME="$b/home" FAKE_STATE="$b" FAKE_FIXTURES="$fx" \
-		FAKE_ROOT="${FAKE_ROOT:-}" FAKE_GPG_FPR="${FAKE_GPG_FPR:-}" \
+		FAKE_ROOT="${FAKE_ROOT:-}" FAKE_GPG_FPR="${FAKE_GPG_FPR:-}" FAKE_SUBNET="${FAKE_SUBNET:-}" \
 		AO_PROVISION_SYSROOT="$b/sys" AO_PROVISION_TTY="${TTY:-$b/no-terminal}" \
 		AO_WORKER_HOST_UNAME="${UNAME:-Linux x86_64}" \
 		bash "$script" "$@" 2>&1
@@ -196,7 +196,18 @@ for everyone in 0.0.0.0/0 any ::/0 10.0.0.0/0 300.1.1.1; do
 	out="$(run "$b" --version 9.9.9 --yes --firewall-source "$everyone")" && fail "--firewall-source $everyone accepted"
 	[[ "$out" == *"never all addresses"* && -z "$(changed "$b")" ]] || fail "--firewall-source $everyone: $out"
 done
-pass "ufw: a rule from the subnet or a named range only when active; existing rules and everyone-ranges are left alone"
+for public in 203.0.113.0/24 172.15.0.0/16 172.32.0.0/16 11.0.0.0/8 10.0.0.0/7; do
+	b="$(fw_box "fw-public-${public//[^0-9]/_}")"
+	out="$(FAKE_SUBNET="$public" run "$b" --version 9.9.9 --yes)" && fail "public subnet $public accepted"
+	[[ "$out" == *"network ($public) is public"* && -z "$(changed "$b")" ]] || fail "public subnet $public: $out"
+done
+b="$(fw_box fw-172-31)"
+out="$(FAKE_SUBNET=172.31.0.0/16 run "$b" --version 9.9.9 --yes)" || fail "172.31.0.0/16: $out"
+grep -q '^ufw allow proto tcp from 172.31.0.0/16 to any port 3011' "$b/calls" || fail "172.31.0.0/16 not allowed: $(cat "$b/calls")"
+b="$(fw_box fw-public-named)"
+out="$(FAKE_SUBNET=203.0.113.0/24 run "$b" --version 9.9.9 --yes --firewall-source 10.8.0.0/24)" || fail "named range on a public server: $out"
+grep -q '^ufw allow proto tcp from 10.8.0.0/24 to any port 3011' "$b/calls" || fail "named range on a public server not used: $(cat "$b/calls")"
+pass "ufw: a rule from the subnet or a named range only when active; existing rules, everyone-ranges and public subnets are left alone"
 
 # 8. Never downgrade: a newer gh and a newer worker host stay; an old gh is replaced.
 b="$(box newer)"
@@ -211,7 +222,22 @@ b="$(box old-gh)"
 cp "$root/gh-stub" "$b/sysbin/gh"; echo 2.45.0 > "$b/gh-version"
 out="$(run "$b" --version 9.9.9 --yes)" || fail "old gh: $out"
 [[ "$out" == *"replacing gh 2.45.0"* && "$out" == *"installed gh 2.80.0"* ]] || fail "old gh: $out"
-pass "newer gh and worker host are kept; gh older than 2.73.0 is replaced"
+host_at() { # box version: an installed, set-up worker host reporting version
+	mkdir -p "$1/home/.ao/host/releases/r0/resources/daemon" "$1/home/.config/systemd/user"
+	printf '#!/bin/sh\necho "%s (test)"\n' "$2" > "$1/home/.ao/host/releases/r0/resources/daemon/ao"
+	chmod +x "$1/home/.ao/host/releases/r0/resources/daemon/ao"
+	ln -sfn "$1/home/.ao/host/releases/r0" "$1/home/.ao/host/current"
+	printf '#!/bin/sh\n' > "$1/home/.ao/host/run-daemon.sh"; chmod +x "$1/home/.ao/host/run-daemon.sh"
+	printf '[Service]\n' > "$1/home/.config/systemd/user/ao-self-hosted.service"
+}
+b="$(box rc-installed)"; host_at "$b" 9.9.9-rc.1
+out="$(run "$b" --version 9.9.9 --yes)" || { printf '%s\n' "$out"; fail "rc to final"; }
+grep -q '^install-worker-host.sh --version 9.9.9$' "$b/calls" || fail "9.9.9-rc.1 was not updated to 9.9.9: $out"
+b="$(box final-installed)"; host_at "$b" 9.9.9
+out="$(run "$b" --version 9.9.9-rc.1 --yes)" || fail "final to rc: $out"
+[[ "$out" == *"AO 9.9.9, newer than 9.9.9-rc.1; not downgraded"* ]] || fail "final to rc: $out"
+grep -q install-worker-host "$b/calls" && fail "9.9.9 was downgraded to 9.9.9-rc.1"
+pass "newer gh and worker host are kept; gh older than 2.73.0 is replaced; a prerelease is older than its release"
 
 # 9. A failed step stops, names the step, and a re-run continues.
 b="$(box failing)"

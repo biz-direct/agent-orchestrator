@@ -12,7 +12,8 @@
 #   3. Claude Code with Anthropic's installer (https://claude.ai/install.sh);
 #   4. Codex from its GitHub release binary, checked against its SHA-256 (no Node);
 #   5. loginctl enable-linger, so the worker host keeps running after logout;
-#   6. only when ufw is already active: allow 3011/tcp from the local subnet;
+#   6. only when ufw is already active: allow 3011/tcp from the local subnet when
+#      it is private (10/8, 172.16/12, 192.168/16), else stop and ask for a range;
 #   7. gh auth setup-git, only when gh is already signed in;
 #   8. this release's install-worker-host.sh, unless that version is installed.
 # It never downgrades gh, Claude Code, Codex or the worker host, never enables
@@ -132,6 +133,9 @@ if "$ufw_active" && [[ -z "$fw_source" ]]; then
 	if [[ -z "$fw_source" ]] || ! valid_source "$fw_source"; then
 		die "ufw is active but this server's local subnet was not found; name the range to allow with --firewall-source CIDR"
 	fi
+	if ! private_ipv4_range "$fw_source"; then
+		die "ufw is active and this server's network ($fw_source) is public, so allowing it would open port $port to other people on it; name the range to allow (your LAN or VPN) with --firewall-source CIDR"
+	fi
 fi
 fw_rule="ufw allow proto tcp from $fw_source to any port $port comment 'AO worker host'"
 fw_change="unknown"
@@ -158,7 +162,7 @@ need_gh=true
 need_host=true
 if [[ -n "$host_have" ]]; then
 	if [[ "$host_have" == "$version" ]] && "$host_set_up"; then need_host=false; fi
-	version_ge "${host_have%%-*}" "${version%%-*}" && [[ "$host_have" != "$version" ]] && need_host=false
+	version_newer "$host_have" "$version" && need_host=false
 fi
 
 mem_kib="$(awk '/^MemTotal:/ {print $2; exit}' "$sysroot/proc/meminfo" 2>/dev/null || true)"
@@ -309,7 +313,7 @@ host_set_up=false
 [[ -L "$host_root/current" && -x "$host_root/run-daemon.sh" && -f "$target_home/.config/systemd/user/ao-self-hosted.service" ]] && host_set_up=true
 if [[ "$host_have" == "$version" ]] && "$host_set_up"; then
 	note "already present (AO $host_have)"
-elif [[ -n "$host_have" && "$host_have" != "$version" ]] && version_ge "${host_have%%-*}" "${version%%-*}"; then
+elif [[ -n "$host_have" ]] && version_newer "$host_have" "$version"; then
 	note "already present (AO $host_have, newer than $version; not downgraded)"
 else
 	fetch "$raw_url/v$version/scripts/install-worker-host.sh" "$stage/install-worker-host.sh"
@@ -365,6 +369,28 @@ version_ge() {
 		((10#$x < 10#$y)) && return 1
 	done
 	return 0
+}
+
+version_newer() {
+	local pre_a="" pre_b=""
+	[[ "$1" == *-* ]] && pre_a="${1#*-}"
+	[[ "$2" == *-* ]] && pre_b="${2#*-}"
+	version_ge "${2%%-*}" "${1%%-*}" || return 0
+	version_ge "${1%%-*}" "${2%%-*}" || return 1
+	[[ -n "$pre_b" ]] || return 1
+	[[ -n "$pre_a" ]] || return 0
+	[[ "$pre_a" != "$pre_b" ]] && version_ge "${pre_a//[!0-9.]/}" "${pre_b//[!0-9.]/}"
+}
+
+private_ipv4_range() {
+	local prefix=32 a b rest
+	[[ "$1" == */* ]] && prefix="${1##*/}"
+	[[ "${1%/*}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ && "$prefix" =~ ^[0-9]{1,2}$ ]] || return 1
+	IFS=. read -r a b rest <<<"${1%/*}"
+	if ((10#$a == 10)); then ((10#$prefix >= 8)); return; fi
+	if ((10#$a == 172 && 10#$b >= 16 && 10#$b <= 31)); then ((10#$prefix >= 12)); return; fi
+	if ((10#$a == 192 && 10#$b == 168)); then ((10#$prefix >= 16)); return; fi
+	return 1
 }
 
 as_root() {

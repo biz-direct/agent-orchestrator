@@ -261,9 +261,12 @@ there and printing `already present` or `installed …` for each step:
 5. `loginctl enable-linger` for the user, so the worker host keeps running after
    logout.
 6. Firewall, only when ufw is already active: `ufw allow proto tcp from <local
-   subnet> to any port 3011`, printed in full first. It never enables ufw,
-   never opens the port to every address and leaves an existing rule for 3011
-   alone. `--firewall-source 10.8.0.0/24` names another range, such as a VPN.
+   subnet> to any port 3011`, printed in full first. The local subnet is used
+   only when it is private (10/8, 172.16/12, 192.168/16); on a public network,
+   such as a cloud provider's shared range, the script stops before changing
+   anything and asks for `--firewall-source`. It never enables ufw, never opens
+   the port to every address and leaves an existing rule for 3011 alone.
+   `--firewall-source 10.8.0.0/24` names the range to allow, such as a VPN.
 7. `gh auth setup-git`, only when `gh auth status` already succeeds.
 8. This release's `install-worker-host.sh --version <version>`, unless that
    version is installed.
