@@ -121,7 +121,7 @@ func (s *Service) AddRole(ctx context.Context, ownerID domain.SessionID, in AddR
 	if strings.TrimSpace(in.Model) != "" {
 		model = strings.TrimSpace(in.Model)
 	}
-	if err := s.host.PreflightCrewRole(ctx, harness); err != nil {
+	if err := s.host.PreflightCrewRole(ctx, owner.ID, harness); err != nil {
 		return RoleSession{}, roleError(err)
 	}
 	rec, err := s.host.StartCrewRole(ctx, ports.CrewRoleStart{
@@ -200,6 +200,8 @@ func roleView(rec domain.SessionRecord, owner domain.SessionID, role string) Rol
 // always refused with its reason, never downgraded.
 func roleError(err error) error {
 	switch {
+	case errors.Is(err, ports.ErrAttachedApprovalMode):
+		return apierr.Conflict("CREW_ROLE_APPROVAL_MODE", err.Error(), nil)
 	case errors.Is(err, ports.ErrCrewRoleUnsupported):
 		return apierr.Invalid("CREW_ROLE_HARNESS_UNSUPPORTED", err.Error(), nil)
 	case errors.Is(err, ports.ErrCrewRoleExists):

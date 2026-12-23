@@ -123,10 +123,11 @@ func TestGrantCheck(t *testing.T) {
 		"operate may start an orchestrator":        {grant: operateAPI, action: "orchestrator.spawn", project: "api", known: true},
 		"operate may make an automation":           {grant: operate, action: "automation.create"},
 		"operate may edit an automation":           {grant: operate, action: "automation.update"},
-		"operate may add a project":                {grant: operate, action: "project.add"},
+		"operate may not add a project":            {grant: operate, action: "project.add", want: ReasonLevel},
+		"manage may add a project":                 {grant: manage, action: "project.add"},
 		"operate may not delete an automation":     {grant: operate, action: "automation.delete", want: ReasonLevel},
 		"read may not make an automation":          {grant: read, action: "automation.create", want: ReasonLevel},
-		"limited grant may not add a project":      {grant: operateAPI, action: "project.add", want: ReasonProject},
+		"limited grant may not add a project":      {grant: manageAPI, action: "project.add", want: ReasonProject},
 		"limited grant may not make an automation": {grant: operateAPI, action: "automation.create", want: ReasonProject},
 		"limited grant may not edit an automation": {grant: operateAPI, action: "automation.update", want: ReasonProject},
 		"operate may run an automation now":        {grant: operate, action: "automation.run"},
@@ -322,5 +323,13 @@ func TestGrantsCannotStartStagesOrRolesOnASession(t *testing.T) {
 func TestGrantsCannotSetAPlacedWorkersHandoffSetting(t *testing.T) {
 	if action, ok := ActionForRoute("PUT", "/api/v1/remote-host/account-handoff"); ok {
 		t.Fatalf("the handoff route is grant action %q", action.ID)
+	}
+}
+
+func TestAnOperateGrantIsToldAddingAProjectNeedsManage(t *testing.T) {
+	refusal := Grant{Level: LevelOperate}.Check(mustAction(t, "project.add"), "", false)
+	if refusal == nil || refusal.Reason != ReasonLevel || refusal.Level != LevelManage ||
+		!strings.Contains(refusal.Message, "project.add needs manage") {
+		t.Fatalf("refusal = %+v, want project.add needs manage", refusal)
 	}
 }

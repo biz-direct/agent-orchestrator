@@ -72,7 +72,7 @@ type fakeExecutor struct {
 	startedGens int
 }
 
-func (e *fakeExecutor) PreflightStage(_ context.Context, harness domain.AgentHarness) error {
+func (e *fakeExecutor) PreflightStage(_ context.Context, _ domain.SessionID, harness domain.AgentHarness) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.events = append(e.events, "preflight:"+string(harness))
@@ -657,5 +657,14 @@ func TestStartRefusesAnAttachedSpecialistAsTheTarget(t *testing.T) {
 	_, err := s.svc.Start(ctx, pipelineruns.StartInput{SessionID: spec, WorkflowID: "build-test", RequestedBy: "user"})
 	if code(t, err) != "PIPELINE_SESSION_UNSUPPORTED" {
 		t.Fatalf("a stage session cannot start pipelines of its own: %v", err)
+	}
+}
+
+func TestAStepWithNoApprovalModeWithinItsOwnersIsRefusedAtStartWithTheSettingToChange(t *testing.T) {
+	s := newStaged(t)
+	s.exec.preflightErr = fmt.Errorf("%w: the step runs on codex; start the task in \"accept-edits\" or a wider approval mode", ports.ErrAttachedApprovalMode)
+	_, err := s.svc.Start(context.Background(), pipelineruns.StartInput{SessionID: s.sessionID, WorkflowID: "build-test", RequestedBy: "user"})
+	if code(t, err) != "PIPELINE_STAGE_APPROVAL_MODE" || !strings.Contains(err.Error(), "accept-edits") {
+		t.Fatalf("start = %v, want PIPELINE_STAGE_APPROVAL_MODE naming the mode to set", err)
 	}
 }

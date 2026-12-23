@@ -277,19 +277,19 @@ func TestStartStageRefusesAnOwnerWithoutALiveWorkspace(t *testing.T) {
 
 func TestPreflightStageRefusesWhatCannotRunAsChat(t *testing.T) {
 	m, _, launcher, _, _ := newPipelineStageManager(t)
-	if err := m.PreflightStage(context.Background(), domain.HarnessClaudeCode); err != nil {
+	if err := m.PreflightStage(context.Background(), "mer-1", domain.HarnessClaudeCode); err != nil {
 		t.Fatalf("supported: %v", err)
 	}
 	launcher.preflightErr = errors.New("not signed in")
-	err := m.PreflightStage(context.Background(), domain.HarnessClaudeCode)
+	err := m.PreflightStage(context.Background(), "mer-1", domain.HarnessClaudeCode)
 	if !errors.Is(err, ports.ErrPipelineStageUnsupported) {
 		t.Fatalf("a failing preflight is unsupported, never a terminal fallback: %v", err)
 	}
-	if err := m.PreflightStage(context.Background(), domain.AgentHarness("nope")); !errors.Is(err, ports.ErrPipelineStageUnsupported) {
+	if err := m.PreflightStage(context.Background(), "mer-1", domain.AgentHarness("nope")); !errors.Is(err, ports.ErrPipelineStageUnsupported) {
 		t.Fatalf("unknown harness: %v", err)
 	}
 	m.chat = nil
-	if err := m.PreflightStage(context.Background(), domain.HarnessClaudeCode); !errors.Is(err, ports.ErrPipelineStageUnsupported) {
+	if err := m.PreflightStage(context.Background(), "mer-1", domain.HarnessClaudeCode); !errors.Is(err, ports.ErrPipelineStageUnsupported) {
 		t.Fatalf("no Chat in this build: %v", err)
 	}
 }
@@ -649,5 +649,77 @@ func TestStartStageFailureReleasesTheAttemptSoARetryIsNotAnUnsafeAdoption(t *tes
 	}
 	if _, found, _ := st.FindAttachedSessionForAttempt(context.Background(), "a1"); found {
 		t.Fatal("a stage that never ran must not keep its claim on the attempt")
+	}
+}
+
+func TestAStepOnCodexIsRefusedBeforeAnythingStartsWhenItsOwnerAsksBeforeActing(t *testing.T) {
+	m, st, launcher, _, owner := newPipelineStageManager(t)
+	owner.Metadata.Permissions = domain.PermissionModeDefault
+	st.sessions[owner.ID] = owner
+	before := len(st.sessions)
+	if err := m.PreflightStage(context.Background(), owner.ID, domain.HarnessCodex); !errors.Is(err, ports.ErrAttachedApprovalMode) ||
+		!strings.Contains(err.Error(), `"accept-edits"`) {
+		t.Fatalf("preflight = %v, want a refusal that names accept-edits", err)
+	}
+	_, err := m.StartStage(context.Background(), ports.PipelineStageStart{
+		RunID: "r1", StageID: "test", AttemptID: "a1", Owner: owner.ID, Harness: domain.HarnessCodex, Prompt: "PROMPT",
+	})
+	if !errors.Is(err, ports.ErrAttachedApprovalMode) {
+		t.Fatalf("start = %v, want ErrAttachedApprovalMode", err)
+	}
+	if len(st.sessions) != before || len(launcher.started) != 0 {
+		t.Fatalf("a refused step leaves nothing behind: %d sessions, %d controllers", len(st.sessions), len(launcher.started))
+	}
+	if err := m.PreflightStage(context.Background(), owner.ID, domain.HarnessClaudeCode); err != nil {
+		t.Fatalf("the same agent as the owner runs in its mode: %v", err)
+	}
+}
+
+func TestAStepOnAnotherAgentTakesTheOwnersModeByMeaning(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ownerAgent domain.AgentHarness
+		ownerMode  domain.PermissionMode
+		step       domain.AgentHarness
+		want       domain.PermissionMode
+	}{
+		"Claude Code accept-edits to Codex": {domain.HarnessClaudeCode, domain.PermissionModeAcceptEdits, domain.HarnessCodex, domain.PermissionModeAcceptEdits},
+		"Codex full access to Claude Code":  {domain.HarnessCodex, domain.PermissionModeDefault, domain.HarnessClaudeCode, domain.PermissionModeDefault},
+		"Codex full access to Codex":        {domain.HarnessCodex, domain.PermissionModeDefault, domain.HarnessCodex, domain.PermissionModeDefault},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, launcher, _, owner := newPipelineStageManager(t)
+			owner.Harness, owner.Metadata.Permissions = tc.ownerAgent, tc.ownerMode
+			st.sessions[owner.ID] = owner
+			started, err := m.StartStage(context.Background(), ports.PipelineStageStart{
+				RunID: "r1", StageID: "test", AttemptID: "a1", Owner: owner.ID, Harness: tc.step, Prompt: "PROMPT",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := launcher.started[0].Permissions; got != tc.want {
+				t.Fatalf("step launched in %q, want %q", got, tc.want)
+			}
+			if got := st.sessions[started.SessionID].Metadata.Permissions; got != tc.want {
+				t.Fatalf("step stored %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestARetainedStepKeepsTheModeItWasCreatedWith(t *testing.T) {
+	m, st, launcher, _, owner := newPipelineStageManager(t)
+	stage := addAttachedStage(st, owner)
+	stage.Harness = domain.HarnessCodex
+	stage.Metadata.Permissions = domain.PermissionModeAuto
+	st.sessions[stage.ID] = stage
+	owner.Metadata.Permissions = domain.PermissionModeDefault
+	st.sessions[owner.ID] = owner
+	if _, err := m.StartStage(context.Background(), ports.PipelineStageStart{
+		RunID: "r1", StageID: "test", AttemptID: "a2", Owner: owner.ID, ExistingSessionID: stage.ID, Harness: domain.HarnessCodex, Prompt: "PROMPT",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := launcher.started[0].Permissions; got != domain.PermissionModeAuto {
+		t.Fatalf("retained step launched in %q, want its stored auto", got)
 	}
 }

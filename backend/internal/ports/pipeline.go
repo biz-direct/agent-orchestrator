@@ -84,7 +84,9 @@ type PipelineExecutor interface {
 	// PreflightStage reports whether a harness can run as an attached Chat
 	// specialist now. Unsupported combinations fail visibly; there is no
 	// Terminal fallback.
-	PreflightStage(ctx context.Context, harness domain.AgentHarness) error
+	// It also refuses, with ErrAttachedApprovalMode, a harness that has no
+	// approval mode within owner's.
+	PreflightStage(ctx context.Context, owner domain.SessionID, harness domain.AgentHarness) error
 	// RelinquishExecutor fences the executor's intake and proves it is
 	// quiescent: no running turn, no queued work, no pending approval, and no
 	// background work. Anything it cannot prove is an error wrapping
@@ -168,6 +170,9 @@ var (
 	ErrPipelineResumeUnsafe = errors.New("the stage conversation cannot be resumed safely")
 	// ErrPipelineStageUnsupported means the stage cannot run as a Chat specialist.
 	ErrPipelineStageUnsupported = errors.New("pipeline stage is not supported by this harness or mode")
+	// ErrAttachedApprovalMode means a workflow step's or crew role's agent has
+	// no approval mode that asks as often as its owner's.
+	ErrAttachedApprovalMode = errors.New("the agent has no approval mode within its owner's")
 	// ErrPipelineExecutionOwned is returned to callers refused by the gate.
 	ErrPipelineExecutionOwned = errors.New("the task's pipeline run is executing another stage")
 	// ErrPipelineReviewNotReady means a review pass was requested before the

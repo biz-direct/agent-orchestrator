@@ -42,7 +42,14 @@ func (m *Manager) crewRoleOf(ctx context.Context, id domain.SessionID) (string, 
 
 // PreflightCrewRole implements ports.CrewRoleHost. Roles are Chat-only: a
 // harness without a Chat driver is refused, never run in a Terminal.
-func (m *Manager) PreflightCrewRole(ctx context.Context, harness domain.AgentHarness) error {
+func (m *Manager) PreflightCrewRole(ctx context.Context, owner domain.SessionID, harness domain.AgentHarness) error {
+	if err := m.preflightCrewRoleHarness(ctx, harness); err != nil {
+		return err
+	}
+	return m.checkAttachedMode(ctx, owner, harness, "the role")
+}
+
+func (m *Manager) preflightCrewRoleHarness(ctx context.Context, harness domain.AgentHarness) error {
 	if m.chat == nil {
 		return errors.Errorf("%w: Chat is not available in this build", ports.ErrCrewRoleUnsupported)
 	}
@@ -64,7 +71,7 @@ func (m *Manager) StartCrewRole(ctx context.Context, start ports.CrewRoleStart) 
 	if !ok || m.chat == nil {
 		return domain.SessionRecord{}, errors.Errorf("%w: this build cannot host role sessions", ports.ErrCrewRoleUnsupported)
 	}
-	if err := m.PreflightCrewRole(ctx, start.Harness); err != nil {
+	if err := m.preflightCrewRoleHarness(ctx, start.Harness); err != nil {
 		return domain.SessionRecord{}, err
 	}
 	// Hold the owner's lifecycle operation for the whole add. A kill, switch, or
@@ -114,8 +121,8 @@ func (m *Manager) StartCrewRole(ctx context.Context, start ports.CrewRoleStart) 
 	if start.Model != "" {
 		agentConfig.Model = start.Model
 	}
-	if owner.Metadata.Permissions != "" {
-		agentConfig.Permissions = owner.Metadata.Permissions
+	if agentConfig.Permissions, err = m.attachedApprovalMode(ctx, owner, project.Config, start.Harness, "the role"); err != nil {
+		return domain.SessionRecord{}, err
 	}
 	now := m.clock()
 	rec, err := store.CreateAttachedSessionForAttempt(ctx, domain.SessionRecord{

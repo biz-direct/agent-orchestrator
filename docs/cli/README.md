@@ -74,8 +74,8 @@ This is the only time the secret is shown. Revoke it with `ao token revoke notes
 | Level | What it allows |
 | --- | --- |
 | `read` | Look: sessions, their history, PRs and reviews, projects, automations, agents, accounts, settings and reports. |
-| `operate` | Also run work: start, message, steer, interrupt, restore, rename, fork, switch and kill sessions; answer their questions and approvals; claim and merge PRs and resolve review threads; start and cancel reviews; add a project; create and edit automations and run one now. |
-| `manage` | Also change setup and delete: project settings, removing a project, deleting sessions, deleting automations, machine settings, the default account and moving a session to another account. |
+| `operate` | Also run work: start, message, steer, interrupt, restore, rename, fork, switch and kill sessions; answer their questions and approvals; claim and merge PRs and resolve review threads; start and cancel reviews; create and edit automations and run one now. |
+| `manage` | Also change setup and delete: adding a project, project settings, removing a project, deleting sessions, deleting automations, machine settings, the default account and moving a session to another account. |
 
 A token limited to projects is refused for any call that names another
 project, and for calls that reach every project at once: listing all projects,
@@ -179,7 +179,7 @@ session.delete                manage   no       Permanently delete a terminated 
 ...
 project.list                  read     no       List all registered projects (active + degraded)
 project.get                   read     yes      Fetch one project; discriminates ok vs degraded
-project.add                   operate  no       Register a new project from a git repository path
+project.add                   manage   no       Register a new project from a git repository path
 ...
 ```
 

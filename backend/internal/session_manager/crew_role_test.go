@@ -485,3 +485,23 @@ func TestCrewRolesCannotSwitchInterfaceButWorkersCan(t *testing.T) {
 		t.Fatalf("ordinary workers are unaffected: %+v err=%v", ownerStatus, err)
 	}
 }
+
+func TestACodexRoleIsRefusedWhenItsOwnerAsksBeforeActing(t *testing.T) {
+	m, st, launcher, _, owner := newCrewRoleManager(t)
+	owner.Metadata.Permissions = domain.PermissionModeDefault
+	st.sessions[owner.ID] = owner
+	before := len(st.sessions)
+	if err := m.PreflightCrewRole(context.Background(), owner.ID, domain.HarnessCodex); !errors.Is(err, ports.ErrAttachedApprovalMode) {
+		t.Fatalf("preflight = %v, want ErrAttachedApprovalMode", err)
+	}
+	_, err := m.StartCrewRole(context.Background(), ports.CrewRoleStart{Owner: owner.ID, RoleID: "builder", Harness: domain.HarnessCodex})
+	if !errors.Is(err, ports.ErrAttachedApprovalMode) {
+		t.Fatalf("start = %v, want ErrAttachedApprovalMode", err)
+	}
+	if len(st.sessions) != before || len(launcher.started) != 0 {
+		t.Fatalf("a refused role leaves nothing behind: %d sessions, %d controllers", len(st.sessions), len(launcher.started))
+	}
+	if role := startRole(t, m, owner, "reviewer"); role.Metadata.Permissions != domain.PermissionModeDefault {
+		t.Fatalf("a Claude Code role keeps the owner's %q, got %q", domain.PermissionModeDefault, role.Metadata.Permissions)
+	}
+}
