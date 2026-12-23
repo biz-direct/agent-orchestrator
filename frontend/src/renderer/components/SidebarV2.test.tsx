@@ -1119,7 +1119,7 @@ describe("SidebarV2 remote workers", () => {
 	});
 
 	it("names the server on a detailed row's second line", () => {
-		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		useSidebarViewStore.setState({ density: "detailed" });
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [remote("connected")] }] });
 
 		const row = screen.getByRole("button", { name: "Open remote task · Runs on ao-worker" });
@@ -1130,7 +1130,7 @@ describe("SidebarV2 remote workers", () => {
 	});
 
 	it("marks a compact row with the server icon", () => {
-		useSidebarViewStore.setState({ groupBy: "none", density: "compact" });
+		useSidebarViewStore.setState({ density: "compact" });
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [remote("connected")] }] });
 
 		const row = screen.getByRole("button", { name: "Open remote task · Runs on ao-worker" });
@@ -1138,7 +1138,7 @@ describe("SidebarV2 remote workers", () => {
 	});
 
 	it("says Unreachable in place of the last reported activity", () => {
-		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		useSidebarViewStore.setState({ density: "detailed" });
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [remote("unreachable")] }] });
 
 		const row = screen.getByRole("button", { name: "Open remote task · ao-worker is unreachable" });

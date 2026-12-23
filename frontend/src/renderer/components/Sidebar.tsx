@@ -2643,7 +2643,7 @@ const ProjectItem = memo(function ProjectItem({
 					)}
 					{/* Tasks waiting for an account with room start here by themselves. */}
 					{expanded && !workspace.hostId && !isCloudProject ? (
-						<QueuedStartRows projectId={workspace.id} className={tree ? "pl-2" : "ml-3.5"} />
+						<QueuedStartRows projectId={workspace.id} className="pl-2" />
 					) : null}
 					<ConfirmDialog
 						open={confirmOpen}

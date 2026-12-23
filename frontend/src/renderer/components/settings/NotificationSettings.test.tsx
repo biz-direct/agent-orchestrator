@@ -55,6 +55,8 @@ function renderPage(page: "general" | "notifications" = "notifications") {
 function settings(overrides: Partial<Settings> = {}): Settings {
 	return {
 		defaultSessionMode: "tui",
+		globalOrchestratorRules: "",
+		globalWorkerRules: "",
 		harnessDefaults: {},
 		chatHarnesses: [],
 		client: "",
