@@ -313,8 +313,13 @@ func TestRunBackgroundTaskUsesResolvedWorkerHarnessAndConfig(t *testing.T) {
 	if _, ok := task.Env["PROJECT_TOKEN"]; ok {
 		t.Fatalf("background task inherited project secrets: %#v", task.Env)
 	}
-	if _, ok := task.Env[EnvSessionID]; ok {
-		t.Fatalf("background task inherited %s: %#v", EnvSessionID, task.Env)
+	for key := range task.Env {
+		if strings.HasPrefix(key, "AO_") {
+			t.Fatalf("background task inherited %s: %#v", key, task.Env)
+		}
+	}
+	if !task.IsolatedEnv {
+		t.Fatalf("background task environment is not isolated: %#v", task)
 	}
 	if worker := st.sessions[rec.ID]; worker.Metadata.Model != rec.Metadata.Model || worker.Metadata.Effort != rec.Metadata.Effort {
 		t.Fatalf("background task changed worker model/effort: %#v", worker.Metadata)

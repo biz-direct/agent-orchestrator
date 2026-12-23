@@ -24,6 +24,10 @@ type checkpointDriver struct {
 	plugin claudePlugin
 }
 
+// ConfinesTextOnlyTurns reports that claudeSessionMeta gives a DisableTools
+// start no tools, no settings sources and no saved session.
+func (d *checkpointDriver) ConfinesTextOnlyTurns() bool { return true }
+
 // Reconnect forwards to the wrapped driver. Embedding ports.ChatDriver exposes
 // only that interface's methods, so without this the startup health check never
 // finds a reconnector and marks every live Claude chat as exited.

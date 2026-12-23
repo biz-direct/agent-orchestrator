@@ -24,6 +24,9 @@ func (s *Service) RunBackgroundTask(ctx context.Context, harness domain.AgentHar
 	if err != nil {
 		return "", errors.Errorf("background task driver for %s: %w", harness, err)
 	}
+	if confiner, ok := driver.(ports.ChatTextOnlyConfiner); !ok || !confiner.ConfinesTextOnlyTurns() {
+		return "", errors.Errorf("background task for %s: %w", harness, ports.ErrChatUnsupported)
+	}
 
 	cfg.SessionID = domain.SessionID("background-" + s.newID())
 	cfg.ProviderScopeID = s.newID()
@@ -33,6 +36,9 @@ func (s *Service) RunBackgroundTask(ctx context.Context, harness domain.AgentHar
 	cfg.ReadOnly = true
 	cfg.DisableNetwork = true
 	cfg.DisableTools = true
+	cfg.IsolatedEnv = true
+	cfg.MCPServers = nil
+	cfg.PromptSuggestions = false
 	conversation, err := driver.Start(ctx, cfg)
 	if err != nil {
 		return "", errors.Errorf("start background %s task: %w", harness, err)
@@ -100,6 +106,12 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 				}
 			case ports.ChatEventApprovalRequested, ports.ChatEventInputRequested:
 				return "", errors.New("background task requested user interaction")
+			case ports.ChatEventCommandInput, ports.ChatEventCommandOutputDelta, ports.ChatEventTurnDiff:
+				return "", errors.New("background task attempted a tool call")
+			case ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted:
+				if backgroundToolActivity(event.ActivityKind) {
+					return "", errors.New("background task attempted a tool call")
+				}
 			case ports.ChatEventError:
 				if event.Err != nil {
 					return "", event.Err
@@ -121,6 +133,16 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 				return answer, nil
 			}
 		}
+	}
+}
+
+func backgroundToolActivity(kind domain.ActivityKind) bool {
+	switch kind {
+	case domain.ActivityKindCommand, domain.ActivityKindFileChange, domain.ActivityKindMCPTool,
+		domain.ActivityKindAOAction, domain.ActivityKindUserInput, domain.ActivityKindApproval:
+		return true
+	default:
+		return false
 	}
 }
 

@@ -369,6 +369,9 @@ type ChatStartConfig struct {
 	// DisableTools requests text-only generation for background tasks from
 	// providers that expose a native tool-selection option.
 	DisableTools bool
+	// IsolatedEnv makes Env the provider process's whole environment: the
+	// driver adds nothing from the daemon's own.
+	IsolatedEnv bool
 	// SystemPrompt carries AO's standing instructions for the session.
 	SystemPrompt string
 	// ProviderScopeID identifies the AO ownership boundary for opaque provider
@@ -870,6 +873,12 @@ type (
 	// turn without adding anything to the conversation.
 	ChatPromptSampler interface {
 		SamplePrompt(ctx context.Context, providerTurnID, prompt string) (string, error)
+	}
+	// ChatTextOnlyConfiner is a driver whose DisableTools starts offer no tools,
+	// load no user or project settings or hooks, keep no provider transcript,
+	// and honor IsolatedEnv. Background tasks run only on such drivers.
+	ChatTextOnlyConfiner interface {
+		ConfinesTextOnlyTurns() bool
 	}
 	// ChatForkDeleter removes only a provider fork ID positively registered to
 	// an AO side conversation. The caller must never pass a main thread ID.

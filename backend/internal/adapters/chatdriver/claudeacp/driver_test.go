@@ -341,7 +341,7 @@ func TestClaudeSessionMetaAppendsWithoutReplacingPreset(t *testing.T) {
 	if prompt["type"] != "preset" || prompt["preset"] != "claude_code" || prompt["append"] != "AO standing instructions" {
 		t.Fatalf("systemPrompt = %#v", prompt)
 	}
-	if options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options"); options["tools"] != nil || options["env"] != nil {
+	if options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options"); options["tools"] != nil || options["env"] != nil || options["settingSources"] != nil || options["persistSession"] != nil {
 		t.Fatalf("ordinary session received a tool restriction or background env: %#v", options)
 	}
 }
@@ -364,6 +364,9 @@ func TestClaudeSessionMetaDisablesBackgroundTools(t *testing.T) {
 			}
 			if options["strictMcpConfig"] != true || !reflect.DeepEqual(options["disallowedTools"], []string{"mcp__*"}) {
 				t.Fatalf("background task can inherit MCP tools: %#v", options)
+			}
+			if sources, ok := options["settingSources"].([]string); !ok || sources == nil || len(sources) != 0 || options["persistSession"] != false {
+				t.Fatalf("background task loads user or project settings or keeps a transcript: %#v", options)
 			}
 			env, _ := options["env"].(map[string]string)
 			if env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] != "1" || env["DISABLE_PROMPT_CACHING"] != "1" {
