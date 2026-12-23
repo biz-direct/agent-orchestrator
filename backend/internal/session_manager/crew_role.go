@@ -99,7 +99,7 @@ func (m *Manager) StartCrewRole(ctx context.Context, start ports.CrewRoleStart) 
 	}
 	project, found, err := m.store.GetProject(ctx, string(owner.ProjectID))
 	if err != nil || !found {
-		return domain.SessionRecord{}, errors.Errorf("load project %s: %w", owner.ProjectID, err)
+		return domain.SessionRecord{}, projectNotFound(owner.ProjectID, err)
 	}
 	if _, exists, ferr := m.findCrewRole(ctx, store, owner.ID, start.RoleID); ferr != nil {
 		return domain.SessionRecord{}, ferr

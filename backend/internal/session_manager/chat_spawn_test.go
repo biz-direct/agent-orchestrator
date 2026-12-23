@@ -69,16 +69,17 @@ type recordingLauncher struct {
 	// Empty preserves the default identity used by ordinary Chat fixtures.
 	providerConversationID string
 
-	permissionModes  []ports.PermissionMode
-	preflightErr     error
-	startErr         error
-	turnErr          error
-	live             bool
-	beforeStart      func(ChatStart)
-	afterReady       func()
-	providerBoundary *domain.ConversationBranch
-	liveReconnect    bool
-	conversation     domain.ConversationRecord
+	permissionModes    []ports.PermissionMode
+	permissionModesErr error
+	preflightErr       error
+	startErr           error
+	turnErr            error
+	live               bool
+	beforeStart        func(ChatStart)
+	afterReady         func()
+	providerBoundary   *domain.ConversationBranch
+	liveReconnect      bool
+	conversation       domain.ConversationRecord
 
 	preflighted          []domain.AgentHarness
 	preflightPermissions []ports.PermissionMode
@@ -154,6 +155,9 @@ func (s *historicalChatRestoreStore) ConversationBranch(
 func (l *recordingLauncher) SupportsChat(_ domain.AgentHarness) bool { return true }
 
 func (l *recordingLauncher) PermissionModes(context.Context, domain.AgentHarness) ([]ports.PermissionMode, error) {
+	if l.permissionModesErr != nil {
+		return nil, l.permissionModesErr
+	}
 	if l.permissionModes != nil {
 		return l.permissionModes, nil
 	}

@@ -73,11 +73,15 @@ func (m *Manager) carryApprovalMode(ctx context.Context, ownerAgent domain.Agent
 	if !ownerMode.Valid() {
 		return "", errors.Errorf("the task's approval mode %q is not one Orchestrator knows", ownerMode)
 	}
+	// A driver with no list of modes takes every mode; one whose list cannot
+	// be read refuses, so an agent is never given a mode it may not have.
 	var available []domain.PermissionMode
 	if lister, ok := m.chat.(chatPermissionModeLister); ok {
-		if modes, lerr := lister.PermissionModes(ctx, agent); lerr == nil {
-			available = modes
+		modes, err := lister.PermissionModes(ctx, agent)
+		if err != nil {
+			return "", errors.Errorf("could not check which approval modes %s supports, try again: %w", accountusage.AgentLabel(agent), err)
 		}
+		available = modes
 	}
 	if mode, ok := attachedPermission(ownerAgent, ownerMode, agent, available); ok {
 		return mode, nil
@@ -138,3 +142,14 @@ func (m *Manager) holdWorkflowToStepModes(ctx context.Context, cfg ports.SpawnCo
 	}
 	return nil
 }
+
+// projectNotFound is the error for a project lookup that failed or found none.
+func projectNotFound(id domain.ProjectID, err error) error {
+	if err != nil {
+		return errors.Errorf("load project %s: %w", id, err)
+	}
+	return errors.Errorf("%w: %s", ErrProjectNotFound, id)
+}
+
+// ErrProjectNotFound means a session's project is no longer registered.
+var ErrProjectNotFound = errors.New("project not found")

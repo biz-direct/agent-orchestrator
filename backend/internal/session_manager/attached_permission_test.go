@@ -187,3 +187,29 @@ func TestAStepReadsItsOwnersModeWhenItIsMadeAndRefusesOneItCannotRead(t *testing
 		t.Fatalf("after the owner changed to default the step is refused: %v", err)
 	}
 }
+
+// When the step agent's list of modes cannot be read, the step is refused
+// before anything is created instead of taking every mode.
+func TestAStepIsRefusedWhenItsAgentsModesCannotBeRead(t *testing.T) {
+	m, st, launcher, _, owner := newPipelineStageManager(t)
+	owner.Metadata.Permissions = stepBypass
+	st.sessions[owner.ID] = owner
+	launcher.permissionModesErr = errors.New("driver busy")
+	before := len(st.sessions)
+	if err := m.PreflightStage(context.Background(), owner.ID, domain.HarnessUnreal); err == nil || !strings.Contains(err.Error(), "could not check which approval modes Unreal Agent supports") {
+		t.Fatalf("preflight = %v, want a refusal to try again", err)
+	}
+	if _, err := m.StartStage(context.Background(), ports.PipelineStageStart{
+		RunID: "r1", StageID: "test", AttemptID: "a1", Owner: owner.ID, Harness: domain.HarnessUnreal, Prompt: "PROMPT",
+	}); err == nil || len(st.sessions) != before || len(launcher.started) != 0 {
+		t.Fatalf("start = %v, %d new sessions, %d controllers; want a refusal that leaves nothing", err, len(st.sessions)-before, len(launcher.started))
+	}
+}
+
+func TestAStepWhoseProjectIsGoneIsRefusedWithNotFound(t *testing.T) {
+	m, st, _, _, owner := newPipelineStageManager(t)
+	delete(st.projects, string(owner.ProjectID))
+	if err := m.PreflightStage(context.Background(), owner.ID, domain.HarnessClaudeCode); !errors.Is(err, ErrProjectNotFound) || !strings.Contains(err.Error(), "mer") {
+		t.Fatalf("preflight = %v, want project mer not found", err)
+	}
+}

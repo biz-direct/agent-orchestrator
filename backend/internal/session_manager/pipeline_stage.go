@@ -209,7 +209,7 @@ func (m *Manager) checkAttachedMode(ctx context.Context, id domain.SessionID, ha
 	}
 	project, ok, err := m.store.GetProject(ctx, string(owner.ProjectID))
 	if err != nil || !ok {
-		return errors.Errorf("load project %s: %w", owner.ProjectID, err)
+		return projectNotFound(owner.ProjectID, err)
 	}
 	_, err = m.attachedApprovalMode(ctx, owner.ID, project.Config, harness, what)
 	return err
@@ -335,7 +335,7 @@ func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart
 	}
 	project, ok, err := m.store.GetProject(ctx, string(owner.ProjectID))
 	if err != nil || !ok {
-		return ports.PipelineStageStarted{}, errors.Errorf("load project %s: %w", owner.ProjectID, err)
+		return ports.PipelineStageStarted{}, projectNotFound(owner.ProjectID, err)
 	}
 	releaseHarness, err := m.beginHarnessUse(start.Harness)
 	if err != nil {
