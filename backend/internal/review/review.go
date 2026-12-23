@@ -618,14 +618,14 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	}
 
 	var due []PRReviewState
+	decisions := map[string]*domain.RoutePreviewResult{}
 	for _, reviewState := range reviews {
-		var decision *domain.RoutePreviewResult
 		if routed != nil {
-			pick, due := routed.due[reviewState.PRURL]
-			if !due {
+			pick, routedDue := routed.due[reviewState.PRURL]
+			if !routedDue {
 				continue
 			}
-			decision = &pick
+			decisions[reviewState.PRURL] = &pick
 		}
 		// A PR that is already up to date has nothing due — unless the caller asked
 		// for a different reviewer than the one that produced that verdict. Picking
@@ -754,7 +754,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			// trigger-time value also makes a running pass truthful in the API.
 			AutoInjectReview: worker.AutoInjectReview,
 			ReviewerModel:    runModel,
-			RoutingDecision:  decision,
+			RoutingDecision:  decisions[reviewState.PRURL],
 		}
 		if err := e.store.InsertReviewRun(ctx, run); err != nil {
 			if errors.Is(err, domain.ErrDuplicateReviewRun) {
@@ -1723,6 +1723,7 @@ func reviewLaunchSpec(
 	reviewerRules string,
 	run domain.ReviewRun,
 	queue []ports.ReviewTask,
+	index int,
 	agentSessionID string,
 	launchID string,
 ) LaunchSpec {
@@ -1742,6 +1743,7 @@ func reviewLaunchSpec(
 		PRURL:           run.PRURL,
 		TargetSHA:       run.TargetSHA,
 		ReviewQueue:     queue,
+		ReviewIndex:     index,
 	}
 }
 

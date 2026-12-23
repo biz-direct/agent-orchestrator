@@ -55,7 +55,7 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 	if request == nil || setting == nil || s.routePreview == nil ||
 		(setting.Mode != domain.SmartRoutingPreview && setting.Mode != domain.SmartRoutingOn) ||
 		cfg.Kind != domain.KindWorker || cfg.ProjectID == "" || !project.ArchivedAt.IsZero() || cfg.ControllerPlaced ||
-		cfg.AutomationRunID != nil || cfg.AutomationID != "" || cfg.BotID != "" || cfg.CreatedBy.Valid() ||
+		cfg.AutomationRunID != nil || cfg.AutomationID != "" || cfg.CreatedBy.Valid() ||
 		cfg.Fork != nil || cfg.Transfer != nil {
 		return nil
 	}

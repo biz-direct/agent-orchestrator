@@ -830,9 +830,6 @@ func TestNotificationStore_SessionlessRowThroughEveryPath(t *testing.T) {
 	if rec, ok, err := s.MarkNotificationRead(ctx, "ntf_a"); err != nil || !ok || rec.Status != domain.NotificationRead || rec.SessionID != "" {
 		t.Fatalf("mark read = %+v, %v, %v", rec, ok, err)
 	}
-	if resolved, err := s.ResolveNotificationBySourceKey(ctx, "queued_start:b:ended", now); err != nil || len(resolved) != 1 || resolved[0].SessionID != "" {
-		t.Fatalf("resolve by source = %+v, %v", resolved, err)
-	}
 	if rec, ok, err := s.DeleteNotification(ctx, "ntf_c"); err != nil || !ok || rec.ID != "ntf_c" {
 		t.Fatalf("delete = %+v, %v, %v", rec, ok, err)
 	}

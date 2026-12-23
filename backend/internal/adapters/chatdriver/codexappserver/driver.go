@@ -547,7 +547,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 				return nil, errors.Errorf("%w: %w", ports.ErrChatHostNotRunning, ports.ErrChatLaunchChanged)
 			}
 			conv, reconnected, err = d.connectSession(
-				ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID,
+				ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, false, cfg.PrepareEnv, cfg.ProviderScopeID,
 				false, !cfg.ReadOnly && cfg.SkillSessionID == "",
 			)
 			if err != nil {

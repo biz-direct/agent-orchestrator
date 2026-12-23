@@ -230,6 +230,17 @@ func (q *Queries) EndSessionMoveStartedFor(ctx context.Context, arg EndSessionMo
 	return result.RowsAffected()
 }
 
+const getAttachedSessionIDForAttempt = `-- name: GetAttachedSessionIDForAttempt :one
+SELECT id FROM sessions WHERE attached_for_attempt_id = ?
+`
+
+func (q *Queries) GetAttachedSessionIDForAttempt(ctx context.Context, attachedForAttemptID string) (domain.SessionID, error) {
+	row := q.db.QueryRowContext(ctx, getAttachedSessionIDForAttempt, attachedForAttemptID)
+	var id domain.SessionID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getClientRequestSession = `-- name: GetClientRequestSession :one
 SELECT id, client_request_hash, client_request_committed FROM sessions WHERE client_request_id = ? AND client_request_id <> ''
 `
@@ -267,7 +278,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, routing_decision
 FROM sessions WHERE id = ?
 `
 
@@ -364,6 +375,7 @@ type GetSessionRow struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	RoutingDecision                  string
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -462,8 +474,31 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.EngagedAt,
 		&i.StartedByUser,
 		&i.CloudOrigin,
+		&i.RoutingDecision,
 	)
 	return i, err
+}
+
+const getSessionAttachedAttempt = `-- name: GetSessionAttachedAttempt :one
+SELECT attached_for_attempt_id FROM sessions WHERE id = ?
+`
+
+func (q *Queries) GetSessionAttachedAttempt(ctx context.Context, id domain.SessionID) (string, error) {
+	row := q.db.QueryRowContext(ctx, getSessionAttachedAttempt, id)
+	var attached_for_attempt_id string
+	err := row.Scan(&attached_for_attempt_id)
+	return attached_for_attempt_id, err
+}
+
+const getSessionAttachedTo = `-- name: GetSessionAttachedTo :one
+SELECT attached_to_session_id FROM sessions WHERE id = ?
+`
+
+func (q *Queries) GetSessionAttachedTo(ctx context.Context, id domain.SessionID) (string, error) {
+	row := q.db.QueryRowContext(ctx, getSessionAttachedTo, id)
+	var attached_to_session_id string
+	err := row.Scan(&attached_to_session_id)
+	return attached_to_session_id, err
 }
 
 const getSessionByAutomationRunID = `-- name: GetSessionByAutomationRunID :one
@@ -486,7 +521,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, routing_decision
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -583,6 +618,7 @@ type GetSessionByAutomationRunIDRow struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	RoutingDecision                  string
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -681,6 +717,7 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.EngagedAt,
 		&i.StartedByUser,
 		&i.CloudOrigin,
+		&i.RoutingDecision,
 	)
 	return i, err
 }
@@ -713,7 +750,7 @@ INSERT INTO sessions (
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
     client_request_id, client_request_hash, import_source, display_name_explicit, role_agent,
-    parent_session_id, workspace_layout, started_by_user, cloud_origin
+    parent_session_id, workspace_layout, started_by_user, cloud_origin, routing_decision
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -721,7 +758,8 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+    ?
 )
 `
 
@@ -796,6 +834,7 @@ type InsertSessionParams struct {
 	WorkspaceLayout                  string
 	StartedByUser                    int64
 	CloudOrigin                      string
+	RoutingDecision                  string
 }
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
@@ -870,6 +909,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.WorkspaceLayout,
 		arg.StartedByUser,
 		arg.CloudOrigin,
+		arg.RoutingDecision,
 	)
 	return err
 }
@@ -894,8 +934,8 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
-FROM sessions ORDER BY project_id, num
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, routing_decision
+FROM sessions WHERE (?1 <> 0 OR attached_to_session_id = '') ORDER BY project_id, num
 `
 
 type ListAllSessionsRow struct {
@@ -991,10 +1031,11 @@ type ListAllSessionsRow struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	RoutingDecision                  string
 }
 
-func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listAllSessions)
+func (q *Queries) ListAllSessions(ctx context.Context, includeAttached interface{}) ([]ListAllSessionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAllSessions, includeAttached)
 	if err != nil {
 		return nil, err
 	}
@@ -1095,10 +1136,38 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.EngagedAt,
 			&i.StartedByUser,
 			&i.CloudOrigin,
+			&i.RoutingDecision,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAttachedSessionIDs = `-- name: ListAttachedSessionIDs :many
+SELECT id FROM sessions WHERE attached_to_session_id = ? ORDER BY created_at, id
+`
+
+func (q *Queries) ListAttachedSessionIDs(ctx context.Context, attachedToSessionID string) ([]domain.SessionID, error) {
+	rows, err := q.db.QueryContext(ctx, listAttachedSessionIDs, attachedToSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []domain.SessionID{}
+	for rows.Next() {
+		var id domain.SessionID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1121,6 +1190,35 @@ ORDER BY id
 
 func (q *Queries) ListChatHibernationCandidates(ctx context.Context) ([]domain.SessionID, error) {
 	rows, err := q.db.QueryContext(ctx, listChatHibernationCandidates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []domain.SessionID{}
+	for rows.Next() {
+		var id domain.SessionID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLiveCrewRoleSessionIDs = `-- name: ListLiveCrewRoleSessionIDs :many
+SELECT id FROM sessions
+WHERE attached_for_attempt_id LIKE 'crew-role:%' AND is_terminated = 0
+ORDER BY created_at, id
+`
+
+func (q *Queries) ListLiveCrewRoleSessionIDs(ctx context.Context) ([]domain.SessionID, error) {
+	rows, err := q.db.QueryContext(ctx, listLiveCrewRoleSessionIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -1304,8 +1402,8 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
-FROM sessions WHERE project_id IS ? ORDER BY num
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, routing_decision
+FROM sessions WHERE project_id IS ? AND attached_to_session_id = '' ORDER BY num
 `
 
 type ListSessionsByProjectRow struct {
@@ -1401,6 +1499,7 @@ type ListSessionsByProjectRow struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	RoutingDecision                  string
 }
 
 func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
@@ -1505,6 +1604,7 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.EngagedAt,
 			&i.StartedByUser,
 			&i.CloudOrigin,
+			&i.RoutingDecision,
 		); err != nil {
 			return nil, err
 		}
@@ -1743,23 +1843,24 @@ UPDATE sessions SET
     model = ?10,
     effort = ?11,
     session_permissions = ?12,
-    requested_output = ?13,
-    artifact_dir = ?14,
-    session_output_type = ?15,
-    prompt = ?16,
-    branch_naming = ?17,
-    created_at = ?18,
-    updated_at = ?19,
-    auto_inject_review = ?20,
-    auto_inject_ci = ?21,
-    terminate_on_pr_merge = ?22,
-    provision_state = ?23,
+    routing_decision = ?13,
+    requested_output = ?14,
+    artifact_dir = ?15,
+    session_output_type = ?16,
+    prompt = ?17,
+    branch_naming = ?18,
+    created_at = ?19,
+    updated_at = ?20,
+    auto_inject_review = ?21,
+    auto_inject_ci = ?22,
+    terminate_on_pr_merge = ?23,
+    provision_state = ?24,
     provision_error = '',
-    client_request_id = ?24,
-    client_request_hash = ?25,
-    started_by_user = ?26,
+    client_request_id = ?25,
+    client_request_hash = ?26,
+    started_by_user = ?27,
     is_task_preparation = 0
-WHERE id = ?27 AND is_task_preparation = 1
+WHERE id = ?28 AND is_task_preparation = 1
 `
 
 type PromoteTaskPreparationParams struct {
@@ -1775,6 +1876,7 @@ type PromoteTaskPreparationParams struct {
 	Model               string
 	Effort              string
 	SessionPermissions  string
+	RoutingDecision     string
 	RequestedOutput     string
 	ArtifactDir         string
 	SessionOutputType   string
@@ -1808,6 +1910,7 @@ func (q *Queries) PromoteTaskPreparation(ctx context.Context, arg PromoteTaskPre
 		arg.Model,
 		arg.Effort,
 		arg.SessionPermissions,
+		arg.RoutingDecision,
 		arg.RequestedOutput,
 		arg.ArtifactDir,
 		arg.SessionOutputType,
@@ -2042,6 +2145,34 @@ func (q *Queries) SessionIsSeed(ctx context.Context, id domain.SessionID) (bool,
 	var is_seed bool
 	err := row.Scan(&is_seed)
 	return is_seed, err
+}
+
+const setSessionAttachedAttempt = `-- name: SetSessionAttachedAttempt :exec
+UPDATE sessions SET attached_for_attempt_id = ? WHERE id = ?
+`
+
+type SetSessionAttachedAttemptParams struct {
+	AttachedForAttemptID string
+	ID                   domain.SessionID
+}
+
+func (q *Queries) SetSessionAttachedAttempt(ctx context.Context, arg SetSessionAttachedAttemptParams) error {
+	_, err := q.db.ExecContext(ctx, setSessionAttachedAttempt, arg.AttachedForAttemptID, arg.ID)
+	return err
+}
+
+const setSessionAttachedTo = `-- name: SetSessionAttachedTo :exec
+UPDATE sessions SET attached_to_session_id = ? WHERE id = ?
+`
+
+type SetSessionAttachedToParams struct {
+	AttachedToSessionID string
+	ID                  domain.SessionID
+}
+
+func (q *Queries) SetSessionAttachedTo(ctx context.Context, arg SetSessionAttachedToParams) error {
+	_, err := q.db.ExecContext(ctx, setSessionAttachedTo, arg.AttachedToSessionID, arg.ID)
+	return err
 }
 
 const setSessionAutoInjectCI = `-- name: SetSessionAutoInjectCI :execrows
@@ -2521,6 +2652,25 @@ type SetTaskPreparationBaseParams struct {
 // here would overwrite the visible session's harness and display fields.
 func (q *Queries) SetTaskPreparationBase(ctx context.Context, arg SetTaskPreparationBaseParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setTaskPreparationBase, arg.DiffBaseSha, arg.DiffBaseRef, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setTaskPreparationRouting = `-- name: SetTaskPreparationRouting :execrows
+UPDATE sessions SET harness = ?, routing_decision = ?
+WHERE id = ? AND is_task_preparation = 1 AND is_terminated = 0
+`
+
+type SetTaskPreparationRoutingParams struct {
+	Harness         domain.AgentHarness
+	RoutingDecision string
+	ID              domain.SessionID
+}
+
+func (q *Queries) SetTaskPreparationRouting(ctx context.Context, arg SetTaskPreparationRoutingParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setTaskPreparationRouting, arg.Harness, arg.RoutingDecision, arg.ID)
 	if err != nil {
 		return 0, err
 	}

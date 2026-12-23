@@ -291,20 +291,6 @@ func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, erro
 	return GetResult{Status: "ok", Project: &p}, nil
 }
 
-func (m *Service) activeProject(ctx context.Context, id domain.ProjectID) (domain.ProjectRecord, error) {
-	if err := validateProjectID(id); err != nil {
-		return domain.ProjectRecord{}, err
-	}
-	row, ok, err := m.store.GetProject(ctx, string(id))
-	if err != nil {
-		return domain.ProjectRecord{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
-	}
-	if !ok || !row.ArchivedAt.IsZero() {
-		return domain.ProjectRecord{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
-	}
-	return row, nil
-}
-
 // WarmCanonicalRepos resolves every github.com project origin so the first
 // project read after startup already has CanonicalRepo. Run it in the
 // background: it makes one GitHub request per uncached origin.

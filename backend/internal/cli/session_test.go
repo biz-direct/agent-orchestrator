@@ -1886,7 +1886,7 @@ func TestParkedSessionShowsItsWakeTime(t *testing.T) {
 	cmd := &cobra.Command{}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	if err := writeSessionDetails(cmd, sess); err != nil {
+	if err := writeSessionDetails(cmd, sess, nil); err != nil {
 		t.Fatal(err)
 	}
 	if want := "wakes at: " + wakeAt.Local().Format(time.RFC3339); !strings.Contains(out.String(), want) {

@@ -141,7 +141,7 @@ func (s *Store) ResolveSessionNotifications(
 	err := s.inTx(ctx, "resolve session notifications", func(q *gen.Queries) error {
 		if typ == domain.NotificationNeedsInput {
 			answered, err := q.ListAnsweredNeedsInputSessions(ctx)
-			if err != nil || !slices.Contains(answered, id) {
+			if err != nil || !slices.ContainsFunc(answered, func(answeredID *domain.SessionID) bool { return answeredID != nil && *answeredID == id }) {
 				return err
 			}
 		}
@@ -259,9 +259,12 @@ func (s *Store) ReconcileResolvedNotifications(ctx context.Context, at time.Time
 			return errors.Errorf("list answered needs-input notifications: %w", err)
 		}
 		for _, id := range answered {
-			rows, err := resolveSessionNotifications(ctx, q, id, domain.NotificationNeedsInput, at)
+			if id == nil {
+				continue
+			}
+			rows, err := resolveSessionNotifications(ctx, q, *id, domain.NotificationNeedsInput, at)
 			if err != nil {
-				return errors.Errorf("reconcile needs-input notifications %s: %w", id, err)
+				return errors.Errorf("reconcile needs-input notifications %s: %w", *id, err)
 			}
 			resolved = append(resolved, notificationsFromGen(rows)...)
 		}

@@ -399,12 +399,12 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	}
 	// A notice chosen for the paste stays this flush's until it is marked, so
 	// the notice sweep cannot paste it too.
-	m.reviewNoticeMu.Lock()
+	unlockNoticeKey := m.reviewNoticeLocks.lockKey(string(id))
 	noticesLocked := true
 	unlockNotices := func() {
 		if noticesLocked {
 			noticesLocked = false
-			m.reviewNoticeMu.Unlock()
+			unlockNoticeKey()
 		}
 	}
 	defer unlockNotices()
@@ -582,7 +582,7 @@ func (m *Manager) retryRefused(id domain.SessionID, starting bool, err error) {
 
 // readyReviewNotices returns id's "review done" notices that can go now, in
 // request order, stopping at the first that must still wait (as
-// DeliverReviewDoneNotices does). Caller holds reviewNoticeMu.
+// DeliverReviewDoneNotices does). Caller holds the session's reviewNoticeLocks key.
 func (m *Manager) readyReviewNotices(ctx context.Context, id domain.SessionID) ([]domain.ReviewRun, []string, error) {
 	store, ok := m.store.(reviewNoticeStore)
 	if !ok {

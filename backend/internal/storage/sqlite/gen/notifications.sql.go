@@ -306,15 +306,15 @@ WHERE n.type = 'needs_input' AND n.resolved_at IS NULL
 
 // Sessions with an open needs-input notification that nothing waits on. A chat's
 // notification also stands for its subagents.
-func (q *Queries) ListAnsweredNeedsInputSessions(ctx context.Context) ([]domain.SessionID, error) {
+func (q *Queries) ListAnsweredNeedsInputSessions(ctx context.Context) ([]*domain.SessionID, error) {
 	rows, err := q.db.QueryContext(ctx, listAnsweredNeedsInputSessions)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []domain.SessionID{}
+	items := []*domain.SessionID{}
 	for rows.Next() {
-		var session_id domain.SessionID
+		var session_id *domain.SessionID
 		if err := rows.Scan(&session_id); err != nil {
 			return nil, err
 		}

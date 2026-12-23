@@ -453,7 +453,7 @@ func TestPipelineGateBlocksSendsAndRestoresButNotItsOwnDeliveries(t *testing.T) 
 
 	// Restore/resume of a non-executing session would start a second writer.
 	project := domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
-	if _, err := m.resumeChatController(context.Background(), "restore", owner, project, ports.WorkspaceInfo{Path: owner.Metadata.WorkspacePath}, false, false, "", ""); !errors.Is(err, ports.ErrPipelineExecutionOwned) {
+	if _, err := m.resumeChatController(context.Background(), "restore", owner, project, ports.WorkspaceInfo{Path: owner.Metadata.WorkspacePath}, false, false, ""); !errors.Is(err, ports.ErrPipelineExecutionOwned) {
 		t.Fatalf("restore must be refused by the gate: %v", err)
 	}
 	if len(launcher.started) != 0 {

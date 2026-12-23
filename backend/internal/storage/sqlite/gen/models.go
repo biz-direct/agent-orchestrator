@@ -187,8 +187,10 @@ type AppSetting struct {
 	DefaultSessionMode                domain.SessionMode
 	UpdatedAt                         time.Time
 	CloudOffering                     bool
+	GlobalOrchestratorRules           string
 	HarnessDefaults                   string
 	VersionRefresh                    bool
+	GlobalWorkerRules                 string
 	ComputerUse                       bool
 	SessionRetentionDays              int64
 	AccountHandoff                    bool
@@ -197,7 +199,11 @@ type AppSetting struct {
 	SkillSharing                      bool
 	Canvas                            bool
 	ClaudeInChrome                    string
+	SuggestNextMessage                bool
 	ArchiveOnMerge                    bool
+	AutoPark                          bool
+	AutoParkIdleMinutes               int64
+	AutoParkPressure                  bool
 	OrchestratorMode                  string
 	NotificationsRevamp               bool
 	OrchestratorNeedsYouNotifications bool
@@ -503,6 +509,33 @@ type ConversationTurn struct {
 	ProviderSwitchJson    string
 }
 
+type CrewBaton struct {
+	OwnerSessionID  string
+	HolderKind      string
+	HolderRole      string
+	HolderSessionID string
+	UpdatedAt       time.Time
+}
+
+type CrewBatonEvent struct {
+	ID             int64
+	OwnerSessionID string
+	FromKind       string
+	FromRole       string
+	ToKind         string
+	ToRole         string
+	Actor          string
+	Reason         string
+	CreatedAt      time.Time
+}
+
+type DelegatedSession struct {
+	SessionID           string
+	AutoParkIdleMinutes int64
+	ControllerAccount   string
+	AccountHandoff      sql.NullInt64
+}
+
 type DeletedSessionAccountUsage struct {
 	AccountID          string
 	Day                string
@@ -519,6 +552,16 @@ type DeviceAgentAccountIdentity struct {
 	Color     sql.NullString
 }
 
+type IssueChain struct {
+	ID            string
+	ProjectID     string
+	WorkerID      string
+	RetainWorker  bool
+	ReservedIssue int64
+	Pending       bool
+	StateJson     string
+}
+
 type KeptArtifact struct {
 	ID            string
 	SessionID     string
@@ -533,6 +576,13 @@ type KeptArtifactSession struct {
 	ProjectID sql.NullString
 	Title     string
 	KeptAt    time.Time
+}
+
+type LimitWait struct {
+	SessionID string
+	Active    bool
+	StateJson string
+	Revision  int64
 }
 
 type ManagedHarnessRelease struct {
@@ -568,7 +618,7 @@ type ModelUsageEvent struct {
 
 type Notification struct {
 	ID          string
-	SessionID   domain.SessionID
+	SessionID   *domain.SessionID
 	ProjectID   *domain.ProjectID
 	PRURL       string
 	Type        domain.NotificationType
@@ -757,6 +807,112 @@ type PRURLAlias struct {
 	CanonicalURL string
 }
 
+type PipelineCommandResult struct {
+	ID           int64
+	AttemptID    string
+	Round        int64
+	Ordinal      int64
+	CommandID    string
+	Command      string
+	Required     int64
+	Revision     string
+	Status       string
+	ExitCode     int64
+	StartedAt    time.Time
+	FinishedAt   sql.NullTime
+	Log          string
+	LogTruncated int64
+	Detail       string
+}
+
+type PipelineEvent struct {
+	ID        int64
+	RunID     string
+	AttemptID string
+	Kind      string
+	Detail    string
+	CreatedAt time.Time
+}
+
+type PipelineRepair struct {
+	ID              string
+	RunID           string
+	Ordinal         int64
+	SourceAttemptID string
+	SourceStageID   string
+	Kind            string
+	TargetStageID   string
+	ReturnStageID   string
+	CreatedAt       time.Time
+}
+
+type PipelineRepairGrant struct {
+	ID           string
+	RunID        string
+	Amount       int64
+	AuthorizedBy string
+	RequestKey   string
+	Note         string
+	CreatedAt    time.Time
+}
+
+type PipelineReviewLink struct {
+	AttemptID   string
+	RunID       string
+	PRURL       string
+	HeadSha     string
+	ReviewRunID string
+	LinkedAt    time.Time
+	UpdatedAt   time.Time
+}
+
+type PipelineRun struct {
+	ID             string
+	SessionID      string
+	ProjectID      string
+	WorkflowID     string
+	State          string
+	PauseReason    string
+	PauseDetail    string
+	CurrentStageID string
+	RequestedBy    string
+	ExpectedBranch string
+	RepairBudget   int64
+	RepairsUsed    int64
+	Snapshot       string
+	SnapshotSha256 string
+	Revision       int64
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	CompletedAt    sql.NullTime
+}
+
+type PipelineStageAttempt struct {
+	ID                    string
+	RunID                 string
+	StageID               string
+	StageKind             string
+	AttemptNo             int64
+	State                 string
+	ExecutorSessionID     string
+	ControllerGeneration  string
+	InputCommit           string
+	OutputCommit          string
+	NoChange              int64
+	Outcome               string
+	Summary               string
+	ResultKey             string
+	InstructionDelivery   string
+	StartedAt             time.Time
+	FinishedAt            sql.NullTime
+	PredecessorAttemptID  string
+	ResultJson            string
+	RepairSourceAttemptID string
+	ReturnStageID         string
+	FeedbackJson          string
+	RetryOfAttemptID      string
+}
+
 type Project struct {
 	ID               domain.ProjectID
 	Path             string
@@ -769,6 +925,23 @@ type Project struct {
 	RootManaged      int64
 	OrchestratorID   string
 	IdentityRevision int64
+}
+
+type QueuedStart struct {
+	ID              string
+	ProjectID       string
+	ClientRequestID string
+	Active          bool
+	Dismissed       bool
+	StateJson       string
+	RequestJson     string
+	Revision        int64
+}
+
+type RemovedWorkerHostSession struct {
+	SessionID string
+	HostName  string
+	RemovedAt time.Time
 }
 
 type Report struct {
@@ -867,6 +1040,17 @@ type ReviewRun struct {
 	CancelRequestedAt       sql.NullTime
 	EndedAt                 sql.NullTime
 	RequesterSessionID      domain.SessionID
+	RoutingDecision         string
+}
+
+type RoutingDecisionLog struct {
+	ID              int64
+	ProjectID       string
+	DecisionNs      int64
+	RemoteSessionID sql.NullString
+	DecisionJson    string
+	Prompt          string
+	Outcome         sql.NullString
 }
 
 type Session struct {
@@ -934,6 +1118,8 @@ type Session struct {
 	ClientRequestCommitted           bool
 	CodexActivityFacts               string
 	ClaudeActivityFacts              string
+	AttachedToSessionID              string
+	AttachedForAttemptID             string
 	ProvisionSteps                   string
 	ArtifactDir                      string
 	SessionOutputType                string
@@ -964,6 +1150,7 @@ type Session struct {
 	WorkspaceLayout                  string
 	IdentityRevisionTold             int64
 	EngagedAt                        sql.NullTime
+	RoutingDecision                  string
 	StartedByUser                    int64
 	CloudOrigin                      string
 }
@@ -1081,6 +1268,31 @@ type SessionInterfaceTransitionMessage struct {
 type SessionNumFloor struct {
 	IDPrefix string
 	MaxNum   int64
+}
+
+type SessionParking struct {
+	SessionID       string
+	ParkedAt        time.Time
+	Reason          string
+	Note            string
+	Launch          string
+	WakeFailedAt    sql.NullTime
+	WakeError       string
+	PendingMessages string
+	WakeAt          sql.NullTime
+}
+
+type SessionPipelineIntent struct {
+	SessionID   string
+	ProjectID   string
+	WorkflowID  string
+	Source      string
+	RequestedBy string
+	State       string
+	Detail      string
+	RunID       string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 type SessionRead struct {
@@ -1307,6 +1519,65 @@ type UsageSource struct {
 
 type UsageTierRepair struct {
 	UsageSourceID int64
+}
+
+type WorkerHost struct {
+	Name              string
+	URL               string
+	HostID            string
+	WorkerLimit       int64
+	RetentionDays     int64
+	IdleNoticeMinutes int64
+	State             string
+	StateReason       string
+	LiveWorkers       int64
+	CheckedAt         sql.NullTime
+	AddedAt           time.Time
+	ProtocolVersion   int64
+	AutoUpdate        sql.NullInt64
+	LastUpdatedAt     sql.NullTime
+	LastUpdatedTo     string
+	AutoLimit         string
+}
+
+type WorkerHostDefault struct {
+	ID         int64
+	AutoUpdate int64
+}
+
+type WorkerHostPlacement struct {
+	ProjectID string
+	HostName  sql.NullString
+}
+
+type WorkerHostPlacementPool struct {
+	ProjectID string
+	HostName  string
+}
+
+type WorkerHostProject struct {
+	HostName        string
+	LocalProjectID  string
+	RemoteProjectID string
+}
+
+type WorkerHostRelayedReport struct {
+	HostName string
+	ReportID string
+}
+
+type WorkerHostSession struct {
+	HostName        string
+	SessionID       string
+	RemoteProjectID string
+	LocalProjectID  string
+	DisplayName     string
+	CreatedAt       time.Time
+	Snapshot        string
+	SyncedAt        sql.NullTime
+	Gone            int64
+	PoolChoice      string
+	GoneReason      string
 }
 
 type WorkerTurn struct {

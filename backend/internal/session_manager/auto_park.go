@@ -153,7 +153,7 @@ func (m *Manager) projectAutoParkIdle(ctx context.Context, id domain.ProjectID, 
 // autoParkCandidate reads the session's own facts: a live, unpinned worker
 // whose agent is running and idle, and that nobody has on screen.
 func (m *Manager) autoParkCandidate(rec domain.SessionRecord) bool {
-	if rec.Kind != domain.KindWorker || m.isBotSession(rec) || rec.IsTerminated || rec.IsTaskPreparation ||
+	if rec.Kind != domain.KindWorker || rec.IsTerminated || rec.IsTaskPreparation ||
 		rec.IsPinned || rec.HibernatedAt != nil || rec.Activity.State != domain.ActivityIdle ||
 		rec.ProvisionState.IsProvisioning() {
 		return false

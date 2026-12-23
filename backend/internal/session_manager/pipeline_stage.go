@@ -527,7 +527,7 @@ func (m *Manager) ReconnectExecutor(ctx context.Context, id domain.SessionID) (b
 		return false, err
 	}
 	_, err = m.resumeChatController(ports.WithPipelineBypass(ctx), "reconnect pipeline stage", rec, project,
-		workspaceInfo(rec), false, true, "", domain.SessionInterfaceTransitionHistoryStrict)
+		workspaceInfo(rec), false, true, "")
 	switch {
 	case err == nil:
 		return true, nil
@@ -562,7 +562,7 @@ func (m *Manager) RestoreExecutor(ctx context.Context, id domain.SessionID) erro
 		return err
 	}
 	if _, err := m.resumeChatController(ports.WithPipelineBypass(ctx), "restore pipeline stage", rec, project,
-		workspaceInfo(rec), false, false, "", domain.SessionInterfaceTransitionHistoryStrict); err != nil {
+		workspaceInfo(rec), false, false, ""); err != nil {
 		return errors.Errorf("resume the stage's conversation: %w", err)
 	}
 	return nil

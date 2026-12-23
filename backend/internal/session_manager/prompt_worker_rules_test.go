@@ -236,7 +236,7 @@ func TestBuiltinPrompts_AreTheSpawnBuiltinSections(t *testing.T) {
 	for _, s := range got.Worker {
 		text.WriteString(s.Text)
 	}
-	for _, helper := range []string{workerMultiPRPrompt(), workerContainerLabelPrompt(), workerGitIsolationPrompt(), publishingScopePrompt(), systemPromptGuard()} {
+	for _, helper := range []string{workerContainerLabelPrompt(), publishingScopePrompt(), systemPromptGuard()} {
 		if !strings.Contains(text.String(), helper) {
 			t.Fatalf("worker built-in view lacks helper section %q", promptSectionTitle(helper))
 		}

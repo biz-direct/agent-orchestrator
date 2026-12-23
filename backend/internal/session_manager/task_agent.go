@@ -214,7 +214,7 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	if err != nil {
 		return errors.Join(err, m.stopTaskAgent(ctx, prep))
 	}
-	want, err := m.earlyAgentFor(ctx, id, spawn, systemPrompt, prep.project.Config.Env, "", false)
+	want, err := m.earlyAgentFor(ctx, id, spawn, systemPrompt.text, prep.project.Config.Env, "", false)
 	if err != nil {
 		return errors.Join(err, m.stopTaskAgent(ctx, prep))
 	}
@@ -226,7 +226,7 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 	if err := m.stopTaskAgent(ctx, prep); err != nil {
 		return err
 	}
-	systemPromptFile, err := m.prepareSystemPromptFile(id, spawn.Harness, systemPrompt)
+	systemPromptFile, err := m.prepareSystemPromptFile(id, spawn.Harness, systemPrompt.text)
 	if err != nil {
 		return err
 	}
