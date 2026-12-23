@@ -2445,6 +2445,7 @@
 	"settings.servers.editTitle": "Editar {{name}}",
 	"settings.servers.addTitle": "Adicionar servidor",
 	"settings.servers.takeoverWarning": "Parear assume este servidor de qualquer outro computador com que ele estava pareado.",
+	"settings.servers.setupCommand": "Preparar um servidor Ubuntu por SSH",
 	"settings.servers.name": "Nome",
 	"settings.servers.namePlaceholder": "build-box",
 	"settings.servers.address": "Endereço",

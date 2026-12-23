@@ -2397,6 +2397,7 @@
 	"settings.servers.editTitle": "{{name}} öğesini düzenle",
 	"settings.servers.addTitle": "Sunucu ekle",
 	"settings.servers.takeoverWarning": "Eşleştirme, bu sunucuyu eşleştirildiği diğer bilgisayarlardan devralır.",
+	"settings.servers.setupCommand": "Ubuntu sunucusunu SSH ile hazırla",
 	"settings.servers.name": "Ad",
 	"settings.servers.namePlaceholder": "build-box",
 	"settings.servers.address": "Adres",

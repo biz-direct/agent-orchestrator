@@ -5,10 +5,12 @@ AO account sign-in is required for desktop remote hosts; Cloud sandbox execution
 
 ## Set up a VM
 
-You need a fresh Ubuntu 24.04 or Amazon Linux 2023 machine, x64 or arm64 (for
-example an AWS Graviton instance), with outbound internet and a non-root user
-with `sudo`. Other Linux works too with glibc 2.34 or newer and `apt-get` or
-`dnf`. No inbound ports: devices reach the VM through a Cloudflare tunnel.
+You need a fresh Linux x64 machine with glibc as new as Ubuntu 22.04 (this
+fork publishes host packages for Linux x64 only), outbound internet, `curl`,
+`git`, `python3` and `tar`, and a non-root user with `sudo`. On Ubuntu 22.04 or
+24.04, [provision-worker-host.sh](#prepare-an-ubuntu-server) installs those and
+the coding agents for you. No inbound ports: devices reach the VM through a
+Cloudflare tunnel.
 
 1. SSH in:
 
@@ -19,22 +21,15 @@ with `sudo`. Other Linux works too with glibc 2.34 or newer and `apt-get` or
 2. Install AO:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/bootstrap-self-hosted.sh | bash
+   sudo loginctl enable-linger "$(id -un)" && curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- -- --tunnel
    ```
 
-   This installs the prerequisites, the latest stable AO, a user service that
-   keeps running after you log out, and the tunnel. For the newest nightly
-   instead, end the command with `bash -s -- --nightly`. On an image without
-   curl, install it first (`sudo apt-get install -y curl` or
-   `sudo dnf install -y curl`).
-
-   On arm64, if the installer stops with `No verified release asset:
-   ao-host-linux-arm64.tar.gz`, that release predates arm64 support. Build
-   from the main branch instead (this takes several minutes):
-
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/bootstrap-self-hosted.sh | bash -s -- --source-ref main
-   ```
+   This keeps your user's services running after you log out (`loginctl
+   enable-linger`), then installs the latest release of this fork after
+   checking its SHA-256, a user service and the tunnel. Add
+   `--version X.Y.Z` before the second `--` to install the release your
+   desktop runs. Upstream's `bootstrap-self-hosted.sh` installs upstream's
+   build, not this fork's: do not use it on a fork host.
 
 3. Sign in. The installer ends with a sign-in link and a QR code. Open the link
    on any device, or scan the QR code with your phone, check that the page
@@ -57,8 +52,9 @@ with `sudo`. Other Linux works too with glibc 2.34 or newer and `apt-get` or
    new machines only while its window is open.
 
 The VM keeps your sign-in, so `ao hosts` and `--host` work there;
-`~/.local/bin/ao logout` removes it and the VM stays on your account. Re-run the install command to upgrade without deleting sessions; a
-linked VM stays linked and skips the sign-in. The
+`~/.local/bin/ao logout` removes it and the VM stays on your account. To upgrade without deleting sessions, re-run the install command without
+`-- --tunnel` (an installed host keeps its access); a linked VM stays linked
+and skips the sign-in. The
 installer uses `~/.ao/host`; it does not copy agent or GitHub credentials from
 your laptop.
 
@@ -93,21 +89,11 @@ pairing code.
 
 ### Other install options
 
-**Nightly** (the newest published nightly; experimental):
+This fork publishes no nightly and no arm64 host package. For a package you
+built yourself, use `scripts/setup-self-hosted.sh --bundle <package>`.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/bootstrap-self-hosted.sh | bash -s -- --nightly
-```
-
-**An unreleased branch** (builds from that branch): replace both
-`codex/your-pr-branch` with the branch name published on GitHub.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/codex/your-pr-branch/scripts/bootstrap-self-hosted.sh | bash -s -- --source-ref codex/your-pr-branch
-```
-
-**A trusted LAN/VPN** instead of the tunnel: append `--lan` to the script
-arguments (`bash -s -- --lan`, or `bash -s -- --nightly --lan`). This uses plaintext HTTP and pairing
+**A trusted LAN/VPN** instead of the tunnel: end the command with
+`bash -s -- -- --lan` (the default for a new install). This uses plaintext HTTP and pairing
 by hand; never expose the port publicly. The VM must stay powered on.
 
 ## Set up a VM as an agent
@@ -120,21 +106,19 @@ in the background and read its output.
 Check the machine first:
 
 ```bash
-ssh USER@HOST 'uname -m; getconf GNU_LIBC_VERSION; command -v apt-get dnf; sudo -n true && echo sudo ok'
+ssh USER@HOST 'uname -m; getconf GNU_LIBC_VERSION; command -v curl git python3 tar; sudo -n true && echo sudo ok'
 ```
 
-It needs `x86_64` or `aarch64`, glibc 2.34 or newer, `apt-get` or `dnf`, and
-`sudo ok`. Without `sudo ok`, `sudo` needs a password the agent cannot type, so
+It needs `x86_64`, glibc 2.34 or newer, `curl`, `git`, `python3` and `tar`,
+and `sudo ok`. Without `sudo ok`, `sudo` needs a password the agent cannot type, so
 the user runs the step 1 command (without `ssh USER@HOST`) in their own SSH
 session.
 
 1. Install:
 
    ```bash
-   ssh USER@HOST 'set -o pipefail; curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/bootstrap-self-hosted.sh | bash'
+   ssh USER@HOST 'set -o pipefail; sudo loginctl enable-linger "$(id -un)" && curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- -- --tunnel'
    ```
-
-   For nightly, end it with `bash -s -- --nightly`.
 
    `pipefail` makes a failed download exit non-zero. The output ends with a
    `Pairing code:` line (`Password:` from an older release). Do not write it
@@ -250,6 +234,54 @@ sessions.
 The steps above move a whole project to the host. `ao worker-host` instead keeps
 the orchestrator on this computer and runs only worker sessions on the host. It
 is CLI-only and needs no AO Cloud account.
+
+### Prepare an Ubuntu server
+
+On a fresh Ubuntu 22.04 or 24.04 x86_64 server, one script installs what a
+worker needs and then the worker host. **Settings → Servers → Add server**
+shows the command for the release this computer runs, with a copy button. Run it
+over SSH as the user who will own the sessions (not root):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/v<version>/scripts/provision-worker-host.sh | bash -s -- --version <version>
+```
+
+It first lists every change it would make and asks on the terminal; without a
+terminal (an agent over SSH) it needs `--yes`. Then, skipping what is already
+there and printing `already present` or `installed …` for each step:
+
+1. apt prerequisites: `ca-certificates curl git gnupg python3 tar bubblewrap`.
+2. `gh` 2.73.0 or newer from GitHub's signed apt repository
+   (`cli.github.com`); the script checks the downloaded key's fingerprints
+   against the two it pins before trusting it.
+3. Claude Code with Anthropic's installer (`https://claude.ai/install.sh`).
+   That installer script has no published checksum or signature; it is trusted
+   on its https download, and the output says so.
+4. Codex from its GitHub release binary
+   (`codex-x86_64-unknown-linux-musl.tar.gz`, no Node), checked against the
+   SHA-256 GitHub records for that asset, into `~/.local/bin/codex`.
+5. `loginctl enable-linger` for the user, so the worker host keeps running after
+   logout.
+6. Firewall, only when ufw is already active: `ufw allow proto tcp from <local
+   subnet> to any port 3011`, printed in full first. The local subnet is used
+   only when it is private (10/8, 172.16/12, 192.168/16); on a public network,
+   such as a cloud provider's shared range, the script stops before changing
+   anything and asks for `--firewall-source`. It never enables ufw, never opens
+   the port to every address and leaves an existing rule for 3011 alone.
+   `--firewall-source 10.8.0.0/24` names the range to allow, such as a VPN.
+7. `gh auth setup-git`, only when `gh auth status` already succeeds.
+8. This release's `install-worker-host.sh --version <version>`, unless that
+   version is installed.
+
+It never downgrades `gh`, Claude Code, Codex or the worker host, and never signs
+in for you: at the end it prints a version summary and the sign-in commands
+(`gh auth login`, `claude auth login`, `codex login --device-auth`) to run
+yourself. It warns when the server has less than 4 GiB of memory: with the
+automatic worker limit's default floor of 4 GB free memory such a server gets 0
+workers. A failed step stops the script and names the step; run the same
+command again and finished steps are skipped. Run as root, it refuses unless
+`--user NAME` names the normal user who owns the sessions. It never prints
+tokens, the environment or home folder contents.
 
 ### Install or update a server
 

@@ -55,15 +55,15 @@ On a machine where `ao remote --help` fails, use those names; there
 
 ## Set up a fresh VM over SSH
 
-The VM needs Linux on x64 or arm64 with glibc 2.34 or newer and `apt-get` or
-`dnf` (for example Ubuntu 24.04 or Amazon Linux 2023), outbound internet, and a
-non-root user with `sudo`. No inbound ports.
+The VM needs Linux on x64 with glibc 2.34 or newer (for example Ubuntu 22.04 or
+24.04), `curl`, `git`, `python3` and `tar`, outbound internet, and a non-root
+user with `sudo`. No inbound ports.
 
-1. Check the machine. Expect `x86_64` or `aarch64`, glibc 2.34 or newer, a
-   package manager path, and `sudo ok`:
+1. Check the machine. Expect `x86_64`, glibc 2.34 or newer, the four tool paths,
+   and `sudo ok`:
 
    ```bash
-   ssh USER@HOST 'uname -m; getconf GNU_LIBC_VERSION; command -v apt-get dnf; sudo -n true && echo sudo ok'
+   ssh USER@HOST 'uname -m; getconf GNU_LIBC_VERSION; command -v curl git python3 tar; sudo -n true && echo sudo ok'
    ```
 
    Without `sudo ok`, `sudo` needs a password you cannot type. Give the user the
@@ -75,16 +75,15 @@ non-root user with `sudo`. No inbound ports.
    a failed download exit non-zero:
 
    ```bash
-   ssh USER@HOST 'set -o pipefail; curl -fsSL https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/bootstrap-self-hosted.sh | bash'
+   ssh USER@HOST 'set -o pipefail; sudo loginctl enable-linger "$(id -un)" && curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- -- --tunnel'
    ```
 
-   This installs stable. For nightly, end it with `bash -s -- --nightly`. On
-   arm64, if it stops with `No verified release asset: ao-host-linux-arm64.tar.gz`,
-   that release predates arm64 support: end it with `bash -s -- --source-ref main`
-   to build from the main branch (several minutes).
+   `enable-linger` keeps the host running after this SSH command returns. This
+   installs the latest release of this fork after checking its SHA-256.
+   Never use upstream's `bootstrap-self-hosted.sh`: it installs upstream's build.
 
    If the user's network does not allow a Cloudflare tunnel, end it with
-   `bash -s -- --lan` instead and skip steps 3 to 6. The user then reaches the VM
+   `bash -s -- -- --lan` instead and skip steps 3 to 6. The user then reaches the VM
    over a VPN or trusted LAN and adds it in **Settings → Remote hosts → Add
    host** with the `Address:` and code from `~/.local/bin/ao remote pair`.
 
@@ -130,4 +129,4 @@ while its window is open.
 | Listed but does not connect, on a desktop that paired by hand earlier | The host's password changed since. The user removes the host in **Settings → Remote hosts**; it comes back with the account's credential within 30 seconds. |
 | Link expired | Run `ao remote on` again. |
 
-Full guide: [docs/self-hosted-remote.md](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/docs/self-hosted-remote.md).
+Full guide: [docs/self-hosted-remote.md](https://github.com/biz-direct/agent-orchestrator/blob/main/docs/self-hosted-remote.md).

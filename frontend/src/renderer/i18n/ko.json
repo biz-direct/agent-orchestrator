@@ -2394,6 +2394,7 @@
 	"settings.servers.editTitle": "{{name}} 편집",
 	"settings.servers.addTitle": "서버 추가",
 	"settings.servers.takeoverWarning": "페어링하면 이 서버가 이전에 페어링된 다른 컴퓨터에서 이 컴퓨터로 넘어옵니다.",
+	"settings.servers.setupCommand": "SSH로 Ubuntu 서버 설정",
 	"settings.servers.name": "이름",
 	"settings.servers.namePlaceholder": "build-box",
 	"settings.servers.address": "주소",

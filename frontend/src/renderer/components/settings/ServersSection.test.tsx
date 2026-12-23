@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiClient, setApiBaseUrl } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { TooltipProvider } from "../ui/tooltip";
-import { ServersSection, serversQueryKey, type WorkerHost } from "./ServersSection";
+import { ServersSection, serverSetupCommand, serversQueryKey, type WorkerHost } from "./ServersSection";
 
 function renderSection() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -807,5 +807,16 @@ describe("ServersSection request path", () => {
 		expect(alert).toHaveTextContent(`${message} (WORKER_HOST_PAIRING_FAILED)`);
 		expect(alert).not.toHaveTextContent("rejected this password");
 		expect(form.getByLabelText("Connection password")).not.toHaveAttribute("aria-invalid");
+	});
+});
+
+describe("serverSetupCommand", () => {
+	it("runs this fork's setup script from the tag of this computer's release", () => {
+		expect(serverSetupCommand("0.3.19")).toBe(
+			"curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/v0.3.19/scripts/provision-worker-host.sh | bash -s -- --version 0.3.19",
+		);
+		expect(serverSetupCommand("v1.2.3-rc.1")).toContain("/v1.2.3-rc.1/scripts/provision-worker-host.sh | bash -s -- --version 1.2.3-rc.1");
+		expect(serverSetupCommand(undefined)).toBeNull();
+		expect(serverSetupCommand("dev; rm -rf /")).toBeNull();
 	});
 });

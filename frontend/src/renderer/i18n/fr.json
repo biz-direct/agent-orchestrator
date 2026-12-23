@@ -2445,6 +2445,7 @@
 	"settings.servers.editTitle": "Modifier {{name}}",
 	"settings.servers.addTitle": "Ajouter un serveur",
 	"settings.servers.takeoverWarning": "L’appairage reprend ce serveur à tout autre ordinateur auquel il était appairé.",
+	"settings.servers.setupCommand": "Préparer un serveur Ubuntu via SSH",
 	"settings.servers.name": "Nom",
 	"settings.servers.namePlaceholder": "build-box",
 	"settings.servers.address": "Adresse",

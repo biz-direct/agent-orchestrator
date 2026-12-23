@@ -2394,6 +2394,7 @@
 	"settings.servers.editTitle": "{{name}} bearbeiten",
 	"settings.servers.addTitle": "Server hinzufügen",
 	"settings.servers.takeoverWarning": "Das Koppeln übernimmt diesen Server von jedem anderen Computer, mit dem er gekoppelt war.",
+	"settings.servers.setupCommand": "Ubuntu-Server per SSH einrichten",
 	"settings.servers.name": "Name",
 	"settings.servers.namePlaceholder": "build-box",
 	"settings.servers.address": "Adresse",

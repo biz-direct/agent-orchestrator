@@ -6,6 +6,7 @@ import type { TFunction } from "i18next";
 import type { components } from "../../../api/schema";
 import { apiClient, apiErrorCode, apiErrorDetails } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
+import { aoBridge } from "../../lib/bridge";
 import { CopyButton } from "../chat/CopyButton";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
@@ -691,6 +692,15 @@ function parseLimit(raw: string, field: LimitField): number | null {
 	return value >= min && value <= max ? value : null;
 }
 
+const RELEASE_VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+
+/** The command that prepares an Ubuntu server for this computer's release, or null for a build without one. */
+export function serverSetupCommand(version: string | undefined): string | null {
+	const release = version?.replace(/^v/, "");
+	if (!release || !RELEASE_VERSION.test(release)) return null;
+	return `curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/v${release}/scripts/provision-worker-host.sh | bash -s -- --version ${release}`;
+}
+
 function AddServerDialog({ hosts, onClose }: { hosts: WorkerHost[]; onClose: () => void }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -699,6 +709,8 @@ function AddServerDialog({ hosts, onClose }: { hosts: WorkerHost[]; onClose: () 
 	const [url, setUrl] = useState("");
 	const [password, setPassword] = useState("");
 	const [editedLimit, setEditedLimit] = useState<string | null>(null);
+	const appVersion = useQuery({ queryKey: ["app-version"], queryFn: () => aoBridge.app.getVersion() });
+	const setupCommand = serverSetupCommand(appVersion.data);
 	const savedLimit = hosts.find((host) => host.name === name.trim())?.workerLimit;
 	const workerLimit = editedLimit ?? String(savedLimit ?? DEFAULT_WORKER_LIMIT);
 	// Only a limit the user typed is sent: a new server gets the daemon's
@@ -744,6 +756,16 @@ function AddServerDialog({ hosts, onClose }: { hosts: WorkerHost[]; onClose: () 
 					<DialogDescription className="text-sm text-settings-muted">{t("settings.servers.takeoverWarning")}</DialogDescription>
 				</div>
 				<form className={settingsDialogBodyClass} id={formId} noValidate onSubmit={submit}>
+					{setupCommand ? (
+						<Field label={t("settings.servers.setupCommand")}>
+							{(props) => (
+								<span className="flex items-center gap-2">
+									<Input {...props} className="font-mono" data-testid="server-setup-command" readOnly value={setupCommand} onFocus={(event) => event.currentTarget.select()} />
+									<CopyButton text={setupCommand} label={t("settings.servers.copyCommand")} copiedLabel={t("settings.servers.copied")} compact />
+								</span>
+							)}
+						</Field>
+					) : null}
 					<Field label={t("settings.servers.name")} error={errors.name}>
 						{(props) => <Input {...props} autoFocus maxLength={32} placeholder={t("settings.servers.namePlaceholder")} value={name} onChange={(event) => edit("name", setName)(event.target.value)} />}
 					</Field>
