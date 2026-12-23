@@ -104,6 +104,7 @@ type Deps struct {
 // them.
 type Service struct {
 	registry      Registry
+	handoffs      handoffSyncs
 	credentials   *credentials
 	localHostID   string
 	version       string
@@ -201,9 +202,12 @@ type HostView struct {
 	LimitMode         string                      `json:"limitMode"`
 	AutoLimit         *domain.WorkerHostAutoLimit `json:"autoLimit,omitempty"`
 	SupportsAutoLimit bool                        `json:"supportsAutoLimit,omitempty"`
-	Capacity          *CapacityView               `json:"capacity,omitempty"`
-	RetentionDays     int                         `json:"retentionDays"`
-	IdleNoticeMinutes int                         `json:"idleNoticeMinutes"`
+	// AccountHandoff is whether the host's workers follow this computer's
+	// usage-limit account handoff setting; empty before the first check.
+	AccountHandoff    string        `json:"accountHandoff,omitempty" enum:"follows,pending,needs_update"`
+	Capacity          *CapacityView `json:"capacity,omitempty"`
+	RetentionDays     int           `json:"retentionDays"`
+	IdleNoticeMinutes int           `json:"idleNoticeMinutes"`
 	// ProtocolVersion is the worker-host protocol the host last announced; 0
 	// for a release from before protocol versions.
 	ProtocolVersion int `json:"protocolVersion"`
@@ -244,6 +248,7 @@ type HostView struct {
 func (s *Service) view(ctx context.Context, h domain.WorkerHost) HostView {
 	v := viewOf(h)
 	v.SupportsAutoLimit, v.Capacity = s.counts.of(h.Name).capacityView(h.Settings.AutoLimit, s.now())
+	v.AccountHandoff = s.accountHandoffView(ctx, h.Name)
 	if h.Settings.AutoLimit.MemoryTarget > 0 && (v.SupportsAutoLimit || v.State == domain.WorkerHostStateUnreachable || v.State == domain.WorkerHostStateUnknown) {
 		v.LimitMode = domain.WorkerHostLimitAuto
 	}
@@ -402,6 +407,7 @@ func (s *Service) Pair(ctx context.Context, in PairInput) (HostView, error) {
 	if err := s.credentials.put(name, issued.Token); err != nil {
 		return HostView{}, err
 	}
+	s.handoffs.forget(name)
 	host := existing
 	if exists {
 		if err := s.registry.UpdateWorkerHostAddress(ctx, name, base); err != nil {

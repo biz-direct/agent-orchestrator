@@ -57,3 +57,37 @@ func TestDelegatedAccountHandoffIsKeptPerSession(t *testing.T) {
 	}
 	check(other.ID, false, false)
 }
+
+// A controller's setting reaches every live session it placed, also one
+// placed before it sent a setting, and no session another controller placed.
+func TestSetControllerAccountHandoffReachesOnlyThatControllersLiveSessions(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "rmt")
+	place := func(key, controller string, handoff *bool) domain.SessionID {
+		t.Helper()
+		rec := sampleRecord("rmt")
+		rec.ClientRequestID, rec.ClientRequestHash = key, key
+		rec.DelegatedAutoParkIdleMinutes = new(0)
+		rec.DelegatedControllerAccount, rec.DelegatedAccountHandoff = controller, handoff
+		created, _, err := s.CreateClientRequestSession(ctx, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created.ID
+	}
+	before := place("before", "mac", nil)
+	with := place("with", "mac", new(true))
+	other := place("other", "laptop", new(true))
+
+	n, err := s.SetControllerAccountHandoff(ctx, "mac", false)
+	if err != nil || n != 2 {
+		t.Fatalf("changed %d, %v; want the two sessions mac placed", n, err)
+	}
+	for id, want := range map[domain.SessionID]bool{before: false, with: false, other: true} {
+		on, set, err := s.DelegatedAccountHandoff(ctx, id)
+		if err != nil || !set || on != want {
+			t.Fatalf("%s: on %v set %v err %v, want %v", id, on, set, err, want)
+		}
+	}
+}

@@ -19,6 +19,8 @@ type settingsStore struct {
 	// handoff is turned on or off, so the usage-limit loop resting while
 	// handoff was off scans again at once.
 	accountHandoffChanged chan<- struct{}
+	// accountHandoffSet, when set, runs after the account handoff setting is stored.
+	accountHandoffSet func()
 }
 
 var _ settingssvc.Store = settingsStore{}
@@ -114,6 +116,9 @@ func (s settingsStore) SetAccountHandoff(ctx context.Context, enabled bool, now 
 		case s.accountHandoffChanged <- struct{}{}:
 		default:
 		}
+	}
+	if s.accountHandoffSet != nil {
+		s.accountHandoffSet()
 	}
 	return nil
 }

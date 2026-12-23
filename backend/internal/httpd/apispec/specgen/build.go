@@ -1433,6 +1433,17 @@ func hostUpdateOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPut, path: "/api/v1/remote-host/account-handoff", id: "setRemoteHostAccountHandoff", tag: "identity",
+			summary: "Set the usage-limit account handoff setting of every live worker the calling controller placed on this host",
+			reqBody: controllers.SetAccountHandoffRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SetAccountHandoffResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/remote-host/update", id: "getRemoteHostUpdate", tag: "identity",
 			summary: "Report this host's version and the state of its last self-hosted update",
 			resps: []respUnit{

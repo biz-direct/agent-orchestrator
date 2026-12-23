@@ -68,6 +68,7 @@ func (s *Service) ImportSpikeState(ctx context.Context, path string) error {
 		if err := s.credentials.put(h.Name, h.Token); err != nil {
 			return err
 		}
+		s.handoffs.forget(h.Name)
 		if !ok {
 			addedAt := h.AddedAt
 			if addedAt.IsZero() {

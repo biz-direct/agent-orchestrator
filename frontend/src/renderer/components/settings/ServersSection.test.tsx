@@ -162,6 +162,20 @@ describe("ServersSection", () => {
 		expect(within(row).getByTestId("server-state")).toHaveTextContent(label);
 	});
 
+	it.each([
+		[undefined, null],
+		["follows", null],
+		["pending", "Its workers take this computer's usage-limit setting at the next check"],
+		["needs_update", "This server's release follows only its own usage-limit setting; update it so its workers follow this computer's"],
+	] as const)("shows the usage-limit setting state %s only when it needs attention", async (accountHandoff, text) => {
+		listing([host({ accountHandoff })]);
+		renderSection();
+		const row = await screen.findByTestId("server-row");
+		const line = within(row).queryByTestId("server-account-handoff");
+		if (text === null) expect(line).not.toBeInTheDocument();
+		else expect(line).toHaveTextContent(text);
+	});
+
 	it("names the missing sign-in", async () => {
 		listing([host({ state: "needs_sign_in", stateReason: "Sign in to GitHub on the server" })]);
 		renderSection();

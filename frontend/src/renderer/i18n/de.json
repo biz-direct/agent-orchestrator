@@ -2403,6 +2403,8 @@
 	"settings.servers.usageChecking": "Worker-Auslastung nicht verfügbar (Serverprüfung steht aus)",
 	"settings.servers.usageUnavailable": "Worker-Auslastung nicht verfügbar",
 	"settings.servers.usageUnreachable": "Worker-Auslastung nicht verfügbar (Server nicht erreichbar)",
+	"settings.servers.accountHandoffPending": "Seine Worker übernehmen die Nutzungslimit-Einstellung dieses Computers bei der nächsten Prüfung",
+	"settings.servers.accountHandoffNeedsUpdate": "Diese Serverversion folgt nur ihrer eigenen Nutzungslimit-Einstellung; aktualisiere sie, damit ihre Worker der dieses Computers folgen",
 	"settings.servers.workerLimit": "Worker-Limit",
 	"settings.servers.workerLimitHint": "Höchstzahl gleichzeitiger Worker auf dem Server, egal wer sie gestartet hat.",
 	"settings.servers.retentionDays": "Beendete Worker behalten (Tage)",

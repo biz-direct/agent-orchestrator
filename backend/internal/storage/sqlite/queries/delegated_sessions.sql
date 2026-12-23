@@ -30,3 +30,8 @@ SELECT EXISTS (
     JOIN sessions s ON s.id = d.session_id
     WHERE d.account_handoff = 1 AND s.is_terminated = 0
 );
+
+-- name: SetControllerAccountHandoff :execrows
+UPDATE delegated_sessions SET account_handoff = sqlc.arg(account_handoff)
+WHERE controller_account = sqlc.arg(controller_account)
+  AND session_id IN (SELECT id FROM sessions WHERE is_terminated = 0);

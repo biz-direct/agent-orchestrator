@@ -2385,6 +2385,8 @@
 	"settings.servers.usageChecking": "无法获取工作代理用量（等待检查服务器）",
 	"settings.servers.usageUnavailable": "无法获取工作代理用量",
 	"settings.servers.usageUnreachable": "无法获取工作代理用量（服务器无法访问）",
+	"settings.servers.accountHandoffPending": "下次检查时，其工作进程将采用此电脑的用量上限设置",
+	"settings.servers.accountHandoffNeedsUpdate": "此服务器版本仅遵循自身的用量上限设置；请更新，使其工作进程遵循此电脑的设置",
 	"settings.servers.workerLimit": "工作代理上限",
 	"settings.servers.workerLimitHint": "服务器同时运行的工作代理上限,无论由谁启动。",
 	"settings.servers.retentionDays": "保留已结束的工作代理(天)",

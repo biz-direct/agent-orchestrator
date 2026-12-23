@@ -533,8 +533,15 @@ func Run(buildVersion string) (retErr error) {
 	// service's, adapted here so neither package imports the other. Offering
 	// gates ride along: they are boot-time config, not stored preferences.
 	accountHandoffChanged := make(chan struct{}, 1)
+	// The servers this computer placed workers on take a changed handoff
+	// setting; bound once the worker-host service exists.
+	var pushAccountHandoff atomic.Pointer[func()]
 	settingsSvc := settingssvc.New(
-		settingsStore{store: store, accountHandoffChanged: accountHandoffChanged},
+		settingsStore{store: store, accountHandoffChanged: accountHandoffChanged, accountHandoffSet: func() {
+			if pushHandoff := pushAccountHandoff.Load(); pushHandoff != nil {
+				(*pushHandoff)()
+			}
+		}},
 		chatDrivers,
 		settingssvc.OfferingFromConfig(cfg),
 		func() time.Time { return time.Now().UTC() },
@@ -848,7 +855,7 @@ func Run(buildVersion string) (retErr error) {
 	// The mode-aware messenger, so a Chat original is told as a chat message.
 	sessionForkSvc := wireSessionFork(cfg.DataDir, store, sessionSvc, wiredSessMgr, chatSvc, chatDrivers, agentAccountSvc, lcStack.ArtifactVersions, lifecycleMessenger, log)
 	chatSvc.SetUsageLimitAccounts(agentAccountSvc)
-	handoffPolicy := accountHandoffPolicy{global: settingsSvc.AccountHandoffEnabled, store: store, log: log}
+	handoffPolicy := newAccountHandoffPolicy(settingsSvc.AccountHandoffEnabled, store, log)
 	if mover, ok := wiredSessMgr.(chatsvc.AccountHandoffMover); ok {
 		chatSvc.SetAccountHandoff(handoffPolicy, agentAccountSvc, mover)
 	}
@@ -1620,26 +1627,42 @@ func Run(buildVersion string) (retErr error) {
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
 	workerHosts := startWorkerHosts(ctx, cfg.DataDir, store, store.ListAgentAccounts, hostIdentity.HostID, cfg.Telemetry.AppVersion, projectSvc, sessionSvc, settingsSvc, cfg.TerminateOnPRMerge, cfg.UnpackagedBuild,
 		cfg.WorkerHostLiveDialTimeout, cfg.WorkerHostLiveResponseTimeout, log)
+	if workerHosts != nil {
+		pushHandoff := func() {
+			go func() {
+				defer sentryobs.RecoverBackground()
+				workerHosts.PushAccountHandoff(context.WithoutCancel(ctx))
+			}()
+		}
+		pushAccountHandoff.Store(&pushHandoff)
+	}
 	hostUpdater := hostupdate.New(cfg.Telemetry.AppVersion, cfg.DataDir, browserBroker)
 	// FORK: a host update that would stop live sessions is refused over them.
 	hostUpdater.SetLiveSessions(liveSessionIDs(sessionSvc))
 	hostParker, _ := wiredSessMgr.(controllers.HostCapacityParker)
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
-		SessionForks:       sessionForkSvc,
-		Awake:              awakeSvc,
-		Projects:           projectSvc,
-		RoutingLogReader:   store,
-		RoutingLogSink:     routingLog,
-		Pipelines:          pipelinessvc.New(store),
-		Crews:              crewRoleService(crewssvc.New(store), store, sessMgr),
-		PipelineRuns:       pipelineRunSvc,
-		IssueChains:        issueChains,
-		QueuedStarts:       queuedStarts,
-		ArtifactVersions:   lcStack.ArtifactVersions,
-		HostID:             hostIdentity.HostID,
-		Endpoints:          bs,
-		HostUpdate:         hostUpdater,
-		HostCapacity:       controllers.HostCapacityController{Parker: hostParker, RSS: memoryReader.WorkerRSS},
+		SessionForks:     sessionForkSvc,
+		Awake:            awakeSvc,
+		Projects:         projectSvc,
+		RoutingLogReader: store,
+		RoutingLogSink:   routingLog,
+		Pipelines:        pipelinessvc.New(store),
+		Crews:            crewRoleService(crewssvc.New(store), store, sessMgr),
+		PipelineRuns:     pipelineRunSvc,
+		IssueChains:      issueChains,
+		QueuedStarts:     queuedStarts,
+		ArtifactVersions: lcStack.ArtifactVersions,
+		HostID:           hostIdentity.HostID,
+		Endpoints:        bs,
+		HostUpdate:       hostUpdater,
+		HostCapacity:     controllers.HostCapacityController{Parker: hostParker, RSS: memoryReader.WorkerRSS},
+		HostAccountHandoff: controllers.HostAccountHandoffController{Store: store, Changed: func() {
+			handoffPolicy.Invalidate()
+			select {
+			case accountHandoffChanged <- struct{}{}:
+			default:
+			}
+		}},
 		HostClones:         projectSvc,
 		HostCloneLive:      projectSessions(sessionSvc),
 		Agents:             agentSvc,

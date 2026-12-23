@@ -11008,6 +11008,44 @@ paths:
       summary: Report whether agents on other computers can use this computer now
       tags:
       - computer-use
+  /api/v1/remote-host/account-handoff:
+    put:
+      operationId: setRemoteHostAccountHandoff
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersSetAccountHandoffRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersSetAccountHandoffResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Set the usage-limit account handoff setting of every live worker the
+        calling controller placed on this host
+      tags:
+      - identity
   /api/v1/remote-host/account-token:
     post:
       operationId: issueRemoteHostAccountToken
@@ -32569,6 +32607,24 @@ components:
       - lastEventAt
       - prs
       type: object
+    ControllersSetAccountHandoffRequest:
+      properties:
+        enabled:
+          description: The controller's Move to another account at a usage limit setting.
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
+      type: object
+    ControllersSetAccountHandoffResponse:
+      properties:
+        sessions:
+          format: int64
+          type: integer
+      required:
+      - sessions
+      type: object
     ControllersSetKeepAwakeRequest:
       properties:
         enabled:
@@ -44909,6 +44965,16 @@ components:
       type: object
     WorkerHostView:
       properties:
+        accountHandoff:
+          description: 'Whether the host''s workers follow this computer''s usage-limit
+            account handoff setting: follows (it has the current one), pending (sent
+            again at the next check), needs_update (its release follows only its own
+            setting). Absent before the first check.'
+          enum:
+          - follows
+          - pending
+          - needs_update
+          type: string
         addedAt:
           format: date-time
           type: string

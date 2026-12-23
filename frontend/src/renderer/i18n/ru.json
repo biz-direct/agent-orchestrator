@@ -2459,6 +2459,8 @@
 	"settings.servers.usageChecking": "Данные об использовании воркеров недоступны (ожидание проверки сервера)",
 	"settings.servers.usageUnavailable": "Данные об использовании воркеров недоступны",
 	"settings.servers.usageUnreachable": "Данные об использовании воркеров недоступны (сервер недоступен)",
+	"settings.servers.accountHandoffPending": "Его воркеры получат настройку лимита использования этого компьютера при следующей проверке",
+	"settings.servers.accountHandoffNeedsUpdate": "Эта версия сервера следует только своей настройке лимита использования; обновите её, чтобы воркеры следовали настройке этого компьютера",
 	"settings.servers.workerLimit": "Лимит воркеров",
 	"settings.servers.workerLimitHint": "Максимум воркеров, одновременно работающих на сервере, кто бы их ни запустил.",
 	"settings.servers.retentionDays": "Хранить завершённых воркеров (дней)",

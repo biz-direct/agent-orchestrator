@@ -2454,6 +2454,8 @@
 	"settings.servers.usageChecking": "Utilisation des workers indisponible (en attente de vérification du serveur)",
 	"settings.servers.usageUnavailable": "Utilisation des workers indisponible",
 	"settings.servers.usageUnreachable": "Utilisation des workers indisponible (serveur inaccessible)",
+	"settings.servers.accountHandoffPending": "Ses workers prendront le réglage de limite d'utilisation de cet ordinateur à la prochaine vérification",
+	"settings.servers.accountHandoffNeedsUpdate": "Cette version du serveur ne suit que son propre réglage de limite d'utilisation ; mettez-la à jour pour que ses workers suivent celui de cet ordinateur",
 	"settings.servers.workerLimit": "Limite de workers",
 	"settings.servers.workerLimitHint": "Nombre maximal de workers exécutés en même temps sur le serveur, quel que soit leur lanceur.",
 	"settings.servers.retentionDays": "Conserver les workers terminés (jours)",

@@ -104,6 +104,7 @@ type WorkerHostView struct {
 	LimitMode         string                      `json:"limitMode,omitempty" enum:"fixed,auto"`
 	AutoLimit         *domain.WorkerHostAutoLimit `json:"autoLimit,omitempty"`
 	SupportsAutoLimit bool                        `json:"supportsAutoLimit,omitempty"`
+	AccountHandoff    string                      `json:"accountHandoff,omitempty" enum:"follows,pending,needs_update" description:"Whether the host's workers follow this computer's usage-limit account handoff setting: follows (it has the current one), pending (sent again at the next check), needs_update (its release follows only its own setting). Absent before the first check."`
 	Capacity          *workerhost.CapacityView    `json:"capacity,omitempty"`
 	RetentionDays     int                         `json:"retentionDays" description:"Days a destroyed worker's conversation and branch are kept on the host."`
 	IdleNoticeMinutes int                         `json:"idleNoticeMinutes" description:"Minutes a worker with no PR may stay idle before the orchestrator is told."`
@@ -283,7 +284,7 @@ func workerHostView(h workerhost.HostView) WorkerHostView {
 	return WorkerHostView{
 		Name: h.Name, URL: h.URL, HostID: h.HostID, AddedAt: h.AddedAt,
 		State: string(h.State), StateReason: h.StateReason, LiveWorkers: h.LiveWorkers, CheckedAt: h.CheckedAt,
-		WorkerLimit: h.WorkerLimit, LimitMode: h.LimitMode, AutoLimit: h.AutoLimit, SupportsAutoLimit: h.SupportsAutoLimit, Capacity: h.Capacity, RetentionDays: h.RetentionDays, IdleNoticeMinutes: h.IdleNoticeMinutes,
+		WorkerLimit: h.WorkerLimit, LimitMode: h.LimitMode, AutoLimit: h.AutoLimit, SupportsAutoLimit: h.SupportsAutoLimit, AccountHandoff: h.AccountHandoff, Capacity: h.Capacity, RetentionDays: h.RetentionDays, IdleNoticeMinutes: h.IdleNoticeMinutes,
 		ProtocolVersion: h.ProtocolVersion, UpdateCommand: h.UpdateCommand,
 		Version: h.Version, UpdateAvailable: h.UpdateAvailable, Update: workerHostUpdateView(h.Update),
 		AutoUpdate: h.AutoUpdate, AutoUpdateStatus: workerHostAutoUpdate(h.AutoUpdateStatus),

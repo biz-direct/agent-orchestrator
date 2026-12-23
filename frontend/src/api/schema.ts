@@ -3934,6 +3934,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/remote-host/account-handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the usage-limit account handoff setting of every live worker the calling controller placed on this host */
+        put: operations["setRemoteHostAccountHandoff"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/remote-host/account-token": {
         parameters: {
             query?: never;
@@ -10885,6 +10902,14 @@ export interface components {
             /** @description Whether the session has a recorded workspace that workspace reads can use. */
             workspacePublished: boolean;
         };
+        ControllersSetAccountHandoffRequest: {
+            /** @description The controller's Move to another account at a usage limit setting. */
+            enabled: null | boolean;
+        };
+        ControllersSetAccountHandoffResponse: {
+            /** Format: int64 */
+            sessions: number;
+        };
         ControllersSetKeepAwakeRequest: {
             enabled: boolean;
             lidClosed?: null | boolean;
@@ -15669,6 +15694,11 @@ export interface components {
             autoUpdate: boolean;
         };
         WorkerHostView: {
+            /**
+             * @description Whether the host's workers follow this computer's usage-limit account handoff setting: follows (it has the current one), pending (sent again at the next check), needs_update (its release follows only its own setting). Absent before the first check.
+             * @enum {string}
+             */
+            accountHandoff?: "follows" | "pending" | "needs_update";
             /** Format: date-time */
             addedAt: string;
             autoLimit?: components["schemas"]["WorkerHostAutoLimit"];
@@ -30302,6 +30332,57 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setRemoteHostAccountHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersSetAccountHandoffRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersSetAccountHandoffResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

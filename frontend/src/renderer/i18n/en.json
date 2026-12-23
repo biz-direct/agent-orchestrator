@@ -2406,6 +2406,8 @@
 	"settings.servers.usageChecking": "Worker usage unavailable (waiting for server check)",
 	"settings.servers.usageUnavailable": "Worker usage unavailable",
 	"settings.servers.usageUnreachable": "Worker usage unavailable (server unreachable)",
+	"settings.servers.accountHandoffPending": "Its workers take this computer's usage-limit setting at the next check",
+	"settings.servers.accountHandoffNeedsUpdate": "This server's release follows only its own usage-limit setting; update it so its workers follow this computer's",
 	"settings.servers.workerLimit": "Worker limit",
 	"settings.servers.workerLimitHint": "Most workers the server runs at once, whoever started them.",
 	"settings.servers.retentionDays": "Keep ended workers (days)",

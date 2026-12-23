@@ -2403,6 +2403,8 @@
 	"settings.servers.usageChecking": "워커 사용량을 확인할 수 없음 (서버 확인 대기 중)",
 	"settings.servers.usageUnavailable": "워커 사용량을 확인할 수 없음",
 	"settings.servers.usageUnreachable": "워커 사용량을 확인할 수 없음 (서버에 연결할 수 없음)",
+	"settings.servers.accountHandoffPending": "다음 확인 때 이 서버의 워커에 이 컴퓨터의 사용 한도 설정이 적용됩니다",
+	"settings.servers.accountHandoffNeedsUpdate": "이 서버 릴리스는 자체 사용 한도 설정만 따릅니다. 워커가 이 컴퓨터의 설정을 따르도록 업데이트하세요",
 	"settings.servers.workerLimit": "워커 한도",
 	"settings.servers.workerLimitHint": "누가 시작했든 서버가 동시에 실행하는 최대 워커 수입니다.",
 	"settings.servers.retentionDays": "종료된 워커 보관 기간(일)",
