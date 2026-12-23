@@ -2300,7 +2300,11 @@ func mapSessionError(err error) error {
 	var importRefusedErr *ports.ImportRefusedError
 	var cleanupRefused *sessionmanager.CleanupRefusedError
 	var parkRefused *sessionmanager.ParkRefusedError
+	var stepRefusal *ports.AttachedApprovalRefusal
+	var modesUnreadable *ports.ApprovalModesUnreadable
 	switch {
+	case errors.As(err, &modesUnreadable):
+		return apierr.Unavailable("APPROVAL_MODES_UNREADABLE", modesUnreadable.Message())
 	case err == nil:
 		return nil
 	case errors.As(err, &parkRefused):
@@ -2460,6 +2464,8 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("HARNESS_INSTALL_ACTIVE", "The selected harness is currently being installed", nil)
 	case errors.Is(err, sessionmanager.ErrUnsupportedModel):
 		return apierr.Invalid("UNSUPPORTED_MODEL", err.Error(), nil)
+	case errors.As(err, &stepRefusal):
+		return apierr.Conflict("PIPELINE_STAGE_APPROVAL_MODE", stepRefusal.Error(), stepRefusal.Details())
 	case errors.Is(err, sessionmanager.ErrSpawnPermissionExceedsPolicy):
 		return apierr.Invalid("SPAWN_PERMISSION_EXCEEDS_POLICY", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrTerminalUnsupported):

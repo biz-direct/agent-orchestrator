@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/pipelineruns"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -72,7 +73,7 @@ type fakeExecutor struct {
 	startedGens int
 }
 
-func (e *fakeExecutor) PreflightStage(_ context.Context, harness domain.AgentHarness) error {
+func (e *fakeExecutor) PreflightStage(_ context.Context, _ domain.SessionID, harness domain.AgentHarness) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.events = append(e.events, "preflight:"+string(harness))
@@ -657,5 +658,17 @@ func TestStartRefusesAnAttachedSpecialistAsTheTarget(t *testing.T) {
 	_, err := s.svc.Start(ctx, pipelineruns.StartInput{SessionID: spec, WorkflowID: "build-test", RequestedBy: "user"})
 	if code(t, err) != "PIPELINE_SESSION_UNSUPPORTED" {
 		t.Fatalf("a stage session cannot start pipelines of its own: %v", err)
+	}
+}
+
+func TestAStepWithNoApprovalModeWithinItsOwnersIsRefusedAtStartWithTheSettingToChange(t *testing.T) {
+	s := newStaged(t)
+	s.exec.preflightErr = &ports.AttachedApprovalRefusal{Kind: "step", Agent: "Codex", OwnerAgent: "Claude Code",
+		OwnerMode: ports.PermissionModeDefault, Needed: ports.PermissionModeAcceptEdits}
+	_, err := s.svc.Start(context.Background(), pipelineruns.StartInput{SessionID: s.sessionID, WorkflowID: "build-test", RequestedBy: "user"})
+	var api *apierr.Error
+	if code(t, err) != "PIPELINE_STAGE_APPROVAL_MODE" || !errors.As(err, &api) || !strings.Contains(err.Error(), `the "test" step runs on Codex`) ||
+		api.Details["name"] != "test" || api.Details["neededMode"] != "accept-edits" || api.Details["agent"] != "Codex" {
+		t.Fatalf("start = %v, want PIPELINE_STAGE_APPROVAL_MODE naming the step and the mode to set", err)
 	}
 }

@@ -44,7 +44,7 @@ type fakeHost struct {
 	stopped      []string
 }
 
-func (h *fakeHost) PreflightCrewRole(context.Context, domain.AgentHarness) error {
+func (h *fakeHost) PreflightCrewRole(context.Context, domain.SessionID, domain.AgentHarness) error {
 	return h.preflightErr
 }
 func (h *fakeHost) StartCrewRole(_ context.Context, s ports.CrewRoleStart) (domain.SessionRecord, error) {
@@ -123,6 +123,11 @@ func TestAddRoleRefusesWhatCannotRunVisibly(t *testing.T) {
 	sessions.attached["p-3"] = "p-1"
 	if _, err := svc.AddRole(ctx, "p-3", crews.AddRoleInput{Role: "builder"}); apiCode(t, err) != "CREW_OWNER_INVALID" {
 		t.Errorf("attached sessions host no roles: %v", err)
+	}
+
+	host.preflightErr = errors.Join(ports.ErrAttachedApprovalMode, errors.New("start the task in accept-edits"))
+	if _, err := svc.AddRole(ctx, "p-1", crews.AddRoleInput{Role: "builder"}); apiCode(t, err) != "CREW_ROLE_APPROVAL_MODE" || len(host.started) != 0 {
+		t.Fatalf("a role with no approval mode within its owner's is refused and nothing starts: %v", err)
 	}
 
 	host.preflightErr = errors.Join(ports.ErrCrewRoleUnsupported, errors.New("no Chat driver"))

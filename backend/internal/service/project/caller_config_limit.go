@@ -12,8 +12,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// Changing a project's settings needs a manage grant. Adding or cloning one
-// needs only operate, so a caller whose grant is below manage may set only
+// Changing a project's settings needs a manage grant, and so does adding one.
+// Should an add or clone be reached below manage, the caller may set only
 // what registering a project needs, and what the CLI's and the app's add
 // send: these ProjectConfig fields. Every other field, including one added
 // later, is refused when it is set.

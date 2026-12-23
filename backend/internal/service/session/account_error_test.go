@@ -31,3 +31,27 @@ func TestMapSessionErrorNamesDeveloperModeOnlyWhenWindowsNeedsIt(t *testing.T) {
 		t.Fatalf("unshared error = %+v", apiErr)
 	}
 }
+
+// A spawn refused for a workflow step reaches the caller with the step, the
+// agents and the mode to set, for the app to word.
+func TestMapSessionErrorKeepsAStepRefusalsDetails(t *testing.T) {
+	refusal := &ports.AttachedApprovalRefusal{Kind: "step", Name: "test", Agent: "Codex", OwnerAgent: "Claude Code",
+		OwnerMode: ports.PermissionModeDefault, Needed: ports.PermissionModeAcceptEdits}
+	var apiErr *apierr.Error
+	if !errors.As(mapSessionError(fmt.Errorf("spawn: workflow %q: %w", "build-test", refusal)), &apiErr) {
+		t.Fatal("not an API error")
+	}
+	if apiErr.Code != "PIPELINE_STAGE_APPROVAL_MODE" || apiErr.Message != refusal.Error() ||
+		apiErr.Details["name"] != "test" || apiErr.Details["ownerMode"] != "default" || apiErr.Details["neededMode"] != "accept-edits" {
+		t.Fatalf("mapped = %+v", apiErr)
+	}
+}
+
+func TestMapSessionErrorSaysToTryAgainWhenAnAgentsModesCannotBeRead(t *testing.T) {
+	err := mapSessionError(fmt.Errorf("spawn: workflow %q: %w", "build-test", &ports.ApprovalModesUnreadable{Agent: "Codex", Err: errors.New("driver busy")}))
+	var api *apierr.Error
+	if !errors.As(err, &api) || api.Code != "APPROVAL_MODES_UNREADABLE" || api.Kind != apierr.KindUnavailable ||
+		api.Message != "Orchestrator could not check which approval modes Codex supports. Try again." {
+		t.Fatalf("mapped = %#v", err)
+	}
+}

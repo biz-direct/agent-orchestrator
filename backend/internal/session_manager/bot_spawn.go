@@ -360,8 +360,19 @@ func (m *Manager) botAgentConfig(ctx context.Context, cfg ports.SpawnConfig, cho
 	if choice.Harness == "" || choice.Harness == cfg.Harness {
 		base = choice.AgentConfig
 	} else {
-		// The bot's model and effort belong to another agent.
+		// The bot's model and effort belong to another agent, and its
+		// approval mode goes by meaning unless the request names one.
 		base.Permissions = choice.AgentConfig.Permissions
+		if base.Permissions != "" && cfg.AgentConfig.Permissions == "" {
+			carried, err := m.carryApprovalMode(ctx, choice.Harness, base.Permissions, cfg.Harness, "bot")
+			if refusal := (*ports.AttachedApprovalRefusal)(nil); errors.As(err, &refusal) {
+				return ports.AgentConfig{}, errors.Errorf("%w: the bot's approval mode (%s on %s) has no match on %s that asks as often; start it on %s, name an approval mode for this start, or change the bot's approval mode",
+					ErrSpawnPermissionExceedsPolicy, ports.ApprovalModeLabel(base.Permissions), refusal.OwnerAgent, refusal.Agent, refusal.OwnerAgent)
+			} else if err != nil {
+				return ports.AgentConfig{}, err
+			}
+			base.Permissions = carried
+		}
 	}
 	// applySpawnAgentConfig fills in Auto, so whether permissions were chosen
 	// is read before it.

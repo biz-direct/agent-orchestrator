@@ -188,6 +188,8 @@ func AgentLabel(harness domain.AgentHarness) string {
 		return "Codex"
 	case domain.HarnessClaudeCode:
 		return "Claude Code"
+	case domain.HarnessUnreal:
+		return "Unreal Agent"
 	}
 	if s := strings.TrimSpace(string(harness)); s != "" {
 		return strings.ToUpper(s[:1]) + s[1:]

@@ -43,8 +43,9 @@ type CrewRoleStart struct {
 // CrewRoleHost starts and ends role sessions. The session manager implements it.
 type CrewRoleHost interface {
 	// PreflightCrewRole reports, before anything is created, whether the harness
-	// can run a role as a Chat session right now.
-	PreflightCrewRole(ctx context.Context, harness domain.AgentHarness) error
+	// can run a role as a Chat session right now, and in an approval mode
+	// within owner's (ErrAttachedApprovalMode).
+	PreflightCrewRole(ctx context.Context, owner domain.SessionID, harness domain.AgentHarness) error
 	// StartCrewRole creates and starts the role session.
 	StartCrewRole(ctx context.Context, start CrewRoleStart) (domain.SessionRecord, error)
 	// StopCrewRole ends only the role session's conversation. It never touches

@@ -328,7 +328,11 @@ func (s *Service) Start(ctx context.Context, in StartInput) (RunView, error) {
 			return RunView{}, apierr.Conflict("PIPELINE_WORKFLOW_UNAVAILABLE", fmt.Sprintf("Stage %q needs an attached Chat specialist, which this build cannot run.", st.ID), nil)
 		}
 		harness := stageHarness(catalog, st, in.Overrides)
-		if perr := s.executor.PreflightStage(ctx, harness); perr != nil {
+		if perr := s.executor.PreflightStage(ctx, in.SessionID, harness); perr != nil {
+			if refusal := (*ports.AttachedApprovalRefusal)(nil); errors.As(perr, &refusal) {
+				refusal.Name = st.ID
+				return RunView{}, apierr.Conflict("PIPELINE_STAGE_APPROVAL_MODE", refusal.Error(), refusal.Details())
+			}
 			return RunView{}, apierr.Conflict("PIPELINE_STAGE_UNSUPPORTED", fmt.Sprintf("Stage %q cannot run as a Chat specialist (%s): %v", st.ID, harness, perr), nil)
 		}
 	}

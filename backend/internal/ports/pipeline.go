@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -84,7 +85,9 @@ type PipelineExecutor interface {
 	// PreflightStage reports whether a harness can run as an attached Chat
 	// specialist now. Unsupported combinations fail visibly; there is no
 	// Terminal fallback.
-	PreflightStage(ctx context.Context, harness domain.AgentHarness) error
+	// It also refuses, with ErrAttachedApprovalMode, a harness that has no
+	// approval mode within owner's.
+	PreflightStage(ctx context.Context, owner domain.SessionID, harness domain.AgentHarness) error
 	// RelinquishExecutor fences the executor's intake and proves it is
 	// quiescent: no running turn, no queued work, no pending approval, and no
 	// background work. Anything it cannot prove is an error wrapping
@@ -168,9 +171,74 @@ var (
 	ErrPipelineResumeUnsafe = errors.New("the stage conversation cannot be resumed safely")
 	// ErrPipelineStageUnsupported means the stage cannot run as a Chat specialist.
 	ErrPipelineStageUnsupported = errors.New("pipeline stage is not supported by this harness or mode")
+	// ErrAttachedApprovalMode means a workflow step's or crew role's agent has
+	// no approval mode that asks as often as its owner's.
+	ErrAttachedApprovalMode = errors.New("the agent has no approval mode within its owner's")
 	// ErrPipelineExecutionOwned is returned to callers refused by the gate.
 	ErrPipelineExecutionOwned = errors.New("the task's pipeline run is executing another stage")
 	// ErrPipelineReviewNotReady means a review pass was requested before the
 	// task's pipeline reached its Review stage.
 	ErrPipelineReviewNotReady = errors.New("the task's pipeline has not reached its review stage")
 )
+
+// AttachedApprovalRefusal is ErrAttachedApprovalMode for one workflow step or
+// crew role, with the names people see.
+type AttachedApprovalRefusal struct {
+	// Kind is "step" or "role"; Name is the step's or role's id, when known.
+	Kind, Name string
+	// Agent and OwnerAgent are the agents' names for people ("Codex").
+	Agent, OwnerAgent string
+	// OwnerMode is the task's approval mode; Needed is the strictest mode
+	// Agent can take, which the task needs at least.
+	OwnerMode, Needed domain.PermissionMode
+}
+
+func (e *AttachedApprovalRefusal) Error() string {
+	what := "the " + e.Kind
+	if e.Name != "" {
+		what = fmt.Sprintf("the %q %s", e.Name, e.Kind)
+	}
+	return fmt.Sprintf("%s runs on %s, which has no approval mode that asks as often as this task (%s on %s); choose another agent for %s, or set the task's approval mode to %s or wider",
+		what, e.Agent, ApprovalModeLabel(e.OwnerMode), e.OwnerAgent, what, ApprovalModeLabel(e.Needed))
+}
+
+func (e *AttachedApprovalRefusal) Unwrap() error { return ErrAttachedApprovalMode }
+
+// Details is the refusal for an API error body, which the app words itself.
+func (e *AttachedApprovalRefusal) Details() map[string]any {
+	return map[string]any{
+		"kind": e.Kind, "name": e.Name, "agent": e.Agent, "ownerAgent": e.OwnerAgent,
+		"ownerMode": string(NormalizePermissionMode(e.OwnerMode)), "neededMode": string(NormalizePermissionMode(e.Needed)),
+	}
+}
+
+// ApprovalModesUnreadable is a start refused because the list of approval
+// modes its agent supports could not be read: it may be tried again.
+type ApprovalModesUnreadable struct {
+	Agent string
+	Err   error
+}
+
+func (e *ApprovalModesUnreadable) Error() string {
+	return fmt.Sprintf("could not check which approval modes %s supports, try again: %v", e.Agent, e.Err)
+}
+
+func (e *ApprovalModesUnreadable) Unwrap() error { return e.Err }
+
+// Message is the refusal for people, without the cause.
+func (e *ApprovalModesUnreadable) Message() string {
+	return fmt.Sprintf("Orchestrator could not check which approval modes %s supports. Try again.", e.Agent)
+}
+
+// ApprovalModeLabel is the name the app shows for mode.
+func ApprovalModeLabel(mode domain.PermissionMode) string {
+	switch NormalizePermissionMode(mode) {
+	case PermissionModeAcceptEdits:
+		return "Accept edits"
+	case PermissionModeAuto:
+		return "Auto"
+	case PermissionModeBypassPermissions:
+		return "Bypass permissions"
+	}
+	return "Ask before every action"
+}

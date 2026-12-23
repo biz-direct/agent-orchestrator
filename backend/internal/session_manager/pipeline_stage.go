@@ -193,7 +193,29 @@ func (m *Manager) admitPipelineExecution(ctx context.Context, id domain.SessionI
 }
 
 // PreflightStage implements ports.PipelineExecutor.
-func (m *Manager) PreflightStage(ctx context.Context, harness domain.AgentHarness) error {
+func (m *Manager) PreflightStage(ctx context.Context, owner domain.SessionID, harness domain.AgentHarness) error {
+	if err := m.preflightStageHarness(ctx, harness); err != nil {
+		return err
+	}
+	return m.checkAttachedMode(ctx, owner, harness, "step")
+}
+
+// checkAttachedMode refuses harness for a session id owns when it has no
+// approval mode within id's (attachedApprovalMode).
+func (m *Manager) checkAttachedMode(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, what string) error {
+	owner, err := m.getRecord(ctx, id)
+	if err != nil {
+		return errors.Errorf("load owner %s: %w", id, err)
+	}
+	project, ok, err := m.store.GetProject(ctx, string(owner.ProjectID))
+	if err != nil || !ok {
+		return projectNotFound(owner.ProjectID, err)
+	}
+	_, err = m.attachedApprovalMode(ctx, owner.ID, project.Config, harness, what)
+	return err
+}
+
+func (m *Manager) preflightStageHarness(ctx context.Context, harness domain.AgentHarness) error {
 	if m.chat == nil {
 		return errors.Errorf("%w: Chat is not available in this build", ports.ErrPipelineStageUnsupported)
 	}
@@ -313,7 +335,7 @@ func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart
 	}
 	project, ok, err := m.store.GetProject(ctx, string(owner.ProjectID))
 	if err != nil || !ok {
-		return ports.PipelineStageStarted{}, errors.Errorf("load project %s: %w", owner.ProjectID, err)
+		return ports.PipelineStageStarted{}, projectNotFound(owner.ProjectID, err)
 	}
 	releaseHarness, err := m.beginHarnessUse(start.Harness)
 	if err != nil {
@@ -330,8 +352,8 @@ func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart
 	if start.Model != "" {
 		agentConfig.Model = start.Model
 	}
-	if owner.Metadata.Permissions != "" {
-		agentConfig.Permissions = owner.Metadata.Permissions
+	if agentConfig.Permissions, err = m.attachedApprovalMode(ctx, owner.ID, project.Config, start.Harness, "step"); err != nil {
+		return ports.PipelineStageStarted{}, err
 	}
 
 	// A session already created for this very attempt (the daemon stopped before
@@ -352,6 +374,10 @@ func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart
 		if err != nil {
 			return ports.PipelineStageStarted{}, errors.Errorf("load the stage's retained conversation: %w", err)
 		}
+		if agentConfig.Permissions, _, err = m.attachedResumeMode(ctx, rec, project.Config, rec.Metadata.Permissions); err != nil {
+			return ports.PipelineStageStarted{}, err
+		}
+		rec.Metadata.Permissions = agentConfig.Permissions
 	} else {
 		maker, ok := m.store.(attachedAttemptStore)
 		if !ok {
@@ -411,6 +437,7 @@ func (m *Manager) StartStage(ctx context.Context, start ports.PipelineStageStart
 		},
 		ControllerReady: func(started ChatStarted) (ChatControllerCommit, error) {
 			metadata := rec.Metadata
+			metadata.Permissions = agentConfig.Permissions
 			metadata.ProviderConversationID = started.ProviderConversationID
 			metadata.ControllerGeneration = started.ControllerGeneration
 			metadata.BrowserCapabilityVerifier = rec.Metadata.BrowserCapabilityVerifier
