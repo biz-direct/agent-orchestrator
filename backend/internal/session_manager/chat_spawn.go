@@ -965,6 +965,7 @@ func (m *Manager) markChatControllerSpawned(
 		}
 		// A live reconnect applies no new prompt: drop what the build staged.
 		m.pendingRules.Delete(id)
+		m.dropStagedBuiltinPrompt(id)
 		return conversation, m.lcm.MarkChatReconnected(ctx, id, metadata)
 	}
 	if handoff != nil && (providerBoundary == nil || commitProviderHistory == nil) {

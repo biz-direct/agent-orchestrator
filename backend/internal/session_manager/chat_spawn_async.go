@@ -544,6 +544,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 			return RestoreResult{}, false, errors.Errorf("retry fork %s: %w", rec.ID, err)
 		}
 		cfg.Fork = fork
+		m.stageForkBuiltinPrompt(rec.ID, fork)
 	}
 	if rec.Harness == domain.HarnessCodex {
 		// ChatUI can change the saved model independently of effort, and provider

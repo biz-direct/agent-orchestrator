@@ -17,7 +17,7 @@ import (
 type SessionForkService interface {
 	Enabled() bool
 	Options(ctx context.Context, id domain.SessionID) (sessionfork.Options, error)
-	ForkTurn(ctx context.Context, id domain.SessionID, clientRequestID, turnID string) (domain.SessionRecord, error)
+	ForkTurnWith(ctx context.Context, id domain.SessionID, clientRequestID, turnID string, opts sessionfork.ForkRequestOptions) (domain.SessionRecord, error)
 }
 
 // SessionForksController serves the session fork routes.
@@ -72,7 +72,7 @@ func (c *SessionForksController) fork(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "CLIENT_REQUEST_ID_REQUIRED", "clientRequestId is required", nil)
 		return
 	}
-	rec, err := c.Svc.ForkTurn(r.Context(), sessionID(r), in.ClientRequestID, strings.TrimSpace(in.TurnID))
+	rec, err := c.Svc.ForkTurnWith(r.Context(), sessionID(r), in.ClientRequestID, strings.TrimSpace(in.TurnID), sessionfork.ForkRequestOptions{TextHandoff: in.TextHandoff})
 	if err != nil {
 		writeForkError(w, r, err)
 		return

@@ -10485,6 +10485,7 @@ export interface components {
         };
         ControllersForkSessionRequest: {
             clientRequestId: string;
+            textHandoff?: boolean;
             turnId?: string;
         };
         ControllersForkSessionResponse: {
@@ -14040,6 +14041,7 @@ export interface components {
             title?: string;
         };
         SessionManagerPromptSession: {
+            builtinOutOfDate?: boolean;
             /** @enum {string} */
             freshness: "current" | "stale" | "unknown";
             projectId: string;

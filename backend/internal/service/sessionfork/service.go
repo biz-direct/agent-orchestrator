@@ -41,22 +41,26 @@ const (
 	// CodeTurnHasRepository: a plain folder's older turn whose files include a
 	// git repository, which its snapshot never recorded.
 	CodeTurnHasRepository = "FORK_TURN_HAS_REPOSITORY"
+	// CodeTextHandoffUnavailable: a start fresh with a handoff was asked for an
+	// agent that can't be given its conversation as text.
+	CodeTextHandoffUnavailable = "FORK_TEXT_HANDOFF_UNAVAILABLE"
 )
 
 var refusalMessages = map[string]string{
-	CodeOrchestrator:       "Orchestrators can't be forked.",
-	CodeWorkspaceProject:   "Forking isn't available for multi-repo projects.",
-	CodeNotGit:             "Forking needs a git repository.",
-	CodeSourceTerminated:   "Restore this session to fork it.",
-	CodeSourceBusy:         "Wait for the agent to go idle to fork this session.",
-	CodeSourcePreparing:    "Wait for this session to finish setting up.",
-	CodeNoFinishedTurn:     "This session has no finished turn to fork yet.",
-	CodeAgentUnsupported:   "This agent can't be forked.",
-	CodeNativeMissing:      "This agent no longer has this conversation, so it can't be forked.",
-	CodeTurnFilesMissing:   "The files from this turn weren't saved, so it can't be forked.",
-	CodeOlderTurn:          "This agent can fork only from its latest turn.",
-	CodeWorkspaceUnmanaged: "This session's folder can't be copied.",
-	CodeTurnHasRepository:  "This turn's files include a git repository, so it can be forked only from its latest turn.",
+	CodeOrchestrator:           "Orchestrators can't be forked.",
+	CodeWorkspaceProject:       "Forking isn't available for multi-repo projects.",
+	CodeNotGit:                 "Forking needs a git repository.",
+	CodeSourceTerminated:       "Restore this session to fork it.",
+	CodeSourceBusy:             "Wait for the agent to go idle to fork this session.",
+	CodeSourcePreparing:        "Wait for this session to finish setting up.",
+	CodeNoFinishedTurn:         "This session has no finished turn to fork yet.",
+	CodeAgentUnsupported:       "This agent can't be forked.",
+	CodeNativeMissing:          "This agent no longer has this conversation, so it can't be forked.",
+	CodeTurnFilesMissing:       "The files from this turn weren't saved, so it can't be forked.",
+	CodeOlderTurn:              "This agent can fork only from its latest turn.",
+	CodeWorkspaceUnmanaged:     "This session's folder can't be copied.",
+	CodeTurnHasRepository:      "This turn's files include a git repository, so it can be forked only from its latest turn.",
+	CodeTextHandoffUnavailable: "Starting fresh with a handoff isn't available for this agent.",
 }
 
 // ErrDisabled means session forks are turned off for this service.
@@ -154,6 +158,20 @@ type Spawner interface {
 // Sources asks the agent layer how a session can be forked.
 type Sources interface {
 	ForkSource(ctx context.Context, rec domain.SessionRecord, turnID string) (Source, error)
+}
+
+// TextHandoffSources gives a fork a fresh agent that starts with the
+// conversation as text, even for an agent that could copy its own. Its
+// Source is refused, or has ContextMode ForkContextTextHandoff.
+type TextHandoffSources interface {
+	TextHandoffForkSource(ctx context.Context, rec domain.SessionRecord, turnID string) (Source, error)
+}
+
+// ForkRequestOptions are the optional parts of a fork request.
+type ForkRequestOptions struct {
+	// TextHandoff starts the fork's agent fresh, with the conversation as
+	// text, instead of continuing a copy of the agent's own conversation.
+	TextHandoff bool
 }
 
 // Seeds captures the source's uncommitted and untracked files.
@@ -285,7 +303,7 @@ func (s *Service) Options(ctx context.Context, sourceID domain.SessionID) (Optio
 	if err != nil {
 		return Options{}, err
 	}
-	plan, err := s.plan(ctx, sourceID, "", false)
+	plan, err := s.plan(ctx, sourceID, "", false, ForkRequestOptions{})
 	var refusal *Refusal
 	if errors.As(err, &refusal) {
 		links.Refusal = refusal
@@ -361,6 +379,11 @@ func (s *Service) Fork(ctx context.Context, sourceID domain.SessionID, clientReq
 // ForkTurn forks the session as it was at turnID, or at its latest finished
 // turn when turnID is empty.
 func (s *Service) ForkTurn(ctx context.Context, sourceID domain.SessionID, clientRequestID, turnID string) (domain.SessionRecord, error) {
+	return s.ForkTurnWith(ctx, sourceID, clientRequestID, turnID, ForkRequestOptions{})
+}
+
+// ForkTurnWith is ForkTurn with the request's options.
+func (s *Service) ForkTurnWith(ctx context.Context, sourceID domain.SessionID, clientRequestID, turnID string, opts ForkRequestOptions) (domain.SessionRecord, error) {
 	if !s.Enabled() {
 		return domain.SessionRecord{}, ErrDisabled
 	}
@@ -369,7 +392,7 @@ func (s *Service) ForkTurn(ctx context.Context, sourceID domain.SessionID, clien
 	if rec, found, err := s.replay(ctx, sourceID, clientRequestID); err != nil || found {
 		return rec, err
 	}
-	plan, err := s.plan(ctx, sourceID, turnID, true)
+	plan, err := s.plan(ctx, sourceID, turnID, true, opts)
 	if err != nil {
 		return domain.SessionRecord{}, err
 	}
@@ -456,7 +479,7 @@ func (s *Service) RetrySpawnFork(ctx context.Context, fork domain.SessionRecord)
 	if !found {
 		return nil, errors.Errorf("session %s is not a fork", fork.ID)
 	}
-	plan, err := s.plan(ctx, lineage.SourceSessionID, lineage.SourceTurnID, true)
+	plan, err := s.plan(ctx, lineage.SourceSessionID, lineage.SourceTurnID, true, ForkRequestOptions{TextHandoff: lineage.ContextMode == domain.ForkContextTextHandoff})
 	if errors.Is(err, ErrSessionNotFound) {
 		return nil, errors.New("the original session was deleted, so this fork can't be made again")
 	}
@@ -515,7 +538,27 @@ func (p forkPlan) spawnFork() *ports.SpawnFork {
 }
 
 // plan checks every rule. With capture set it also records the source's files.
-func (s *Service) plan(ctx context.Context, sourceID domain.SessionID, turnID string, capture bool) (forkPlan, error) {
+// forkSource asks the agent layer how to fork rec. A requested text handoff is
+// refused before anything starts when this agent can't be given one.
+func (s *Service) forkSource(ctx context.Context, rec domain.SessionRecord, turnID string, opts ForkRequestOptions) (Source, error) {
+	if !opts.TextHandoff {
+		return s.deps.Sources.ForkSource(ctx, rec, turnID)
+	}
+	sources, ok := s.deps.Sources.(TextHandoffSources)
+	if !ok {
+		return Source{Refusal: CodeTextHandoffUnavailable}, nil
+	}
+	agent, err := sources.TextHandoffForkSource(ctx, rec, turnID)
+	if err != nil || agent.Refusal != "" {
+		return agent, err
+	}
+	if agent.LatestTurnID != "" && agent.ContextMode != domain.ForkContextTextHandoff {
+		return Source{Refusal: CodeTextHandoffUnavailable}, nil
+	}
+	return agent, nil
+}
+
+func (s *Service) plan(ctx context.Context, sourceID domain.SessionID, turnID string, capture bool, opts ForkRequestOptions) (forkPlan, error) {
 	rec, found, err := s.deps.Sessions.GetSession(ctx, sourceID)
 	if err != nil {
 		return forkPlan{}, err
@@ -551,7 +594,7 @@ func (s *Service) plan(ctx context.Context, sourceID domain.SessionID, turnID st
 	if rec.Activity.State == domain.ActivityActive {
 		return forkPlan{}, refuse(CodeSourceBusy)
 	}
-	agent, err := s.deps.Sources.ForkSource(ctx, rec, turnID)
+	agent, err := s.forkSource(ctx, rec, turnID, opts)
 	if err != nil {
 		return forkPlan{}, err
 	}

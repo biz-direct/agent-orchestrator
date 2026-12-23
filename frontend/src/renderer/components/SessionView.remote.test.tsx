@@ -9,6 +9,9 @@ import { aoBridge } from "../lib/bridge";
 import { useUiStore } from "../stores/ui-store";
 
 const { localGet, localPost, remoteConnect } = vi.hoisted(() => ({ localGet: vi.fn(), localPost: vi.fn(), remoteConnect: vi.fn() }));
+// The built-in prompt line reads /prompts/sessions, which these fetch stubs
+// would answer as the session list; BuiltinPromptNotice.test.tsx covers it.
+vi.mock("./BuiltinPromptNotice", () => ({ BuiltinPromptSessionNotice: () => null }));
 vi.mock("../lib/api-client", async (importOriginal) => ({
 	...await importOriginal<typeof import("../lib/api-client")>(),
 	apiClient: { GET: localGet, POST: localPost },
