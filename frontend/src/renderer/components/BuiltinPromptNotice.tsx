@@ -23,25 +23,31 @@ function useStartFreshWithHandoff(session: WorkspaceSession) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
-	// One id per click, so a retried request returns the fork the first made.
+	// The id of a start whose outcome isn't known yet. A retry sends it again,
+	// so the daemon returns the fork the first request made instead of a second.
 	const requestId = useRef<string | null>(null);
 	return useMutation({
 		mutationFn: async () => {
 			requestId.current ??= crypto.randomUUID();
-			const { data, error } = await clientForSessionHost(session.hostId).POST("/api/v1/sessions/{sessionId}/fork", {
+			// A request that fails to send or gets no answer throws here and keeps the id.
+			const { data, error, response } = await clientForSessionHost(session.hostId).POST("/api/v1/sessions/{sessionId}/fork", {
 				params: { path: { sessionId: session.id } },
 				body: { clientRequestId: requestId.current, textHandoff: true },
 			});
-			if (error || !data) throw apiErrorException(error, t("builtinPrompt.startFreshFailed"));
+			if (error || !data) {
+				// A 4xx is a definite answer: no fork was made under this id, or
+				// its earlier start can't be returned (CLIENT_REQUEST_INCOMPLETE),
+				// so the next click starts over. A 5xx may have made the fork.
+				const status = response?.status ?? 0;
+				if (status >= 400 && status < 500) requestId.current = null;
+				throw apiErrorException(error, t("builtinPrompt.startFreshFailed"));
+			}
 			return data;
 		},
 		onSuccess: (data) => {
 			requestId.current = null;
 			void queryClient.invalidateQueries({ queryKey: ["session-fork-options"] });
 			void navigate(sessionNavigateTarget(session.workspaceId, data.sessionId, session.hostId));
-		},
-		onError: () => {
-			requestId.current = null;
 		},
 	});
 }

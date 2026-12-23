@@ -69,6 +69,41 @@ it("shows the daemon's refusal when a handoff isn't available", async () => {
 	expect(navigateMock).not.toHaveBeenCalled();
 });
 
+it("sends the same request id again after a lost or server-error answer", async () => {
+	postMock
+		.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+		.mockResolvedValueOnce({ error: { error: { code: "SESSION_FORK_FAILED", message: "boom" } }, response: { status: 500 } })
+		.mockResolvedValueOnce({ data: { sessionId: "app-5", displayName: "Fork" }, response: { status: 201 } });
+	render(wrap(<BuiltinPromptSessionNotice session={worker} />));
+	const button = screen.getByRole("button", { name: "Start fresh with handoff" });
+	await userEvent.click(button);
+	await screen.findByTestId("builtin-prompt-start-fresh-error");
+	await userEvent.click(button);
+	await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
+	await screen.findByText("boom");
+	await userEvent.click(button);
+	await waitFor(() => expect(navigateMock).toHaveBeenCalled());
+	const ids = postMock.mock.calls.map((call) => call[1].body.clientRequestId);
+	expect(new Set(ids).size).toBe(1);
+});
+
+it("starts over with a new request id after a definite refusal", async () => {
+	postMock
+		.mockResolvedValueOnce({
+			error: { error: { code: "CLIENT_REQUEST_INCOMPLETE", message: "This task is still starting or its prior launch did not finish" } },
+			response: { status: 409 },
+		})
+		.mockResolvedValueOnce({ data: { sessionId: "app-5", displayName: "Fork" }, response: { status: 201 } });
+	render(wrap(<BuiltinPromptSessionNotice session={worker} />));
+	const button = screen.getByRole("button", { name: "Start fresh with handoff" });
+	await userEvent.click(button);
+	await screen.findByTestId("builtin-prompt-start-fresh-error");
+	await userEvent.click(button);
+	await waitFor(() => expect(navigateMock).toHaveBeenCalled());
+	const [first, second] = postMock.mock.calls.map((call) => call[1].body.clientRequestId);
+	expect(first).not.toBe(second);
+});
+
 it("gives an orchestrator the line and one sentence, with no action", () => {
 	render(wrap(<BuiltinPromptSessionNotice session={orchestrator} />));
 	expect(screen.getByTestId("builtin-prompt-session-notice")).toHaveTextContent(

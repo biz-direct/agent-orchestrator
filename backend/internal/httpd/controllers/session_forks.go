@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfork"
 )
@@ -82,7 +83,12 @@ func (c *SessionForksController) fork(w http.ResponseWriter, r *http.Request) {
 
 func writeForkError(w http.ResponseWriter, r *http.Request, err error) {
 	var refusal *sessionfork.Refusal
+	var api *apierr.Error
 	switch {
+	case errors.As(err, &api) && (api.Code == "CLIENT_REQUEST_INCOMPLETE" || api.Code == "CLIENT_REQUEST_CONFLICT"):
+		// A definite answer about the request id, so a client that keeps its id
+		// after a lost answer knows to stop retrying with it.
+		envelope.WriteError(w, r, err)
 	case errors.Is(err, sessionfork.ErrDisabled):
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "SESSION_FORK_DISABLED", "Session forks are turned off on this daemon", nil)
 	case errors.Is(err, sessionfork.ErrSessionNotFound):

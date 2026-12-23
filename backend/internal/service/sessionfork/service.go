@@ -537,7 +537,6 @@ func (p forkPlan) spawnFork() *ports.SpawnFork {
 	}
 }
 
-// plan checks every rule. With capture set it also records the source's files.
 // forkSource asks the agent layer how to fork rec. A requested text handoff is
 // refused before anything starts when this agent can't be given one.
 func (s *Service) forkSource(ctx context.Context, rec domain.SessionRecord, turnID string, opts ForkRequestOptions) (Source, error) {
@@ -558,6 +557,7 @@ func (s *Service) forkSource(ctx context.Context, rec domain.SessionRecord, turn
 	return agent, nil
 }
 
+// plan checks every rule. With capture set it also records the source's files.
 func (s *Service) plan(ctx context.Context, sourceID domain.SessionID, turnID string, capture bool, opts ForkRequestOptions) (forkPlan, error) {
 	rec, found, err := s.deps.Sessions.GetSession(ctx, sourceID)
 	if err != nil {

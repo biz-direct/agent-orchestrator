@@ -11,6 +11,8 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfork"
 )
 
@@ -122,6 +124,15 @@ func TestForkRoutePassesTextHandoff(t *testing.T) {
 	forkRouter(svc).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sessions/p-1/fork", strings.NewReader(`{"clientRequestId":"r1","textHandoff":true}`)))
 	if rec.Code != http.StatusCreated || len(svc.textOn) != 1 || !svc.textOn[0] {
 		t.Fatalf("code=%d textHandoff=%v", rec.Code, svc.textOn)
+	}
+}
+
+func TestForkRouteAnswersAnUnfinishedRequestIDWithAConflict(t *testing.T) {
+	svc := &fakeForkService{enabled: true, err: errors.Errorf("spawn: %w", apierr.Conflict("CLIENT_REQUEST_INCOMPLETE", "still starting", nil))}
+	rec := httptest.NewRecorder()
+	forkRouter(svc).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sessions/p-1/fork", strings.NewReader(`{"clientRequestId":"r1"}`)))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "CLIENT_REQUEST_INCOMPLETE") {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 
