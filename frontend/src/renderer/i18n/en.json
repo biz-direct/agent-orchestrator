@@ -2397,6 +2397,7 @@
 	"settings.servers.editTitle": "Edit {{name}}",
 	"settings.servers.addTitle": "Add server",
 	"settings.servers.takeoverWarning": "Pairing takes this server over from any other computer it was paired with.",
+	"settings.servers.setupCommand": "Set up an Ubuntu server over SSH",
 	"settings.servers.name": "Name",
 	"settings.servers.namePlaceholder": "build-box",
 	"settings.servers.address": "Address",

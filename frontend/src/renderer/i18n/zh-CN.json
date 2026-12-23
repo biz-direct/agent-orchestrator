@@ -2376,6 +2376,7 @@
 	"settings.servers.editTitle": "编辑 {{name}}",
 	"settings.servers.addTitle": "添加服务器",
 	"settings.servers.takeoverWarning": "配对会把这台服务器从之前配对的其他电脑接管过来。",
+	"settings.servers.setupCommand": "通过 SSH 设置 Ubuntu 服务器",
 	"settings.servers.name": "名称",
 	"settings.servers.namePlaceholder": "build-box",
 	"settings.servers.address": "地址",

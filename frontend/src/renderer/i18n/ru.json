@@ -2450,6 +2450,7 @@
 	"settings.servers.editTitle": "Изменить {{name}}",
 	"settings.servers.addTitle": "Добавить сервер",
 	"settings.servers.takeoverWarning": "Сопряжение забирает этот сервер у любого другого компьютера, с которым он был сопряжён.",
+	"settings.servers.setupCommand": "Подготовить сервер Ubuntu по SSH",
 	"settings.servers.name": "Имя",
 	"settings.servers.namePlaceholder": "build-box",
 	"settings.servers.address": "Адрес",

@@ -233,6 +233,51 @@ The steps above move a whole project to the host. `ao worker-host` instead keeps
 the orchestrator on this computer and runs only worker sessions on the host. It
 is CLI-only and needs no AO Cloud account.
 
+### Prepare an Ubuntu server
+
+On a fresh Ubuntu 22.04 or 24.04 x86_64 server, one script installs what a
+worker needs and then the worker host. **Settings → Servers → Add server**
+shows the command for the release this computer runs, with a copy button. Run it
+over SSH as the user who will own the sessions (not root):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/v<version>/scripts/provision-worker-host.sh | bash -s -- --version <version>
+```
+
+It first lists every change it would make and asks on the terminal; without a
+terminal (an agent over SSH) it needs `--yes`. Then, skipping what is already
+there and printing `already present` or `installed …` for each step:
+
+1. apt prerequisites: `ca-certificates curl git gnupg python3 tar bubblewrap`.
+2. `gh` 2.73.0 or newer from GitHub's signed apt repository
+   (`cli.github.com`); the script checks the downloaded key's fingerprints
+   against the two it pins before trusting it.
+3. Claude Code with Anthropic's installer (`https://claude.ai/install.sh`).
+   That installer script has no published checksum or signature; it is trusted
+   on its https download, and the output says so.
+4. Codex from its GitHub release binary
+   (`codex-x86_64-unknown-linux-musl.tar.gz`, no Node), checked against the
+   SHA-256 GitHub records for that asset, into `~/.local/bin/codex`.
+5. `loginctl enable-linger` for the user, so the worker host keeps running after
+   logout.
+6. Firewall, only when ufw is already active: `ufw allow proto tcp from <local
+   subnet> to any port 3011`, printed in full first. It never enables ufw,
+   never opens the port to every address and leaves an existing rule for 3011
+   alone. `--firewall-source 10.8.0.0/24` names another range, such as a VPN.
+7. `gh auth setup-git`, only when `gh auth status` already succeeds.
+8. This release's `install-worker-host.sh --version <version>`, unless that
+   version is installed.
+
+It never downgrades `gh`, Claude Code, Codex or the worker host, and never signs
+in for you: at the end it prints a version summary and the sign-in commands
+(`gh auth login`, `claude auth login`, `codex login --device-auth`) to run
+yourself. It warns when the server has less than 4 GiB of memory: with the
+automatic worker limit's default floor of 4 GB free memory such a server gets 0
+workers. A failed step stops the script and names the step; run the same
+command again and finished steps are skipped. Run as root, it refuses unless
+`--user NAME` names the normal user who owns the sessions. It never prints
+tokens, the environment or home folder contents.
+
 ### Install or update a server
 
 Every fork release carries the Linux x64 worker host package

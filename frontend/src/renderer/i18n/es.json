@@ -2445,6 +2445,7 @@
 	"settings.servers.editTitle": "Editar {{name}}",
 	"settings.servers.addTitle": "Añadir servidor",
 	"settings.servers.takeoverWarning": "Al emparejar, este servidor deja de estar vinculado a cualquier otro equipo con el que estuviera emparejado.",
+	"settings.servers.setupCommand": "Preparar un servidor Ubuntu por SSH",
 	"settings.servers.name": "Nombre",
 	"settings.servers.namePlaceholder": "build-box",
 	"settings.servers.address": "Dirección",
