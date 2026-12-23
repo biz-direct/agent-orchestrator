@@ -277,6 +277,14 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 			m.clearResumeAfterQuit(id)
 			return nil
 		}
+		// Fork: a parked session stays parked; only a wake brings it back.
+		if _, parked, err := m.currentParking(ctx, rec); err != nil {
+			return err
+		} else if parked {
+			m.logResume("skipped: interrupted turn not resumed, the session is parked", "sessionID", id)
+			m.clearResumeAfterQuit(id)
+			return nil
+		}
 		// The sweep started it already this launch and it stopped again: it
 		// did not stay up, or a person quit it from its terminal. Starting it
 		// on every sweep would relaunch it each minute until markerExpired.
@@ -388,6 +396,14 @@ func (m *Manager) startOrchestratorAfterRestart(ctx context.Context, id domain.S
 		return nil
 	case rec.HibernatedAt != nil:
 		m.logResume("skipped: orchestrator asleep; a message wakes it", "sessionID", id)
+		m.clearStartAfterRestart(id)
+		return nil
+	}
+	// Fork: a parked session stays parked; only a wake brings it back.
+	if _, parked, err := m.currentParking(ctx, rec); err != nil {
+		return err
+	} else if parked {
+		m.logResume("skipped: orchestrator not started, it is parked", "sessionID", id)
 		m.clearStartAfterRestart(id)
 		return nil
 	}

@@ -275,6 +275,25 @@ func TestResumeAfterQuitLeavesAPendingMove(t *testing.T) {
 	}
 }
 
+// Fork: a parked session stays parked through the sweep; only a wake starts it.
+func TestResumeAfterQuitLeavesAParkedSession(t *testing.T) {
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+	m, st, _ := newExitedResumeManagerWith(t, runtime, agent, &fakeMessenger{})
+	st.parkings = map[domain.SessionID]domain.SessionParking{
+		"mer-1": {Reason: domain.ParkReasonManual, Launch: domain.ParkingLaunch(st.sessions["mer-1"])},
+	}
+	if err := m.noteResumeAfterQuit("mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ResumeAfterQuit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.created != 0 || resumeMarked(t, m, "mer-1") {
+		t.Fatalf("created=%d marker=%v, want the parked session left stopped", runtime.created, resumeMarked(t, m, "mer-1"))
+	}
+}
+
 // Without its own conversation the agent would start over from its first
 // prompt; the sweep leaves such a session to a person instead.
 func TestResumeAfterQuitDoesNotStartAFreshConversation(t *testing.T) {
