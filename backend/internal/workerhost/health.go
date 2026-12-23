@@ -141,6 +141,7 @@ func (s *Service) probeHealth(ctx context.Context, host domain.WorkerHost) (doma
 	}
 
 	s.checkCapacity(ctx, c, host, identity.WorkerHostCapacity == CapacityCapability)
+	s.syncAccountHandoff(ctx, c, host.Name, identity.WorkerHostLimitRecovery >= LimitRecoveryCapability)
 
 	github := s.githubSignIn(ctx, c)
 	agent, agents := s.agentSignIn(ctx, c)

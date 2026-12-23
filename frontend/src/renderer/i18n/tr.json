@@ -2406,6 +2406,8 @@
 	"settings.servers.usageChecking": "Worker kullanımı gösterilemiyor (sunucu kontrolü bekleniyor)",
 	"settings.servers.usageUnavailable": "Worker kullanımı gösterilemiyor",
 	"settings.servers.usageUnreachable": "Worker kullanımı gösterilemiyor (sunucuya erişilemiyor)",
+	"settings.servers.accountHandoffPending": "Çalışanları bu bilgisayarın kullanım sınırı ayarını bir sonraki kontrolde alır",
+	"settings.servers.accountHandoffNeedsUpdate": "Bu sunucu sürümü yalnızca kendi kullanım sınırı ayarını izler; çalışanlarının bu bilgisayarınkini izlemesi için güncelleyin",
 	"settings.servers.workerLimit": "Worker sınırı",
 	"settings.servers.workerLimitHint": "Kim başlatmış olursa olsun sunucunun aynı anda çalıştırdığı en fazla worker sayısı.",
 	"settings.servers.retentionDays": "Biten worker'ları sakla (gün)",

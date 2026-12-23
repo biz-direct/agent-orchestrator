@@ -154,3 +154,22 @@ func (q *Queries) MarkSessionDelegated(ctx context.Context, arg MarkSessionDeleg
 	)
 	return err
 }
+
+const setControllerAccountHandoff = `-- name: SetControllerAccountHandoff :execrows
+UPDATE delegated_sessions SET account_handoff = ?1
+WHERE controller_account = ?2
+  AND session_id IN (SELECT id FROM sessions WHERE is_terminated = 0)
+`
+
+type SetControllerAccountHandoffParams struct {
+	AccountHandoff    sql.NullInt64
+	ControllerAccount string
+}
+
+func (q *Queries) SetControllerAccountHandoff(ctx context.Context, arg SetControllerAccountHandoffParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setControllerAccountHandoff, arg.AccountHandoff, arg.ControllerAccount)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}

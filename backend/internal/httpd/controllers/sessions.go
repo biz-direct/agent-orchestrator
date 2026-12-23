@@ -4383,10 +4383,20 @@ func workerPlacementContext(r *http.Request) context.Context {
 }
 
 func (c *SessionsController) delegatedControllerAccount(r *http.Request) string {
-	if !controllerPlaced(r) || c.MessageRelay == nil {
+	if !controllerPlaced(r) {
 		return ""
 	}
-	owner, err := controllerAccount(r, c.MessageRelay)
+	return placingControllerAccount(r, c.MessageRelay)
+}
+
+// placingControllerAccount is the controller account a worker that r's
+// caller places is recorded under: its paired account, "unpaired" without
+// one, or empty on a host with no relay.
+func placingControllerAccount(r *http.Request, relay *workerhost.MessageRelay) string {
+	if relay == nil {
+		return ""
+	}
+	owner, err := controllerAccount(r, relay)
 	if err != nil {
 		slog.Default().Warn("worker placement: could not read the controller account", "err", err)
 	}

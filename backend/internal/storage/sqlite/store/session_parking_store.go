@@ -181,6 +181,21 @@ func (s *Store) AnyLiveDelegatedAccountHandoff(ctx context.Context) (bool, error
 	return on, nil
 }
 
+// SetControllerAccountHandoff stores a placing controller's handoff setting
+// on every live session it placed, also those placed before it sent one, and
+// returns how many it changed.
+func (s *Store) SetControllerAccountHandoff(ctx context.Context, controllerAccount string, on bool) (int64, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.SetControllerAccountHandoff(ctx, gen.SetControllerAccountHandoffParams{
+		AccountHandoff: handoffColumn(&on), ControllerAccount: controllerAccount,
+	})
+	if err != nil {
+		return 0, errors.Errorf("store the handoff setting of controller %s: %w", controllerAccount, err)
+	}
+	return n, nil
+}
+
 func handoffColumn(on *bool) sql.NullInt64 {
 	if on == nil {
 		return sql.NullInt64{}

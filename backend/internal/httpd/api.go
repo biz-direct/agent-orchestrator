@@ -152,7 +152,9 @@ type APIDeps struct {
 	Endpoints    controllers.EndpointSource
 	HostUpdate   controllers.HostUpdater
 	HostCapacity controllers.HostCapacityController
-	Installer    controllers.Installer
+	// HostAccountHandoff stores a placing controller's handoff setting.
+	HostAccountHandoff controllers.HostAccountHandoffController
+	Installer          controllers.Installer
 	// HostClones and HostCloneLive serve a controller's reset of its copy of
 	// a project on this worker host.
 	HostClones    controllers.HostCloneRemover
@@ -271,6 +273,7 @@ type API struct {
 	endpoints     *controllers.EndpointsController
 	hostUpdate    *controllers.HostUpdateController
 	hostCapacity  *controllers.HostCapacityController
+	hostHandoff   *controllers.HostAccountHandoffController
 	hostProjects  *controllers.HostProjectsController
 	telemetryID   *controllers.TelemetryIdentityController
 	systemInstall *controllers.SystemInstallController
@@ -383,6 +386,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
 		hostUpdate:    &controllers.HostUpdateController{Updater: deps.HostUpdate},
 		hostCapacity:  &deps.HostCapacity,
+		hostHandoff:   hostAccountHandoff(deps),
 		hostProjects:  &controllers.HostProjectsController{Projects: deps.HostClones, Sessions: deps.HostCloneLive},
 		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions, LifetimeWork: deps.LifetimeWork, DaemonVersion: deps.DaemonVersion},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
@@ -617,6 +621,7 @@ func (a *API) Register(root chi.Router) {
 			a.endpoints.Register(r)
 			a.hostUpdate.Register(r)
 			a.hostCapacity.Register(r)
+			a.hostHandoff.Register(r)
 			a.hostProjects.Register(r)
 			a.telemetryID.Register(r)
 			a.systemInstall.Register(r)
@@ -816,4 +821,10 @@ func artifactSnapshots(dataDir string) *artifactsnapshot.Store {
 func sessionOwners(sessions controllers.SessionService) controllers.SessionOwners {
 	owners, _ := sessions.(controllers.SessionOwners)
 	return owners
+}
+
+func hostAccountHandoff(deps APIDeps) *controllers.HostAccountHandoffController {
+	c := deps.HostAccountHandoff
+	c.MessageRelay = deps.WorkerMessageRelay
+	return &c
 }

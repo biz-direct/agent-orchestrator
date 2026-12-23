@@ -315,3 +315,12 @@ func TestGrantsCannotStartStagesOrRolesOnASession(t *testing.T) {
 		}
 	}
 }
+
+// The route a controller sets its placed workers' handoff setting through is
+// for its account credential only: a grant (a token or a limited device) is
+// refused it, as it is no catalog action.
+func TestGrantsCannotSetAPlacedWorkersHandoffSetting(t *testing.T) {
+	if action, ok := ActionForRoute("PUT", "/api/v1/remote-host/account-handoff"); ok {
+		t.Fatalf("the handoff route is grant action %q", action.ID)
+	}
+}

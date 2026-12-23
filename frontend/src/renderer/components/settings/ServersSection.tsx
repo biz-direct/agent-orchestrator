@@ -582,6 +582,11 @@ function ServerRow({
 						</span>
 					) : null}
 					{detail ? <span className="mt-1 block" data-testid="server-detail">{detail}</span> : null}
+					{host.accountHandoff === "pending" || host.accountHandoff === "needs_update" ? (
+						<span className="mt-1 block" data-testid="server-account-handoff">
+							{host.accountHandoff === "pending" ? t("settings.servers.accountHandoffPending") : t("settings.servers.accountHandoffNeedsUpdate")}
+						</span>
+					) : null}
 					{signIns.length > 0 ? <ServerSignIns host={host} signIns={signIns} onSignIn={onSignIn} /> : null}
 					{refreshError ? (
 						<span className="mt-1 block text-error" data-testid="server-refresh-error" role="alert">

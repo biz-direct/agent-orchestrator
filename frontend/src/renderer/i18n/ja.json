@@ -2403,6 +2403,8 @@
 	"settings.servers.usageChecking": "ワーカーの使用状況を取得できません（サーバーの確認待ち）",
 	"settings.servers.usageUnavailable": "ワーカーの使用状況を取得できません",
 	"settings.servers.usageUnreachable": "ワーカーの使用状況を取得できません（サーバーに接続できません）",
+	"settings.servers.accountHandoffPending": "次回の確認時に、このサーバーのワーカーへこのコンピューターの使用上限の設定が適用されます",
+	"settings.servers.accountHandoffNeedsUpdate": "このサーバーのリリースは自身の使用上限の設定のみに従います。ワーカーがこのコンピューターの設定に従うよう更新してください",
 	"settings.servers.workerLimit": "ワーカー上限",
 	"settings.servers.workerLimitHint": "起動元に関係なく、サーバーが同時に実行するワーカーの最大数。",
 	"settings.servers.retentionDays": "終了したワーカーの保持期間 (日)",

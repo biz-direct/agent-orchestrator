@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +45,10 @@ type fakeHost struct {
 	placed   []string
 	autoPark []string
 	handoffs []string
+	// pushed lists the handoff settings sent to the account-handoff route;
+	// pushFails makes it answer 500.
+	pushed    []bool
+	pushFails bool
 	// limitRecovery advertises that placed workers follow the placing
 	// computer's handoff setting.
 	limitRecovery  bool
@@ -440,6 +445,23 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		}
 		f.configs[r.PathValue("id")] = body.Config
 		write(w, http.StatusOK, map[string]any{"project": map[string]any{"id": r.PathValue("id")}})
+	}))
+	mux.HandleFunc("PUT "+accountHandoffPath, authed(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Enabled bool `json:"enabled"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		fails := f.pushFails
+		if !fails {
+			f.pushed = append(f.pushed, body.Enabled)
+		}
+		f.mu.Unlock()
+		if fails {
+			write(w, http.StatusInternalServerError, map[string]any{"code": "INTERNAL", "message": "failed"})
+			return
+		}
+		write(w, http.StatusOK, map[string]any{"sessions": 1})
 	}))
 	mux.HandleFunc("POST /api/v1/sessions", authed(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
@@ -1826,5 +1848,57 @@ func TestRemoteSpawnAndRestoreSendTheHandoffSettingToServersThatFollowIt(t *test
 				t.Fatalf("handoff settings sent on spawn and restore = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A server that follows this computer's handoff setting takes it at its
+// check, once, and again when the setting changes; one whose send failed is
+// sent it at the next check. An older server is shown as needing an update
+// and is sent nothing.
+func TestServersTakeTheHandoffSettingAtTheirCheckAndWhenItChanges(t *testing.T) {
+	svc, host, _, _ := pairedWithClone(t)
+	rules := &fakeRules{handoff: true}
+	svc.workerRules = rules
+	ctx := context.Background()
+	pushed := func() []bool {
+		host.mu.Lock()
+		defer host.mu.Unlock()
+		return slices.Clone(host.pushed)
+	}
+
+	view, err := svc.Check(ctx, "vm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.AccountHandoff != HandoffNeedsUpdate || len(pushed()) != 0 {
+		t.Fatalf("older server: %q, pushed %v; want needs_update and nothing sent", view.AccountHandoff, pushed())
+	}
+
+	host.set(func(h *fakeHost) { h.limitRecovery = true })
+	if view, err = svc.Check(ctx, "vm"); err != nil || view.AccountHandoff != HandoffFollows || !slices.Equal(pushed(), []bool{true}) {
+		t.Fatalf("first check: %q %v, pushed %v; want it sent once", view.AccountHandoff, err, pushed())
+	}
+	if _, err = svc.Check(ctx, "vm"); err != nil || !slices.Equal(pushed(), []bool{true}) {
+		t.Fatalf("second check sent it again: %v %v", pushed(), err)
+	}
+
+	rules.handoff = false
+	if views, _ := svc.List(ctx); len(views) != 1 || views[0].AccountHandoff != HandoffPending {
+		t.Fatalf("after the change, before the push: %+v", views)
+	}
+	svc.PushAccountHandoff(ctx)
+	if !slices.Equal(pushed(), []bool{true, false}) {
+		t.Fatalf("after the change: pushed %v, want the new value", pushed())
+	}
+
+	rules.handoff = true
+	host.set(func(h *fakeHost) { h.pushFails = true })
+	svc.PushAccountHandoff(ctx)
+	if view, _ = svc.Check(ctx, "vm"); view.AccountHandoff != HandoffPending {
+		t.Fatalf("failed send: %q, want pending", view.AccountHandoff)
+	}
+	host.set(func(h *fakeHost) { h.pushFails = false })
+	if view, _ = svc.Check(ctx, "vm"); view.AccountHandoff != HandoffFollows || !slices.Equal(pushed(), []bool{true, false, true}) {
+		t.Fatalf("next check: %q, pushed %v; want it sent then", view.AccountHandoff, pushed())
 	}
 }
