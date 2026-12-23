@@ -32,6 +32,11 @@ shows on this session: branch attribution runs on a poll and can lag. Use the fu
 URL for a child repository's PR. If the claim is refused because another session
 owns the PR, report it instead of retrying without the flag.
 
+If `gh pr create` fails with a GraphQL error (gh releases before 2.73.0 still
+request removed Projects (classic) fields), open the PR through the REST API
+instead: `gh api repos/<owner>/<repo>/pulls -f title=<title> -f head=<branch> -f base=<base> -f body=<body>`,
+then claim the returned `html_url` the same way.
+
 ## Continuing one
 
 This covers more implementation, CI recovery, and review follow-up that the user

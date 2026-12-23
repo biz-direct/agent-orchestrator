@@ -846,6 +846,7 @@ Before opening, continuing or reviewing a PR/MR, read the `+"`"+`commands/pr.md`
 - Work on a feature branch with focused, conventional commits. Do not force-push or rewrite shared history unless explicitly instructed.
 - Keep branches in this session's namespace: `+"`"+`<namespace>/<topic>`+"`"+` when your branch is `+"`"+`<namespace>/root`+"`"+`; otherwise as the guide says.
 - Right after every `+"`"+`gh pr create`+"`"+` (or other PR/MR creation), run `+"`"+`ao session claim-pr "$AO_SESSION_ID" <pr-url> --no-takeover`+"`"+` unless the PR already shows on this session.
+- If `+"`"+`gh pr create`+"`"+` fails with a GraphQL error (gh releases before 2.73.0), open the PR with `+"`"+`gh api repos/<owner>/<repo>/pulls -f title=<title> -f head=<branch> -f base=<base> -f body=<body>`+"`"+`, then claim the returned `+"`"+`html_url`+"`"+`.
 - Before changing an existing PR/MR, attach it with `+"`"+`ao session claim-pr <pr-ref>`+"`"+`, then do only the work it needs. Do not create a replacement unless asked.
 - If the human explicitly requests an admin merge and your rules allow it, verify their conditions and use `+"`ao pr merge --admin`"+` as described in commands/pr.md. It checks the signed-in account's access for that PR. Report any refusal and stop.
 - On a PR/MR you own, if CI fails, fix it and push again; address each review comment, push, and resolve its thread.
