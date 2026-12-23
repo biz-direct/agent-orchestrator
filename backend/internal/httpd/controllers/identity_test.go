@@ -58,6 +58,10 @@ func TestGetIdentityReturnsTheHostID(t *testing.T) {
 	if got["workerHostLimitRecovery"] != float64(workerhost.LimitRecoveryCapability) {
 		t.Fatalf("workerHostLimitRecovery = %v, want %d", got["workerHostLimitRecovery"], workerhost.LimitRecoveryCapability)
 	}
+	// FORK: and whether it answers what a session request id made there.
+	if got["workerHostRequestLookup"] != float64(workerhost.RequestLookupCapability) {
+		t.Fatalf("workerHostRequestLookup = %v, want %d", got["workerHostRequestLookup"], workerhost.RequestLookupCapability)
+	}
 }
 
 // The probe is reachable without a credential, so it must not become a place
@@ -76,7 +80,7 @@ func TestGetIdentityExposesNothingBeyondIDAndVersions(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	for k := range got {
-		if k != "hostId" && k != "apiVersion" && k != "workerHostProtocol" && k != "workerHostUpdate" && k != "workerHostLimitRecovery" {
+		if k != "hostId" && k != "apiVersion" && k != "workerHostProtocol" && k != "workerHostUpdate" && k != "workerHostLimitRecovery" && k != "workerHostRequestLookup" {
 			t.Errorf("unexpected field %q in the unauthenticated identity probe", k)
 		}
 	}

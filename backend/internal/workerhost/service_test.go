@@ -126,6 +126,18 @@ type fakeHost struct {
 	cloneAttempts []string
 	// spawnRefusal, when set, is how the host answers a session request.
 	spawnRefusal *RemoteError
+	// byRequest answers a session request id seen before with the session it
+	// made, as a real host does, once dedupe is set; dropReplies closes the
+	// connection without an answer for that many requests after making the
+	// session. requestLookup answers the request lookup route, keeping ended
+	// sessions retentionDays.
+	dedupe        bool
+	byRequest     map[string]map[string]any
+	dropReplies   int
+	requestLookup bool
+	retentionDays int
+	lookups       int
+	handling      map[string]bool
 	// restoreRefusal, when set, is how the host answers a restore.
 	restoreRefusal       *RemoteError
 	sessionRouteNotFound bool
@@ -218,8 +230,29 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		if limitRecovery {
 			identity["workerHostLimitRecovery"] = 1
 		}
+		f.mu.Lock()
+		if f.requestLookup {
+			identity["workerHostRequestLookup"] = RequestLookupCapability
+		}
+		f.mu.Unlock()
 		write(w, http.StatusOK, identity)
 	})
+	mux.HandleFunc("GET /api/v1/remote-host/client-requests/{id}", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.lookups++
+		if !f.requestLookup {
+			write(w, http.StatusNotFound, map[string]any{"code": "NOT_FOUND"})
+			return
+		}
+		session, ok := f.byRequest[r.PathValue("id")]
+		out := map[string]any{"exists": ok, "committed": ok, "retentionDays": f.retentionDays, "inProgress": f.handling[r.PathValue("id")]}
+		if ok {
+			out["session"] = session
+			out["ended"] = session["isTerminated"] == true
+		}
+		write(w, http.StatusOK, out)
+	}))
 	mux.HandleFunc("GET "+capacityPath, authed(func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -479,6 +512,12 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			write(w, refusal.Status, map[string]any{"code": refusal.Code, "message": refusal.Message})
 			return
 		}
+		requestID, _ := body["clientRequestId"].(string)
+		if made, ok := f.byRequest[requestID]; ok && f.dedupe && requestID != "" {
+			f.mu.Unlock()
+			write(w, http.StatusCreated, map[string]any{"session": made})
+			return
+		}
 		early := f.listOnArrival
 		f.mu.Unlock()
 		if !early {
@@ -492,6 +531,20 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			"activity": map[string]any{"state": "active"}, "prs": []any{}, "url": "https://host.example/link",
 		}
 		f.sessions = append(f.sessions, session)
+		if f.dedupe && requestID != "" {
+			if f.byRequest == nil {
+				f.byRequest = map[string]map[string]any{}
+			}
+			f.byRequest[requestID] = session
+		}
+		if f.dropReplies > 0 {
+			f.dropReplies--
+			f.mu.Unlock()
+			if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
 		arrived, hold := f.spawnArrived, f.spawnHold
 		f.mu.Unlock()
 		if hold != nil {

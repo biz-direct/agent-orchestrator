@@ -583,6 +583,11 @@ func (s *Service) placementHeaders(ctx context.Context, projectID string) map[st
 
 // SpawnInput describes a worker to start on a host for a local project.
 type SpawnInput struct {
+	// Sending, when set, is given the server and the exact session request
+	// just before it is sent; an error stops the send. Unsent is told the
+	// server refused in a way that proves no worker was made there.
+	Sending func(host domain.WorkerHost, body []byte) error
+	Unsent  func(host string) error
 	// Host is the server to start on; with Host empty, Pool lists the
 	// servers to pick the least-loaded one from.
 	Host            string
@@ -691,37 +696,71 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 	}
 	// A pipeline never runs on a server, so the host's default pipeline must not take the worker over.
 	request["pipeline"] = domain.PipelineSelection{Mode: domain.PipelineModeNormalWorker}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return RemoteSession{}, false, err
+	}
 	var spawned struct {
 		Session json.RawMessage `json:"session"`
 	}
 	if sending != nil {
 		sending()
 	}
-	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", headers, request, &spawned); err != nil {
+	// A start that waits records the exact body and server before it is
+	// sent, so an answer lost on the way is asked again there with the same.
+	if in.Sending != nil {
+		if err := in.Sending(host, body); err != nil {
+			return RemoteSession{}, false, err
+		}
+	}
+	if err := c.setupCall().do(ctx, http.MethodPost, "/api/v1/sessions", headers, json.RawMessage(body), &spawned); err != nil {
+		// A refusal that proves no worker was made forgets the record, on a
+		// named server as in a pool.
+		if in.Unsent != nil && provesNoSession(err) {
+			if uerr := in.Unsent(host.Name); uerr != nil {
+				return RemoteSession{}, false, uerr
+			}
+		}
 		if translated, refusal := hostAccountRefusal(host.Name, in.Harness, err); translated {
 			return RemoteSession{}, true, refusal
 		}
-		return RemoteSession{}, refusedBeforeStart(err), serverUsageFailure(host.Name, forwardFailure(err))
+		return RemoteSession{}, refusedBeforeStart(err), spawnAnswer(host.Name, err, serverUsageFailure(host.Name, forwardFailure(err)))
 	}
 	facts := factsOf(spawned.Session)
 	if facts.ID == "" {
-		return RemoteSession{}, false, apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The server did not return a session")
+		return RemoteSession{}, false, &SpawnUnknownError{Host: host.Name, Err: apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The server did not return a session")}
 	}
 	started = facts.ID
+	rs, err = s.adoptSpawned(ctx, c, host, choice, in.LocalProjectID, in.DisplayName, remoteProjectID, spawned.Session)
+	if err != nil {
+		return RemoteSession{}, false, err
+	}
+	rs.Account = account
+	return rs, false, nil
+}
+
+// adoptSpawned records a worker a server made for this computer and starts
+// following it. One already recorded is returned as it is.
+func (s *Service) adoptSpawned(ctx context.Context, c *client, host domain.WorkerHost, choice *domain.WorkerPoolChoice, localProjectID, displayName, remoteProjectID string, session json.RawMessage) (RemoteSession, error) {
+	facts := factsOf(session)
+	if facts.ID == "" {
+		return RemoteSession{}, apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The server did not return a session")
+	}
+	if known, err := s.GetRemoteSession(ctx, facts.ID); err == nil && known.Host == host.Name {
+		return known, nil
+	}
 	worker := domain.MirroredRemoteWorker{RemoteWorker: domain.RemoteWorker{
 		Host: host.Name, SessionID: facts.ID, RemoteProjectID: remoteProjectID,
-		LocalProjectID: in.LocalProjectID, DisplayName: in.DisplayName, CreatedAt: s.now().UTC(),
+		LocalProjectID: localProjectID, DisplayName: displayName, CreatedAt: s.now().UTC(),
 		PoolChoice: choice,
 	}}
 	if err := s.registry.AddRemoteWorker(ctx, worker.RemoteWorker); err != nil {
-		return RemoteSession{}, false, err
+		return RemoteSession{}, err
 	}
-	worker = s.recordSnapshot(ctx, worker, spawned.Session)
+	worker = s.recordSnapshot(ctx, worker, session)
 	s.watchSession(host.Name, facts.ID)
 	s.recount(ctx, c, host.Name, facts.ID, !facts.IsTerminated)
-	rs = s.remoteSessionOf(worker, host)
-	rs.Account = account
-	return rs, false, nil
+	return s.remoteSessionOf(worker, host), nil
 }
 
 // refusedBeforeStart reports a session request the server answered with a

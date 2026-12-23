@@ -4002,6 +4002,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/remote-host/client-requests/{clientRequestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Say whether a session request id the calling controller sent made a session here, without making one */
+        get: operations["lookupRemoteHostClientRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/remote-host/devices": {
         parameters: {
             query?: never;
@@ -10451,6 +10468,20 @@ export interface components {
             standaloneWorker: components["schemas"]["SessionManagerPromptSection"][];
             worker: components["schemas"]["SessionManagerPromptSection"][];
         };
+        ControllersClientRequestLookupResponse: {
+            /** @description Its start finished. */
+            committed: boolean;
+            /** @description That session ended. */
+            ended: boolean;
+            /** @description A session holds the request id. */
+            exists: boolean;
+            /** @description A request with this id is being handled now and may yet make a session. */
+            inProgress: boolean;
+            /** @description Days an ended session's request id is kept; 0 keeps it. */
+            retentionDays: number;
+            /** @description The session, when the caller placed it. */
+            session?: components["schemas"]["ControllersSessionView"];
+        };
         ControllersConversationTurnArtifactResponse: {
             path: string;
             /** @enum {string} */
@@ -11757,6 +11788,13 @@ export interface components {
             mode: string;
             reviewId: string;
         };
+        DomainSentStart: {
+            /** Format: date-time */
+            at: string;
+            body?: unknown;
+            host: string;
+            hostId?: string;
+        };
         DomainSideReference: {
             comment?: string;
             conversationId: string;
@@ -11935,6 +11973,8 @@ export interface components {
             /** @description 1 when workers placed by a controller follow its usage-limit account handoff setting, sent on placement and restore; absent on older hosts. */
             workerHostLimitRecovery?: number;
             workerHostProtocol: number;
+            /** @description 1 when the host answers GET /api/v1/remote-host/client-requests/{clientRequestId}; absent on older hosts. */
+            workerHostRequestLookup?: number;
             /** @description 1 when POST /api/v1/remote-host/update installs a named, checksum-verified release of this fork; absent on older hosts. */
             workerHostUpdate?: number;
         };
@@ -13291,6 +13331,9 @@ export interface components {
             reason?: string;
             /** Format: date-time */
             resetsAt?: null | string;
+            sentTo?: components["schemas"]["DomainSentStart"];
+            server?: string;
+            serverNamed?: boolean;
             sessionId?: string;
             startTries?: number;
             state: string;
@@ -30513,6 +30556,56 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    lookupRemoteHostClientRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The clientRequestId the session request carried. */
+                clientRequestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersClientRequestLookupResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

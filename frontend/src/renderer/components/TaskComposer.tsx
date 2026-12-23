@@ -130,9 +130,12 @@ type CreateTaskInput = {
 
 export type QueuedStart = components["schemas"]["QueuedStart"];
 
-/** A start Smart Routing refused because every eligible account is used up. */
+/** Refusals of a start that can wait for an account with room: here, or on a server. */
+const QUEUEABLE_REFUSAL_CODES = new Set(["ROUTING_MANUAL_CHOICE_REQUIRED", "AGENT_ACCOUNT_USAGE_EXHAUSTED"]);
+
+/** A start refused because every eligible account, here or on its server, is used up. */
 function queueableRefusal(err: unknown): { resetsAt?: string } | undefined {
-	if (!(err instanceof TaskCreateError) || err.code !== "ROUTING_MANUAL_CHOICE_REQUIRED") return undefined;
+	if (!(err instanceof TaskCreateError) || !err.code || !QUEUEABLE_REFUSAL_CODES.has(err.code)) return undefined;
 	const details = err.details as Record<string, unknown> | undefined;
 	if (details?.queueable !== true) return undefined;
 	return { resetsAt: typeof details.resetsAt === "string" ? details.resetsAt : undefined };

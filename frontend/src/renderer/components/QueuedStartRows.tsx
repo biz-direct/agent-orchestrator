@@ -12,6 +12,8 @@ import { queuedStartWhen, type QueuedStart } from "./TaskComposer";
 const QUEUED_STARTS_POLL_MS = 30_000;
 /** Failed looks in a row after which a waiting start shows why (rules.LookFailuresShown). */
 const LOOK_FAILURES_SHOWN = 3;
+/** The server value of a start that waits for any server of its project's pool. */
+const ANY_SERVER = "pool";
 
 /** Every local project's queued starts, read once and shared by the project rows. */
 export function useQueuedStarts() {
@@ -30,7 +32,8 @@ export function useQueuedStarts() {
 /**
  * The tasks of one project that wait for an account with room, under its
  * sessions: "Starts at <time>" (or "Starts when an account has room") with
- * Cancel; one that ended without starting shows why, with Dismiss.
+ * Cancel, after the server it waits for; one that ended without starting
+ * shows why, with Dismiss.
  */
 export function QueuedStartRows({ projectId, className }: { projectId: string; className?: string }) {
 	const { t } = useTranslation();
@@ -59,12 +62,18 @@ export function QueuedStartRows({ projectId, className }: { projectId: string; c
 				const waiting = start.state === "queued" || start.state === "starting";
 				const name = start.displayName || t("queuedStart.untitled");
 				const delayed = start.state === "queued" && (start.lookFailures ?? 0) >= LOOK_FAILURES_SHOWN && Boolean(start.reason);
-				const detail = waiting
+				const when = waiting
 					? start.state === "starting" ? t("queuedStart.starting")
 						: delayed ? t("queuedStart.delayed", { reason: start.reason ?? "" }) : queuedStartWhen(t, start.resetsAt)
 					: start.state === "cancelled"
 						? t("queuedStart.ended.cancelled", { reason: start.reason ?? "" })
 						: t("queuedStart.ended.notStarted", { reason: start.reason ?? "" });
+				const server = start.server
+					? start.server === ANY_SERVER ? t("queuedStart.onAnyServer") : t("queuedStart.onServer", { server: start.server })
+					: undefined;
+				const detail = waiting && server ? `${server} · ${when}` : when;
+				// A start on a server is sent from this computer, so it waits while this one sleeps.
+				const note = start.state === "queued" && server ? ` ${t("queuedStart.wakeNote")}` : "";
 				return (
 					<li key={start.id} className="flex h-7.5 min-w-0 items-center gap-2 rounded-md px-2.5 text-xs">
 						{waiting
@@ -77,7 +86,7 @@ export function QueuedStartRows({ projectId, className }: { projectId: string; c
 									<span className="text-muted-foreground"> · {detail}</span>
 								</span>
 							</TooltipTrigger>
-							<TooltipContent side="right">{`${name} · ${detail}`}</TooltipContent>
+							<TooltipContent side="right">{`${name} · ${detail}${note}`}</TooltipContent>
 						</Tooltip>
 						{start.state === "queued" ? (
 							<Button

@@ -25,6 +25,7 @@ type queuedStartView struct {
 	NextCheckAt     time.Time  `json:"nextCheckAt"`
 	ExpiresAt       time.Time  `json:"expiresAt"`
 	SessionID       string     `json:"sessionId,omitempty"`
+	Server          string     `json:"server,omitempty"`
 	ParentEnded     bool       `json:"parentEnded,omitempty"`
 	CreatedAt       time.Time  `json:"createdAt"`
 }
@@ -38,11 +39,7 @@ func queuedStartLine(q queuedStartView) string {
 	}
 	switch q.State {
 	case "queued", "starting":
-		when := "starts when an account has room"
-		if q.ResetsAt != nil && !q.ResetsAt.IsZero() {
-			when = "starts at " + q.ResetsAt.Local().Format("Mon Jan 2 15:04")
-		}
-		return fmt.Sprintf("queued start %s %q %s (cancel with: ao queue cancel %s)", q.ID, name, when, q.ID)
+		return fmt.Sprintf("queued start %s %q %s (cancel with: ao queue cancel %s)", q.ID, name, queuedStartWhen(q), q.ID)
 	case "started":
 		return fmt.Sprintf("queued start %s %q started as session %s", q.ID, name, q.SessionID)
 	}
@@ -109,10 +106,17 @@ func newQueueListCommand(ctx *commandContext) *cobra.Command {
 func queuedStartWhen(q queuedStartView) string {
 	switch q.State {
 	case "queued", "starting":
+		when := "starts when an account has room"
 		if q.ResetsAt != nil && !q.ResetsAt.IsZero() {
-			return "starts at " + q.ResetsAt.Local().Format("Mon Jan 2 15:04")
+			when = "starts at " + q.ResetsAt.Local().Format("Mon Jan 2 15:04")
 		}
-		return "starts when an account has room"
+		switch q.Server {
+		case "":
+			return when
+		case "pool":
+			return "on a server, " + when
+		}
+		return "on " + q.Server + ", " + when
 	case "started":
 		return "session " + q.SessionID
 	}

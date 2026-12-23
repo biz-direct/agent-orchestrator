@@ -11136,6 +11136,46 @@ paths:
         oldest-idle first
       tags:
       - identity
+  /api/v1/remote-host/client-requests/{clientRequestId}:
+    get:
+      operationId: lookupRemoteHostClientRequest
+      parameters:
+      - description: The clientRequestId the session request carried.
+        in: path
+        name: clientRequestId
+        required: true
+        schema:
+          description: The clientRequestId the session request carried.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersClientRequestLookupResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Say whether a session request id the calling controller sent made a
+        session here, without making one
+      tags:
+      - identity
   /api/v1/remote-host/devices:
     post:
       operationId: pairRemoteHostDevice
@@ -31518,6 +31558,34 @@ components:
       - worker
       - standaloneWorker
       type: object
+    ControllersClientRequestLookupResponse:
+      properties:
+        committed:
+          description: Its start finished.
+          type: boolean
+        ended:
+          description: That session ended.
+          type: boolean
+        exists:
+          description: A session holds the request id.
+          type: boolean
+        inProgress:
+          description: A request with this id is being handled now and may yet make
+            a session.
+          type: boolean
+        retentionDays:
+          description: Days an ended session's request id is kept; 0 keeps it.
+          type: integer
+        session:
+          $ref: '#/components/schemas/ControllersSessionView'
+          description: The session, when the caller placed it.
+      required:
+      - exists
+      - committed
+      - ended
+      - inProgress
+      - retentionDays
+      type: object
     ControllersConversationTurnArtifactResponse:
       properties:
         path:
@@ -34858,6 +34926,20 @@ components:
       - reviewId
       - harness
       type: object
+    DomainSentStart:
+      properties:
+        at:
+          format: date-time
+          type: string
+        body: {}
+        host:
+          type: string
+        hostId:
+          type: string
+      required:
+      - host
+      - at
+      type: object
     DomainSideReference:
       properties:
         comment:
@@ -35299,6 +35381,10 @@ components:
             hosts.
           type: integer
         workerHostProtocol:
+          type: integer
+        workerHostRequestLookup:
+          description: 1 when the host answers GET /api/v1/remote-host/client-requests/{clientRequestId};
+            absent on older hosts.
           type: integer
         workerHostUpdate:
           description: 1 when POST /api/v1/remote-host/update installs a named, checksum-verified
@@ -38875,6 +38961,12 @@ components:
           type:
           - "null"
           - string
+        sentTo:
+          $ref: '#/components/schemas/DomainSentStart'
+        server:
+          type: string
+        serverNamed:
+          type: boolean
         sessionId:
           type: string
         startTries:

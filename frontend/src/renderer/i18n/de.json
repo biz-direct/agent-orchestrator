@@ -7887,5 +7887,8 @@
 	"queuedStart.dismiss": "Ausblenden",
 	"queuedStart.ended.cancelled": "Abgebrochen: {{reason}}",
 	"queuedStart.ended.notStarted": "Nicht gestartet: {{reason}}",
-	"queuedStart.delayed": "Wartet länger: {{reason}}"
+	"queuedStart.delayed": "Wartet länger: {{reason}}",
+	"queuedStart.onServer": "Auf {{server}}",
+	"queuedStart.onAnyServer": "Auf einem Server",
+	"queuedStart.wakeNote": "Schläft dieser Computer dann, startet sie, sobald er aufwacht."
 }

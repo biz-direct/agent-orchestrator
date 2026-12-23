@@ -45,6 +45,21 @@ describe("QueuedStartRows", () => {
 		expect(screen.queryByText("Elsewhere")).not.toBeInTheDocument();
 	});
 
+	it("names the server a start waits for, and says it waits while this computer sleeps", async () => {
+		mocks.get.mockResolvedValue({ data: { queuedStarts: [
+			start({ id: "qs-named", displayName: "On one", state: "queued", server: "host-a", serverNamed: true }),
+			start({ id: "qs-pool", displayName: "On any", state: "queued", server: "pool" }),
+			start({ id: "qs-gone", displayName: "Gone", state: "failed", server: "host-a", reason: "server host-a was removed" }),
+		] } });
+		render(<Wrap><QueuedStartRows projectId="proj-1" /></Wrap>);
+		const rows = within(await screen.findByRole("list", { name: "Queued tasks" })).getAllByRole("listitem");
+		expect(rows[0]).toHaveTextContent("On one · On host-a · Starts when an account has room");
+		expect(rows[1]).toHaveTextContent("On any · On a server · Starts when an account has room");
+		expect(rows[2]).toHaveTextContent("Gone · Not started: server host-a was removed");
+		fireEvent.focus(within(rows[0]).getByText("On one"));
+		expect(await screen.findByRole("tooltip")).toHaveTextContent("If this computer is asleep then, it starts when it wakes.");
+	});
+
 	it("cancels a waiting start and dismisses an ended one", async () => {
 		render(<Wrap><QueuedStartRows projectId="proj-1" /></Wrap>);
 		const list = await screen.findByRole("list", { name: "Queued tasks" });

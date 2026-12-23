@@ -8359,5 +8359,8 @@
 	"queuedStart.dismiss": "Скрыть",
 	"queuedStart.ended.cancelled": "Отменена: {{reason}}",
 	"queuedStart.ended.notStarted": "Не запущена: {{reason}}",
-	"queuedStart.delayed": "Ожидание затянулось: {{reason}}"
+	"queuedStart.delayed": "Ожидание затянулось: {{reason}}",
+	"queuedStart.onServer": "На {{server}}",
+	"queuedStart.onAnyServer": "На сервере",
+	"queuedStart.wakeNote": "Если в это время компьютер спит, задача запустится, когда он проснётся."
 }

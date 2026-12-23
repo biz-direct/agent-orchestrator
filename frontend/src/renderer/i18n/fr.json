@@ -8127,5 +8127,8 @@
 	"queuedStart.dismiss": "Masquer",
 	"queuedStart.ended.cancelled": "Annulée : {{reason}}",
 	"queuedStart.ended.notStarted": "Non démarrée : {{reason}}",
-	"queuedStart.delayed": "Attend plus longtemps : {{reason}}"
+	"queuedStart.delayed": "Attend plus longtemps : {{reason}}",
+	"queuedStart.onServer": "Sur {{server}}",
+	"queuedStart.onAnyServer": "Sur un serveur",
+	"queuedStart.wakeNote": "Si cet ordinateur est en veille à ce moment-là, elle démarre à son réveil."
 }

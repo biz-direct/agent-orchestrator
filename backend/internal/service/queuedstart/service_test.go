@@ -326,6 +326,7 @@ func (h *harness) sweepAt(t *testing.T, at time.Time) {
 	if err := h.svc.Sweep(context.Background()); err != nil {
 		t.Fatalf("Sweep: %v", err)
 	}
+	h.svc.serverSteps.Wait()
 }
 
 func apiCode(err error) string {

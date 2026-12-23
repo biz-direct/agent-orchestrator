@@ -5,13 +5,16 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/accountusage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -21,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/pipelineruns"
 	queuedstartsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/queuedstart"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
 // QueuedStartsService keeps the starts that wait for an account with room.
@@ -106,17 +110,72 @@ func (c *QueuedStartsController) dismiss(w http.ResponseWriter, r *http.Request)
 }
 
 // queueableTarget reports a start that may wait for an account with room:
-// one that runs here, on an account Smart Routing picks. A server start
-// (#257) or an account chosen by hand is refused as before.
+// one that runs here, on an account Smart Routing picks, not one chosen by
+// hand. A start on a server queues through its own refusal (queueOnServer).
 func queueableTarget(workerHost, accountID string) bool {
 	host := strings.TrimSpace(workerHost)
 	return (host == "" || host == "local") && strings.TrimSpace(accountID) == ""
+}
+
+// namesServer reports a request that names one server, which its start
+// never leaves.
+func namesServer(workerHost string) bool {
+	host := strings.TrimSpace(workerHost)
+	return host != "" && host != LocalWorkerHost && host != workerhost.RunsOnPool
+}
+
+// offerQueue answers a server start refused because every account there is
+// used up, by a request that did not ask to wait, with that refusal marked
+// as one it may wait out: asked again with queueUntilReset, it begins by
+// itself once an account there has room.
+func (c *SessionsController) offerQueue(w http.ResponseWriter, r *http.Request, refusal error) bool {
+	usedUp, resetsAt := serverUsedUp(refusal)
+	var api *apierr.Error
+	// A caller with a grant cannot queue a start, so it is not offered one.
+	if !usedUp || !errors.As(refusal, &api) || access.CallerFrom(r.Context()).Grant != nil {
+		return false
+	}
+	offered := *api
+	offered.Details = maps.Clone(api.Details)
+	offered.Details["queueable"] = true
+	if resetsAt != nil {
+		offered.Details["resetsAt"] = resetsAt.UTC().Format(time.RFC3339)
+	}
+	offered.Message = strings.TrimSpace(api.Message) + " Or queue it to start by itself when an account there has room."
+	envelope.WriteError(w, r, &offered)
+	return true
+}
+
+// serverUsedUp reads a server start's refusal because every account there is
+// used up, with the earliest reset the server named.
+func serverUsedUp(refusal error) (bool, *time.Time) {
+	var api *apierr.Error
+	if !errors.As(refusal, &api) || api.Code != accountusage.Code {
+		return false, nil
+	}
+	if all, _ := api.Details["allExhausted"].(bool); !all {
+		return false, nil
+	}
+	switch at := api.Details["earliestResetAt"].(type) {
+	case time.Time:
+		return true, &at
+	case string:
+		if t, err := time.Parse(time.RFC3339Nano, at); err == nil {
+			return true, &t
+		}
+	}
+	return true, nil
 }
 
 // shownQueuedStart leaves out what only the daemon uses: the held upload ids,
 // the caller's request id and its fingerprint, and the calling session.
 func shownQueuedStart(q domain.QueuedStart) domain.QueuedStart {
 	q.Uploads, q.ClientRequestID, q.ClientRequestHash, q.CallerSessionID = nil, "", "", ""
+	if q.SentTo != nil {
+		sent := *q.SentTo
+		sent.Body, sent.HostID = nil, ""
+		q.SentTo = &sent
+	}
 	return q
 }
 
@@ -203,9 +262,13 @@ type queuedRequest struct {
 	displayName string
 	category    string
 	brief       string
-	// kindOK is false for a start that may not wait: not a worker's, on a
-	// server, or on an account chosen by hand.
-	kindOK      bool
+	// kindOK is false for a start that may not wait: not a worker's, or on
+	// an account chosen by hand.
+	kindOK bool
+	// server is where a start refused on a server waits for: the server or
+	// workerhost.RunsOnPool; serverNamed when the request named it.
+	server      string
+	serverNamed bool
 	attachments []AttachmentInput
 	// encode stores the request with files naming the held uploads, its own
 	// request id dropped (the replay uses the queued start's), and nothing
@@ -219,12 +282,21 @@ type queuedRequest struct {
 // Any other refusal returns false, and the caller writes it as usual.
 func (c *SessionsController) queueRefusedStart(w http.ResponseWriter, r *http.Request, refusal error, in queuedRequest) bool {
 	var api *apierr.Error
-	if c.QueuedStarts == nil || !errors.As(refusal, &api) || api.Code != "ROUTING_MANUAL_CHOICE_REQUIRED" {
+	if c.QueuedStarts == nil || !errors.As(refusal, &api) || in.project == "" || !in.kindOK {
 		return false
 	}
-	decision, ok := api.Details["routingDecision"].(domain.RoutePreviewResult)
-	if !ok || !decision.AllUsedUp() || in.project == "" || !in.kindOK {
-		return false
+	var decision domain.RoutePreviewResult
+	usedUpThere, resetsAt := false, (*time.Time)(nil)
+	if in.server != "" {
+		if usedUpThere, resetsAt = serverUsedUp(refusal); !usedUpThere {
+			return false
+		}
+	} else {
+		d, ok := api.Details["routingDecision"].(domain.RoutePreviewResult)
+		if api.Code != "ROUTING_MANUAL_CHOICE_REQUIRED" || !ok || !d.AllUsedUp() {
+			return false
+		}
+		decision = d
 	}
 	// A caller with a grant cannot list or cancel queued starts (those
 	// routes are not in the grant catalog), so it may not leave one waiting.
@@ -268,8 +340,9 @@ func (c *SessionsController) queueRefusedStart(w http.ResponseWriter, r *http.Re
 			ProjectID: in.project, Kind: in.kind, ClientRequestID: in.clientRequestID, ClientRequestHash: in.hash,
 			CallerSessionID: callerSession, ParentSessionID: parent,
 			IssueID: in.issue, TrackerProvider: in.tracker, DisplayName: in.displayName, Category: in.category, Uploads: uploads,
+			Server: in.server, ServerNamed: in.serverNamed,
 		},
-		Request: request, Decision: decision,
+		Request: request, Decision: decision, ServerUsedUp: usedUpThere, ResetsAt: resetsAt,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)

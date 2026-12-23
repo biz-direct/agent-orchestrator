@@ -8127,5 +8127,8 @@
 	"queuedStart.dismiss": "Descartar",
 	"queuedStart.ended.cancelled": "Cancelada: {{reason}}",
 	"queuedStart.ended.notStarted": "No empezó: {{reason}}",
-	"queuedStart.delayed": "Espera más: {{reason}}"
+	"queuedStart.delayed": "Espera más: {{reason}}",
+	"queuedStart.onServer": "En {{server}}",
+	"queuedStart.onAnyServer": "En un servidor",
+	"queuedStart.wakeNote": "Si este equipo está en reposo en ese momento, empieza cuando se active."
 }

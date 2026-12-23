@@ -278,7 +278,7 @@ func remoteSpawnHost(in SpawnSessionRequest) string {
 	return host
 }
 
-func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request, in SpawnSessionRequest, host string, pool []string, placement *SpawnPlacement) {
+func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request, in SpawnSessionRequest, host string, pool []string, placement *SpawnPlacement, queue func(error) bool) {
 	if c.Remote == nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_UNAVAILABLE", "This daemon cannot run sessions on a server", nil)
 		return
@@ -295,16 +295,11 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		envelope.WriteError(w, r, err)
 		return
 	}
-	rs, err := c.Remote.SpawnRemoteSession(r.Context(), workerhost.SpawnInput{
-		Host: host, Pool: pool, LocalProjectID: string(in.ProjectID), ClientRequestID: in.ClientRequestID,
-		DisplayName: strings.TrimSpace(in.DisplayName), Prompt: in.Prompt, Harness: string(in.Harness),
-		Model: strings.TrimSpace(in.Model), Effort: strings.TrimSpace(in.Effort), Mode: string(in.Mode),
-		Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), IssueID: string(in.IssueID),
-		ApprovalMode: string(approval), TrackerProvider: string(in.TrackerProvider),
-		TerminateOnPRMerge: in.TerminateOnPRMerge, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
-		Account: strings.TrimSpace(in.AccountID), AccountUsage: domain.AccountUsagePolicyFor(in.AllowExhaustedAccount),
-	})
+	rs, err := c.Remote.SpawnRemoteSession(r.Context(), remoteSpawnInput(in, host, pool, approval))
 	if err != nil {
+		if queue != nil && queue(err) {
+			return
+		}
 		envelope.WriteError(w, r, err)
 		return
 	}
@@ -314,6 +309,46 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		TaskName: strings.TrimSpace(in.DisplayName), IssueID: in.IssueID, Pins: pins, Prompt: &in.Prompt,
 	})
 	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: view, Placement: placedFromPool(placement, rs), Account: rs.Account})
+}
+
+// remoteSpawnInput is the server start POST /api/v1/sessions makes for in,
+// shared with the start of a queued one. in.Harness is already defaulted.
+func remoteSpawnInput(in SpawnSessionRequest, host string, pool []string, approval domain.PermissionMode) workerhost.SpawnInput {
+	return workerhost.SpawnInput{
+		Host: host, Pool: pool, LocalProjectID: string(in.ProjectID), ClientRequestID: in.ClientRequestID,
+		DisplayName: strings.TrimSpace(in.DisplayName), Prompt: in.Prompt, Harness: string(in.Harness),
+		Model: strings.TrimSpace(in.Model), Effort: strings.TrimSpace(in.Effort), Mode: string(in.Mode),
+		Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), IssueID: string(in.IssueID),
+		ApprovalMode: string(approval), TrackerProvider: string(in.TrackerProvider),
+		TerminateOnPRMerge: in.TerminateOnPRMerge, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
+		Account: strings.TrimSpace(in.AccountID), AccountUsage: domain.AccountUsagePolicyFor(in.AllowExhaustedAccount),
+	}
+}
+
+// remoteDelegateInput is the server start POST /api/v1/orchestrators/delegate
+// makes for in, shared with the start of a queued one.
+func remoteDelegateInput(in DelegateTaskRequest, host string, pool []string, approval domain.PermissionMode) workerhost.SpawnInput {
+	effort := ""
+	if in.Effort != nil {
+		effort = strings.TrimSpace(*in.Effort)
+	}
+	return workerhost.SpawnInput{
+		Host: host, Pool: pool, LocalProjectID: string(in.ProjectID), ClientRequestID: in.ClientRequestID,
+		Prompt: domain.SanitizeControlChars(in.Brief), Harness: string(in.Agent),
+		Model: domain.SanitizeControlChars(strings.TrimSpace(in.Model)), Effort: effort, Mode: string(in.Mode),
+		Branch: domain.SanitizeControlChars(strings.TrimSpace(in.Branch)), BaseBranch: strings.TrimSpace(in.BaseBranch),
+		ApprovalMode: string(approval), FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
+		Account: strings.TrimSpace(in.AccountID), AccountUsage: domain.AccountUsagePolicyFor(in.AllowExhaustedAccount),
+	}
+}
+
+// remoteDelegateApproval is the approval mode a task started on a server
+// from the composer starts with.
+func (c *SessionsController) remoteDelegateApproval(ctx context.Context, in DelegateTaskRequest) (domain.PermissionMode, error) {
+	return c.remoteApproval(ctx, ports.SpawnConfig{
+		ProjectID: in.ProjectID, Kind: domain.KindWorker, Harness: in.Agent,
+		AgentConfig: ports.AgentConfig{Permissions: in.ApprovalMode},
+	})
 }
 
 // remoteSpawnApproval is the approval mode a remote worker starts with. The
@@ -379,7 +414,7 @@ func refuseRemoteSpawn(w http.ResponseWriter, r *http.Request, host, unsupported
 
 // delegateRemote starts a task from the New Task composer on a server. The
 // server's own daemon names it and picks the project's agent when none is set.
-func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Request, in DelegateTaskRequest, host string, pool []string, placement *SpawnPlacement) {
+func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Request, in DelegateTaskRequest, host string, pool []string, placement *SpawnPlacement, queue func(error) bool) {
 	if c.Remote == nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "WORKER_HOST_UNAVAILABLE", "This daemon cannot run sessions on a server", nil)
 		return
@@ -387,28 +422,17 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 	if refuseRemoteSpawn(w, r, remoteTarget(host, pool), remoteSpawnUnsupported(domain.KindWorker, len(in.Attachments) > 0 || referencesStagedAttachments(in.Brief), runsPipeline(in.Pipeline), "")) {
 		return
 	}
-	effort := ""
-	if in.Effort != nil {
-		effort = strings.TrimSpace(*in.Effort)
-	}
-	approval, err := c.remoteApproval(r.Context(), ports.SpawnConfig{
-		ProjectID: in.ProjectID, Kind: domain.KindWorker, Harness: in.Agent,
-		AgentConfig: ports.AgentConfig{Permissions: in.ApprovalMode},
-	})
+	approval, err := c.remoteDelegateApproval(r.Context(), in)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
 	prompt := domain.SanitizeControlChars(in.Brief)
-	rs, err := c.Remote.SpawnRemoteSession(r.Context(), workerhost.SpawnInput{
-		Host: host, Pool: pool, LocalProjectID: string(in.ProjectID), ClientRequestID: in.ClientRequestID,
-		Prompt: prompt, Harness: string(in.Agent),
-		Model: domain.SanitizeControlChars(strings.TrimSpace(in.Model)), Effort: effort, Mode: string(in.Mode),
-		Branch: domain.SanitizeControlChars(strings.TrimSpace(in.Branch)), BaseBranch: strings.TrimSpace(in.BaseBranch),
-		ApprovalMode: string(approval), FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow,
-		Account: strings.TrimSpace(in.AccountID), AccountUsage: domain.AccountUsagePolicyFor(in.AllowExhaustedAccount),
-	})
+	rs, err := c.Remote.SpawnRemoteSession(r.Context(), remoteDelegateInput(in, host, pool, approval))
 	if err != nil {
+		if queue != nil && queue(err) {
+			return
+		}
 		envelope.WriteError(w, r, err)
 		return
 	}

@@ -7867,5 +7867,8 @@
 	"queuedStart.dismiss": "Kapat",
 	"queuedStart.ended.cancelled": "İptal edildi: {{reason}}",
 	"queuedStart.ended.notStarted": "Başlatılmadı: {{reason}}",
-	"queuedStart.delayed": "Daha uzun bekliyor: {{reason}}"
+	"queuedStart.delayed": "Daha uzun bekliyor: {{reason}}",
+	"queuedStart.onServer": "{{server}} üzerinde",
+	"queuedStart.onAnyServer": "Bir sunucuda",
+	"queuedStart.wakeNote": "Bu bilgisayar o sırada uykudaysa, uyandığında başlar."
 }
