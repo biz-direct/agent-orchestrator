@@ -149,7 +149,8 @@ export function usePlanPausedNudge(
 	const summary = sameOrg ? billing.data : undefined;
 	const nudge = planPausedNudge(pause, summary);
 	const id = `near_limit:${options.orgId ?? billing.orgId ?? ""}:${nudge.key}`;
-	return { shown: shownNudge(nudge, id, surface, undefined), offers: sameOrg && paysSelfServe(summary) };
+	// Fork policy: the band keeps its resume controls but offers no upgrade or credits.
+	return { shown: shownNudge(nudge, id, surface, undefined), offers: forkPolicy.cloudPromotion && sameOrg && paysSelfServe(summary) };
 }
 
 /** The next plan for the signed-in person whose account keeps reaching its limits (Usage page, Settings > Plans). */
