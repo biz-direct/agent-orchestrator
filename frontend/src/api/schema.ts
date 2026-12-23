@@ -766,9 +766,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the account a session uses per provider */
+        /** Read the account a session uses per provider; for a remote worker, read from its server */
         get: operations["getSessionAgentAccounts"];
-        /** Start moving a session to another account through the durable controller handoff */
+        /** Start moving a session to another account through the durable controller handoff; a remote worker moves to one of its server's accounts, and one the server lacks is refused with WORKER_HOST_ACCOUNT_NOT_ON_SERVER */
         put: operations["switchSessionAgentAccount"];
         post?: never;
         delete?: never;
@@ -2873,6 +2873,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/agent-rules-file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a project's worker rules file (or a candidate path) without saving */
+        get: operations["previewAgentRulesFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/config": {
         parameters: {
             query?: never;
@@ -2883,6 +2900,58 @@ export interface paths {
         get?: never;
         /** Replace a project's per-project config */
         put: operations["setProjectConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/crew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Discover and validate the project's repository-defined crew roles and workflows */
+        get: operations["getProjectCrew"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/crew/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the project-default crew workflow selection and its availability */
+        get: operations["getProjectDefaultCrew"];
+        /** Save or clear the project-default crew workflow without replacing other project settings */
+        put: operations["setProjectDefaultCrew"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/effective-prompt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the prompt a new session of a role would get in this project */
+        get: operations["getEffectivePrompt"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2920,7 +2989,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Atomically update a project's standing worker and/or orchestrator instructions */
+        /** Atomically update the supplied worker and orchestrator prompt fields */
         patch: operations["setProjectInstructions"];
         trace?: never;
     };
@@ -2936,6 +3005,23 @@ export interface paths {
         put?: never;
         /** Move a project's live sessions to another computer, the orchestrator first, and hand issue intake over; loopback only */
         post: operations["startProjectMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/orchestrator-rules-file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a project's orchestrator rules file (or a candidate path) without saving */
+        get: operations["previewOrchestratorRulesFile"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2975,6 +3061,58 @@ export interface paths {
         head?: never;
         /** Remember project permissions for future sessions */
         patch: operations["setProjectPermissions"];
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/pipelines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Discover and validate the project's repository-defined profiles and pipelines */
+        get: operations["getProjectPipelines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/pipelines/command-trust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Authorize or revoke AO running validation commands declared in repository pipeline profiles */
+        put: operations["setProjectPipelineCommandTrust"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/pipelines/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the project-default pipeline selection and its availability */
+        get: operations["getProjectDefaultPipeline"];
+        /** Save or clear the project-default pipeline without replacing other project settings */
+        put: operations["setProjectDefaultPipeline"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/projects/{id}/repos": {
@@ -3041,6 +3179,75 @@ export interface paths {
         put?: never;
         /** Pause or resume one of a project's orchestrator routines (V2) */
         post: operations["setProjectRoutinePaused"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/routing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the project's Smart Routing categories and the revision an edit must name */
+        get: operations["getProjectRoutingPolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Add, update, or remove one Smart Routing category at the user's direction; refuses stale or invalid results and never commits */
+        patch: operations["editProjectRoutingPolicy"];
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/routing-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the newest routing decisions on this computer */
+        get: operations["listProjectRoutingLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/routing-log/{decisionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one local routing decision, including its task prompt */
+        get: operations["getProjectRoutingLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/routing/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview a Smart Routing choice without starting a worker or refreshing models */
+        get: operations["previewProjectRoute"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3160,6 +3367,40 @@ export interface paths {
         put?: never;
         /** Initialize a selected folder as a Git repository with an initial commit */
         post: operations["initializeProjectRepository"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/prompts/builtin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read AO's built-in orchestrator and worker prompts, rendered with sample project values */
+        get: operations["getBuiltinPrompts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/prompts/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List live sessions of a role and whether each still uses an older prompt */
+        get: operations["listPromptSessions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3388,6 +3629,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queued-starts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List worker starts waiting for an account with room, and ended ones not yet dismissed */
+        get: operations["listQueuedStarts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queued-starts/{queuedStartId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Dismiss a queued start that has ended */
+        delete: operations["dismissQueuedStart"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queued-starts/{queuedStartId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a queued start that has not begun */
+        post: operations["cancelQueuedStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/remote-computer-use/agent-tools": {
         parameters: {
             query?: never;
@@ -3439,6 +3731,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/remote-host/account-handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the usage-limit account handoff setting of every live worker the calling controller placed on this host */
+        put: operations["setRemoteHostAccountHandoff"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/remote-host/account-token": {
         parameters: {
             query?: never;
@@ -3450,6 +3759,57 @@ export interface paths {
         put?: never;
         /** Issue a host-scoped account credential using the pairing password or a device token */
         post: operations["issueRemoteHostAccountToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/remote-host/capacity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Measure host memory and five-minute load for worker admission */
+        get: operations["getRemoteHostCapacity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/remote-host/capacity/park": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recheck server pressure and park at most one eligible delegated worker, oldest-idle first */
+        post: operations["parkRemoteHostForCapacity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/remote-host/client-requests/{clientRequestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Say whether a session request id the calling controller sent made a session here, without making one */
+        get: operations["lookupRemoteHostClientRequest"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3468,6 +3828,23 @@ export interface paths {
         /** Exchange a one-time pairing code, or the pairing password, for this device's own token */
         post: operations["pairRemoteHostDevice"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/remote-host/projects/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a project a controller cloned on this worker host, with its folder under ~/ao-projects, so the controller's next spawn clones its current origin. Refused with HOST_PROJECT_HAS_LIVE_SESSIONS while the project has live sessions, and HOST_PROJECT_NOT_MANAGED for a project outside ~/ao-projects/{id} */
+        delete: operations["removeRemoteHostProject"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3588,6 +3965,23 @@ export interface paths {
         put?: never;
         /** Persist a worker report for later orchestrator delivery */
         post: operations["createReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/relay-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Claim messages from owned workers or acknowledge a delivery using the paired controller credential */
+        post: operations["relayWorkerMessages"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5239,6 +5633,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/crew/baton": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Show who holds the task's write baton and every recorded move */
+        get: operations["getSessionCrewBaton"];
+        /** Human override: give the write baton to the worker, a live role, or the human */
+        put: operations["moveSessionCrewBaton"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/crew/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the live crew role sessions attached to a worker task */
+        get: operations["listSessionCrewRoles"];
+        put?: never;
+        /** Start a visible, interactive Chat session for a repository-defined role in the task's worktree */
+        post: operations["addSessionCrewRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/crew/roles/{role}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** End a role's conversation without touching the task's worktree, branch, or PR */
+        delete: operations["removeSessionCrewRole"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/device": {
         parameters: {
             query?: never;
@@ -5525,6 +5972,25 @@ export interface paths {
         /** Acknowledge a failed or recovered interface handoff notice */
         put: operations["acknowledgeSessionInterfaceTransitionNotice"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/issue-chain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a worker issue chain */
+        get: operations["getIssueChain"];
+        /** Pause or resume future issue chain handoffs */
+        put: operations["controlIssueChain"];
+        /** Enable opt-in issue chain handoffs for a GitHub issue worker */
+        post: operations["startIssueChain"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5827,6 +6293,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/park": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Park a worker: stop its agent and keep its exact conversation for a wake */
+        post: operations["parkSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/pin": {
         parameters: {
             query?: never;
@@ -5840,6 +6323,58 @@ export interface paths {
         post: operations["pinSession"];
         /** Unpin a session */
         delete: operations["unpinSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/pipeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the task's pipeline run (latest), with stages, attempts, checkpoint, and rejections */
+        get: operations["getSessionPipeline"];
+        put?: never;
+        /** Start a snapshotted pipeline run on an existing worker task */
+        post: operations["startSessionPipeline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/pipeline/control": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause, resume, or cancel the task's pipeline run, or authorize additional repairs (human only) */
+        post: operations["controlSessionPipeline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/pipeline/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit an idempotent, revision-bound stage result for the active attempt */
+        post: operations["submitSessionPipelineResult"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6366,6 +6901,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/send-to-orchestrator": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a message from a loopback worker session to its project's orchestrator, including on its controller */
+        post: operations["sendToWorkerOrchestrator"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/stop-turn": {
         parameters: {
             query?: never;
@@ -6496,6 +7048,23 @@ export interface paths {
         put?: never;
         /** Stop a session's agent and hand over its branch, uncommitted work and conversation for another machine */
         post: operations["prepareSessionTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Wake a parked worker on its exact conversation */
+        post: operations["wakeSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6792,6 +7361,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/expire-delegated": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete remote workers past their retention period */
+        post: operations["expireDelegatedSessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/move/import": {
         parameters: {
             query?: never;
@@ -6926,6 +7512,23 @@ export interface paths {
         head?: never;
         /** Choose whether worker sessions are archived once all their pull requests merge */
         patch: operations["updateArchiveOnMerge"];
+        trace?: never;
+    };
+    "/api/v1/settings/auto-park": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Turn automatic parking of idle and finished workers on or off and set the idle period */
+        patch: operations["updateAutoPark"];
         trace?: never;
     };
     "/api/v1/settings/canvas": {
@@ -7065,6 +7668,40 @@ export interface paths {
         patch: operations["updateComputerUse"];
         trace?: never;
     };
+    "/api/v1/settings/global-orchestrator-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Set the global orchestrator rules for this daemon */
+        patch: operations["updateGlobalOrchestratorRules"];
+        trace?: never;
+    };
+    "/api/v1/settings/global-worker-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Set the global worker rules for this daemon */
+        patch: operations["updateGlobalWorkerRules"];
+        trace?: never;
+    };
     "/api/v1/settings/harness-defaults/{agent}": {
         parameters: {
             query?: never;
@@ -7199,6 +7836,23 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/suggest-next-message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Turn next-message suggestions on or off */
+        patch: operations["updateSuggestNextMessage"];
         trace?: never;
     };
     "/api/v1/settings/version-refresh": {
@@ -7733,6 +8387,356 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/worker-host-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the settings every worker host shares: whether servers are kept on this computer's release by default */
+        get: operations["getWorkerHostSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change the settings every worker host shares. autoUpdate keeps each server whose own choice is default on this computer's release: updated after this computer updates or the daemon starts, never mid-turn, never downgraded, retried with growing delays */
+        patch: operations["updateWorkerHostSettings"];
+        trace?: never;
+    };
+    "/api/v1/worker-hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List paired worker hosts with their settings and last known state */
+        get: operations["listWorkerHosts"];
+        put?: never;
+        /** Pair this daemon with a worker host */
+        post: operations["pairWorkerHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a worker host's settings and last known state */
+        get: operations["getWorkerHost"];
+        put?: never;
+        post?: never;
+        /** Forget a worker host and its credential, refused with WORKER_HOST_HAS_LIVE_WORKERS (listing them) while it has live workers; forget=true drops an unreachable server with its workers */
+        delete: operations["removeWorkerHost"];
+        options?: never;
+        head?: never;
+        /** Change a worker host's worker limit, retention period, idle-notice period or automatic updates */
+        patch: operations["updateWorkerHost"];
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a paired server's Codex accounts with identity, sign-in state, default and usage limits. Loopback only */
+        get: operations["listWorkerHostCodexAccounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}/accounts/{accountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a saved Codex account on the paired server after stopping agents using it. The server's main CLI login cannot be removed. Loopback only */
+        delete: operations["removeWorkerHostCodexAccount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}/accounts/{accountId}/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set the paired server's default Codex account for new workers. Loopback only */
+        post: operations["setWorkerHostCodexAccountDefault"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}/accounts/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start the server's own device sign-in for a saved local Codex account. Does not send the local login or return a code yet. Loopback only */
+        post: operations["startWorkerHostAccountAdd"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}/accounts/add/{operationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a server account sign-in's device link and code when ready, then the verified account. A different email fails with WORKER_HOST_ACCOUNT_MISMATCH. Loopback only */
+        get: operations["getWorkerHostAccountAdd"];
+        put?: never;
+        post?: never;
+        /** Cancel a pending server account sign-in. Loopback only */
+        delete: operations["cancelWorkerHostAccountAdd"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}/agents/{agent}/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a coding agent's own device sign-in on a worker host, as `codex login --device-auth` there would, and return its link and one-time code to approve in a browser on this computer. The sign-in is created on the server and never crosses the network. Only codex is supported (WORKER_HOST_SIGN_IN_AGENT_UNSUPPORTED otherwise) */
+        post: operations["startWorkerHostAgentSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}/agents/{agent}/sign-in/{operationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a worker host sign-in started from this computer. Once it has succeeded, the server re-checks the agent and this computer re-checks the server, returned in server */
+        get: operations["getWorkerHostAgentSignIn"];
+        put?: never;
+        post?: never;
+        /** Stop a worker host sign-in started from this computer */
+        delete: operations["cancelWorkerHostAgentSignIn"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Older name of refreshWorkerHost */
+        post: operations["checkWorkerHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}/live/*": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Forward a read, an event stream or the terminal WebSocket (/mux) to a worker host for a remote worker's live view; the host's credential stays in this daemon. UPSTREAM_UNAVAILABLE when the host does not answer */
+        get: operations["getWorkerHostLive"];
+        /** Forward a PUT to a worker host for a remote worker's live view; the host's credential stays in this daemon. UPSTREAM_UNAVAILABLE when the host does not answer */
+        put: operations["putWorkerHostLive"];
+        /** Forward a write (a message, a terminal action) to a worker host for a remote worker's live view; the host's credential stays in this daemon. UPSTREAM_UNAVAILABLE when the host does not answer */
+        post: operations["postWorkerHostLive"];
+        /** Forward a DELETE to a worker host for a remote worker's live view; the host's credential stays in this daemon. UPSTREAM_UNAVAILABLE when the host does not answer */
+        delete: operations["deleteWorkerHostLive"];
+        options?: never;
+        head?: never;
+        /** Forward a PATCH to a worker host for a remote worker's live view; the host's credential stays in this daemon. UPSTREAM_UNAVAILABLE when the host does not answer */
+        patch: operations["patchWorkerHostLive"];
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}/projects/{projectId}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove a server's copy of a project (its registration and clone), so the next spawn there clones the project's current origin. Refused with WORKER_HOST_PROJECT_HAS_LIVE_WORKERS (listing them) while workers of the project run there, and with WORKER_HOST_NEEDS_UPDATE on a server from before worker-host protocol 2 */
+        post: operations["resetWorkerHostProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Re-run a worker host's full check now (reachability, identity and protocol, release and update capability, slots, sign-ins) and record it. Concurrent refreshes share one check; one within a few seconds of the last returns the state it recorded */
+        post: operations["refreshWorkerHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/{name}/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tell a worker host to update itself to a checksum-verified release of this fork (this computer's own by default); the update runs on the host and the host's update field reports it. Refused with WORKER_HOST_UPDATE_WOULD_STOP_WORKERS (listing the sessions) when its restart would stop them, unless forced */
+        post: operations["updateWorkerHostRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-hosts/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh every worker host now, as refreshWorkerHost does for each, and list them */
+        post: operations["refreshAllWorkerHosts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-placement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read where development work runs, globally and per project */
+        get: operations["getWorkerPlacement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-placement/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set where development work runs for projects without a choice of their own */
+        put: operations["setDefaultWorkerPlacement"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-placement/projects/{projectId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set where a project's development work runs */
+        put: operations["setProjectWorkerPlacement"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker-placement/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Say where a session would run without starting it */
+        get: operations["resolveWorkerPlacement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -7870,6 +8874,11 @@ export interface components {
         AddCanvasCommentResponse: {
             canvas: components["schemas"]["CanvasResponse"];
             comment: components["schemas"]["CanvasComment"];
+        };
+        AddCrewRoleInput: {
+            harness?: string;
+            model?: string;
+            role: string;
         };
         AddPRToStackRequest: {
             prUrl: string;
@@ -8461,6 +9470,10 @@ export interface components {
         AttributionConfig: {
             disableCommitTrailer?: boolean;
             disablePRFooter?: boolean;
+        };
+        AutoParkConfig: {
+            disabled?: boolean;
+            idleMinutes?: number;
         };
         AutoReviewDecision: {
             /** @description Machine-readable auto-review decision code. */
@@ -9631,6 +10644,12 @@ export interface components {
             extensionVersion?: string;
             hostPath: string;
         };
+        ControllersBuiltinPromptsResponse: {
+            orchestrator: components["schemas"]["SessionManagerPromptSection"][];
+            sample: components["schemas"]["SessionManagerPromptSample"];
+            standaloneWorker: components["schemas"]["SessionManagerPromptSection"][];
+            worker: components["schemas"]["SessionManagerPromptSection"][];
+        };
         ControllersClaudeInChromeOverrideDTO: {
             name: string;
             on: boolean;
@@ -9662,6 +10681,20 @@ export interface components {
              */
             signIn: "claude" | "api_key" | "cloud_provider" | "none" | "unknown";
         };
+        ControllersClientRequestLookupResponse: {
+            /** @description Its start finished. */
+            committed: boolean;
+            /** @description That session ended. */
+            ended: boolean;
+            /** @description A session holds the request id. */
+            exists: boolean;
+            /** @description A request with this id is being handled now and may yet make a session. */
+            inProgress: boolean;
+            /** @description Days an ended session's request id is kept; 0 keeps it. */
+            retentionDays: number;
+            /** @description The session, when the caller placed it. */
+            session?: components["schemas"]["ControllersSessionView"];
+        };
         ControllersComposerDraftRequest: {
             hasDraft: boolean;
         };
@@ -9673,8 +10706,33 @@ export interface components {
         ControllersConversationTurnArtifactsResponse: {
             files: components["schemas"]["ControllersConversationTurnArtifactResponse"][];
         };
+        ControllersEffectivePromptResponse: {
+            /** @enum {string} */
+            mode: "chat" | "tui";
+            /** @enum {string} */
+            role: "orchestrator" | "worker";
+            sections: components["schemas"]["SessionManagerPromptSection"][];
+            text: string;
+        };
+        ControllersExpireDelegatedSessionsRequest: {
+            /** @description Days a destroyed remote worker is kept before it is deleted. */
+            retentionDays: number;
+        };
+        ControllersExpireDelegatedSessionsResponse: {
+            expired: components["schemas"]["ControllersExpiredDelegatedSession"][];
+        };
+        ControllersExpiredDelegatedSession: {
+            /** @description True when the session was deleted. Its local branch may have been kept. */
+            deleted: boolean;
+            /** @description Why the session or its local branch was kept. */
+            reason?: string;
+            sessionId: string;
+            /** Format: date-time */
+            terminatedAt: string;
+        };
         ControllersForkSessionRequest: {
             clientRequestId: string;
+            textHandoff?: boolean;
             turnId?: string;
         };
         ControllersForkSessionResponse: {
@@ -9894,6 +10952,9 @@ export interface components {
             /** @description The tab's label. */
             title: string;
         };
+        ControllersPromptSessionsResponse: {
+            sessions: components["schemas"]["SessionManagerPromptSession"][];
+        };
         ControllersPutSessionOwnerRequest: {
             /** @description Stable id of the bot that owns the session, such as an Orchestrator Cloud API key id. */
             id: string;
@@ -9913,6 +10974,7 @@ export interface components {
             version: string;
         };
         ControllersRemoteHostUpdateRequest: {
+            force?: boolean;
             version?: string;
         };
         ControllersReplaceAgentAccountAPIKeyRequest: {
@@ -9954,6 +11016,10 @@ export interface components {
             ok: boolean;
         };
         ControllersRestoreSessionRequest: {
+            /** @description Subscription account to restore on, for a session on this computer; empty keeps the session's own. */
+            accountId?: string;
+            /** @description Restore even when the session's account has no usage left in a window that applies to its model. Without it such a restore is refused with 409 AGENT_ACCOUNT_USAGE_EXHAUSTED before the agent starts. */
+            allowExhaustedAccount?: boolean;
             /** @description Reasoning effort to restore on; empty keeps the saved one when the model offers it. Control characters are removed and surrounding whitespace trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG. */
             effort?: string;
             /** @description Model to restore on; empty keeps the saved one. Control characters are removed and surrounding whitespace trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG. */
@@ -9965,6 +11031,9 @@ export interface components {
             reviewId: string;
             /** @description The worker session this reviewer reviews, not the reviewer's own identity. */
             sessionId: string;
+        };
+        ControllersRoutingLogResponse: {
+            records: components["schemas"]["RoutingLogRecord"][];
         };
         ControllersSecurePairingStatus: {
             active: boolean;
@@ -10025,7 +11094,7 @@ export interface components {
             createdAt: string;
             displayName?: string;
             /** @enum {string} */
-            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Mergeable" | "Approved" | "Merged" | "Closed without merge" | "Terminated";
+            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "Parked" | "Wake failed" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Mergeable" | "Approved" | "Merged" | "Closed without merge" | "Terminated";
             effort?: string;
             harness?: string;
             /** Format: date-time */
@@ -10058,6 +11127,7 @@ export interface components {
             outputType: "none" | "pr" | "artifact" | "pr_artifact";
             ownerName?: string;
             parentSessionId?: string;
+            parked?: components["schemas"]["SessionParking"];
             /** Format: date-time */
             pinnedAt?: null | string;
             /** Format: int64 */
@@ -10079,11 +11149,12 @@ export interface components {
             /** @enum {string} */
             reviewerHarness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
             roleAgent?: string;
+            routingDecision?: components["schemas"]["RoutePreviewResult"];
             /** @enum {string} */
             scmStatus?: "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged";
             staleBinary?: components["schemas"]["SessionStaleBinary"];
             /** @enum {string} */
-            status: "working" | "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged" | "needs_input" | "exited" | "idle" | "terminated" | "no_signal";
+            status: "working" | "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged" | "needs_input" | "exited" | "parked" | "idle" | "terminated" | "no_signal";
             /** @enum {string} */
             statusReadiness: "checking" | "ready" | "unavailable";
             terminalGeneration?: string;
@@ -10095,11 +11166,21 @@ export interface components {
             updatedAt: string;
             /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
             url?: string;
+            usageLimit?: components["schemas"]["SessionUsageLimit"];
+            workerHost?: components["schemas"]["SessionWorkerHost"];
             /** @enum {string} */
             workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
             workspaceCleanupReportOnly?: boolean;
             /** @description Whether the session has a recorded workspace that workspace reads can use. */
             workspacePublished: boolean;
+        };
+        ControllersSetAccountHandoffRequest: {
+            /** @description The controller's Move to another account at a usage limit setting. */
+            enabled: null | boolean;
+        };
+        ControllersSetAccountHandoffResponse: {
+            /** Format: int64 */
+            sessions: number;
         };
         ControllersSetKeepAwakeRequest: {
             enabled: boolean;
@@ -10126,6 +11207,10 @@ export interface components {
             method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             secret?: string;
         };
+        ControllersStartWorkerHostAccountAddRequest: {
+            /** @description ID, name or email of a saved local Codex subscription account. */
+            account: string;
+        };
         ControllersUpdateClaudeInChromeRequest: {
             /** @enum {string} */
             mode: "follow" | "on" | "off";
@@ -10134,6 +11219,18 @@ export interface components {
             credential: string;
             hostId: string;
             url: string;
+        };
+        ControllersUpdateGlobalOrchestratorRulesRequest: {
+            globalOrchestratorRules: null | string;
+        };
+        ControllersUpdateGlobalWorkerRulesRequest: {
+            globalWorkerRules: null | string;
+        };
+        ControllersUpdateWorkerHostReleaseRequest: {
+            /** @description Reinstall the release the host runs, allow an older one, and restart a host whose restart would stop its sessions. */
+            force?: boolean;
+            /** @description The release of this fork to install, such as 0.3.3. Omitted installs this computer's own release. */
+            version?: string;
         };
         ControllersUsageCloudHour: {
             /** Format: int64 */
@@ -10168,6 +11265,68 @@ export interface components {
             offset?: number;
             /** @description IANA time zone that days and hours are bucketed in. Defaults to UTC. */
             timeZone?: string;
+        };
+        ControllersWorkerHostCodexAccountsResponse: {
+            accounts: components["schemas"]["WorkerHostCodexAccount"][];
+        };
+        ControllersWorkerHostSignIn: {
+            /** @description The command to run on the host to sign in, when one is known. */
+            fix?: string;
+            /** @description github, or the coding agent's id such as claude-code. */
+            id: string;
+            /** @description The sign-in's name for the user, such as GitHub or Claude Code. */
+            label: string;
+            /**
+             * @description unknown: the check failed or the host could not tell.
+             * @enum {string}
+             */
+            state: "signed_in" | "signed_out" | "unknown";
+        };
+        ControllersWorkerHostUpdateView: {
+            /** @description This computer started the update on its own to keep the host on its release. */
+            automatic?: boolean;
+            /** Format: date-time */
+            finishedAt?: null | string;
+            /** @description The release the host ran when the update started. */
+            from?: string;
+            /** @description The host's last update log lines. */
+            logTail?: string[];
+            /** @description The step under way, or why the update failed. */
+            message?: string;
+            /**
+             * @description endpoint: the host's own update route. bootstrap: a host from before that route, started through a shell terminal on the paired channel.
+             * @enum {string}
+             */
+            path: "endpoint" | "bootstrap";
+            /** Format: date-time */
+            startedAt: string;
+            /** @enum {string} */
+            state: "updating" | "succeeded" | "failed";
+            /** @description The release being installed. */
+            to: string;
+        };
+        ControllersWorkerPoolChoiceView: {
+            /** @description The chosen server's free slots before this worker. */
+            freeSlots: number;
+            /** @description Available memory within the auto limit, after reservations and before this worker. */
+            headroomGB?: null | number;
+            /** @description The pool's servers. */
+            pool: string[];
+            /**
+             * @description least_loaded: the server with the largest share of free slots; round_robin: a tie between equally loaded servers, broken by rotating past the one picked last.
+             * @enum {string}
+             */
+            rule: "least_loaded" | "round_robin";
+            /** @description Pool servers that could not take the worker, with why. */
+            skipped: components["schemas"]["ControllersWorkerPoolSkipView"][];
+            /** @description The chosen server's worker limit. */
+            workerLimit: number;
+        };
+        ControllersWorkerPoolSkipView: {
+            /** @description The refusal's error code, such as WORKER_HOST_FULL or WORKER_HOST_UNREACHABLE. */
+            code: string;
+            host: string;
+            reason: string;
         };
         ConversationAccountPayload: {
             authFailureId?: string;
@@ -10652,6 +11811,112 @@ export interface components {
         CreateReportResponse: {
             id: string;
         };
+        CrewBatonEvent: {
+            /** @enum {string} */
+            actor: "human" | "system";
+            /** Format: date-time */
+            createdAt: string;
+            from: components["schemas"]["CrewBatonHolder"];
+            /** Format: int64 */
+            id: number;
+            reason: string;
+            to: components["schemas"]["CrewBatonHolder"];
+        };
+        CrewBatonHolder: {
+            /** @enum {string} */
+            kind: "worker" | "role" | "human";
+            role?: string;
+        };
+        CrewBatonStatus: {
+            history: components["schemas"]["CrewBatonEvent"][];
+            holder: components["schemas"]["CrewBatonHolder"];
+            ownerSessionId: string;
+        };
+        CrewDiagnostic: {
+            field?: string;
+            file?: string;
+            message: string;
+        };
+        CrewReturn: {
+            from: string;
+            to: string[];
+        };
+        CrewRole: {
+            allowedPaths: string[];
+            definitionSha256: string;
+            description: string;
+            harness?: string;
+            id: string;
+            instructionsSha256: string;
+            instructionsSource: string;
+            model?: string;
+            validation: components["schemas"]["CrewValidationCommand"][];
+        };
+        CrewRoleEntry: {
+            diagnostics: components["schemas"]["CrewDiagnostic"][];
+            file: string;
+            id: string;
+            role?: components["schemas"]["CrewRole"];
+            valid: boolean;
+        };
+        CrewRoleList: {
+            roles: components["schemas"]["CrewRoleSession"][];
+        };
+        CrewRoleSession: {
+            controllerActive: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            harness: string;
+            model?: string;
+            ownerSessionId: string;
+            role: string;
+            sessionId: string;
+        };
+        CrewSelection: {
+            /** @enum {string} */
+            mode: "no_crew" | "workflow";
+            workflowId?: string;
+        };
+        CrewValidationCommand: {
+            command: string;
+            id: string;
+            required: boolean;
+            timeoutSeconds: number;
+        };
+        CrewWorkflow: {
+            definitionSha256: string;
+            description: string;
+            id: string;
+            instructionsSha256?: string;
+            instructionsSource?: string;
+            loopCap: number;
+            order: string[];
+            returns: components["schemas"]["CrewReturn"][];
+            roles: string[];
+        };
+        CrewWorkflowEntry: {
+            diagnostics: components["schemas"]["CrewDiagnostic"][];
+            file: string;
+            id: string;
+            valid: boolean;
+            workflow?: components["schemas"]["CrewWorkflow"];
+        };
+        CrewsCatalogResponse: {
+            default: components["schemas"]["CrewsDefaultStatus"];
+            diagnostics: components["schemas"]["CrewDiagnostic"][];
+            projectId: string;
+            roles: components["schemas"]["CrewRoleEntry"][];
+            workflows: components["schemas"]["CrewWorkflowEntry"][];
+        };
+        CrewsDefaultStatus: {
+            message: string;
+            selection: null | components["schemas"]["CrewSelection"];
+            /** @enum {string} */
+            state: "unset" | "no_crew" | "workflow_available" | "workflow_invalid" | "workflow_missing";
+        };
+        CrewsSetDefaultInput: {
+            selection: null | components["schemas"]["CrewSelection"];
+        };
         DegradedProject: {
             id: string;
             /** @enum {string} */
@@ -10664,6 +11929,8 @@ export interface components {
             accountId?: string;
             /** @enum {string} */
             agent?: "claude-code" | "codex" | "aider" | "opencode" | "opencode-v2" | "grok" | "droid" | "amp" | "agy" | "crush" | "cursor" | "qwen" | "gemini" | "copilot" | "goose" | "auggie" | "continue" | "devin" | "cline" | "kimi" | "muse" | "kiro" | "kilocode" | "vibe" | "pi" | "kimchi" | "omp" | "fx" | "prime-agent" | "autohand" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "mastra-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "open-interpreter" | "tau" | "perplexity" | "fake";
+            /** @description Start even when the account has no usage left in a window that applies to the model. Without it such a start is refused with 409 AGENT_ACCOUNT_USAGE_EXHAUSTED before anything starts. */
+            allowExhaustedAccount?: boolean;
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             attachments?: components["schemas"]["AttachmentInput"][];
@@ -10672,18 +11939,30 @@ export interface components {
             baseBranch?: string;
             branch?: string;
             brief: string;
+            category?: string;
             clientRequestId?: string;
             effort?: null | string;
+            /** @enum {string} */
+            effortHint?: "normal" | "higher";
             fastMode?: boolean;
             /** @enum {string} */
             mode?: "tui" | "chat";
             model?: string;
+            pipeline?: components["schemas"]["PipelineSelection"];
             projectId: string;
+            queueUntilReset?: boolean;
+            suggestedCategory?: string;
             taskPreparation?: string;
+            workerHost?: string;
         };
         DelegateTaskResponse: {
+            account?: components["schemas"]["WorkerhostSpawnAccount"];
             ok: boolean;
             orchestratorId?: string;
+            pipeline?: components["schemas"]["PipelineIntentView"];
+            placement?: components["schemas"]["SpawnPlacement"];
+            queuedStart?: components["schemas"]["QueuedStart"];
+            routingDecision?: components["schemas"]["RoutePreviewResult"];
             session?: components["schemas"]["ControllersSessionView"];
             workerId: string;
         };
@@ -10870,6 +12149,13 @@ export interface components {
             harness: string;
             mode: string;
             reviewId: string;
+        };
+        DomainSentStart: {
+            /** Format: date-time */
+            at: string;
+            body?: unknown;
+            host: string;
+            hostId?: string;
         };
         DomainSessionInterfaceTransition: {
             /** Format: date-time */
@@ -11110,6 +12396,9 @@ export interface components {
             /** @enum {string} */
             permissions?: "default" | "accept-edits" | "auto" | "bypass-permissions";
         };
+        HostCapacityParkResponse: {
+            parkedSessionId?: string;
+        };
         HostMoveResponse: {
             move: components["schemas"]["HostMoveStatus"];
         };
@@ -11135,6 +12424,15 @@ export interface components {
         IdentityResponse: {
             apiVersion: number;
             hostId: string;
+            /** @description 1 when this host supports worker auto limits; absent on older hosts. */
+            workerHostCapacity?: number;
+            /** @description 1 when workers placed by a controller follow its usage-limit account handoff setting, sent on placement and restore; absent on older hosts. */
+            workerHostLimitRecovery?: number;
+            workerHostProtocol: number;
+            /** @description 1 when the host answers GET /api/v1/remote-host/client-requests/{clientRequestId}; absent on older hosts. */
+            workerHostRequestLookup?: number;
+            /** @description 1 when POST /api/v1/remote-host/update installs a named, checksum-verified release of this fork; absent on older hosts. */
+            workerHostUpdate?: number;
         };
         ImportConnectorsRequest: {
             /** @description Candidate IDs to add as connectors. */
@@ -11260,6 +12558,23 @@ export interface components {
              * @enum {string}
              */
             platform?: "ios" | "android";
+        };
+        IssueChainControlRequest: {
+            paused: boolean;
+        };
+        IssueChainStartRequest: {
+            freshWorker?: boolean;
+            next?: number[];
+        };
+        IssueChainStatus: {
+            finished: boolean;
+            id: string;
+            issue: number;
+            paused: boolean;
+            pendingIssue?: number;
+            reason: string;
+            remaining?: number[];
+            workerId: string;
         };
         KillReviewResponse: {
             reviewerHandleId: string;
@@ -11421,6 +12736,9 @@ export interface components {
         };
         ListShellTerminalsResponse: {
             shellTerminals: components["schemas"]["ShellTerminalResponse"][];
+        };
+        ListWorkerHostsResponse: {
+            hosts: components["schemas"]["WorkerHostView"][];
         };
         ListWorkspaceFilePathsResponse: {
             paths: string[];
@@ -11625,6 +12943,10 @@ export interface components {
         MoveCompleteResponse: {
             session: components["schemas"]["ControllersSessionView"];
         };
+        MoveCrewBatonInput: {
+            reason?: string;
+            to: components["schemas"]["CrewBatonHolder"];
+        };
         MoveExportRequest: {
             moveId: string;
             sourceLabel?: string;
@@ -11712,7 +13034,7 @@ export interface components {
             target: components["schemas"]["NotificationTarget"];
             title: string;
             /** @enum {string} */
-            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "orchestrator_message" | "turn_finished";
+            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "account_usage_exhausted" | "usage_limit_stopped" | "queued_start_started" | "queued_start_failed" | "orchestrator_message" | "turn_finished";
         };
         NotificationTarget: {
             /** @enum {string} */
@@ -11881,6 +13203,382 @@ export interface components {
             /** @description Absolute path of the skill folder or .zip file. */
             path: string;
         };
+        PairWorkerHostRequest: {
+            name: string;
+            password: string;
+            /** @description The host's LAN address and port, such as 192.168.1.20:3011 or http://192.168.1.20:3011. */
+            url: string;
+            workerLimit?: null | number;
+        };
+        ParkSessionRequest: {
+            /** @description Why the worker is parked; shown to it when it wakes. At most 4096 bytes. */
+            note?: string;
+            /**
+             * Format: date-time
+             * @description When AO wakes the worker and delivers the note as its first message. Must be in the future. Parking a worker that is parked already with a wake time sets it.
+             */
+            wakeAt?: null | string;
+        };
+        ParkSessionResponse: {
+            ok: boolean;
+            session: components["schemas"]["ControllersSessionView"];
+            sessionId: string;
+        };
+        PipelineAttemptView: {
+            attemptNo: number;
+            controllerGeneration?: string;
+            conversationSessionId?: string;
+            executorSessionId: string;
+            feedback?: components["schemas"]["PipelineFeedback"];
+            /** Format: date-time */
+            finishedAt?: null | string;
+            id: string;
+            inputCommit?: string;
+            /** @enum {string} */
+            instructionDelivery: "pending" | "delivered" | "failed";
+            noChange: boolean;
+            outcome?: string;
+            outputCommit?: string;
+            predecessorAttemptId?: string;
+            repairSourceAttemptId?: string;
+            report?: components["schemas"]["PipelineStageReport"];
+            stageId: string;
+            /** Format: date-time */
+            startedAt: string;
+            /** @enum {string} */
+            state: "active" | "accepted" | "failed" | "interrupted" | "cancelled";
+            summary?: string;
+            validation: components["schemas"]["PipelineCommandResultView"][];
+        };
+        PipelineCheckpointView: {
+            inputCommit: string;
+            noChange: boolean;
+            outputCommit: string;
+            stageId: string;
+        };
+        PipelineCommandResultView: {
+            command: string;
+            commandId: string;
+            detail?: string;
+            /** Format: int64 */
+            durationMs: number;
+            exitCode: number;
+            /** Format: date-time */
+            finishedAt?: null | string;
+            log?: string;
+            logTruncated: boolean;
+            required: boolean;
+            revision: string;
+            round: number;
+            /** Format: date-time */
+            startedAt: string;
+            /** @enum {string} */
+            status: "running" | "passed" | "failed" | "operational" | "timeout" | "cancelled" | "skipped" | "unknown";
+        };
+        PipelineCommandTrust: {
+            trusted: boolean;
+        };
+        PipelineControlRequest: {
+            /** @enum {string} */
+            action: "pause" | "resume" | "cancel" | "authorize_repairs";
+            additionalRepairs?: number;
+            /** Format: int64 */
+            expectedRevision?: number;
+            reason?: string;
+            /** @enum {string} */
+            recovery?: "restore_conversation";
+            requestKey?: string;
+            /** @enum {string} */
+            requestedBy: "user" | "orchestrator";
+            runId: string;
+        };
+        PipelineControlResponse: {
+            changed: boolean;
+            run: components["schemas"]["PipelineRunView"];
+            stop?: components["schemas"]["PipelineStopView"];
+        };
+        PipelineControlView: {
+            canCancel: boolean;
+            canPause: boolean;
+            canResume: boolean;
+            lastRecovery?: components["schemas"]["PipelinerunsRecoveryView"];
+            lastStop?: components["schemas"]["PipelineStopView"];
+            needsRepairAuthorization: boolean;
+            recoveryOptions: string[];
+            resumeNeedsUser: boolean;
+        };
+        PipelineDiagnostic: {
+            field?: string;
+            file?: string;
+            message: string;
+        };
+        PipelineEventView: {
+            /** Format: date-time */
+            at: string;
+            attemptId?: string;
+            kind: string;
+            message?: string;
+        };
+        PipelineEvidenceView: {
+            attemptId: string;
+            commands: number;
+            current: boolean;
+            defects: number;
+            findings: number;
+            outcome: string;
+            profile?: string;
+            remainingIssues: number;
+            revision: string;
+            stageId: string;
+        };
+        PipelineFeedback: {
+            defects: components["schemas"]["PipelineReportDefect"][];
+            failedChecks: components["schemas"]["PipelineFeedbackCheck"][];
+            githubReviewId?: string;
+            /** @enum {string} */
+            kind: "production_defect" | "validation_failed" | "review_feedback";
+            remainingIssues: string[];
+            reviewBody?: string;
+            reviewRunId?: string;
+            revision: string;
+            sourceAttemptId: string;
+            sourceStageId: string;
+            summary: string;
+        };
+        PipelineFeedbackCheck: {
+            command: string;
+            commandId: string;
+            exitCode: number;
+            output?: string;
+            revision: string;
+        };
+        PipelineIntentView: {
+            detail?: string;
+            normalWorker: boolean;
+            runId?: string;
+            /** @enum {string} */
+            source: "explicit" | "default";
+            /** @enum {string} */
+            state: "pending" | "started" | "skipped" | "failed";
+            workflowId?: string;
+        };
+        PipelineProfile: {
+            allowedPaths: string[];
+            definitionSha256: string;
+            description: string;
+            harness?: string;
+            id: string;
+            instructionsSha256: string;
+            instructionsSource: string;
+            model?: string;
+            validation: components["schemas"]["PipelineValidationCommand"][];
+        };
+        PipelineProfileEntry: {
+            diagnostics: components["schemas"]["PipelineDiagnostic"][];
+            file: string;
+            id: string;
+            profile?: components["schemas"]["PipelineProfile"];
+            valid: boolean;
+        };
+        PipelineRejectionView: {
+            /** Format: date-time */
+            at: string;
+            code: string;
+            message: string;
+            paths?: string[];
+        };
+        PipelineRepairGrantView: {
+            amount: number;
+            authorizedBy: string;
+            /** Format: date-time */
+            createdAt: string;
+            note?: string;
+        };
+        PipelineRepairView: {
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            kind: "production_defect" | "validation_failed" | "review_feedback";
+            ordinal: number;
+            returnStageId: string;
+            sourceAttemptId: string;
+            sourceStageId: string;
+            targetStageId: string;
+        };
+        PipelineReportCommand: {
+            command: string;
+            exitCode: number;
+            summary?: string;
+        };
+        PipelineReportDefect: {
+            description: string;
+            paths?: string[];
+        };
+        PipelineReportFinding: {
+            criterion: string;
+            evidence?: string;
+            /** @enum {string} */
+            status: "met" | "unmet" | "not_applicable" | "unverified";
+        };
+        PipelineReviewEvidenceView: {
+            attemptId: string;
+            current: boolean;
+            headSha?: string;
+            outcome?: string;
+            prUrl?: string;
+            reviewRunId?: string;
+            revision: string;
+            stageId: string;
+            summary?: string;
+        };
+        PipelineReviewGateView: {
+            autoReview: boolean;
+            checkpoint: string;
+            /** @enum {string} */
+            ci?: "passing" | "no_checks" | "non_required_failing" | "pending" | "failing" | "unknown";
+            ciDetail?: string;
+            code: string;
+            headSha?: string;
+            manual: boolean;
+            message: string;
+            prNumber?: number;
+            prUrl?: string;
+            reviewRunId?: string;
+            reviewStatus?: string;
+            /** @enum {string} */
+            state: "waiting" | "ready" | "blocked";
+            verdict?: string;
+        };
+        PipelineRunEnvelope: {
+            intent?: components["schemas"]["PipelineIntentView"];
+            run: null | components["schemas"]["PipelineRunView"];
+        };
+        PipelineRunView: {
+            attempts: components["schemas"]["PipelineAttemptView"][];
+            checkpoint?: components["schemas"]["PipelineCheckpointView"];
+            /** Format: date-time */
+            completedAt?: null | string;
+            control: components["schemas"]["PipelineControlView"];
+            /** Format: date-time */
+            createdAt: string;
+            currentStageId?: string;
+            events: components["schemas"]["PipelineEventView"][];
+            evidence: components["schemas"]["PipelineEvidenceView"][];
+            expectedBranch?: string;
+            id: string;
+            lastRejection?: components["schemas"]["PipelineRejectionView"];
+            pauseDetail?: string;
+            pauseReason?: string;
+            projectId: string;
+            repairBudget: number;
+            repairGrants: components["schemas"]["PipelineRepairGrantView"][];
+            repairs: components["schemas"]["PipelineRepairView"][];
+            repairsRemaining: number;
+            repairsUsed: number;
+            /** @enum {string} */
+            requestedBy: "user" | "orchestrator";
+            reviewGate?: components["schemas"]["PipelineReviewGateView"];
+            reviews: components["schemas"]["PipelineReviewEvidenceView"][];
+            /** Format: int64 */
+            revision: number;
+            sessionId: string;
+            snapshotCapturedAt: string;
+            snapshotSha256: string;
+            stages: components["schemas"]["PipelineStageView"][];
+            /** @enum {string} */
+            state: "running" | "paused" | "completed" | "cancelled";
+            /** Format: date-time */
+            updatedAt: string;
+            workflowId: string;
+        };
+        PipelineSelection: {
+            /** @enum {string} */
+            mode: "normal_worker" | "workflow";
+            workflowId?: string;
+        };
+        PipelineStage: {
+            description?: string;
+            id: string;
+            kind: string;
+            profile?: string;
+            repairTo?: string;
+        };
+        PipelineStageOverride: {
+            harness?: string;
+            model?: string;
+        };
+        PipelineStageReport: {
+            commands: components["schemas"]["PipelineReportCommand"][];
+            defects: components["schemas"]["PipelineReportDefect"][];
+            findings: components["schemas"]["PipelineReportFinding"][];
+            remainingIssues: string[];
+        };
+        PipelineStageView: {
+            allowedPaths?: string[];
+            harness?: string;
+            id: string;
+            kind: string;
+            model?: string;
+            profile?: string;
+            repairTo?: string;
+            settingsSource: string;
+            /** @enum {string} */
+            state: "pending" | "handoff" | "active" | "validating" | "accepted" | "failed" | "interrupted" | "paused";
+        };
+        PipelineStopView: {
+            confirmed: boolean;
+            detail?: string;
+            requested: boolean;
+        };
+        PipelineValidationCommand: {
+            command: string;
+            id: string;
+            required: boolean;
+            timeoutSeconds: number;
+        };
+        PipelineWorkflow: {
+            definitionSha256: string;
+            description: string;
+            id: string;
+            instructionsSha256?: string;
+            instructionsSource?: string;
+            repairBudget: number;
+            stages: components["schemas"]["PipelineStage"][];
+        };
+        PipelinerunsRecoveryView: {
+            /** Format: date-time */
+            at: string;
+            message: string;
+            /** @enum {string} */
+            outcome: "continued" | "retrying" | "paused";
+        };
+        PipelinesCatalogResponse: {
+            commandsTrusted: boolean;
+            default: components["schemas"]["PipelinesDefaultStatus"];
+            diagnostics: components["schemas"]["PipelineDiagnostic"][];
+            profiles: components["schemas"]["PipelineProfileEntry"][];
+            projectId: string;
+            workflows: components["schemas"]["PipelinesWorkflowView"][];
+        };
+        PipelinesDefaultStatus: {
+            executable: boolean;
+            message: string;
+            selection: null | components["schemas"]["PipelineSelection"];
+            /** @enum {string} */
+            state: "unset" | "normal_worker" | "workflow_available" | "workflow_unavailable" | "workflow_invalid" | "workflow_missing";
+        };
+        PipelinesSetDefaultInput: {
+            selection: null | components["schemas"]["PipelineSelection"];
+        };
+        PipelinesWorkflowView: {
+            diagnostics: components["schemas"]["PipelineDiagnostic"][];
+            executable: boolean;
+            file: string;
+            id: string;
+            unavailableReason?: string;
+            valid: boolean;
+            workflow?: components["schemas"]["PipelineWorkflow"];
+        };
         PostPRCommentRequest: {
             attachments?: components["schemas"]["PRCommentAttachment"][];
             body: string;
@@ -11975,11 +13673,14 @@ export interface components {
             attribution?: components["schemas"]["AttributionConfig"];
             autoInjectCI?: null | boolean;
             autoInjectReview?: null | boolean;
+            autoPark?: components["schemas"]["AutoParkConfig"];
             autoReview?: boolean;
             browserTemporary?: boolean;
             canonicalRepoURL?: string;
             containerReap?: components["schemas"]["ContainerReapConfig"];
             defaultBranch?: string;
+            defaultCrew?: components["schemas"]["CrewSelection"];
+            defaultPipeline?: components["schemas"]["PipelineSelection"];
             digest?: components["schemas"]["DomainDigestConfig"];
             doneReports?: string;
             env?: {
@@ -11993,15 +13694,20 @@ export interface components {
             postCreate?: string[];
             preRemove?: string[];
             retention?: components["schemas"]["DomainRetentionConfig"];
+            reviewerRouting?: components["schemas"]["ReviewerRoutingChoice"][];
             reviewerRules?: string;
             reviewerRulesFile?: string;
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
             routines?: components["schemas"]["OrchestratorRoutine"][];
             sessionPrefix?: string;
             silentWorkers?: string;
+            skipGlobalOrchestratorRules?: boolean;
+            skipGlobalWorkerRules?: boolean;
+            smartRouting?: components["schemas"]["SmartRoutingConfig"];
             symlinks?: string[];
             terminateOnPrMerge?: null | boolean;
             trackerIntake?: components["schemas"]["TrackerIntakeConfig"];
+            trustPipelineCommands?: boolean;
             worker?: components["schemas"]["RoleOverride"];
             workersRequestReview?: boolean;
         };
@@ -12025,6 +13731,10 @@ export interface components {
             total: number;
         };
         ProjectOrDegraded: components["schemas"]["Project"] | components["schemas"]["DegradedProject"];
+        ProjectOrchestratorRulesFilePreview: {
+            content: string;
+            path: string;
+        };
         ProjectReposResponse: {
             repos: components["schemas"]["WorkspaceRepo"][];
         };
@@ -12048,6 +13758,13 @@ export interface components {
             resolveError?: string;
             rootManaged?: boolean;
             sessionPrefix: string;
+        };
+        ProjectWorkerPlacement: {
+            /** @description The servers of the project's pool, when runsOn is "pool". */
+            pool?: string[];
+            projectId: string;
+            /** @description "local" for this computer, "pool" for the least-loaded server of pool, or a server name. */
+            runsOn: string;
         };
         PromoteQueuedTurnResponse: {
             activityId: string;
@@ -12185,6 +13902,46 @@ export interface components {
             /** @description https URL, or http to this computer, that receives one POST per new notification. */
             url: string;
         };
+        QueuedStart: {
+            callerSessionId?: string;
+            category?: string;
+            clientRequestHash?: string;
+            clientRequestId?: string;
+            /** Format: date-time */
+            createdAt: string;
+            displayName?: string;
+            /** Format: date-time */
+            expiresAt: string;
+            files?: boolean;
+            id: string;
+            issueId?: string;
+            kind: string;
+            lookFailures?: number;
+            /** Format: date-time */
+            nextCheckAt: string;
+            parentEnded?: boolean;
+            parentSessionId?: string;
+            projectId: string;
+            reason?: string;
+            /** Format: date-time */
+            resetsAt?: null | string;
+            sentTo?: components["schemas"]["DomainSentStart"];
+            server?: string;
+            serverNamed?: boolean;
+            sessionId?: string;
+            startTries?: number;
+            state: string;
+            trackerProvider?: string;
+            /** Format: date-time */
+            updatedAt: string;
+            uploads?: string[];
+        };
+        QueuedStartResponse: {
+            queuedStart: components["schemas"]["QueuedStart"];
+        };
+        QueuedStartsResponse: {
+            queuedStarts: components["schemas"]["QueuedStart"][];
+        };
         ReceiveTransferRequest: {
             projectId: string;
             transfer: components["schemas"]["SessionTransfer"];
@@ -12241,6 +13998,29 @@ export interface components {
             /** @description Expo push token, e.g. ExponentPushToken[...]. Optional: omitted when the phone has no push token yet. */
             token?: string;
         };
+        RelayMessage: {
+            clientMessageId?: string;
+            id: string;
+            orchestratorId?: string;
+            targetId: string;
+            text: string;
+            workerId: string;
+        };
+        RelayMessageResult: {
+            code?: string;
+            hostId?: string;
+            id: string;
+            kind?: number;
+            message?: string;
+            projectId?: string;
+        };
+        RelayMessagesRequest: {
+            result?: components["schemas"]["RelayMessageResult"];
+            workerIds?: string[];
+        };
+        RelayMessagesResponse: {
+            messages: components["schemas"]["RelayMessage"][];
+        };
         ReloadConversationMCPServersResponse: {
             servers: components["schemas"]["ConversationMCPServerPayload"][];
         };
@@ -12280,12 +14060,21 @@ export interface components {
         };
         RemoteHostUpdateResponse: {
             error?: string;
+            /** @description The update's last log lines, while it runs or after it failed. */
+            logTail?: string[];
             /** @enum {string} */
             method?: "service" | "app";
             /** @enum {string} */
             state: "idle" | "updating" | "failed";
             supported: boolean;
+            /** @description The release the last self-hosted update installs. */
+            target?: string;
             version: string;
+        };
+        RemoveHostProjectCloneResult: {
+            projectId: string;
+            removedFolder: boolean;
+            unregistered: boolean;
         };
         RemoveProjectResult: {
             projectId: string;
@@ -12557,6 +14346,7 @@ export interface components {
             launchingAt?: null | string;
             prUrl: string;
             reviewId: string;
+            routingDecision?: components["schemas"]["RoutePreviewResult"];
             sessionId: string;
             /** Format: date-time */
             startedAt?: null | string;
@@ -12577,6 +14367,12 @@ export interface components {
             review: components["schemas"]["ReviewRun"];
             reviewerHandleId: string;
             reviews: components["schemas"]["ReviewRun"][];
+        };
+        ReviewerRoutingChoice: {
+            effort?: string;
+            /** @enum {string} */
+            harness: "codex" | "claude-code";
+            model: string;
         };
         RoleOverride: {
             agent?: string;
@@ -12608,6 +14404,44 @@ export interface components {
             ok: boolean;
             sessionId: string;
         };
+        RouteCandidateUsage: {
+            accountId?: string;
+            accountName?: string;
+            harness: string;
+            liveWorkers: number;
+            model: string;
+            /** Format: double */
+            planSize?: number;
+            remainingPercent?: null | number;
+            reserve?: boolean;
+            /** Format: date-time */
+            resetsAt?: null | string;
+            /** Format: double */
+            weight: number;
+            window?: string;
+        };
+        RoutePreviewCandidate: {
+            accountId?: string;
+            accountName?: string;
+            harness: string;
+            model: string;
+        };
+        RoutePreviewResult: {
+            applied?: boolean;
+            candidate?: components["schemas"]["RoutePreviewCandidate"];
+            candidates?: components["schemas"]["RouteCandidateUsage"][];
+            category?: string;
+            /** @enum {string} */
+            categoryReason?: "category_selected" | "general_default" | "unknown_suggestion" | "unconfigured_fast" | "unknown_explicit_category";
+            detail: string;
+            /** Format: date-time */
+            earliestResetAt?: null | string;
+            effectiveEffort?: string;
+            pins?: string[];
+            /** @enum {string} */
+            reason: "manual_override" | "unknown_explicit_category" | "project_defaults" | "no_eligible_choice" | "approved_choice" | "subscription_headroom" | "balanced_choice";
+            roomInCategories?: string[];
+        };
         RoutineResponse: {
             /**
              * @deprecated
@@ -12635,6 +14469,120 @@ export interface components {
             runAs: "worker" | "orchestrator";
             schedule: string;
             scheduleText: string;
+        };
+        RoutingCategory: {
+            builtIn: boolean;
+            choices: components["schemas"]["RoutingChoice"][];
+            description: string;
+            id: string;
+            /** @enum {string} */
+            selection?: "balanced" | "ordered";
+        };
+        RoutingChoice: {
+            effort?: string;
+            harness: string;
+            higherEffort?: string;
+            model: string;
+        };
+        RoutingLogCandidate: {
+            accountId?: string;
+            accountName?: string;
+            effort?: string;
+            /** Format: date-time */
+            fetchedAt?: null | string;
+            /** @enum {string} */
+            freshness: "fresh" | "stale" | "unknown";
+            harness: string;
+            liveWorkers?: null | number;
+            model: string;
+            skipped?: string;
+            weight?: null | number;
+            windows?: components["schemas"]["RoutingLogWindow"][];
+        };
+        RoutingLogChoice: {
+            accountId?: string;
+            accountName?: string;
+            effort?: string;
+            harness: string;
+            model: string;
+        };
+        RoutingLogRecord: {
+            /** Format: date-time */
+            at: string;
+            candidates?: components["schemas"]["RoutingLogCandidate"][];
+            category?: string;
+            /** @enum {string} */
+            categorySource?: "explicit" | "classified" | "default";
+            chosen?: components["schemas"]["RoutingLogChoice"];
+            detail: string;
+            /** Format: int64 */
+            id: number;
+            issueId?: string;
+            launch?: components["schemas"]["RoutingLogChoice"];
+            /** @enum {string} */
+            mode: "off" | "preview" | "on";
+            orchestratorSessionId?: string;
+            pins?: string[];
+            projectId: string;
+            prompt?: null | string;
+            reason: string;
+            reviewRunId?: string;
+            /** @enum {string} */
+            selection?: "balanced" | "ordered";
+            sessionId?: string;
+            /** @enum {string} */
+            source: "cli" | "orchestrator" | "ui" | "reviewer";
+            taskName?: string;
+            workerHost?: string;
+        };
+        RoutingLogWindow: {
+            durationMinutes?: number;
+            /** @enum {string} */
+            freshness: "fresh" | "stale" | "unknown";
+            id: string;
+            label: string;
+            /** Format: date-time */
+            resetsAt?: null | string;
+            scope?: string;
+            usedPercent?: null | number;
+        };
+        RoutingPolicyEditRequest: {
+            /**
+             * @description add a project category, update a category's description or choices, or remove a project category.
+             * @enum {string}
+             */
+            action: "add" | "update" | "remove";
+            /** @description Category ID. */
+            category: string;
+            /** @description Replacement ordered choices. Empty clears a built-in's choices. */
+            choices?: null | components["schemas"]["RoutingChoice"][];
+            /** @description New guidance for when to use the category. Empty restores a built-in default. */
+            description?: null | string;
+            /** @description Validate and return the change without writing it. */
+            dryRun?: boolean;
+            /** @description Revision from the policy read; a changed file refuses the edit. */
+            expectedRevision: string;
+            /**
+             * @description How to select an approved choice. Balanced is the default.
+             * @enum {null|string}
+             */
+            selection?: "balanced" | "ordered" | null;
+        };
+        RoutingPolicyEditResult: {
+            applied: boolean;
+            changes: string[];
+            diff: string;
+            path: string;
+            previousRevision: string;
+            revision: string;
+            /** @description Set when the policy was replaced but could not be confirmed as flushed to disk. */
+            warning?: string;
+        };
+        RoutingPolicyState: {
+            categories: components["schemas"]["RoutingCategory"][];
+            exists: boolean;
+            path: string;
+            revision: string;
         };
         SaveMediaArtifactRequest: {
             /** @description Name for the file. Characters a file system refuses are replaced. */
@@ -12677,6 +14625,7 @@ export interface components {
         };
         SendSessionMessageRequest: {
             attachment?: components["schemas"]["AttachmentInput"];
+            clientMessageId?: string;
             message: string;
             senderName?: string;
             senderSessionId?: string;
@@ -12685,7 +14634,11 @@ export interface components {
         SendSessionMessageResponse: {
             message: string;
             ok: boolean;
+            /** @description The terminal confirmed the message is on its native follow-up queue. */
+            queued?: boolean;
             sessionId: string;
+            /** @description The message was written to the terminal but submission was not yet confirmed. Do not resend automatically. */
+            submissionPending?: boolean;
             /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
             url?: string;
         };
@@ -12709,7 +14662,7 @@ export interface components {
             createdAt: string;
             displayName?: string;
             /** @enum {string} */
-            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Mergeable" | "Approved" | "Merged" | "Closed without merge" | "Terminated";
+            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "Parked" | "Wake failed" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Mergeable" | "Approved" | "Merged" | "Closed without merge" | "Terminated";
             harness?: string;
             /** Format: date-time */
             hibernatedAt?: null | string;
@@ -12731,6 +14684,7 @@ export interface components {
             outputType: "none" | "pr" | "artifact" | "pr_artifact";
             ownerName?: string;
             parentSessionId?: string;
+            parked?: components["schemas"]["SessionParking"];
             /** Format: date-time */
             pinnedAt?: null | string;
             projectId?: string;
@@ -12747,7 +14701,7 @@ export interface components {
             scmStatus?: "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged";
             staleBinary?: components["schemas"]["SessionStaleBinary"];
             /** @enum {string} */
-            status: "working" | "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged" | "needs_input" | "exited" | "idle" | "terminated" | "no_signal";
+            status: "working" | "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged" | "needs_input" | "exited" | "parked" | "idle" | "terminated" | "no_signal";
             /** @enum {string} */
             statusReadiness: "checking" | "ready" | "unavailable";
             terminalHandleId?: string;
@@ -12755,6 +14709,7 @@ export interface components {
             terminateOnPrMerge: boolean;
             /** Format: date-time */
             updatedAt: string;
+            usageLimit?: components["schemas"]["SessionUsageLimit"];
             /** @enum {string} */
             workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
             workspaceCleanupReportOnly?: boolean;
@@ -12907,6 +14862,29 @@ export interface components {
             /** @enum {string} */
             targetMode: "chat" | "tui";
             transition?: components["schemas"]["SessionInterfaceTransition"];
+        };
+        SessionManagerPromptSample: {
+            defaultBranch: string;
+            orchestratorSessionId: string;
+            path: string;
+            projectId: string;
+            projectName: string;
+            repo: string;
+        };
+        SessionManagerPromptSection: {
+            /** @enum {string} */
+            layer: "builtin" | "global" | "project" | "file" | "runtime";
+            text: string;
+            title?: string;
+        };
+        SessionManagerPromptSession: {
+            builtinOutOfDate?: boolean;
+            /** @enum {string} */
+            freshness: "current" | "stale" | "unknown";
+            projectId: string;
+            /** @enum {string} */
+            role: "orchestrator" | "worker";
+            sessionId: string;
         };
         SessionMemoryProcessResponse: {
             command: string;
@@ -13126,6 +15104,18 @@ export interface components {
             reviewUrl?: string;
             reviewerId: string;
         };
+        SessionParking: {
+            note?: string;
+            /** Format: date-time */
+            parkedAt: string;
+            /** @enum {string} */
+            reason: "manual" | "idle" | "done" | "pressure";
+            /** Format: date-time */
+            wakeAt?: null | string;
+            wakeError?: string;
+            /** Format: date-time */
+            wakeFailedAt?: null | string;
+        };
         SessionPreviewResponse: {
             entry?: string;
             previewUrl?: string;
@@ -13277,10 +15267,35 @@ export interface components {
             /** @description A move that was prepared but not finished. Resume is refused until it is finished or cancelled. */
             pending?: components["schemas"]["SessionMovedTo"];
         };
+        SessionUsageLimit: {
+            automatic: boolean;
+            /**
+             * @description pending: checking the account; moving: moving to another account with room; waiting: waiting for the reset; stopped: AO will not continue it automatically.
+             * @enum {string}
+             */
+            phase: "pending" | "moving" | "waiting" | "stopped";
+            /** Format: date-time */
+            resetsAt?: null | string;
+            /** Format: date-time */
+            resumeAt?: null | string;
+            stopReason?: string;
+        };
         SessionWait: {
             /** @enum {string} */
             reason: "working" | "command" | "approval" | "starting" | "reviewer" | "resume";
             sessionId: string;
+        };
+        SessionWorkerHost: {
+            capacity?: components["schemas"]["WorkerHostCapacity"];
+            /** @description Name this computer saved the worker host under. */
+            name: string;
+            /** @description How this server was picked, for a worker placed from a pool of servers. */
+            poolChoice?: components["schemas"]["ControllersWorkerPoolChoiceView"];
+            /**
+             * @description The host's last known state. While it is unreachable the session's status is its last known one.
+             * @enum {string}
+             */
+            state: "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
         };
         SetActivityRequest: {
             /** @description Native agent session identifier used to resume its transcript. */
@@ -13340,6 +15355,8 @@ export interface components {
             turnUserRequest?: string;
             /** @description Provider transcript metadata used by the local usage pipeline. */
             usage?: components["schemas"]["UsageHookMetadata"];
+            /** @description On a stop-failure, the agent's own message when the turn ended on its account's usage limit. */
+            usageLimitMessage?: string;
         };
         SetActivityResponse: {
             ok: boolean;
@@ -13396,13 +15413,22 @@ export interface components {
             prWatchLimit?: null | number;
             setUp?: null | boolean;
         };
+        SetPipelineCommandTrustRequest: {
+            /** @enum {string} */
+            requestedBy: "user" | "orchestrator";
+            trusted: boolean;
+        };
         SetProjectConfigInput: {
             baseRevision?: string;
             config: components["schemas"]["ProjectConfig"];
         };
         SetProjectInstructionsInput: {
             agentRules?: null | string;
+            agentRulesFile?: null | string;
             orchestratorRules?: null | string;
+            orchestratorRulesFile?: null | string;
+            skipGlobalOrchestratorRules?: null | boolean;
+            skipGlobalWorkerRules?: null | boolean;
         };
         SetProjectPermissionsInput: {
             /** @enum {string} */
@@ -13497,11 +15523,23 @@ export interface components {
         SetUseTailscaleRequest: {
             enabled: null | boolean;
         };
+        SetWorkerPlacementRequest: {
+            /** @description With runsOn "pool": the servers each new worker is placed on, the least-loaded first. */
+            pool?: string[];
+            /** @description "local" for this computer, a server name, "pool" with pool, or for a project "default" to follow the global choice. */
+            runsOn: string;
+        };
         SettingsResponse: {
             /** @description A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts). */
             accountHandoff: boolean;
             /** @description A worker session is archived once all its pull requests merge. Off keeps sessions open after merge. Applies to open and future worker sessions. */
             archiveOnMerge: boolean;
+            /** @description Workers idle for autoParkIdleMinutes, or finished for two minutes after reporting done, are parked: their agent stops and resumes on its conversation when a message, a PR nudge or Wake arrives. Orchestrators and pinned workers are never parked. On by default. */
+            autoPark: boolean;
+            /** @description Minutes a worker stays idle before it is parked automatically. 15 by default. */
+            autoParkIdleMinutes: number;
+            /** @description While the machine's memory pressure is critical, idle workers are parked one at a time, longest-idle first, until pressure is back to normal; a spawn under critical pressure parks them first. It ignores the idle period but skips every worker automatic parking skips. It runs only while autoPark is on as well. On by default. */
+            autoParkPressure: boolean;
             /** @description Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab. */
             canvas: boolean;
             chatHarnesses: string[];
@@ -13520,6 +15558,8 @@ export interface components {
             computerUse: boolean;
             /** @enum {string} */
             defaultSessionMode: "chat" | "tui";
+            globalOrchestratorRules: string;
+            globalWorkerRules: string;
             harnessDefaults?: {
                 [key: string]: components["schemas"]["HarnessDefault"];
             };
@@ -13539,6 +15579,8 @@ export interface components {
             skillSharing: boolean;
             /** @description The agent, model and effort a session without a project starts with when the spawn names none (Settings, Agents). An empty agent leaves the client's last-used agent in place. */
             standaloneDefault: components["schemas"]["StandaloneDefault"];
+            /** @description A next message is suggested after a turn settles. Off by default; while off no suggestion model call runs and Claude Code writes none. */
+            suggestNextMessage: boolean;
             trackerIntakeEnabled: boolean;
             /** @description After a harness update, idle open sessions restart on the new release instead of running the old one until they happen to restart. */
             versionRefresh: boolean;
@@ -13775,6 +15817,10 @@ export interface components {
             state: string;
             text: string;
         };
+        SmartRoutingConfig: {
+            /** @enum {string} */
+            mode: "off" | "preview" | "on";
+        };
         SpawnOrchestratorRequest: {
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
@@ -13786,8 +15832,31 @@ export interface components {
         SpawnOrchestratorResponse: {
             orchestrator: components["schemas"]["OrchestratorResponse"];
         };
+        SpawnPlacement: {
+            /** @description The servers the session is placed among, least-loaded first. */
+            pool?: string[];
+            /** @description How the server was picked from the pool, once it was. */
+            poolChoice?: components["schemas"]["ControllersWorkerPoolChoiceView"];
+            /**
+             * @description The input that decided: an explicit override, no server registered, a session kind or requested output that stays on this computer, a pipeline, attachments, an agent account on this computer, a project with no git origin or a multi-repo workspace, the project's choice, or the global choice.
+             * @enum {string}
+             */
+            reason: "override" | "no_hosts" | "session_kind" | "standalone" | "requested_output" | "pipeline" | "attachments" | "account" | "no_origin" | "workspace" | "project" | "global";
+            /** @description "local" for this computer, the server's name, or "pool" before a server of pool is picked. */
+            runsOn: string;
+            /** @description The server the session runs on; absent on this computer and before a pool server is picked. */
+            workerHost?: string;
+        };
+        SpawnPressure: {
+            /** @description Workers parked with reason pressure before the spawn, longest-idle first. */
+            parked: string[];
+            /** @description Set when memory pressure was critical and no worker could be parked. The session was spawned anyway. */
+            warning?: string;
+        };
         SpawnSessionRequest: {
             accountId?: string;
+            /** @description Start even when the account has no usage left in a window that applies to the model. Without it such a start is refused with 409 AGENT_ACCOUNT_USAGE_EXHAUSTED before anything starts. */
+            allowExhaustedAccount?: boolean;
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             async?: boolean;
@@ -13797,10 +15866,15 @@ export interface components {
             awaitResult?: boolean;
             baseBranch?: string;
             branch?: string;
+            category?: string;
             clientRequestId?: string;
+            /** @description Project default carried by the CLI to preserve server placement behavior. Not a local harness pin. */
+            defaultHarness?: string;
             displayName?: string;
             displayNameExplicit?: boolean;
             effort?: string;
+            /** @enum {string} */
+            effortHint?: "normal" | "higher";
             fastMode?: boolean;
             /** @enum {string} */
             harness?: "claude-code" | "codex" | "aider" | "opencode" | "opencode-v2" | "grok" | "droid" | "amp" | "agy" | "crush" | "cursor" | "qwen" | "gemini" | "copilot" | "goose" | "auggie" | "continue" | "devin" | "cline" | "kimi" | "muse" | "kiro" | "kilocode" | "vibe" | "pi" | "kimchi" | "omp" | "fx" | "prime-agent" | "autohand" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "mastra-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "open-interpreter" | "tau" | "perplexity";
@@ -13813,16 +15887,24 @@ export interface components {
             mode?: "chat" | "tui";
             model?: string;
             parentSessionId?: string;
+            pipeline?: components["schemas"]["PipelineSelection"];
             projectId?: string;
             prompt?: string;
+            queueUntilReset?: boolean;
             /** @enum {string} */
             requestedOutput?: "artifact";
             senderSessionId?: string;
+            suggestedCategory?: string;
             terminateOnPrMerge?: null | boolean;
             /** @enum {string} */
             trackerProvider?: "github" | "gitlab";
+            workerHost?: string;
         };
         SpawnSessionResponse: {
+            account?: components["schemas"]["WorkerhostSpawnAccount"];
+            pipeline?: components["schemas"]["PipelineIntentView"];
+            placement?: components["schemas"]["SpawnPlacement"];
+            pressure?: components["schemas"]["SpawnPressure"];
             promptBytes: number;
             session: components["schemas"]["ControllersSessionView"];
             systemPromptBytes: number;
@@ -13909,6 +15991,14 @@ export interface components {
             /** @description Names the move; empty picks one. Moving again to the same computer finishes an unfinished move. */
             transferId?: string;
         };
+        StartPipelineRequest: {
+            overrides?: {
+                [key: string]: components["schemas"]["PipelineStageOverride"];
+            };
+            /** @enum {string} */
+            requestedBy: "user" | "orchestrator";
+            workflowId: string;
+        };
         StartPreviewServerRequest: {
             /** @description Named preview configuration. Optional when exactly one configuration exists. */
             configuration?: string;
@@ -13966,6 +16056,24 @@ export interface components {
         SubmitAgentUILoginCodeRequest: {
             code: string;
         };
+        SubmitPipelineResultRequest: {
+            attemptId: string;
+            controllerGeneration: string;
+            expectedInputCommit: string;
+            idempotencyKey: string;
+            /** @enum {string} */
+            outcome: "succeeded" | "failed" | "production_defect";
+            outputCommit?: string;
+            report?: components["schemas"]["PipelineStageReport"];
+            runId: string;
+            summary?: string;
+        };
+        SubmitPipelineResultResponse: {
+            accepted: boolean;
+            attempt: components["schemas"]["PipelineAttemptView"];
+            replayed: boolean;
+            run: components["schemas"]["PipelineRunView"];
+        };
         SubmitReviewInput: {
             /** @description Review body recorded by AO. Required for changes_requested. */
             body?: string;
@@ -14012,12 +16120,15 @@ export interface components {
             cpuPercent: number;
             /** Format: double */
             load1: number;
+            /** @enum {string} */
+            pressureLevel: "normal" | "warn" | "critical";
             /** Format: double */
             pressureRaw: number;
             /** @enum {string} */
             pressureSource: "psi" | "available_pct" | "memorystatus";
             /** Format: double */
             swapBytesPerSec: number;
+            swapMeasured: boolean;
             swapTotalBytes: number;
             swapUsedBytes: number;
             totalBytes: number;
@@ -14167,6 +16278,13 @@ export interface components {
             /** @description Artifact-directory-relative file path, as listed in the session's artifactFiles. */
             path: string;
         };
+        UpdateAutoParkRequest: {
+            enabled?: null | boolean;
+            /** @description Minutes a worker stays idle before it is parked. Required with enabled. */
+            idleMinutes?: null | number;
+            /** @description Park idle workers while memory pressure is critical. Omit to keep the current value. */
+            pressure?: null | boolean;
+        };
         UpdateAutomationRequest: {
             continueSession?: null | boolean;
             cron?: null | string;
@@ -14262,8 +16380,27 @@ export interface components {
             effort?: string;
             model?: string;
         };
+        UpdateSuggestNextMessageRequest: {
+            enabled: null | boolean;
+        };
         UpdateVersionRefreshRequest: {
             enabled: null | boolean;
+        };
+        UpdateWorkerHostRequest: {
+            autoLimit?: components["schemas"]["WorkerHostAutoLimitChange"];
+            /**
+             * @description Keep this server on this computer's release: on, off, or default to follow the global setting.
+             * @enum {null|string}
+             */
+            autoUpdate?: "default" | "on" | "off" | null;
+            idleNoticeMinutes?: null | number;
+            /** @enum {string} */
+            limitMode?: "fixed" | "auto";
+            retentionDays?: null | number;
+            workerLimit?: null | number;
+        };
+        UpdateWorkerHostSettingsRequest: {
+            autoUpdate?: null | boolean;
         };
         UpdateWorkspaceFileRequest: {
             content: string;
@@ -14432,8 +16569,20 @@ export interface components {
         };
         VerifyAgentAccountLoginResponse: {
             account?: components["schemas"]["AgentAccountResponse"];
+            /** @description Email of the refused sign-in when the status is mismatch. */
+            attemptedEmail?: string;
+            /**
+             * @description Why a sign-in again was refused: another email, or the same email in another workspace.
+             * @enum {string}
+             */
+            mismatchReason?: "email" | "workspace";
             /** @enum {string} */
             status: "waiting" | "complete" | "duplicate" | "mismatch" | "not_subscription";
+        };
+        WakeSessionResponse: {
+            ok: boolean;
+            session: components["schemas"]["ControllersSessionView"];
+            sessionId: string;
         };
         WebhookResponse: {
             /** @description Whether a key is saved. */
@@ -14482,6 +16631,210 @@ export interface components {
         };
         WirelessPairingResponse: {
             pairing: components["schemas"]["WirelessPairing"];
+        };
+        WorkerHostAccountAdd: {
+            account?: components["schemas"]["WorkerHostCodexAccount"];
+            deviceCode?: string;
+            /** Format: date-time */
+            expiresAt: string;
+            id: string;
+            loginUrl?: string;
+            signedInAgain?: boolean;
+            /** @enum {string} */
+            status: "running" | "succeeded" | "cancelled";
+        };
+        WorkerHostAgentSignIn: {
+            agentId: string;
+            /** @description The one-time code to enter on that page. */
+            deviceCode?: string;
+            /** Format: date-time */
+            expiresAt: string;
+            host: string;
+            id: string;
+            /** @description Open this page in a browser on this computer to approve the sign-in. */
+            loginUrl?: string;
+            /** @description The server as re-checked once the sign-in succeeded. */
+            server?: components["schemas"]["WorkerHostView"];
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed" | "cancelled" | "timed_out";
+        };
+        WorkerHostAutoLimit: {
+            /** Format: double */
+            footprintGB: number;
+            /** Format: double */
+            loadPerCore: number;
+            maxWorkers: number;
+            /** Format: double */
+            memoryTarget: number;
+            /** Format: double */
+            minFreeGB: number;
+        };
+        WorkerHostAutoLimitChange: {
+            /** @description Zero uses the learned estimate or its default. */
+            footprintGB?: null | number;
+            /** @description Zero disables the CPU gate. */
+            loadPerCore?: null | number;
+            /** @description Zero disables the hard cap. */
+            maxWorkers?: null | number;
+            memoryTarget?: null | number;
+            minFreeGB?: null | number;
+        };
+        WorkerHostAutoUpdate: {
+            /** @description Updates to this release that failed in a row. */
+            failures?: number;
+            /** @description Why, in words for the user. */
+            message?: string;
+            /** Format: date-time */
+            nextAttemptAt?: null | string;
+            /**
+             * @description current: the host runs this computer's release. waiting: an update is due but would interrupt a session mid-turn, would stop sessions on restart, or the host is not answering. retrying: the last update failed and is tried again at nextAttemptAt. newer: the host runs a newer release and is never downgraded; update this computer. blocked: nothing is tried until this computer's release changes: it is a development build, its release is not published with a server package, or the host cannot be updated to it from here.
+             * @enum {string}
+             */
+            state: "current" | "waiting" | "retrying" | "newer" | "blocked";
+        };
+        WorkerHostCapacity: {
+            /** @description Observed auto worker limit: live workers plus estimated room for new workers, before transient reservations. Absent without a usable auto capacity reading. */
+            admittedLimit?: null | number;
+            /** Format: double */
+            footprintGB?: number;
+            /** @enum {string} */
+            pressureReason?: "memory" | "floor" | "load";
+            resources: components["schemas"]["WorkerHostResources"];
+        };
+        WorkerHostCapacityReading: {
+            resources: components["schemas"]["WorkerHostResources"];
+            workerRss?: {
+                [key: string]: number;
+            };
+        };
+        WorkerHostCodexAccount: {
+            default: boolean;
+            device: boolean;
+            email: string;
+            id: string;
+            /** @enum {string} */
+            kind?: "subscription" | "setup_token" | "api_key" | "metered";
+            limits?: components["schemas"]["AgentAccountLimits"];
+            loggedIn?: boolean;
+            name: string;
+            orgName?: string;
+            plan?: string;
+            signedIn: boolean;
+        };
+        WorkerHostProjectReset: {
+            /** @description This computer's ended workers of the project there, now gone: they can no longer be restored. */
+            endedWorkers?: string[];
+            host: string;
+            /** @description The server's project id, <host>-<projectId>. */
+            hostProjectId: string;
+            projectId: string;
+            /** @description The server deleted its clone folder. */
+            removedFolder: boolean;
+            /** @description The server had the project registered and removed it. */
+            unregistered: boolean;
+        };
+        WorkerHostResources: {
+            availableBytes: number;
+            cpuCount: number;
+            /**
+             * Format: double
+             * @description Five-minute load average, or -1 when unavailable.
+             */
+            load5: number;
+            totalBytes: number;
+        };
+        WorkerHostResponse: {
+            host: components["schemas"]["WorkerHostView"];
+        };
+        WorkerHostSettingsView: {
+            /** @description Keep every server whose own choice is default on this computer's release. Off until switched on. */
+            autoUpdate: boolean;
+        };
+        WorkerHostView: {
+            /**
+             * @description Whether the host's workers follow this computer's usage-limit account handoff setting: follows (it has the current one), pending (sent again at the next check), needs_update (its release follows only its own setting). Absent before the first check.
+             * @enum {string}
+             */
+            accountHandoff?: "follows" | "pending" | "needs_update";
+            /** Format: date-time */
+            addedAt: string;
+            autoLimit?: components["schemas"]["WorkerHostAutoLimit"];
+            /**
+             * @description The host's own choice to be kept on this computer's release: default follows GET /api/v1/worker-host-settings autoUpdate.
+             * @enum {string}
+             */
+            autoUpdate: "default" | "on" | "off";
+            /** @description Where keeping the host on this computer's release stands, since this daemon started; absent while it is not kept updated or nothing was checked yet. */
+            autoUpdateStatus?: components["schemas"]["WorkerHostAutoUpdate"];
+            capacity?: components["schemas"]["WorkerHostCapacity"];
+            /**
+             * Format: date-time
+             * @description When the state was last checked.
+             */
+            checkedAt?: null | string;
+            /** @description Identity the host proved at pairing; every call is pinned to it. */
+            hostId: string;
+            /** @description Minutes a worker with no PR may stay idle before the orchestrator is told. */
+            idleNoticeMinutes: number;
+            /**
+             * Format: date-time
+             * @description When the host's last successful update from this computer finished.
+             */
+            lastUpdatedAt?: null | string;
+            /** @description The release that update installed. */
+            lastUpdatedTo?: string;
+            /** @enum {string} */
+            limitMode?: "fixed" | "auto";
+            /** @description Live worker sessions on the host, whoever started them, counted as the worker limit counts them: from the newest listing, refreshed after each spawn, restore and stop from this computer and at each health check. */
+            liveWorkers: number;
+            name: string;
+            /** @description This computer's projects linked to a copy on the host; POST /api/v1/worker-hosts/{name}/projects/{projectId}/reset removes a copy, and the project's next spawn there clones it again. */
+            projects?: string[];
+            /** @description Worker-host protocol the host last announced; 0 for a release from before protocol versions. */
+            protocolVersion: number;
+            /** @description Days a destroyed worker's conversation and branch are kept on the host. */
+            retentionDays: number;
+            /** @description The sign-ins the last check observed on the host: GitHub, then each coding agent installed there. Absent until a check reached them since this daemon started, or when the host could not be checked. */
+            signIns?: components["schemas"]["ControllersWorkerHostSignIn"][];
+            /**
+             * @description Last observed state. needs_sign_in means GitHub or a coding agent is not signed in on the host; signIns says which. needs_update means the host speaks a worker-host protocol this computer does not support: it takes no new workers until updated.
+             * @enum {string}
+             */
+            state: "unknown" | "connected" | "unreachable" | "needs_sign_in" | "needs_update";
+            /** @description Why the host is not connected, in words for the user. */
+            stateReason?: string;
+            supportsAutoLimit?: boolean;
+            /** @description The last update this computer started on the host since this daemon started. */
+            update?: components["schemas"]["ControllersWorkerHostUpdateView"];
+            /** @description This computer can update the host to its own release (POST /api/v1/worker-hosts/{name}/update): the host runs an older release or an older worker-host protocol. */
+            updateAvailable: boolean;
+            /** @description Only when state is needs_update and the host is on an older protocol than this computer: the command to run on the host to install this computer's release. A host on a newer protocol gets none; update this computer instead. */
+            updateCommand?: string;
+            /** @description LAN address the host's authenticated listener answers on. */
+            url: string;
+            /** @description The release the host last reported; absent until it is checked, or for an unversioned build. */
+            version?: string;
+            /** @description Most live workers the host may run. This computer's setting for the host, its only source: changed only by pairing with a limit or a settings change; the host keeps none. */
+            workerLimit: number;
+        };
+        WorkerPlacementView: {
+            /** @description "local" for this computer, "pool" for the least-loaded server of defaultPool, or a server name. Projects without a choice of their own use it. */
+            default: string;
+            /** @description The servers of the global pool, when default is "pool". */
+            defaultPool?: string[];
+            projects: components["schemas"]["ProjectWorkerPlacement"][];
+        };
+        WorkerhostSpawnAccount: {
+            accountId?: string;
+            accountName?: string;
+            liveWorkers: number;
+            remainingPercent?: null | number;
+            /** Format: date-time */
+            resetsAt?: null | string;
+            server: string;
+            /** @enum {string} */
+            source: "requested" | "most_usage" | "server_default" | "unchecked";
+            window?: string;
         };
         WorkspaceBranchResponse: {
             checkedOut: boolean;
@@ -17766,8 +20119,35 @@ export interface operations {
                     "application/json": components["schemas"]["SessionAgentAccountsResponse"];
                 };
             };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17831,6 +20211,15 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25173,6 +27562,59 @@ export interface operations {
             };
         };
     };
+    previewAgentRulesFile: {
+        parameters: {
+            query?: {
+                /** @description Repo-relative candidate path to read. Omit to read the project's saved agentRulesFile. */
+                path?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectOrchestratorRulesFilePreview"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     setProjectConfig: {
         parameters: {
             query?: never;
@@ -25218,6 +27660,206 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getProjectCrew: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrewsCatalogResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getProjectDefaultCrew: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrewsDefaultStatus"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setProjectDefaultCrew: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CrewsSetDefaultInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrewsDefaultStatus"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getEffectivePrompt: {
+        parameters: {
+            query?: {
+                /** @description Which role's prompt to assemble. */
+                role?: "orchestrator" | "worker";
+                /** @description Interface to assemble for. Omit to use the default a new session would get. */
+                mode?: "chat" | "tui";
+            };
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersEffectivePromptResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25439,6 +28081,59 @@ export interface operations {
             };
         };
     };
+    previewOrchestratorRulesFile: {
+        parameters: {
+            query?: {
+                /** @description Repo-relative candidate path to read. Omit to read the project's saved orchestratorRulesFile. */
+                path?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectOrchestratorRulesFilePreview"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     ensureChatOrchestrator: {
         parameters: {
             query?: never;
@@ -25571,6 +28266,205 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getProjectPipelines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelinesCatalogResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setProjectPipelineCommandTrust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetPipelineCommandTrustRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineCommandTrust"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getProjectDefaultPipeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelinesDefaultStatus"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setProjectDefaultPipeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PipelinesSetDefaultInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelinesDefaultStatus"];
                 };
             };
             /** @description Bad Request */
@@ -25956,6 +28850,309 @@ export interface operations {
             };
         };
     };
+    getProjectRoutingPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingPolicyState"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    editProjectRoutingPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoutingPolicyEditRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingPolicyEditResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listProjectRoutingLog: {
+        parameters: {
+            query?: {
+                /** @description Newest records to return; defaults to 100. */
+                limit?: number;
+                /** @description Include full task prompts in the export. */
+                includePrompt?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersRoutingLogResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getProjectRoutingLog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Routing decision identifier. */
+                decisionId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingLogRecord"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    previewProjectRoute: {
+        parameters: {
+            query?: {
+                /** @description Explicit category ID; takes precedence over the suggestion. */
+                category?: string;
+                /** @description Category ID suggested by the caller; an unknown suggestion falls back to General. */
+                suggestedCategory?: string;
+                /** @description Use the approved higher effort when requested and configured; otherwise use the normal effort. */
+                effortHint?: "normal" | "higher";
+                /** @description Manual harness pin; bypasses routing. */
+                harness?: string;
+                /** @description Manual model pin; bypasses routing. */
+                model?: string;
+                /** @description Manual effort pin; bypasses routing. */
+                effort?: string;
+                /** @description Manual account ID pin; bypasses routing. */
+                accountId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutePreviewResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     prepareTask: {
         parameters: {
             query?: never;
@@ -26292,6 +29489,87 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getBuiltinPrompts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersBuiltinPromptsResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listPromptSessions: {
+        parameters: {
+            query?: {
+                /** @description Which role's sessions to list. */
+                role?: "orchestrator" | "worker";
+                /** @description Limit to one project. Omit to list every project's sessions. */
+                projectId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersPromptSessionsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -27116,6 +30394,190 @@ export interface operations {
             };
         };
     };
+    listQueuedStarts: {
+        parameters: {
+            query?: {
+                /** @description Project id filter. */
+                projectId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueuedStartsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    dismissQueuedStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Queued start identifier. */
+                queuedStartId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelQueuedStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Queued start identifier. */
+                queuedStartId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueuedStartResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listRemoteComputerUseAgentTools: {
         parameters: {
             query?: {
@@ -27300,6 +30762,57 @@ export interface operations {
             };
         };
     };
+    setRemoteHostAccountHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersSetAccountHandoffRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersSetAccountHandoffResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     issueRemoteHostAccountToken: {
         parameters: {
             query?: never;
@@ -27320,6 +30833,148 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getRemoteHostCapacity: {
+        parameters: {
+            query?: {
+                /** @description Include measured RSS for live worker process trees. */
+                workerRss?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostCapacityReading"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    parkRemoteHostForCapacity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerHostAutoLimit"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostCapacityParkResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    lookupRemoteHostClientRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The clientRequestId the session request carried. */
+                clientRequestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersClientRequestLookupResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -27389,6 +31044,65 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    removeRemoteHostProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The host project's id, <server>-<project>. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoveHostProjectCloneResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -27877,6 +31591,64 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    relayWorkerMessages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelayMessagesRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayMessagesResponse"];
+                };
+            };
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -28772,6 +32544,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpawnSessionResponse"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueuedStartResponse"];
                 };
             };
             /** @description Bad Request */
@@ -34171,6 +37952,263 @@ export interface operations {
             };
         };
     };
+    getSessionCrewBaton: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrewBatonStatus"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    moveSessionCrewBaton: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveCrewBatonInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrewBatonStatus"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listSessionCrewRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrewRoleList"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    addSessionCrewRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddCrewRoleInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrewRoleSession"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    removeSessionCrewRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                role: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getSessionDevice: {
         parameters: {
             query?: {
@@ -35367,6 +39405,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
         };
     };
     startSessionInterfaceTransition: {
@@ -35552,6 +39599,191 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getIssueChain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueChainStatus"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    controlIssueChain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueChainControlRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueChainStatus"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startIssueChain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueChainStartRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueChainStatus"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -37096,6 +41328,78 @@ export interface operations {
             };
         };
     };
+    parkSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ParkSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParkSessionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     pinSession: {
         parameters: {
             query?: never;
@@ -37119,6 +41423,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -37176,6 +41489,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Internal Server Error */
             500: {
                 headers: {
@@ -37187,6 +41509,254 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getSessionPipeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineRunEnvelope"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startSessionPipeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartPipelineRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineRunEnvelope"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    controlSessionPipeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PipelineControlRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineControlResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    submitSessionPipelineResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitPipelineResultRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitPipelineResultResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -39461,6 +44031,15 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Unprocessable Entity */
             422: {
                 headers: {
@@ -39585,6 +44164,78 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    sendToWorkerOrchestrator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendSessionMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendSessionMessageResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -40003,6 +44654,65 @@ export interface operations {
             };
             /** @description Unprocessable Entity */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    wakeSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WakeSessionResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -41171,6 +45881,57 @@ export interface operations {
             };
         };
     };
+    expireDelegatedSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersExpireDelegatedSessionsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersExpireDelegatedSessionsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     importSessionMove: {
         parameters: {
             query?: never;
@@ -41551,6 +46312,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateArchiveOnMergeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateAutoPark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAutoParkRequest"];
             };
         };
         responses: {
@@ -42051,6 +46863,108 @@ export interface operations {
             };
         };
     };
+    updateGlobalOrchestratorRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersUpdateGlobalOrchestratorRulesRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateGlobalWorkerRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersUpdateGlobalWorkerRulesRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     updateHarnessDefault: {
         parameters: {
             query?: never;
@@ -42430,6 +47344,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateStandaloneDefaultRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateSuggestNextMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSuggestNextMessageRequest"];
             };
         };
         responses: {
@@ -44167,6 +49132,2051 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getWorkerHostSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostSettingsView"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateWorkerHostSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWorkerHostSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostSettingsView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listWorkerHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListWorkerHostsResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    pairWorkerHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PairWorkerHostRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getWorkerHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    removeWorkerHost: {
+        parameters: {
+            query?: {
+                /** @description Forget a server that cannot be reached now, with its live workers: they are dropped from this computer and anything still running on that machine is left as is. Refused with WORKER_HOST_REACHABLE while the server answers. */
+                forget?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateWorkerHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWorkerHostRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listWorkerHostCodexAccounts: {
+        parameters: {
+            query?: {
+                /** @description Read identity and limits again even when the last reading is fresh. */
+                refresh?: boolean;
+                /** @description Return cached readings and refresh stale accounts in the background. For polling displays. */
+                cached?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersWorkerHostCodexAccountsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    removeWorkerHostCodexAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+                /** @description Server Codex account ID, or a unique name or email for a saved sign-in. */
+                accountId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setWorkerHostCodexAccountDefault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+                /** @description Server Codex account ID, or a unique name or email for a saved sign-in. */
+                accountId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startWorkerHostAccountAdd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersStartWorkerHostAccountAddRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostAccountAdd"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getWorkerHostAccountAdd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+                /** @description Account add operation ID returned by startWorkerHostAccountAdd. */
+                operationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostAccountAdd"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelWorkerHostAccountAdd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+                /** @description Account add operation ID returned by startWorkerHostAccountAdd. */
+                operationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostAccountAdd"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startWorkerHostAgentSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+                /** @description The coding agent to sign in on the server. Only codex is supported. */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostAgentSignIn"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getWorkerHostAgentSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+                /** @description The coding agent to sign in on the server. Only codex is supported. */
+                agent: string;
+                /** @description The sign-in's id, from startWorkerHostAgentSignIn. */
+                operationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostAgentSignIn"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelWorkerHostAgentSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+                /** @description The coding agent to sign in on the server. Only codex is supported. */
+                agent: string;
+                /** @description The sign-in's id, from startWorkerHostAgentSignIn. */
+                operationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostAgentSignIn"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    checkWorkerHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getWorkerHostLive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    putWorkerHostLive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    postWorkerHostLive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deleteWorkerHostLive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    patchWorkerHostLive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    resetWorkerHostProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+                /** @description This computer's project id; the server's copy is <name>-<projectId>. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostProjectReset"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    refreshWorkerHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateWorkerHostRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name this computer saved the worker host under. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ControllersUpdateWorkerHostReleaseRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerHostResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    refreshAllWorkerHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListWorkerHostsResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getWorkerPlacement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerPlacementView"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setDefaultWorkerPlacement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetWorkerPlacementRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerPlacementView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setProjectWorkerPlacement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Local project id. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetWorkerPlacementRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerPlacementView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    resolveWorkerPlacement: {
+        parameters: {
+            query?: {
+                /** @description Project of the session; omitted for a standalone session. */
+                projectId?: string;
+                /** @description Session kind; omitted is worker. */
+                kind?: "worker" | "orchestrator";
+                /** @description Requested deliverable; omitted is code and a PR. */
+                requestedOutput?: "artifact" | "onboarding";
+                /** @description Override: "local", "pool" or a server name. */
+                workerHost?: string;
+                /** @description The session starts with attached files. */
+                attachments?: boolean;
+                /** @description The session names an agent account on this computer. */
+                account?: boolean;
+                /** @description The session names a pipeline choice of its own. */
+                pipeline?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpawnPlacement"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
