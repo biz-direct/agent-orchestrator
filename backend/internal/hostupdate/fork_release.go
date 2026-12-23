@@ -73,9 +73,12 @@ var versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
 var (
 	ErrInvalidVersion     = errors.New("the version must look like 1.2.3 or 1.2.3-rc.1")
 	ErrReleaseUnavailable = errors.New("the release has no worker host package")
-	ErrChecksum           = errors.New("the worker host package does not match its SHA-256")
-	ErrCurrent            = errors.New("this host already runs that release")
-	ErrBelowFloor         = errors.New("releases before " + MinUpdateRelease + " cannot update this host from the Mac again, so they are never installed this way, even when forced")
+	// ErrDownload: a release file could not be downloaded although it may
+	// exist, after the retries download makes.
+	ErrDownload   = errors.New("could not download the worker host package")
+	ErrChecksum   = errors.New("the worker host package does not match its SHA-256")
+	ErrCurrent    = errors.New("this host already runs that release")
+	ErrBelowFloor = errors.New("releases before " + MinUpdateRelease + " cannot update this host from the Mac again, so they are never installed this way, even when forced")
 )
 
 // SessionsError refuses an update whose service restart would stop the
@@ -238,7 +241,7 @@ func checkScheme(target *url.URL) error {
 	if target.Scheme == "https" || (allowPlainHTTP && target.Scheme == "http") {
 		return nil
 	}
-	return errors.Errorf("refusing a non-https download from %s", target.Redacted())
+	return errors.Errorf("%w from %s", errNotHTTPS, target.Redacted())
 }
 
 // releaseCheckTimeout bounds ReleasePublished, so a stalled connection
@@ -305,9 +308,9 @@ func (u *Updater) latestRelease(ctx context.Context) (string, error) {
 // release's setup-self-hosted.sh. It returns the package and script paths.
 func fetchRelease(ctx context.Context, c *http.Client, version, dir string) (string, string, error) {
 	base := forkReleasesURL + "/download/v" + version + "/"
-	sum, err := download(ctx, c, base+forkHostAsset+".sha256", maxChecksumBytes, io.Discard)
+	sum, err := download(ctx, c, base+forkHostAsset+".sha256", maxChecksumBytes, discard)
 	if err != nil {
-		return "", "", errors.Errorf("%w: release v%s has no %s.sha256 (%w); refusing an unverified package", ErrReleaseUnavailable, version, forkHostAsset, err)
+		return "", "", downloadFailure(err, version, forkHostAsset+".sha256", "; refusing an unverified package")
 	}
 	expected, err := parseChecksum(sum)
 	if err != nil {
@@ -319,22 +322,31 @@ func fetchRelease(ctx context.Context, c *http.Client, version, dir string) (str
 		return "", "", err
 	}
 	hash := sha256.New()
-	_, err = download(ctx, c, base+forkHostAsset, maxAssetBytes, io.MultiWriter(file, hash))
+	_, err = download(ctx, c, base+forkHostAsset, maxAssetBytes, func() (io.Writer, error) {
+		hash.Reset()
+		if err := file.Truncate(0); err != nil {
+			return nil, err
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return nil, err
+		}
+		return io.MultiWriter(file, hash), nil
+	})
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
 		_ = os.Remove(bundle)
-		return "", "", errors.Errorf("%w: could not download %s of release v%s: %w", ErrReleaseUnavailable, forkHostAsset, version, err)
+		return "", "", downloadFailure(err, version, forkHostAsset, "")
 	}
 	if err := verifyChecksum(expected, hash.Sum(nil)); err != nil {
 		_ = os.Remove(bundle)
 		return "", "", err
 	}
 	setup := filepath.Join(dir, "setup-self-hosted.sh")
-	script, err := download(ctx, c, forkRawURL+"/v"+version+"/scripts/setup-self-hosted.sh", maxScriptBytes, io.Discard)
+	script, err := download(ctx, c, forkRawURL+"/v"+version+"/scripts/setup-self-hosted.sh", maxScriptBytes, discard)
 	if err != nil {
-		return "", "", errors.Errorf("%w: could not download setup-self-hosted.sh of v%s: %w", ErrReleaseUnavailable, version, err)
+		return "", "", downloadFailure(err, version, "setup-self-hosted.sh", "")
 	}
 	if err := os.WriteFile(setup, script, 0o600); err != nil {
 		return "", "", err
@@ -342,10 +354,64 @@ func fetchRelease(ctx context.Context, c *http.Client, version, dir string) (str
 	return bundle, setup, nil
 }
 
+// downloadFailure words a failed download by its kind: a file the release
+// does not have, or one that could not be fetched.
+func downloadFailure(err error, version, file, suffix string) error {
+	var status *httpStatusError
+	if errors.As(err, &status) && status.code == http.StatusNotFound {
+		return errors.Errorf("%w: release v%s has no %s (%w)%s", ErrReleaseUnavailable, version, file, err, suffix)
+	}
+	return errors.Errorf("%w: could not download %s of release v%s from GitHub (%w)%s", ErrDownload, file, version, err, suffix)
+}
+
+// Variables so tests can replace them.
+var (
+	// downloadWaits are the waits before each retry of a download that
+	// failed for a reason that may pass; there is one attempt more than waits.
+	downloadWaits = []time.Duration{2 * time.Second, 6 * time.Second, 15 * time.Second}
+	// maxRetryAfter caps how long a server's Retry-After is honoured.
+	maxRetryAfter = 30 * time.Second
+	// sleep waits d, or less when ctx ends.
+	sleep = func(ctx context.Context, d time.Duration) error {
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		}
+	}
+)
+
+type httpStatusError struct {
+	code       int
+	retryAfter time.Duration
+}
+
+func (e *httpStatusError) Error() string { return fmt.Sprintf("HTTP %d", e.code) }
+
+// retriesError is the last failure of a download tried more than once.
+type retriesError struct {
+	err   error
+	tries int
+}
+
+func (e *retriesError) Error() string { return fmt.Sprintf("%v after %d tries", e.err, e.tries) }
+func (e *retriesError) Unwrap() error { return e.err }
+
+// errNotHTTPS marks a refused redirect, which no retry changes.
+var errNotHTTPS = errors.New("refusing a non-https download")
+
+func discard() (io.Writer, error) { return io.Discard, nil }
+
 // download fetches rawURL, refusing anything but a 200 within limit bytes.
-// The body goes to sink; a small one (limit at most maxScriptBytes) is also
-// returned.
-func download(ctx context.Context, c *http.Client, rawURL string, limit int64, sink io.Writer) ([]byte, error) {
+// A transport error, a body cut off midway, a 429 or a 5xx is retried after
+// downloadWaits (or the server's Retry-After, up to maxRetryAfter); a 404,
+// any other 4xx, an oversized body or a cancelled ctx ends it at once. fresh
+// gives each attempt an empty sink; a small body (limit at most
+// maxScriptBytes) is also returned.
+func download(ctx context.Context, c *http.Client, rawURL string, limit int64, fresh func() (io.Writer, error)) ([]byte, error) {
 	target, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, err
@@ -353,17 +419,49 @@ func download(ctx context.Context, c *http.Client, rawURL string, limit int64, s
 	if err := checkScheme(target); err != nil {
 		return nil, err
 	}
+	for attempt := 0; ; attempt++ {
+		sink, err := fresh()
+		if err != nil {
+			return nil, err
+		}
+		body, retry, err := downloadOnce(ctx, c, rawURL, limit, sink)
+		if err == nil {
+			return body, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if !retry || attempt >= len(downloadWaits) {
+			if attempt > 0 {
+				return nil, &retriesError{err: err, tries: attempt + 1}
+			}
+			return nil, err
+		}
+		wait := downloadWaits[attempt]
+		var status *httpStatusError
+		if errors.As(err, &status) && status.retryAfter > wait {
+			wait = min(status.retryAfter, maxRetryAfter)
+		}
+		if err := sleep(ctx, wait); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// downloadOnce makes one attempt, and says whether its failure may pass.
+func downloadOnce(ctx context.Context, c *http.Client, rawURL string, limit int64, sink io.Writer) ([]byte, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, !errors.Is(err, errNotHTTPS), err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, errors.Errorf("HTTP %d", resp.StatusCode)
+		failure := &httpStatusError{code: resp.StatusCode, retryAfter: retryAfter(resp.Header.Get("Retry-After"))}
+		return nil, resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500, failure
 	}
 	var kept strings.Builder
 	writer := sink
@@ -372,12 +470,21 @@ func download(ctx context.Context, c *http.Client, rawURL string, limit int64, s
 	}
 	n, err := io.Copy(writer, io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	if n > limit {
-		return nil, errors.Errorf("larger than %d bytes", limit)
+		return nil, false, errors.Errorf("larger than %d bytes", limit)
 	}
-	return []byte(kept.String()), nil
+	return []byte(kept.String()), false, nil
+}
+
+// retryAfter reads a Retry-After header in seconds; 0 when absent or a date.
+func retryAfter(value string) time.Duration {
+	seconds, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 // parseChecksum reads the SHA-256 a .sha256 file starts with, as sha256sum
