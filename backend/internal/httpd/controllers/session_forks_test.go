@@ -11,6 +11,8 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfork"
 )
 
@@ -19,14 +21,16 @@ type fakeForkService struct {
 	opts    sessionfork.Options
 	err     error
 	forked  []string
+	textOn  []bool
 }
 
 func (f *fakeForkService) Enabled() bool { return f.enabled }
 func (f *fakeForkService) Options(context.Context, domain.SessionID) (sessionfork.Options, error) {
 	return f.opts, f.err
 }
-func (f *fakeForkService) ForkTurn(_ context.Context, id domain.SessionID, req, turn string) (domain.SessionRecord, error) {
+func (f *fakeForkService) ForkTurnWith(_ context.Context, id domain.SessionID, req, turn string, opts sessionfork.ForkRequestOptions) (domain.SessionRecord, error) {
 	f.forked = append(f.forked, string(id)+"/"+req+turn)
+	f.textOn = append(f.textOn, opts.TextHandoff)
 	if f.err != nil {
 		return domain.SessionRecord{}, f.err
 	}
@@ -108,5 +112,35 @@ func TestForkRoutePassesTheTurn(t *testing.T) {
 	forkRouter(svc).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sessions/p-1/fork", strings.NewReader(`{"clientRequestId":"r1","turnId":"@turn-2"}`)))
 	if rec.Code != http.StatusCreated || len(svc.forked) != 1 || svc.forked[0] != "p-1/r1@turn-2" {
 		t.Fatalf("code=%d forked=%v", rec.Code, svc.forked)
+	}
+	if svc.textOn[0] {
+		t.Fatal("a fork request without textHandoff asked for a text handoff")
+	}
+}
+
+func TestForkRoutePassesTextHandoff(t *testing.T) {
+	svc := &fakeForkService{enabled: true}
+	rec := httptest.NewRecorder()
+	forkRouter(svc).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sessions/p-1/fork", strings.NewReader(`{"clientRequestId":"r1","textHandoff":true}`)))
+	if rec.Code != http.StatusCreated || len(svc.textOn) != 1 || !svc.textOn[0] {
+		t.Fatalf("code=%d textHandoff=%v", rec.Code, svc.textOn)
+	}
+}
+
+func TestForkRouteAnswersAnUnfinishedRequestIDWithAConflict(t *testing.T) {
+	svc := &fakeForkService{enabled: true, err: errors.Errorf("spawn: %w", apierr.Conflict("CLIENT_REQUEST_INCOMPLETE", "still starting", nil))}
+	rec := httptest.NewRecorder()
+	forkRouter(svc).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sessions/p-1/fork", strings.NewReader(`{"clientRequestId":"r1"}`)))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "CLIENT_REQUEST_INCOMPLETE") {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestForkRouteRefusesUnavailableTextHandoff(t *testing.T) {
+	svc := &fakeForkService{enabled: true, err: &sessionfork.Refusal{Code: sessionfork.CodeTextHandoffUnavailable, Message: "no"}}
+	rec := httptest.NewRecorder()
+	forkRouter(svc).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sessions/p-1/fork", strings.NewReader(`{"clientRequestId":"r1","textHandoff":true}`)))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), sessionfork.CodeTextHandoffUnavailable) {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

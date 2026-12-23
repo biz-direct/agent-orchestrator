@@ -126,6 +126,12 @@ func TestAnAgentThatCantForkIsForkedWithItsConversationAsText(t *testing.T) {
 	if older.Refusal != sessionfork.CodeOlderTurn {
 		t.Fatalf("older turn refusal = %q, want %q", older.Refusal, sessionfork.CodeOlderTurn)
 	}
+
+	// Asked for on purpose, the text copy is what a fork gets.
+	forced, err := h.svc.TextHandoffForkSource(ctx, rec, "")
+	if err != nil || forced.Refusal != "" || forced.ContextMode != domain.ForkContextTextHandoff || forced.Handoff == nil {
+		t.Fatalf("forced text handoff = %+v, %v", forced, err)
+	}
 }
 
 // Forking a fork that was given its conversation as text passes that

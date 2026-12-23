@@ -329,6 +329,16 @@ func forksOlderTurns(harness domain.AgentHarness) bool {
 	return harness == domain.HarnessClaudeCode || harness == domain.HarnessCodex
 }
 
+// TextHandoffForkSource forks a Chat session into a fresh agent that starts
+// with AO's record of the conversation, as text, even when the agent could copy
+// its own. Refused for an agent with no driver.
+func (s *Service) TextHandoffForkSource(ctx context.Context, rec domain.SessionRecord, turnID string) (sessionfork.Source, error) {
+	if _, err := s.drivers.Driver(rec.Harness); err != nil {
+		return sessionfork.Source{Refusal: sessionfork.CodeTextHandoffUnavailable}, nil //nolint:nilerr // reported as a refusal
+	}
+	return s.textHandoffForkSource(ctx, rec, turnID)
+}
+
 // textHandoffForkSource forks a session whose agent can't copy its own
 // conversation: a fresh agent starts with AO's record of it, as text. Only
 // the latest turn can be forked, since the record isn't cut at a turn.

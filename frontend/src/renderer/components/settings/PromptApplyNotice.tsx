@@ -17,7 +17,8 @@ function useOpenSession(hostId?: string) {
 	};
 }
 
-function SessionList({ role, sessions, hostId }: { role: PromptRole; sessions: PromptSession[]; hostId?: string }) {
+/** Running sessions of one role, each a button that opens it. `hideUnknown` drops the "could not compare" rules note. */
+export function SessionList({ role, sessions, hostId, hideUnknown }: { role: PromptRole; sessions: PromptSession[]; hostId?: string; hideUnknown?: boolean }) {
 	const { t } = useTranslation();
 	const openSession = useOpenSession(hostId);
 	return (
@@ -39,7 +40,7 @@ function SessionList({ role, sessions, hostId }: { role: PromptRole; sessions: P
 						) : (
 							<span className="font-mono text-xs">{session.sessionId}</span>
 						)}
-						{session.freshness === "unknown" ? <span className="text-xs text-muted-foreground">{t("settings.prompts.apply.unknown")}</span> : null}
+						{!hideUnknown && session.freshness === "unknown" ? <span className="text-xs text-muted-foreground">{t("settings.prompts.apply.unknown")}</span> : null}
 					</li>
 				))}
 			</ul>

@@ -171,3 +171,39 @@ func TestTerminalTextForkUsesTheScreenFromWhenItsFilesWereCaptured(t *testing.T)
 		t.Fatalf("turns cut off at %v, want when the files were captured", notes.upTo)
 	}
 }
+
+// A requested text handoff gives a terminal agent that could copy its own
+// conversation a fresh agent with the text copy instead, keeps refusals a text
+// copy can't fix, and is refused when there's no way to write the copy.
+func TestTerminalTextHandoffOnRequest(t *testing.T) {
+	ctx := context.Background()
+	rec := domain.SessionRecord{ID: "claude-1", Mode: domain.SessionModeTUI, Harness: domain.HarnessClaudeCode}
+	native := sessionfork.Source{LatestTurnID: "turn-3", ContextMode: domain.ForkContextNativeCurrent}
+	notes := &recordingForkNotes{}
+	source, err := forkSources{terminal: fakeTerminalForkSources{source: native, output: "$ ls"}, notes: notes}.TextHandoffForkSource(ctx, rec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source.Refusal != "" || source.ContextMode != domain.ForkContextTextHandoff || source.Handoff == nil {
+		t.Fatalf("source = %+v, want a text handoff", source)
+	}
+	if note, err := source.Handoff(ctx, ports.ForkTarget{SessionID: "fork-1"}); err != nil || note != "NOTE" || notes.terminal != "$ ls" {
+		t.Fatalf("handoff = %q, %v, screen %q", note, err, notes.terminal)
+	}
+
+	kept, err := forkSources{terminal: fakeTerminalForkSources{source: sessionfork.Source{Refusal: sessionfork.CodeOlderTurn}}, notes: notes}.TextHandoffForkSource(ctx, rec, "turn-1")
+	if err != nil || kept.Refusal != sessionfork.CodeOlderTurn {
+		t.Fatalf("refusal = %q, %v; want %q", kept.Refusal, err, sessionfork.CodeOlderTurn)
+	}
+
+	refused, err := forkSources{terminal: fakeTerminalForkSources{source: native}}.TextHandoffForkSource(ctx, rec, "")
+	if err != nil || refused.Refusal != sessionfork.CodeTextHandoffUnavailable {
+		t.Fatalf("without notes: refusal = %q, %v; want %q", refused.Refusal, err, sessionfork.CodeTextHandoffUnavailable)
+	}
+
+	// Without the option, today's fork of the same agent stays native.
+	plain, err := forkSources{terminal: fakeTerminalForkSources{source: native}, notes: notes}.ForkSource(ctx, rec, "")
+	if err != nil || plain.ContextMode != domain.ForkContextNativeCurrent {
+		t.Fatalf("plain fork = %+v, %v; want native", plain, err)
+	}
+}

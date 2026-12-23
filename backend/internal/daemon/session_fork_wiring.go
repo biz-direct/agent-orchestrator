@@ -69,30 +69,56 @@ func (f forkSources) ForkSource(ctx context.Context, rec domain.SessionRecord, t
 	switch source.Refusal {
 	case sessionfork.CodeAgentUnsupported, sessionfork.CodeNativeMissing:
 		// The agent can't copy its own conversation: a fresh agent gets AO's
-		// record of it and the end of the terminal screen, as text. Both are
-		// taken when the fork captures the files, so they match them even if
-		// the original moves on while the fork is set up.
-		original := rec
-		var (
-			frozen bool
-			screen string
-			upTo   time.Time
-		)
-		return sessionfork.Source{
-			ContextMode: domain.ForkContextTextHandoff,
-			Freeze: func(ctx context.Context) {
-				frozen, screen, upTo = true, f.terminal.ForkTerminalOutput(ctx, original), time.Now()
-			},
-			Handoff: func(ctx context.Context, target ports.ForkTarget) (string, error) {
-				if !frozen {
-					// A retried fork that was planned without capturing.
-					screen, upTo = f.terminal.ForkTerminalOutput(ctx, original), time.Now()
-				}
-				return f.notes.ForkHandoffNote(ctx, original, target, screen, upTo)
-			},
-		}, nil
+		// record of it and the end of the terminal screen, as text.
+		return f.terminalTextHandoff(rec), nil
 	}
 	return source, nil
+}
+
+// TextHandoffForkSource forks rec into a fresh agent that starts with the
+// conversation as text, even when the agent could copy its own. It keeps the
+// agent layer's other refusals, such as a turn still running.
+func (f forkSources) TextHandoffForkSource(ctx context.Context, rec domain.SessionRecord, turnID string) (sessionfork.Source, error) {
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		return f.chat.TextHandoffForkSource(ctx, rec, turnID)
+	}
+	if f.terminal == nil || f.notes == nil {
+		return sessionfork.Source{Refusal: sessionfork.CodeTextHandoffUnavailable}, nil
+	}
+	source, err := f.terminal.TerminalForkSource(ctx, rec, turnID)
+	if err != nil {
+		return source, err
+	}
+	switch source.Refusal {
+	case "", sessionfork.CodeAgentUnsupported, sessionfork.CodeNativeMissing:
+		return f.terminalTextHandoff(rec), nil
+	}
+	return source, nil
+}
+
+// terminalTextHandoff gives a fresh agent AO's record of a terminal session's
+// conversation and the end of its screen, as text. Both are taken when the
+// fork captures the files, so they match them even if the original moves on
+// while the fork is set up.
+func (f forkSources) terminalTextHandoff(original domain.SessionRecord) sessionfork.Source {
+	var (
+		frozen bool
+		screen string
+		upTo   time.Time
+	)
+	return sessionfork.Source{
+		ContextMode: domain.ForkContextTextHandoff,
+		Freeze: func(ctx context.Context) {
+			frozen, screen, upTo = true, f.terminal.ForkTerminalOutput(ctx, original), time.Now()
+		},
+		Handoff: func(ctx context.Context, target ports.ForkTarget) (string, error) {
+			if !frozen {
+				// A retried fork that was planned without capturing.
+				screen, upTo = f.terminal.ForkTerminalOutput(ctx, original), time.Now()
+			}
+			return f.notes.ForkHandoffNote(ctx, original, target, screen, upTo)
+		},
+	}
 }
 
 type forkSeeds struct{}

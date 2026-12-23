@@ -31675,6 +31675,8 @@ components:
         clientRequestId:
           minLength: 1
           type: string
+        textHandoff:
+          type: boolean
         turnId:
           type: string
       required:
@@ -40862,6 +40864,8 @@ components:
       type: object
     SessionManagerPromptSession:
       properties:
+        builtinOutOfDate:
+          type: boolean
         freshness:
           enum:
           - current

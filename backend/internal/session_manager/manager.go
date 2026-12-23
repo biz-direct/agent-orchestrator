@@ -502,6 +502,9 @@ type Manager struct {
 	// pendingRules holds, per session, the rules digest of the prompt just built
 	// for a launch. It becomes the applied digest only when that launch succeeds.
 	pendingRules sync.Map
+	// pendingBuiltin holds, per session, the built-in prompt record of the
+	// prompt just built for a launch, committed with pendingRules.
+	pendingBuiltin sync.Map
 	// rulesNotices marks the sessions with a rules-changed notice in flight,
 	// so a second resume does not deliver the same notice twice.
 	rulesNotices                sync.Map
@@ -7842,6 +7845,7 @@ func (m *Manager) spawnTexts(ctx context.Context, cfg ports.SpawnConfig, session
 	if err != nil {
 		return "", sessionPrompt{}, spawnAttribution{}, err
 	}
+	m.stageForkBuiltinPrompt(sessionID, cfg.Fork)
 	return prompt, launchPrompt, attr, nil
 }
 
@@ -7869,6 +7873,7 @@ func (m *Manager) buildSessionPrompt(ctx context.Context, kind domain.SessionKin
 	sections := buildSystemPromptSections(*cfg)
 	if record {
 		m.pendingRules.Store(sessionID, rulesFingerprint(sections))
+		m.stageBuiltinPrompt(sessionID, *cfg)
 	}
 	text := joinPromptSections(sections)
 	prompt := sessionPrompt{text: text}

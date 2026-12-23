@@ -5762,6 +5762,11 @@ type ForkSessionRequest struct {
 	// TurnID forks the session as it was at that turn. Empty forks the
 	// latest finished turn.
 	TurnID string `json:"turnId,omitempty"`
+	// TextHandoff starts the fork's agent fresh, with the conversation as
+	// text, even when the agent could continue a copy of its own. Refused with
+	// FORK_TEXT_HANDOFF_UNAVAILABLE, before anything starts, for an agent that
+	// can't be given one.
+	TextHandoff bool `json:"textHandoff,omitempty"`
 }
 
 // ForkSessionResponse is the body of POST /sessions/{sessionId}/fork.

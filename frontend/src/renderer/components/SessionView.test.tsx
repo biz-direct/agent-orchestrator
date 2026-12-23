@@ -150,6 +150,9 @@ const routeBlockerState = vi.hoisted(() => ({
 		| undefined,
 }));
 
+// The built-in prompt line reads /prompts/sessions, which these fetch stubs
+// would answer as the session list; BuiltinPromptNotice.test.tsx covers it.
+vi.mock("./BuiltinPromptNotice", () => ({ BuiltinPromptSessionNotice: () => null }));
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => navigateMock,
 	useBlocker: (options: { disabled: boolean; enableBeforeUnload: boolean | (() => boolean); shouldBlockFn: (locations: BlockerLocations) => boolean | Promise<boolean> }) => {

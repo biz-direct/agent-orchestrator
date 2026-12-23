@@ -155,6 +155,10 @@ type PromptSession struct {
 	ProjectID string `json:"projectId"`
 	Role      string `json:"role" enum:"orchestrator,worker"`
 	Freshness string `json:"freshness" enum:"current,stale,unknown"`
+	// BuiltinOutOfDate is true when the session's agent was launched with
+	// built-in instructions older than the current ones. False when they are
+	// current or unknown, such as for a session launched before this was recorded.
+	BuiltinOutOfDate bool `json:"builtinOutOfDate,omitempty"`
 }
 
 // PromptSessions lists the live sessions of role (in projectID, or in every
@@ -175,10 +179,11 @@ func (m *Manager) PromptSessions(ctx context.Context, projectID domain.ProjectID
 			continue
 		}
 		out = append(out, PromptSession{
-			SessionID: string(rec.ID),
-			ProjectID: string(rec.ProjectID),
-			Role:      role,
-			Freshness: m.promptFreshness(ctx, rec),
+			SessionID:        string(rec.ID),
+			ProjectID:        string(rec.ProjectID),
+			Role:             role,
+			Freshness:        m.promptFreshness(ctx, rec),
+			BuiltinOutOfDate: m.builtinPromptOutOfDate(rec.ID),
 		})
 	}
 	return out, nil
@@ -210,6 +215,7 @@ func rulesFingerprint(sections []PromptSection) string {
 // preflight failure, cancellation, or rollback leaves the previous digest alone.
 // Best effort: a failed write only makes the session report "unknown".
 func (m *Manager) commitAppliedRules(id domain.SessionID) {
+	m.commitBuiltinPrompt(id)
 	staged, ok := m.pendingRules.LoadAndDelete(id)
 	if !ok {
 		return
@@ -254,6 +260,7 @@ var rulesNoticeBudget = 3 * time.Minute
 // takeStagedRules removes the rules digest staged by the last prompt build for
 // id, so the launch that follows does not record it as applied.
 func (m *Manager) takeStagedRules(id domain.SessionID) string {
+	m.dropStagedBuiltinPrompt(id)
 	staged, ok := m.pendingRules.LoadAndDelete(id)
 	if !ok {
 		return ""

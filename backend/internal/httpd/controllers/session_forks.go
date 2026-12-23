@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfork"
 )
@@ -17,7 +18,7 @@ import (
 type SessionForkService interface {
 	Enabled() bool
 	Options(ctx context.Context, id domain.SessionID) (sessionfork.Options, error)
-	ForkTurn(ctx context.Context, id domain.SessionID, clientRequestID, turnID string) (domain.SessionRecord, error)
+	ForkTurnWith(ctx context.Context, id domain.SessionID, clientRequestID, turnID string, opts sessionfork.ForkRequestOptions) (domain.SessionRecord, error)
 }
 
 // SessionForksController serves the session fork routes.
@@ -72,7 +73,7 @@ func (c *SessionForksController) fork(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "CLIENT_REQUEST_ID_REQUIRED", "clientRequestId is required", nil)
 		return
 	}
-	rec, err := c.Svc.ForkTurn(r.Context(), sessionID(r), in.ClientRequestID, strings.TrimSpace(in.TurnID))
+	rec, err := c.Svc.ForkTurnWith(r.Context(), sessionID(r), in.ClientRequestID, strings.TrimSpace(in.TurnID), sessionfork.ForkRequestOptions{TextHandoff: in.TextHandoff})
 	if err != nil {
 		writeForkError(w, r, err)
 		return
@@ -82,7 +83,12 @@ func (c *SessionForksController) fork(w http.ResponseWriter, r *http.Request) {
 
 func writeForkError(w http.ResponseWriter, r *http.Request, err error) {
 	var refusal *sessionfork.Refusal
+	var api *apierr.Error
 	switch {
+	case errors.As(err, &api) && (api.Code == "CLIENT_REQUEST_INCOMPLETE" || api.Code == "CLIENT_REQUEST_CONFLICT"):
+		// A definite answer about the request id, so a client that keeps its id
+		// after a lost answer knows to stop retrying with it.
+		envelope.WriteError(w, r, err)
 	case errors.Is(err, sessionfork.ErrDisabled):
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "SESSION_FORK_DISABLED", "Session forks are turned off on this daemon", nil)
 	case errors.Is(err, sessionfork.ErrSessionNotFound):

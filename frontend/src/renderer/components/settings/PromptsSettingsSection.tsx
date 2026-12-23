@@ -5,6 +5,7 @@ import { invalidatePromptViews, type PromptRole } from "../../hooks/usePromptVie
 import { useSettings, useUpdateGlobalOrchestratorRules, useUpdateGlobalWorkerRules } from "../../hooks/useSettings";
 import { apiErrorMessage } from "../../lib/api-client";
 import { Textarea } from "../ui/textarea";
+import { BuiltinPromptOutOfDateSessions } from "../BuiltinPromptNotice";
 import { PromptApplyNotice } from "./PromptApplyNotice";
 import { isSaveShortcut, PromptsSaveBar } from "./PromptsSaveBar";
 import { BuiltinPromptsPanel } from "./PromptViews";
@@ -136,6 +137,7 @@ export function PromptsSettingsSection({ titleHidden }: { titleHidden?: boolean 
 	return (
 		<SettingsSection titleHidden={titleHidden} title={t("settings.prompts")}>
 			<BuiltinPromptsPanel />
+			<BuiltinPromptOutOfDateSessions />
 			<GlobalRulesEditor
 				role="orchestrator"
 				id="global-orchestrator-prompt"
