@@ -52,7 +52,8 @@ env:
 
 jobs:
   build:
-    if: ${{ !inputs.reuse_run }}
+    # Fork: upstream-only; this fork runs no hosted macOS/Windows benchmarks.
+    if: ${{ github.repository == 'OrchestratorInc/agent-orchestrator' && !inputs.reuse_run }}
     strategy:
       fail-fast: false
       matrix:
@@ -109,7 +110,7 @@ jobs:
 
   bench:
     needs: build
-    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    if: ${{ github.repository == 'OrchestratorInc/agent-orchestrator' && !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
