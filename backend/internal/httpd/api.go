@@ -101,6 +101,7 @@ type APIDeps struct {
 	Push               controllers.PushRegistry
 	// Attention records whether the person is at a desktop app; nil answers 501.
 	Attention      controllers.AttentionReporter
+	MasterChief    controllers.MasterChiefService
 	Webhook        controllers.WebhookService
 	Import         controllers.ImportService
 	SessionImport  controllers.SessionImportService
@@ -280,6 +281,7 @@ type API struct {
 	push          *controllers.PushController
 	webhook       *controllers.WebhookController
 	attention     *controllers.AttentionController
+	masterChief   *controllers.MasterChiefController
 	imports       *controllers.ImportController
 	sessionImport *controllers.SessionImportController
 	sessionMoves  *controllers.SessionMovesController
@@ -393,6 +395,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
 		webhook:       &controllers.WebhookController{Svc: deps.Webhook, Owners: sessionOwners(deps.Sessions)},
 		attention:     &controllers.AttentionController{Tracker: deps.Attention},
+		masterChief:   &controllers.MasterChiefController{Svc: deps.MasterChief},
 		imports:       &controllers.ImportController{Svc: deps.Import},
 		sessionImport: &controllers.SessionImportController{Svc: deps.SessionImport},
 		sessionMoves:  &controllers.SessionMovesController{Svc: deps.SessionMoves, HostID: deps.HostID},
@@ -666,6 +669,7 @@ func (a *API) Register(root chi.Router) {
 			a.push.Register(r)
 			a.webhook.Register(r)
 			a.attention.Register(r)
+			a.masterChief.Register(r)
 			a.imports.Register(r)
 			a.sessionImport.Register(r)
 			a.sessionMoves.Register(r)
