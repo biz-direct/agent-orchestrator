@@ -617,6 +617,23 @@ type MasterchiefIdentity struct {
 	UpdatedAt    time.Time
 }
 
+type MasterchiefInboxItem struct {
+	ID          string
+	ProjectID   string
+	SessionID   string
+	Revision    string
+	ReportState string
+	Category    string
+	State       string
+	SnoozeUntil sql.NullTime
+	Explanation string
+	Version     int64
+	SourceAt    time.Time
+	FirstSeenAt time.Time
+	UpdatedAt   time.Time
+	ResolvedAt  sql.NullTime
+}
+
 type ModelUsageEvent struct {
 	ID                    int64
 	BindingID             int64

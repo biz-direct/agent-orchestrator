@@ -34,6 +34,14 @@ type Store interface {
 	ConversationForSession(ctx context.Context, session domain.SessionID) (domain.ConversationRecord, error)
 	ConversationBranch(ctx context.Context, conversationID, branchID string) (domain.ConversationBranch, error)
 	LatestFinishedProviderTurn(ctx context.Context, conversationID string, session domain.SessionID) (string, *time.Time, bool, error)
+	LiveWorkerLatestReports(ctx context.Context, limit int) ([]domain.WorkerLatestReport, error)
+	SessionStateReports(ctx context.Context, session domain.SessionID, limit int) ([]domain.SourceReport, error)
+	MasterChiefInboxItemBySource(ctx context.Context, project domain.ProjectID, session domain.SessionID) (domain.InboxItem, bool, error)
+	MasterChiefInboxItem(ctx context.Context, id string) (domain.InboxItem, bool, error)
+	CreateMasterChiefInboxItem(ctx context.Context, item domain.InboxItem) (bool, error)
+	UpdateMasterChiefInboxEvidence(ctx context.Context, item domain.InboxItem, expectedVersion int64) (bool, error)
+	SetMasterChiefInboxState(ctx context.Context, item domain.InboxItem, expectedVersion int64) (bool, error)
+	MasterChiefInboxItems(ctx context.Context, limit int) ([]domain.InboxItem, error)
 }
 
 // Sessions is the session read model; it never acquires a controller.

@@ -134,3 +134,117 @@ type OrchestratorTarget struct {
 	LatestFinishedProviderTurnID string
 	LatestFinishedTurnAt         *time.Time
 }
+
+// MasterChiefCategory ranks evidence in the briefing and the decision inbox.
+type MasterChiefCategory string
+
+// MasterChief categories, most urgent first.
+const (
+	MasterChiefCategoryUrgent        MasterChiefCategory = "urgent"
+	MasterChiefCategoryDecision      MasterChiefCategory = "decision"
+	MasterChiefCategoryInformational MasterChiefCategory = "informational"
+	MasterChiefCategoryBackground    MasterChiefCategory = "background"
+)
+
+// Rank orders categories, most pressing first.
+func (c MasterChiefCategory) Rank() int {
+	switch c {
+	case MasterChiefCategoryUrgent:
+		return 0
+	case MasterChiefCategoryDecision:
+		return 1
+	case MasterChiefCategoryInformational:
+		return 2
+	default:
+		return 3
+	}
+}
+
+// NeedsYou reports whether the category asks for the person.
+func (c MasterChiefCategory) NeedsYou() bool {
+	return c == MasterChiefCategoryUrgent || c == MasterChiefCategoryDecision
+}
+
+// CategoryOfReport maps a worker report state to its category.
+func CategoryOfReport(state ReportState) MasterChiefCategory {
+	switch state {
+	case ReportSilent:
+		return MasterChiefCategoryUrgent
+	case ReportBlocked, ReportNeedsInput, ReportStuck:
+		return MasterChiefCategoryDecision
+	case ReportDone:
+		return MasterChiefCategoryInformational
+	default:
+		return MasterChiefCategoryBackground
+	}
+}
+
+// WorkerLatestReport is a live worker with its newest state report, if any.
+type WorkerLatestReport struct {
+	SessionID   SessionID
+	ProjectID   ProjectID
+	DisplayName string
+	OwnerName   string
+	Num         int64
+	ReportID    string
+	ReportState ReportState
+	ReportNote  string
+	ReportedAt  *time.Time
+}
+
+// SourceReport is one state report of a session, as the source drawer shows it.
+type SourceReport struct {
+	ID          string
+	State       ReportState
+	Note        string
+	CreatedAt   time.Time
+	RepeatCount int64
+}
+
+// InboxState is the stored handling state of an inbox item.
+type InboxState string
+
+// Inbox handling states.
+const (
+	InboxOpen         InboxState = "open"
+	InboxAcknowledged InboxState = "acknowledged"
+	InboxSnoozed      InboxState = "snoozed"
+	InboxResolved     InboxState = "resolved"
+)
+
+// InboxExplanation says why MasterChief last changed an item's state.
+type InboxExplanation string
+
+// Inbox explanations for a change the person did not make.
+const (
+	InboxExplainNone      InboxExplanation = ""
+	InboxExplainNewReport InboxExplanation = "new_blocker"
+	InboxExplainProgress  InboxExplanation = "progress_reported"
+)
+
+// InboxItem is one source (a reporting session) in the decision inbox. Revision
+// is the newest report MasterChief has taken from that source.
+type InboxItem struct {
+	ID          string
+	ProjectID   ProjectID
+	SessionID   SessionID
+	Revision    string
+	ReportState ReportState
+	Category    MasterChiefCategory
+	State       InboxState
+	SnoozeUntil *time.Time
+	Explanation InboxExplanation
+	Version     int64
+	SourceAt    time.Time
+	FirstSeenAt time.Time
+	UpdatedAt   time.Time
+	ResolvedAt  *time.Time
+}
+
+// EffectiveState is the state to show at now: a snooze that has run out is open.
+func (i InboxItem) EffectiveState(now time.Time) InboxState {
+	if i.State == InboxSnoozed && i.SnoozeUntil != nil && !now.Before(*i.SnoozeUntil) {
+		return InboxOpen
+	}
+	return i.State
+}

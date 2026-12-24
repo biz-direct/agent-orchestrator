@@ -2477,6 +2477,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/masterchief/briefing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a page of projects with their workers' newest reports, without changing any report's delivery */
+        get: operations["getMasterChiefBriefing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/masterchief/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Take in new worker reports while active and list the decision inbox in working order */
+        get: operations["getMasterChiefInbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/masterchief/inbox/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Acknowledge, snooze, resolve or reopen an inbox item at the version last read */
+        put: operations["updateMasterChiefInboxItem"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/masterchief/sources/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one session's newest state reports for the source drawer */
+        get: operations["getMasterChiefSource"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mobile/browser-control": {
         parameters: {
             query?: never;
@@ -12865,6 +12933,53 @@ export interface components {
             projects: components["schemas"]["MasterChiefProjectAvailability"][];
             total: number;
         };
+        MasterChiefBriefingCounts: {
+            background: number;
+            decision: number;
+            informational: number;
+            noReport: number;
+            urgent: number;
+        };
+        MasterChiefBriefingProject: {
+            /** @enum {string} */
+            availability: "active" | "busy" | "cold" | "stopped" | "absent" | "unsupported" | "uncertain";
+            candidates: number;
+            counts: components["schemas"]["MasterChiefBriefingCounts"];
+            /** Format: date-time */
+            latestReportAt?: null | string;
+            /** Format: date-time */
+            observedAt: string;
+            orchestrator?: components["schemas"]["MasterChiefOrchestrator"];
+            projectId: string;
+            projectName: string;
+            reason?: string;
+            /** @enum {string} */
+            reports: "unreadable" | "none" | "clear" | "attention";
+            workers: number;
+        };
+        MasterChiefBriefingResponse: {
+            needsYou: components["schemas"]["MasterChiefBriefingWorker"][];
+            nextCursor?: string;
+            /** Format: date-time */
+            observedAt: string;
+            partial: boolean;
+            projects: components["schemas"]["MasterChiefBriefingProject"][];
+            total: number;
+        };
+        MasterChiefBriefingWorker: {
+            /** @enum {string} */
+            category: "urgent" | "decision" | "informational" | "background";
+            owner?: string;
+            projectId: string;
+            projectName: string;
+            reportId: string;
+            reportState: string;
+            /** Format: date-time */
+            reportedAt?: null | string;
+            sessionId: string;
+            sessionName: string;
+            summary: string;
+        };
         MasterChiefCapability: {
             version: number;
         };
@@ -12881,6 +12996,43 @@ export interface components {
             pausedAt?: null | string;
             /** Format: int64 */
             version: number;
+        };
+        MasterChiefInboxItem: {
+            /** @enum {string} */
+            category: "urgent" | "decision" | "informational" | "background";
+            /** @enum {string} */
+            effectiveState: "open" | "acknowledged" | "snoozed" | "resolved";
+            /** @enum {string} */
+            explanation?: "new_blocker" | "progress_reported";
+            /** Format: date-time */
+            firstSeenAt: string;
+            id: string;
+            owner?: string;
+            projectId: string;
+            projectName: string;
+            reportState: string;
+            /** Format: date-time */
+            resolvedAt?: null | string;
+            revision: string;
+            sessionId: string;
+            sessionName: string;
+            /** Format: date-time */
+            snoozeUntil?: null | string;
+            /** Format: date-time */
+            sourceAt: string;
+            /** @enum {string} */
+            state: "open" | "acknowledged" | "snoozed" | "resolved";
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
+        MasterChiefInboxResponse: {
+            ingested: boolean;
+            items: components["schemas"]["MasterChiefInboxItem"][];
+            /** Format: date-time */
+            observedAt: string;
+            partial: boolean;
         };
         MasterChiefOrchestrator: {
             /** Format: date-time */
@@ -12910,6 +13062,19 @@ export interface components {
             identity?: components["schemas"]["MasterChiefIdentity"];
             /** @enum {string} */
             state: "off" | "active" | "paused";
+        };
+        MasterChiefSourceReport: {
+            /** Format: date-time */
+            createdAt: string;
+            id: string;
+            note: string;
+            /** Format: int64 */
+            repeatCount: number;
+            state: string;
+        };
+        MasterChiefSourceResponse: {
+            reports: components["schemas"]["MasterChiefSourceReport"][];
+            sessionId: string;
         };
         MemoryPressureResponse: {
             /** Format: double */
@@ -16426,6 +16591,13 @@ export interface components {
             disabledModels?: null | string[];
             /** @enum {null|string} */
             permissions?: "" | "default" | "accept-edits" | "auto" | "bypass-permissions" | null;
+        };
+        UpdateMasterChiefInboxItemRequest: {
+            /** @enum {string} */
+            action: "acknowledge" | "snooze" | "resolve" | "reopen";
+            expectedVersion: null | number;
+            /** Format: date-time */
+            snoozeUntil?: null | string;
         };
         UpdateMemoryFileRequest: {
             content: string;
@@ -26364,6 +26536,243 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getMasterChiefBriefing: {
+        parameters: {
+            query?: {
+                /** @description Cursor from the previous page's nextCursor. */
+                cursor?: string;
+                /** @description Page size, 1 to 100; default 25. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefBriefingResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getMasterChiefInbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefInboxResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateMasterChiefInboxItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMasterChiefInboxItemRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefInboxItem"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getMasterChiefSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefSourceResponse"];
                 };
             };
             /** @description Forbidden */

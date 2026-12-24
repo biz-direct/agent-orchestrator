@@ -7063,6 +7063,188 @@ paths:
         or starting anything
       tags:
       - masterchief
+  /api/v1/masterchief/briefing:
+    get:
+      operationId: getMasterChiefBriefing
+      parameters:
+      - description: Cursor from the previous page's nextCursor.
+        in: query
+        name: cursor
+        schema:
+          description: Cursor from the previous page's nextCursor.
+          type: string
+      - description: Page size, 1 to 100; default 25.
+        in: query
+        name: limit
+        schema:
+          description: Page size, 1 to 100; default 25.
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefBriefingResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a page of projects with their workers' newest reports, without
+        changing any report's delivery
+      tags:
+      - masterchief
+  /api/v1/masterchief/inbox:
+    get:
+      operationId: getMasterChiefInbox
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefInboxResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Take in new worker reports while active and list the decision inbox
+        in working order
+      tags:
+      - masterchief
+  /api/v1/masterchief/inbox/{id}:
+    put:
+      operationId: updateMasterChiefInboxItem
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMasterChiefInboxItemRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefInboxItem'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Acknowledge, snooze, resolve or reopen an inbox item at the version
+        last read
+      tags:
+      - masterchief
+  /api/v1/masterchief/sources/{sessionId}:
+    get:
+      operationId: getMasterChiefSource
+      parameters:
+      - in: path
+        name: sessionId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefSourceResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read one session's newest state reports for the source drawer
+      tags:
+      - masterchief
   /api/v1/mobile/browser-control:
     post:
       operationId: setMobileBrowserRemoteAccess
@@ -37984,6 +38166,142 @@ components:
       - total
       - projects
       type: object
+    MasterChiefBriefingCounts:
+      properties:
+        background:
+          type: integer
+        decision:
+          type: integer
+        informational:
+          type: integer
+        noReport:
+          type: integer
+        urgent:
+          type: integer
+      required:
+      - urgent
+      - decision
+      - informational
+      - background
+      - noReport
+      type: object
+    MasterChiefBriefingProject:
+      properties:
+        availability:
+          enum:
+          - active
+          - busy
+          - cold
+          - stopped
+          - absent
+          - unsupported
+          - uncertain
+          type: string
+        candidates:
+          type: integer
+        counts:
+          $ref: '#/components/schemas/MasterChiefBriefingCounts'
+        latestReportAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        observedAt:
+          format: date-time
+          type: string
+        orchestrator:
+          $ref: '#/components/schemas/MasterChiefOrchestrator'
+        projectId:
+          type: string
+        projectName:
+          type: string
+        reason:
+          type: string
+        reports:
+          enum:
+          - unreadable
+          - none
+          - clear
+          - attention
+          type: string
+        workers:
+          type: integer
+      required:
+      - projectId
+      - projectName
+      - availability
+      - candidates
+      - observedAt
+      - reports
+      - counts
+      - workers
+      type: object
+    MasterChiefBriefingResponse:
+      properties:
+        needsYou:
+          items:
+            $ref: '#/components/schemas/MasterChiefBriefingWorker'
+          type: array
+        nextCursor:
+          type: string
+        observedAt:
+          format: date-time
+          type: string
+        partial:
+          type: boolean
+        projects:
+          items:
+            $ref: '#/components/schemas/MasterChiefBriefingProject'
+          type: array
+        total:
+          type: integer
+      required:
+      - observedAt
+      - total
+      - partial
+      - projects
+      - needsYou
+      type: object
+    MasterChiefBriefingWorker:
+      properties:
+        category:
+          enum:
+          - urgent
+          - decision
+          - informational
+          - background
+          type: string
+        owner:
+          type: string
+        projectId:
+          type: string
+        projectName:
+          type: string
+        reportId:
+          type: string
+        reportState:
+          type: string
+        reportedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        sessionId:
+          type: string
+        sessionName:
+          type: string
+        summary:
+          type: string
+      required:
+      - sessionId
+      - sessionName
+      - projectId
+      - projectName
+      - category
+      - reportId
+      - reportState
+      - summary
+      type: object
     MasterChiefCapability:
       properties:
         version:
@@ -38022,6 +38340,107 @@ components:
       - version
       - epoch
       - createdAt
+      type: object
+    MasterChiefInboxItem:
+      properties:
+        category:
+          enum:
+          - urgent
+          - decision
+          - informational
+          - background
+          type: string
+        effectiveState:
+          enum:
+          - open
+          - acknowledged
+          - snoozed
+          - resolved
+          type: string
+        explanation:
+          enum:
+          - new_blocker
+          - progress_reported
+          type: string
+        firstSeenAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        owner:
+          type: string
+        projectId:
+          type: string
+        projectName:
+          type: string
+        reportState:
+          type: string
+        resolvedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        revision:
+          type: string
+        sessionId:
+          type: string
+        sessionName:
+          type: string
+        snoozeUntil:
+          format: date-time
+          type:
+          - "null"
+          - string
+        sourceAt:
+          format: date-time
+          type: string
+        state:
+          enum:
+          - open
+          - acknowledged
+          - snoozed
+          - resolved
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+        version:
+          format: int64
+          type: integer
+      required:
+      - id
+      - projectId
+      - projectName
+      - sessionId
+      - sessionName
+      - revision
+      - reportState
+      - category
+      - state
+      - effectiveState
+      - version
+      - sourceAt
+      - firstSeenAt
+      - updatedAt
+      type: object
+    MasterChiefInboxResponse:
+      properties:
+        ingested:
+          type: boolean
+        items:
+          items:
+            $ref: '#/components/schemas/MasterChiefInboxItem'
+          type: array
+        observedAt:
+          format: date-time
+          type: string
+        partial:
+          type: boolean
+      required:
+      - observedAt
+      - ingested
+      - partial
+      - items
       type: object
     MasterChiefOrchestrator:
       properties:
@@ -38102,6 +38521,39 @@ components:
       - capability
       - state
       - adapters
+      type: object
+    MasterChiefSourceReport:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        note:
+          type: string
+        repeatCount:
+          format: int64
+          type: integer
+        state:
+          type: string
+      required:
+      - id
+      - state
+      - note
+      - createdAt
+      - repeatCount
+      type: object
+    MasterChiefSourceResponse:
+      properties:
+        reports:
+          items:
+            $ref: '#/components/schemas/MasterChiefSourceReport'
+          type: array
+        sessionId:
+          type: string
+      required:
+      - sessionId
+      - reports
       type: object
     MemoryPressureResponse:
       properties:
@@ -47174,6 +47626,28 @@ components:
           type:
           - "null"
           - string
+      type: object
+    UpdateMasterChiefInboxItemRequest:
+      properties:
+        action:
+          enum:
+          - acknowledge
+          - snooze
+          - resolve
+          - reopen
+          type: string
+        expectedVersion:
+          type:
+          - "null"
+          - integer
+        snoozeUntil:
+          format: date-time
+          type:
+          - "null"
+          - string
+      required:
+      - action
+      - expectedVersion
       type: object
     UpdateMemoryFileRequest:
       properties:
