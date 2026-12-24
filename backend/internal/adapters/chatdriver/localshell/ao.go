@@ -34,7 +34,8 @@ var aoCommands = map[string][]string{
 	"media":        nil,
 	"orchestrator": nil,
 	"pane":         {"close", "focus", "interrupt", "list", "ls", "read", "remove", "split", "ungroup"},
-	"pipeline":     {"cancel", "default", "list", "ls", "pause", "resume", "start", "status", "validate"},
+	"pipeline":     aoPipelineCommands,
+	"pipelines":    aoPipelineCommands,
 	"pr":           nil,
 	"preview":      nil,
 	"project":      nil,
@@ -55,6 +56,10 @@ var aoCommands = map[string][]string{
 	"whoami":       nil,
 	"worker-host":  {"ls", "placement", "show"},
 }
+
+// aoPipelineCommands leaves out trust and authorize-repairs, a person's decisions, and submit, which reports a stage
+// for the session its URL names.
+var aoPipelineCommands = []string{"cancel", "default", "list", "ls", "pause", "resume", "start", "status", "validate"}
 
 // aoBrowserCommands leaves out chrome, which registers a program with Chrome,
 // and batch, whose input could name a screenshot path.
