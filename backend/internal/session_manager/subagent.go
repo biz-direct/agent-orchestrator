@@ -548,7 +548,7 @@ func (m *Manager) parentSettings(ctx context.Context, parent domain.SessionRecor
 			if saved.Model != "" {
 				settings.Model, settings.ReasoningEffort = saved.Model, saved.ReasoningEffort
 			}
-			mode, err := m.savedApprovalMode(ctx, parent.Kind, conversation)
+			mode, err := m.savedApprovalMode(ctx, parent, conversation)
 			if err != nil {
 				return domain.ConversationSettings{}, err
 			}
@@ -565,22 +565,38 @@ func (m *Manager) parentSettings(ctx context.Context, parent domain.SessionRecor
 }
 
 // savedApprovalMode is the mode a chat saved. One that Orchestrator V2 replaced
-// is still the user's in V1, before the orchestrator restarts in it, and always
-// a subagent's: V2 no longer sets a subagent's mode.
-func (m *Manager) savedApprovalMode(ctx context.Context, kind domain.SessionKind, conversation domain.ConversationRecord) (domain.PermissionMode, error) {
+// is still the user's in V1, before the orchestrator restarts in it, in a
+// project that did not choose bypass for its orchestrator (fork), and always a
+// subagent's: V2 no longer sets a subagent's mode.
+func (m *Manager) savedApprovalMode(ctx context.Context, parent domain.SessionRecord, conversation domain.ConversationRecord) (domain.PermissionMode, error) {
 	if conversation.ReplacedApprovalMode == nil {
 		return conversation.Settings.ApprovalMode, nil
 	}
-	if kind == domain.KindOrchestrator {
+	if parent.Kind == domain.KindOrchestrator {
 		mode, err := m.readOrchestratorMode(ctx)
 		if err != nil {
 			return "", err
 		}
 		if mode == domain.OrchestratorModeV2 {
-			return conversation.Settings.ApprovalMode, nil
+			chose, err := m.orchestratorChoseBypass(ctx, parent.ProjectID)
+			if err != nil {
+				return "", err
+			}
+			if chose {
+				return conversation.Settings.ApprovalMode, nil
+			}
 		}
 	}
 	return *conversation.ReplacedApprovalMode, nil
+}
+
+// orchestratorChoseBypass is the fork's gate on V2's bypass: the project chose it for its orchestrator.
+func (m *Manager) orchestratorChoseBypass(ctx context.Context, projectID domain.ProjectID) (bool, error) {
+	project, ok, err := m.store.GetProject(ctx, string(projectID))
+	if err != nil {
+		return false, errors.Errorf("read orchestrator permissions of project %s: %w", projectID, err)
+	}
+	return ok && project.Config.OrchestratorChoseBypass(), nil
 }
 
 // modeOutsideV2 is the mode a subagent's parent gives it as a ceiling: for an

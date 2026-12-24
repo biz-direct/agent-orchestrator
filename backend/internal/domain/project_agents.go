@@ -1,6 +1,9 @@
 package domain
 
-import "strings"
+import (
+	"cmp"
+	"strings"
+)
 
 // DefaultAgentPriority is the order AO prefers agents in when a project names
 // none. It must match DEFAULT_AGENT_PRIORITY in the desktop renderer
@@ -120,6 +123,13 @@ func priorityLess(a, b AgentReadinessSnapshot) bool {
 		return c < 0
 	}
 	return a.ID < b.ID
+}
+
+// OrchestratorChoseBypass reports whether the project's orchestrator permissions
+// (the role's, else the project's) are bypass-permissions: the fork's gate on
+// Orchestrator V2's bypass.
+func (c ProjectConfig) OrchestratorChoseBypass() bool {
+	return cmp.Or(c.Orchestrator.AgentConfig.Permissions, c.AgentConfig.Permissions) == PermissionModeBypassPermissions
 }
 
 // MissingRoleAgent reports whether the worker or orchestrator role names no agent.

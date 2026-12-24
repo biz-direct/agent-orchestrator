@@ -142,6 +142,56 @@ func TestSpawn_V1WorkerInheritsTheModeV2Replaced(t *testing.T) {
 	}
 }
 
+// Fork (decision 3): in V2 an orchestrator's bypass is its ceiling only where
+// its project chose bypass; elsewhere the mode V2 replaced still holds, also for
+// a worker it starts in a project that allows bypass.
+func TestSpawn_V2OrchestratorBypassIsItsCeilingOnlyWhereItsProjectChoseIt(t *testing.T) {
+	const bypass, auto = domain.PermissionModeBypassPermissions, domain.PermissionModeAuto
+	for _, tc := range []struct {
+		name    string
+		project domain.PermissionMode
+		role    domain.PermissionMode
+		allowed bool
+	}{
+		{"project chose nothing", "", "", false},
+		{"project chose auto", auto, "", false},
+		{"project chose bypass", bypass, "", true},
+		{"orchestrator role chose bypass", "", bypass, true},
+		{"role overrides the project's bypass", bypass, auto, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt := v2SpawnManager(t, domain.OrchestratorModeV2)
+			other := st.projects["other"]
+			other.Config.Worker.AgentConfig.Permissions = bypass
+			st.projects["other"] = other
+			mer := st.projects["mer"]
+			mer.Config.AgentConfig.Permissions = tc.project
+			mer.Config.Orchestrator.AgentConfig.Permissions = tc.role
+			st.projects["mer"] = mer
+			conversation := st.conversations["mer-0"]
+			chosen := domain.PermissionModeAcceptEdits
+			conversation.ReplacedApprovalMode = &chosen
+			st.conversations["mer-0"] = conversation
+			_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+				ProjectID: "other", Kind: domain.KindWorker, ParentSessionID: "mer-0", Harness: domain.HarnessClaudeCode,
+				AgentConfig: ports.AgentConfig{Permissions: bypass},
+			})
+			if !tc.allowed {
+				if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) {
+					t.Fatalf("spawn error = %v, want the mode V2 replaced as the ceiling", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(bypass) {
+				t.Fatalf("worker permission = %q, want %q", got, bypass)
+			}
+		})
+	}
+}
+
 // ao call and the MCP call tool send a spawn as given: with no parent, or with another session named as one.
 func TestSpawn_V2CapFollowsTheCallerWhenTheParentIsLeftOutOrFalse(t *testing.T) {
 	for _, from := range []string{"mer-0", "mer-2"} {

@@ -640,8 +640,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			if err != nil || !ok {
 				return false, err
 			}
-			mode := cmp.Or(project.Config.Orchestrator.AgentConfig.Permissions, project.Config.AgentConfig.Permissions)
-			return mode == domain.PermissionModeBypassPermissions, nil
+			return project.Config.OrchestratorChoseBypass(), nil
 		},
 		VersionRefresh: func() (time.Duration, bool) {
 			return cfg.VersionRefreshIdle, cfg.VersionRefresh && settingsSvc.VersionRefreshEnabled(ctx)
