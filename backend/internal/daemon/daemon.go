@@ -105,6 +105,7 @@ import (
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/issuechain"
 	linkpreviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/linkpreview"
+	masterchiefsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/masterchief"
 	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
 	orchestratorevent "github.com/aoagents/agent-orchestrator/backend/internal/service/orchestratorevent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/panes"
@@ -1914,6 +1915,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Push:               pushRegistry,
 		Webhook:            webhooks,
 		Attention:          desktopAttention,
+		MasterChief:        masterchiefsvc.New(masterchiefsvc.Deps{Store: store, Sessions: sessionSvc, LiveChat: chatSvc.HasLiveChatController, Logger: log}),
 		Presence:           presenceTracker,
 		ClientTimeZone:     clienttz.NewRecorder(ctx, cfg.DataDir),
 		DeviceRoster:       deviceRoster,

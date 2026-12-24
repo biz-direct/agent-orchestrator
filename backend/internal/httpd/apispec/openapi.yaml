@@ -6932,6 +6932,137 @@ paths:
       summary: Fetch link-preview metadata (Open Graph) for an external URL
       tags:
       - link-preview
+  /api/v1/masterchief:
+    get:
+      operationId: getMasterChief
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Read this daemon''s MasterChief: capability version, off, active or
+        paused, and its private identity'
+      tags:
+      - masterchief
+    put:
+      operationId: setMasterChief
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetMasterChiefRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Activate, pause or resume MasterChief at the version last read
+      tags:
+      - masterchief
+  /api/v1/masterchief/availability:
+    get:
+      operationId: getMasterChiefAvailability
+      parameters:
+      - description: Cursor from the previous page's nextCursor.
+        in: query
+        name: cursor
+        schema:
+          description: Cursor from the previous page's nextCursor.
+          type: string
+      - description: Page size, 1 to 100; default 25.
+        in: query
+        name: limit
+        schema:
+          description: Page size, 1 to 100; default 25.
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefAvailabilityResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read each project's orchestrator availability without waking, messaging
+        or starting anything
+      tags:
+      - masterchief
   /api/v1/mobile/browser-control:
     post:
       operationId: setMobileBrowserRemoteAccess
@@ -37820,6 +37951,158 @@ components:
           - "null"
           - string
       type: object
+    MasterChiefAdapter:
+      properties:
+        available:
+          type: boolean
+        kind:
+          enum:
+          - consultation
+          - model
+          type: string
+        reason:
+          type: string
+      required:
+      - kind
+      - available
+      type: object
+    MasterChiefAvailabilityResponse:
+      properties:
+        nextCursor:
+          type: string
+        observedAt:
+          format: date-time
+          type: string
+        projects:
+          items:
+            $ref: '#/components/schemas/MasterChiefProjectAvailability'
+          type: array
+        total:
+          type: integer
+      required:
+      - observedAt
+      - total
+      - projects
+      type: object
+    MasterChiefCapability:
+      properties:
+        version:
+          type: integer
+      required:
+      - version
+      type: object
+    MasterChiefIdentity:
+      properties:
+        activatedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        chiefId:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        epoch:
+          format: int64
+          type: integer
+        homeThreadId:
+          type: string
+        pausedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        version:
+          format: int64
+          type: integer
+      required:
+      - chiefId
+      - homeThreadId
+      - version
+      - epoch
+      - createdAt
+      type: object
+    MasterChiefOrchestrator:
+      properties:
+        evidenceAt:
+          format: date-time
+          type: string
+        generation:
+          type: string
+        harness:
+          type: string
+        latestFinishedTurnAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        mode:
+          type: string
+        sessionId:
+          type: string
+        status:
+          type: string
+      required:
+      - sessionId
+      - generation
+      - mode
+      - status
+      - evidenceAt
+      type: object
+    MasterChiefProjectAvailability:
+      properties:
+        availability:
+          enum:
+          - active
+          - busy
+          - cold
+          - stopped
+          - absent
+          - unsupported
+          - uncertain
+          type: string
+        candidates:
+          type: integer
+        observedAt:
+          format: date-time
+          type: string
+        orchestrator:
+          $ref: '#/components/schemas/MasterChiefOrchestrator'
+        projectId:
+          type: string
+        projectName:
+          type: string
+        reason:
+          type: string
+      required:
+      - projectId
+      - projectName
+      - availability
+      - candidates
+      - observedAt
+      type: object
+    MasterChiefResponse:
+      properties:
+        adapters:
+          items:
+            $ref: '#/components/schemas/MasterChiefAdapter'
+          type: array
+        capability:
+          $ref: '#/components/schemas/MasterChiefCapability'
+        identity:
+          $ref: '#/components/schemas/MasterChiefIdentity'
+        state:
+          enum:
+          - "off"
+          - active
+          - paused
+          type: string
+      required:
+      - capability
+      - state
+      - adapters
+      type: object
     MemoryPressureResponse:
       properties:
         pressureRaw:
@@ -44460,6 +44743,19 @@ components:
       required:
       - title
       type: object
+    SetMasterChiefRequest:
+      properties:
+        active:
+          type:
+          - "null"
+          - boolean
+        expectedVersion:
+          format: int64
+          type: integer
+      required:
+      - active
+      - expectedVersion
+      type: object
     SetOrchestratorIdentityInput:
       properties:
         color:
@@ -48872,6 +49168,8 @@ tags:
   name: usage
 - description: Mobile push-device registration for OS push notifications
   name: push
+- description: The optional per-daemon command center
+  name: masterchief
 - description: The webhook that receives every new notification, such as a bot routine's
   name: webhook
 - description: Server-sent CDC event stream with durable replay

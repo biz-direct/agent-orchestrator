@@ -372,6 +372,8 @@ var shippedMigrations = map[int64]string{
 	20261222070000000: "20261222070000000_fork_queued_start_notifications.sql",
 	20261223010000000: "20261223010000000_fork_delegated_account_handoff.sql",
 	20261223170000000: "20261223170000000_fork_notifications_union.sql",
+	20261224043954374: "20261224043954374_fork_masterchief_identity.sql",
+	20261224043955595: "20261224043955595_fork_masterchief_decisions.sql",
 	20261209221500000: "20261209221500000_app_settings_claude_in_chrome.sql",
 	20261210073958715: "20261210073958715_default_worker_terminate_on_pr_merge.sql",
 	20261210221132980: "20261210221132980_session_subagents.sql",

@@ -2442,6 +2442,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/masterchief": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read this daemon's MasterChief: capability version, off, active or paused, and its private identity */
+        get: operations["getMasterChief"];
+        /** Activate, pause or resume MasterChief at the version last read */
+        put: operations["setMasterChief"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/masterchief/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read each project's orchestrator availability without waking, messaging or starting anything */
+        get: operations["getMasterChiefAvailability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mobile/browser-control": {
         parameters: {
             query?: never;
@@ -12817,6 +12852,65 @@ export interface components {
             /** Format: date-time */
             upTo?: null | string;
         };
+        MasterChiefAdapter: {
+            available: boolean;
+            /** @enum {string} */
+            kind: "consultation" | "model";
+            reason?: string;
+        };
+        MasterChiefAvailabilityResponse: {
+            nextCursor?: string;
+            /** Format: date-time */
+            observedAt: string;
+            projects: components["schemas"]["MasterChiefProjectAvailability"][];
+            total: number;
+        };
+        MasterChiefCapability: {
+            version: number;
+        };
+        MasterChiefIdentity: {
+            /** Format: date-time */
+            activatedAt?: null | string;
+            chiefId: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: int64 */
+            epoch: number;
+            homeThreadId: string;
+            /** Format: date-time */
+            pausedAt?: null | string;
+            /** Format: int64 */
+            version: number;
+        };
+        MasterChiefOrchestrator: {
+            /** Format: date-time */
+            evidenceAt: string;
+            generation: string;
+            harness?: string;
+            /** Format: date-time */
+            latestFinishedTurnAt?: null | string;
+            mode: string;
+            sessionId: string;
+            status: string;
+        };
+        MasterChiefProjectAvailability: {
+            /** @enum {string} */
+            availability: "active" | "busy" | "cold" | "stopped" | "absent" | "unsupported" | "uncertain";
+            candidates: number;
+            /** Format: date-time */
+            observedAt: string;
+            orchestrator?: components["schemas"]["MasterChiefOrchestrator"];
+            projectId: string;
+            projectName: string;
+            reason?: string;
+        };
+        MasterChiefResponse: {
+            adapters: components["schemas"]["MasterChiefAdapter"][];
+            capability: components["schemas"]["MasterChiefCapability"];
+            identity?: components["schemas"]["MasterChiefIdentity"];
+            /** @enum {string} */
+            state: "off" | "active" | "paused";
+        };
         MemoryPressureResponse: {
             /** Format: double */
             pressureRaw: number;
@@ -15402,6 +15496,11 @@ export interface components {
         };
         SetConversationTitleResponse: {
             title: string;
+        };
+        SetMasterChiefRequest: {
+            active: null | boolean;
+            /** Format: int64 */
+            expectedVersion: number;
         };
         SetOrchestratorIdentityInput: {
             color?: null | string;
@@ -26110,6 +26209,183 @@ export interface operations {
             };
             /** @description Bad Gateway */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getMasterChief: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setMasterChief: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetMasterChiefRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getMasterChiefAvailability: {
+        parameters: {
+            query?: {
+                /** @description Cursor from the previous page's nextCursor. */
+                cursor?: string;
+                /** @description Page size, 1 to 100; default 25. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefAvailabilityResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

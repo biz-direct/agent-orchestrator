@@ -114,6 +114,8 @@ var lanControlBlockedPrefixes = []string{
 	"/api/v1/worker-hosts",
 	"/api/v1/worker-placement",
 	"/api/v1/worker-host-settings",
+	// MasterChief reads every local project; it is this computer's desktop only.
+	"/api/v1/masterchief",
 }
 
 // lanControlBlock returns 404 for any request whose path is, or is nested

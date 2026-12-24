@@ -1,0 +1,419 @@
+// Package masterchief owns the optional per-daemon command center: its identity,
+// the action policy every MasterChief operation passes, and passive reads.
+package masterchief
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+)
+
+// Paging bounds of passive reads.
+const (
+	DefaultPageLimit = 25
+	MaxPageLimit     = 100
+)
+
+// Store is the durable state MasterChief reads and writes.
+type Store interface {
+	MasterChief(ctx context.Context) (domain.MasterChief, bool, error)
+	CreateMasterChief(ctx context.Context, chiefID, homeThreadID string, at time.Time) (bool, error)
+	SetMasterChiefActive(ctx context.Context, active bool, expectedVersion int64, at time.Time) (bool, error)
+	RecordMasterChiefDecision(ctx context.Context, d domain.MasterChiefDecision) error
+	ListProjects(ctx context.Context) ([]domain.ProjectRecord, error)
+	ConversationForSession(ctx context.Context, session domain.SessionID) (domain.ConversationRecord, error)
+	ConversationBranch(ctx context.Context, conversationID, branchID string) (domain.ConversationBranch, error)
+	LatestFinishedProviderTurn(ctx context.Context, conversationID string, session domain.SessionID) (string, *time.Time, bool, error)
+}
+
+// Sessions is the session read model; it never acquires a controller.
+type Sessions interface {
+	List(ctx context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error)
+}
+
+// Deps wires a Service. LiveChat reports, from memory only, whether a Chat
+// controller is running for a session.
+type Deps struct {
+	Store    Store
+	Sessions Sessions
+	LiveChat func(domain.SessionID) bool
+	Clock    func() time.Time
+	Logger   *slog.Logger
+}
+
+// Service is the MasterChief use-case layer.
+type Service struct{ d Deps }
+
+// New constructs a Service.
+func New(d Deps) *Service {
+	if d.Clock == nil {
+		d.Clock = time.Now
+	}
+	if d.Logger == nil {
+		d.Logger = slog.Default()
+	}
+	return &Service{d: d}
+}
+
+// Caller is what the transport says about a request; nothing a body carries.
+type Caller struct {
+	Kind      domain.MasterChiefCallerKind
+	RequestID string
+}
+
+// Status is the installation as GET /masterchief shows it.
+type Status struct {
+	State    domain.MasterChiefState
+	Identity *domain.MasterChief
+}
+
+// Status reads the installation. A store failure is an error, never "off".
+func (s *Service) Status(ctx context.Context, caller Caller) (Status, error) {
+	chief, found, err := s.authorize(ctx, caller, domain.MasterChiefActionRead)
+	if err != nil {
+		return Status{}, err
+	}
+	return statusOf(chief, found), nil
+}
+
+// SetActive activates, pauses or resumes MasterChief. Asking for the state it is
+// already in returns it unchanged; otherwise expectedVersion must be current.
+func (s *Service) SetActive(ctx context.Context, caller Caller, active bool, expectedVersion int64) (Status, error) {
+	action := domain.MasterChiefActionPause
+	if active {
+		action = domain.MasterChiefActionActivate
+	}
+	chief, found, err := s.authorize(ctx, caller, action)
+	if err != nil {
+		return Status{}, err
+	}
+	now := s.d.Clock()
+	if !found {
+		if !active {
+			return Status{}, s.deny(ctx, caller, action, domain.MasterChiefReasonNotActive, 0)
+		}
+		if expectedVersion != 0 {
+			return Status{}, versionConflict(0)
+		}
+		if _, err := s.d.Store.CreateMasterChief(ctx, uuid.NewString(), uuid.NewString(), now); err != nil {
+			return Status{}, err
+		}
+	} else if chief.Active != active {
+		if expectedVersion != chief.Version {
+			return Status{}, versionConflict(chief.Version)
+		}
+		if _, err := s.d.Store.SetMasterChiefActive(ctx, active, expectedVersion, now); err != nil {
+			return Status{}, err
+		}
+	}
+	chief, found, err = s.d.Store.MasterChief(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	if !found || chief.Active != active {
+		current := int64(0)
+		if found {
+			current = chief.Version
+		}
+		return Status{}, versionConflict(current)
+	}
+	s.record(ctx, caller, action, domain.MasterChiefReasonAllowed, true, chief.Epoch, "", 0)
+	return statusOf(chief, true), nil
+}
+
+// EgressRequest is a request to send evidence to a model provider account.
+type EgressRequest struct {
+	ProviderAccount string
+	EvidenceCount   int
+}
+
+// AuthorizeEgress decides whether evidence may leave for a model. No adapter is
+// certified for MasterChief yet, so every request is refused and recorded.
+func (s *Service) AuthorizeEgress(ctx context.Context, caller Caller, req EgressRequest) error {
+	chief, found, err := s.d.Store.MasterChief(ctx)
+	if err != nil {
+		return apierr.InternalCause("MASTERCHIEF_UNREADABLE", "MasterChief state could not be read", err)
+	}
+	action := domain.MasterChiefActionModelEgress
+	reason := Evaluate(statusOf(chief, found).State, caller.Kind, action)
+	allowed := reason == domain.MasterChiefReasonAllowed
+	s.record(ctx, caller, action, reason, allowed, chief.Epoch, req.ProviderAccount, req.EvidenceCount)
+	if !allowed {
+		return &DeniedError{Action: action, Reason: reason}
+	}
+	return nil
+}
+
+// Consult is the Ask path. No consultation adapter exists yet, so it is refused.
+func (s *Service) Consult(ctx context.Context, caller Caller) error {
+	_, _, err := s.authorize(ctx, caller, domain.MasterChiefActionConsult)
+	return err
+}
+
+// Authorize runs the policy for an action other services of this package call.
+func (s *Service) Authorize(ctx context.Context, caller Caller, action domain.MasterChiefAction) (domain.MasterChief, error) {
+	chief, _, err := s.authorize(ctx, caller, action)
+	return chief, err
+}
+
+func (s *Service) authorize(ctx context.Context, caller Caller, action domain.MasterChiefAction) (domain.MasterChief, bool, error) {
+	chief, found, err := s.d.Store.MasterChief(ctx)
+	if err != nil {
+		return domain.MasterChief{}, false, apierr.InternalCause("MASTERCHIEF_UNREADABLE", "MasterChief state could not be read", err)
+	}
+	state := statusOf(chief, found).State
+	if reason := Evaluate(state, caller.Kind, action); reason != domain.MasterChiefReasonAllowed {
+		return chief, found, s.deny(ctx, caller, action, reason, chief.Epoch)
+	}
+	return chief, found, nil
+}
+
+// Evaluate is the action policy: caller limits first, then actions no adapter
+// supports, then pause and activation. Explicit denials always win.
+func Evaluate(state domain.MasterChiefState, caller domain.MasterChiefCallerKind, action domain.MasterChiefAction) domain.MasterChiefReason {
+	switch caller {
+	case domain.MasterChiefCallerLocal:
+	case domain.MasterChiefCallerGrant:
+		return domain.MasterChiefReasonScopeDenied
+	case domain.MasterChiefCallerLAN:
+		return domain.MasterChiefReasonChannelDenied
+	default:
+		return domain.MasterChiefReasonAgentCaller
+	}
+	switch action {
+	case domain.MasterChiefActionConsult:
+		return domain.MasterChiefReasonUnsupportedConsultation
+	case domain.MasterChiefActionModelEgress:
+		return domain.MasterChiefReasonNoCertifiedModel
+	case domain.MasterChiefActionRead, domain.MasterChiefActionActivate:
+		return domain.MasterChiefReasonAllowed
+	}
+	switch state {
+	case domain.MasterChiefActive:
+		return domain.MasterChiefReasonAllowed
+	case domain.MasterChiefPaused:
+		switch action {
+		case domain.MasterChiefActionPause, domain.MasterChiefActionInspect, domain.MasterChiefActionBriefing, domain.MasterChiefActionInboxRead:
+			return domain.MasterChiefReasonAllowed
+		}
+		return domain.MasterChiefReasonPaused
+	}
+	return domain.MasterChiefReasonNotActive
+}
+
+// DeniedError is a refused MasterChief action with its safe reason.
+type DeniedError struct {
+	Action domain.MasterChiefAction
+	Reason domain.MasterChiefReason
+}
+
+func (e *DeniedError) Error() string {
+	return fmt.Sprintf("masterchief %s denied: %s", e.Action, e.Reason)
+}
+
+func (s *Service) deny(ctx context.Context, caller Caller, action domain.MasterChiefAction, reason domain.MasterChiefReason, epoch int64) error {
+	s.record(ctx, caller, action, reason, false, epoch, "", 0)
+	return &DeniedError{Action: action, Reason: reason}
+}
+
+// record keeps denials, mutations and egress decisions; allowed reads are not kept.
+func (s *Service) record(ctx context.Context, caller Caller, action domain.MasterChiefAction, reason domain.MasterChiefReason, allowed bool, epoch int64, egressProvider string, egressCount int) {
+	if allowed && !action.Mutates() && action != domain.MasterChiefActionModelEgress {
+		return
+	}
+	err := s.d.Store.RecordMasterChiefDecision(context.WithoutCancel(ctx), domain.MasterChiefDecision{
+		ID: uuid.NewString(), RequestID: caller.RequestID, Action: action, Allowed: allowed, Reason: reason,
+		CallerKind: caller.Kind, Epoch: epoch, EgressProvider: egressProvider, EgressEvidenceCount: egressCount,
+		CreatedAt: s.d.Clock(),
+	})
+	if err != nil {
+		s.d.Logger.Warn("masterchief: record decision", "action", action, "reason", reason, "requestId", caller.RequestID, "error", err)
+	}
+}
+
+func versionConflict(current int64) error {
+	return apierr.Conflict("MASTERCHIEF_VERSION_CONFLICT", "MasterChief changed since it was read; review the current state",
+		map[string]any{"currentVersion": current})
+}
+
+func statusOf(chief domain.MasterChief, found bool) Status {
+	if !found {
+		return Status{State: domain.MasterChiefOff}
+	}
+	state := domain.MasterChiefPaused
+	if chief.Active {
+		state = domain.MasterChiefActive
+	}
+	return Status{State: state, Identity: &chief}
+}
+
+// InspectPage is one page of passive project availability.
+type InspectPage struct {
+	Projects   []domain.ProjectAvailability
+	NextCursor string
+	ObservedAt time.Time
+	// Total counts every project the page draws from.
+	Total int
+}
+
+// Inspect reads each project's orchestrator without a controller, provider
+// process, wake, queue entry, view lease or report acknowledgement.
+func (s *Service) Inspect(ctx context.Context, caller Caller, cursor string, limit int) (InspectPage, error) {
+	if _, err := s.Authorize(ctx, caller, domain.MasterChiefActionInspect); err != nil {
+		return InspectPage{}, err
+	}
+	return s.InspectProjects(ctx, cursor, limit)
+}
+
+// InspectProjects is Inspect for callers that already ran the policy.
+func (s *Service) InspectProjects(ctx context.Context, cursor string, limit int) (InspectPage, error) {
+	if limit <= 0 {
+		limit = DefaultPageLimit
+	}
+	if limit > MaxPageLimit {
+		return InspectPage{}, apierr.Invalid("INVALID_LIMIT", fmt.Sprintf("limit must be between 1 and %d", MaxPageLimit), nil)
+	}
+	now := s.d.Clock()
+	projects, err := s.d.Store.ListProjects(ctx)
+	if err != nil {
+		return InspectPage{}, errors.Errorf("list projects: %w", err)
+	}
+	sort.Slice(projects, func(i, j int) bool { return projects[i].ID < projects[j].ID })
+	page := InspectPage{ObservedAt: now, Total: len(projects)}
+	start := sort.Search(len(projects), func(i int) bool { return projects[i].ID > cursor })
+	end := min(start+limit, len(projects))
+	if end < len(projects) {
+		page.NextCursor = projects[end-1].ID
+	}
+	orchestrators, listErr := s.d.Sessions.List(ctx, sessionsvc.ListFilter{OrchestratorOnly: true})
+	byProject := map[domain.ProjectID][]domain.Session{}
+	for _, sess := range orchestrators {
+		byProject[sess.ProjectID] = append(byProject[sess.ProjectID], sess)
+	}
+	for _, p := range projects[start:end] {
+		item := domain.ProjectAvailability{ProjectID: domain.ProjectID(p.ID), ProjectName: projectName(p), ObservedAt: now}
+		if listErr != nil {
+			item.Availability, item.Reason = domain.OrchestratorUncertain, "sessions_unreadable"
+		} else {
+			s.resolve(ctx, &item, byProject[item.ProjectID])
+		}
+		page.Projects = append(page.Projects, item)
+	}
+	if listErr != nil {
+		s.d.Logger.Warn("masterchief: list orchestrators", "error", listErr)
+	}
+	return page, nil
+}
+
+func projectName(p domain.ProjectRecord) string {
+	if name := strings.TrimSpace(p.DisplayName); name != "" {
+		return name
+	}
+	return p.ID
+}
+
+func (s *Service) resolve(ctx context.Context, item *domain.ProjectAvailability, sessions []domain.Session) {
+	var live, ended []domain.Session
+	for _, sess := range sessions {
+		if sess.IsTerminated {
+			ended = append(ended, sess)
+		} else {
+			live = append(live, sess)
+		}
+	}
+	item.Candidates = len(live)
+	switch {
+	case len(live) > 1:
+		item.Availability, item.Reason = domain.OrchestratorUncertain, "ambiguous_candidates"
+		return
+	case len(live) == 0 && len(ended) == 0:
+		item.Availability, item.Reason = domain.OrchestratorAbsent, "no_orchestrator"
+		return
+	case len(live) == 0:
+		sort.Slice(ended, func(i, j int) bool { return ended[i].UpdatedAt.After(ended[j].UpdatedAt) })
+		item.Availability, item.Reason = domain.OrchestratorStopped, "terminated"
+		item.Orchestrator = s.target(ctx, ended[0], false)
+		return
+	}
+	sess := live[0]
+	item.Availability, item.Reason = s.classify(sess)
+	item.Orchestrator = s.target(ctx, sess, true)
+}
+
+func (s *Service) classify(sess domain.Session) (domain.OrchestratorAvailability, string) {
+	switch {
+	case sess.MovedTo != nil:
+		return domain.OrchestratorStopped, "moved"
+	case sess.ProvisionState == domain.SessionProvisionFailed:
+		return domain.OrchestratorStopped, "start_failed"
+	case sess.ProvisionState == domain.SessionProvisionProvisioning:
+		return domain.OrchestratorUncertain, "starting"
+	case sess.StatusReadiness != "" && sess.StatusReadiness != "ready":
+		return domain.OrchestratorUncertain, "status_" + sess.StatusReadiness
+	case domain.NormalizeSessionMode(sess.Mode) != domain.SessionModeChat:
+		return domain.OrchestratorUnsupported, "terminal_mode"
+	case sess.Parked != nil:
+		return domain.OrchestratorCold, "parked"
+	case sess.HibernatedAt != nil:
+		return domain.OrchestratorCold, "hibernated"
+	}
+	switch sess.Status {
+	case domain.StatusExited, domain.StatusTerminated:
+		return domain.OrchestratorStopped, "exited"
+	case domain.StatusParked:
+		return domain.OrchestratorCold, "parked"
+	case domain.StatusNoSignal:
+		return domain.OrchestratorUncertain, "no_signal"
+	}
+	if s.d.LiveChat == nil || !s.d.LiveChat(sess.ID) {
+		return domain.OrchestratorCold, "no_live_controller"
+	}
+	switch sess.Status {
+	case domain.StatusWorking:
+		return domain.OrchestratorBusy, "working"
+	case domain.StatusNeedsInput:
+		return domain.OrchestratorBusy, "waiting_input"
+	}
+	return domain.OrchestratorAvailable, "idle"
+}
+
+func (s *Service) target(ctx context.Context, sess domain.Session, withProvider bool) *domain.OrchestratorTarget {
+	t := &domain.OrchestratorTarget{
+		SessionID: sess.ID, Generation: fmt.Sprintf("%s:%d", sess.ID, sess.CleanupGeneration),
+		Harness: sess.Harness, Mode: domain.NormalizeSessionMode(sess.Mode), Status: sess.Status,
+		EvidenceAt: latest(sess.UpdatedAt, sess.Activity.LastActivityAt),
+	}
+	if !withProvider || t.Mode != domain.SessionModeChat {
+		return t
+	}
+	conv, err := s.d.Store.ConversationForSession(ctx, sess.ID)
+	if err != nil {
+		return t
+	}
+	if conv.ActiveBranchID != "" {
+		if branch, err := s.d.Store.ConversationBranch(ctx, conv.ID, conv.ActiveBranchID); err == nil && (branch.SessionID == "" || branch.SessionID == sess.ID) {
+			t.ProviderConversationID = branch.ProviderConversationID
+		}
+	}
+	if turnID, at, found, err := s.d.Store.LatestFinishedProviderTurn(ctx, conv.ID, sess.ID); err == nil && found {
+		t.LatestFinishedProviderTurnID, t.LatestFinishedTurnAt = turnID, at
+	}
+	return t
+}
+
+func latest(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}

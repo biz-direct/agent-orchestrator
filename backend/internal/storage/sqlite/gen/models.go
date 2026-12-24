@@ -591,6 +591,32 @@ type ManagedHarnessRelease struct {
 	UpdatedAt time.Time
 }
 
+type MasterchiefDecision struct {
+	ID                  string
+	RequestID           string
+	Action              string
+	Allowed             int64
+	Reason              string
+	CallerKind          string
+	Epoch               int64
+	EgressProvider      string
+	EgressEvidenceCount int64
+	CreatedAt           time.Time
+}
+
+type MasterchiefIdentity struct {
+	ID           int64
+	ChiefID      string
+	HomeThreadID string
+	Active       int64
+	Epoch        int64
+	Version      int64
+	ActivatedAt  sql.NullTime
+	PausedAt     sql.NullTime
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
 type ModelUsageEvent struct {
 	ID                    int64
 	BindingID             int64

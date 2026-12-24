@@ -96,6 +96,8 @@ func Build() ([]byte, error) {
 			"Token usage telemetry for AO sessions"),
 		*(&openapi31.Tag{Name: "push"}).WithDescription(
 			"Mobile push-device registration for OS push notifications"),
+		*(&openapi31.Tag{Name: "masterchief"}).WithDescription(
+			"The optional per-daemon command center"),
 		*(&openapi31.Tag{Name: "webhook"}).WithDescription(
 			"The webhook that receives every new notification, such as a bot routine's"),
 		*(&openapi31.Tag{Name: "events"}).WithDescription(
@@ -1071,6 +1073,15 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPutWebhookRequest":            "PutWebhookRequest",
 	"ControllersWebhookResponse":              "WebhookResponse",
 	"ControllersWebhookTestResponse":          "WebhookTestResponse",
+	// httpd/controllers: MasterChief
+	"ControllersMasterChiefResponse":             "MasterChiefResponse",
+	"ControllersMasterChiefCapability":           "MasterChiefCapability",
+	"ControllersMasterChiefIdentity":             "MasterChiefIdentity",
+	"ControllersMasterChiefAdapter":              "MasterChiefAdapter",
+	"ControllersSetMasterChiefRequest":           "SetMasterChiefRequest",
+	"ControllersMasterChiefAvailabilityResponse": "MasterChiefAvailabilityResponse",
+	"ControllersMasterChiefProjectAvailability":  "MasterChiefProjectAvailability",
+	"ControllersMasterChiefOrchestrator":         "MasterChiefOrchestrator",
 	// legacyimport report
 	"LegacyimportReport": "ImportReport",
 	// service/project entities + DTOs
@@ -1264,6 +1275,7 @@ func operations() []operation {
 	ops = append(ops, pushOperations()...)
 	ops = append(ops, webhookOperations()...)
 	ops = append(ops, attentionOperations()...)
+	ops = append(ops, masterChiefOperations()...)
 	ops = append(ops, importOperations()...)
 	ops = append(ops, fsOperations()...)
 	ops = append(ops, devOperations()...)
@@ -4807,6 +4819,42 @@ func attentionOperations() []operation {
 				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
+		},
+	}
+}
+
+// masterChiefOperations declares the /masterchief operations. Must stay 1:1 with
+// the routes MasterChiefController.Register mounts (enforced by the parity test).
+func masterChiefOperations() []operation {
+	denied := []respUnit{
+		{http.StatusForbidden, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/masterchief", id: "getMasterChief", tag: "masterchief",
+			summary: "Read this daemon's MasterChief: capability version, off, active or paused, and its private identity",
+			resps:   append([]respUnit{{http.StatusOK, controllers.MasterChiefResponse{}}}, denied...),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/masterchief", id: "setMasterChief", tag: "masterchief",
+			summary: "Activate, pause or resume MasterChief at the version last read",
+			reqBody: controllers.SetMasterChiefRequest{},
+			resps: append([]respUnit{
+				{http.StatusOK, controllers.MasterChiefResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+			}, denied...),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/masterchief/availability", id: "getMasterChiefAvailability", tag: "masterchief",
+			summary:    "Read each project's orchestrator availability without waking, messaging or starting anything",
+			pathParams: []any{controllers.MasterChiefPageParams{}},
+			resps: append([]respUnit{
+				{http.StatusOK, controllers.MasterChiefAvailabilityResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+			}, denied...),
 		},
 	}
 }
