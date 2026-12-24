@@ -88,7 +88,7 @@ func recordWaits(t *testing.T) *[]time.Duration {
 	return &waits
 }
 
-const (
+var (
 	sumPath    = "/releases/download/v1.0.0/" + forkHostAsset + ".sha256"
 	bundlePath = "/releases/download/v1.0.0/" + forkHostAsset
 )

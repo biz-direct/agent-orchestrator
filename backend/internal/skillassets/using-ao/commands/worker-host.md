@@ -1,7 +1,8 @@
 # ao worker-host
 
 Run workers on a paired server (a worker host: another machine running the
-Orchestrator daemon on the LAN). A remote worker is an ordinary session:
+Orchestrator daemon on the LAN: Linux x64, or an Apple Silicon Mac whose
+service is a LaunchAgent and runs only while its user is logged in). A remote worker is an ordinary session:
 `ao send`, `ao session ls`, `ao session get`, `ao session kill` and
 `ao session restore` work on its id, and its reports reach the project's
 orchestrator on this computer. It branches from the project's origin, so

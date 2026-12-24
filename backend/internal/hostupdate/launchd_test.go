@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,5 +133,50 @@ func TestLaunchdStart(t *testing.T) {
 		if out, err := exec.Command(plutil, "-lint", plist).CombinedOutput(); err != nil {
 			t.Errorf("plutil -lint: %v %s", err, out)
 		}
+	}
+}
+
+// TestLaunchdForkRelease: a Mac server installs a named fork release with
+// that release's setup script, in an update job named after its LaunchAgent.
+func TestLaunchdForkRelease(t *testing.T) {
+	ctx := context.Background()
+	releaseServer(t, releaseFiles("0.4.3", "pkg", ""))
+	f := &fakeLaunchctl{}
+	u := launchdUpdater(t, f, "0.4.2")
+	u.label, u.http = "dev.example.ao-test", http.DefaultClient
+	if hostAsset("darwin", "arm64") != "ao-host-darwin-arm64.tar.gz" || hostAsset("linux", "amd64") != "ao-host-linux-x64.tar.gz" {
+		t.Fatalf("assets = %s, %s", hostAsset("darwin", "arm64"), hostAsset("linux", "amd64"))
+	}
+	if err := u.StartRelease(ctx, "0.4.3", false); err != nil {
+		t.Fatal(err)
+	}
+	if status := waitPrepared(t, u); status.Error != "" || status.Target != "0.4.3" || status.Method != MethodService {
+		t.Fatalf("status = %+v", status)
+	}
+	plist := filepath.Join(u.root, "update.plist")
+	if last := f.calls[len(f.calls)-2]; strings.Join(last, " ") != "launchctl bootstrap "+launchdDomain()+" "+plist {
+		t.Fatalf("launchctl calls = %v", f.calls)
+	}
+	data, err := os.ReadFile(plist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(u.root, updatesDir)
+	for _, want := range []string{"<string>dev.example.ao-test-update</string>", "--bundle &#34;$2&#34; --upgrade", "<string>" + filepath.Join(dir, "setup-self-hosted.sh") + "</string><string>" + filepath.Join(dir, forkHostAsset) + "</string>"} {
+		if !strings.Contains(strings.ReplaceAll(string(data), `"`, "&#34;"), want) {
+			t.Errorf("update plist lacks %q:\n%s", want, data)
+		}
+	}
+	if plutil, err := exec.LookPath("plutil"); err == nil {
+		if out, err := exec.Command(plutil, "-lint", plist).CombinedOutput(); err != nil {
+			t.Errorf("plutil -lint: %v %s", err, out)
+		}
+	}
+	if err := os.WriteFile(u.logPath(), []byte("Installed Orchestrator host\nOrchestrator LaunchAgent start failed; inspect its logs.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.print = "\tstate = not running\n\tlast exit code = 1\n"
+	if status := u.Status(ctx); status.State != StateFailed || len(status.LogTail) != 2 || status.Error != "Orchestrator LaunchAgent start failed; inspect its logs." {
+		t.Fatalf("failed status = %+v", status)
 	}
 }

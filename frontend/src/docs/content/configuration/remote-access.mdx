@@ -42,7 +42,7 @@ On a fresh Linux x64 VM (for example Ubuntu 22.04 or 24.04) with `curl`, `git`, 
 sudo loginctl enable-linger "$(id -un)" && curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- -- --tunnel
 ```
 
-This installs the latest release of this fork after checking its SHA-256. This fork publishes no nightly and no arm64 host package; upstream's `bootstrap-self-hosted.sh` installs upstream's build, not this fork's.
+This installs the latest release of this fork after checking its SHA-256. This fork publishes no nightly and no Linux arm64 host package (an Apple Silicon Mac can be a server too; see the guide linked below); upstream's `bootstrap-self-hosted.sh` installs upstream's build, not this fork's.
 
 The first command keeps your services running after you log out. The installer sets AO up as a user service, then prints a sign-in link and a QR code. Open the link on any device, or scan the code with your phone, check that the page shows the same code as the terminal, and sign in to your AO account. The VM joins your account the same way as a desktop, at a fixed address, and keeps your sign-in so `ao hosts` and `--host` work there; `ao logout` removes it. Your desktops and phones signed in to that account list it within about 30 seconds; the desktop looks for new machines only while its window is open.
 

@@ -3,14 +3,17 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- --version 1.2.3
 #
-# Downloads ao-host-linux-x64.tar.gz and its .sha256 from the named release of
+# Downloads ao-host-linux-x64.tar.gz (on an Apple Silicon Mac
+# ao-host-darwin-arm64.tar.gz) and its .sha256 from the named release of
 # github.com/biz-direct/agent-orchestrator (the latest one without --version),
 # refuses it unless the checksum matches, then installs it with
 # scripts/setup-self-hosted.sh taken from the same release tag:
-#   - a server without AO gets the release, a user service and remote access;
+#   - a server without AO gets the release, a user service (a LaunchAgent on a
+#     Mac) and remote access;
 #   - a server installed by setup-self-hosted.sh is updated in place: the
 #     service restarts on the new release (it rolls back if the daemon does not
-#     come up) and running sessions are kept (the service uses KillMode=process).
+#     come up) and running sessions are kept (the service uses KillMode=process;
+#     on a Mac sessions run in their own process sessions, which launchd leaves).
 # Nothing is built on the server. Arguments after `--` go to setup-self-hosted.sh.
 #
 # Options:
@@ -22,6 +25,7 @@
 #   AO_WORKER_HOST_RELEASES_URL  default https://github.com/biz-direct/agent-orchestrator/releases
 #   AO_WORKER_HOST_RAW_URL       default https://raw.githubusercontent.com/biz-direct/agent-orchestrator
 #   AO_WORKER_HOST_SETUP         a local setup-self-hosted.sh to use instead of the release's
+#   AO_HOST_SERVICE_LABEL        on a Mac, the LaunchAgent label (default dev.aoagents.self-hosted)
 set -euo pipefail
 
 # Everything runs from main, called on the last line, so a download cut off
@@ -29,7 +33,6 @@ set -euo pipefail
 main() {
 releases_url="${AO_WORKER_HOST_RELEASES_URL:-https://github.com/biz-direct/agent-orchestrator/releases}"
 raw_url="${AO_WORKER_HOST_RAW_URL:-https://raw.githubusercontent.com/biz-direct/agent-orchestrator}"
-asset=ao-host-linux-x64.tar.gz
 host_root="${AO_HOST_INSTALL_DIR:-${HOME:?HOME is not set}/.ao/host}"
 
 say() { printf '==> %s\n' "$1" >&2; }
@@ -59,9 +62,21 @@ fi
 
 # Test hook: the platform as `uname -s` and `uname -m` would print it.
 read -r os arch <<<"${AO_WORKER_HOST_UNAME:-$(uname -s) $(uname -m)}"
-[[ "$os:$arch" == Linux:x86_64 || "$os:$arch" == Linux:amd64 ]] || die "worker host packages are published for Linux x64 only (this is $os $arch)"
+case "$os:$arch" in
+	Linux:x86_64|Linux:amd64)
+		asset=ao-host-linux-x64.tar.gz
+		service="$HOME/.config/systemd/user/ao-self-hosted.service"
+		sha256() { sha256sum "$1"; }
+		sum_tool=sha256sum ;;
+	Darwin:arm64)
+		asset=ao-host-darwin-arm64.tar.gz
+		service="$HOME/Library/LaunchAgents/${AO_HOST_SERVICE_LABEL:-dev.aoagents.self-hosted}.plist"
+		sha256() { shasum -a 256 "$1"; }
+		sum_tool=shasum ;;
+	*) die "worker host packages are published for Linux x64 and Apple Silicon macOS only (this is $os $arch)" ;;
+esac
 [[ "$(id -u)" != 0 ]] || die "run this as the user who will own the worker sessions, not as root"
-for tool in curl sha256sum tar python3 git; do
+for tool in curl "$sum_tool" tar python3 git; do
 	command -v "$tool" >/dev/null || die "$tool is required but was not found"
 done
 # gh before 2.73.0 still asks GitHub for Projects (classic) fields, so
@@ -72,6 +87,8 @@ if command -v gh >/dev/null; then
 	if [[ -n "$gh_version" && "$(printf '%s\n%s\n' "$gh_min" "$gh_version" | sort -V | head -n1)" != "$gh_min" ]]; then
 		say "warning: gh $gh_version is older than $gh_min; workers' gh pr create/view will fail with GraphQL errors. Install gh from https://cli.github.com/ (the distro package is too old)"
 	fi
+elif [[ "$os" == Darwin ]]; then
+	say "warning: gh was not found; workers need it for pull requests (brew install gh, then gh auth login and gh auth setup-git)"
 fi
 
 stage="$(mktemp -d)"
@@ -95,7 +112,6 @@ fi
 
 # A worker host set up by setup-self-hosted.sh: a release, its runner and its
 # user service. `ao` alone (from install.sh or --install-only) is not one yet.
-service="$HOME/.config/systemd/user/ao-self-hosted.service"
 host_set_up=false
 [[ -L "$host_root/current" && -x "$host_root/run-daemon.sh" && -f "$service" ]] && host_set_up=true
 installed=""
@@ -113,7 +129,7 @@ fetch "$base/$asset" "$stage/$asset" || die "could not download $asset from $bas
 fetch "$base/$asset.sha256" "$stage/$asset.sha256" || die "release $tag has no $asset.sha256; refusing to install an unverified package"
 expected="$(awk 'NR == 1 {print tolower($1)}' "$stage/$asset.sha256")"
 [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || die "$asset.sha256 in release $tag holds no SHA-256; refusing to install"
-actual="$(sha256sum "$stage/$asset" | awk '{print $1}')"
+actual="$(sha256 "$stage/$asset" | awk '{print $1}')"
 [[ "$actual" == "$expected" ]] || die "SHA-256 mismatch for $asset (expected $expected, got $actual); nothing was installed"
 say "Checksum OK ($actual)"
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -32,9 +33,13 @@ trap 'rm -f -- "$installer"' EXIT
 curl -fsSL --retry 3 --connect-timeout 20 --max-time 120 "$1" -o "$installer"
 shift
 bash "$installer" "$@"`
-	launchdRun = `( sleep 1800; echo "The update took longer than 30 minutes." >&2; kill $$ ) &
-` + installerRun
+	launchdTimeout = `( sleep 1800; echo "The update took longer than 30 minutes." >&2; kill $$ ) &
+`
+	launchdRun = launchdTimeout + installerRun
 )
+
+// FORK: labelPattern is a launchd label setup-self-hosted.sh accepts in AO_HOST_SERVICE_LABEL.
+var labelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
 
 var installerURL = "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/setup-self-hosted.sh"
 
@@ -90,7 +95,9 @@ type Updater struct {
 	version string
 	kind    kind
 	root    string
-	run     runner
+	// FORK: label is a launchd host's LaunchAgent; empty means launchAgent.
+	label string
+	run   runner
 	getenv  func(string) string
 
 	app         AppControl
@@ -131,11 +138,17 @@ func New(version, dataDir string, app AppControl) *Updater {
 	if root == "" || err != nil {
 		return u
 	}
-	// FORK: only Linux x64 services, the one platform fork releases carry a
-	// server package for; a launchd host updates Orchestrator on that Mac.
+	// FORK: only the platforms fork releases carry a server package for:
+	// Linux x64 under systemd and Apple Silicon macOS under launchd.
+	label := u.getenv("AO_HOST_SERVICE_LABEL")
+	if label == "" || !labelPattern.MatchString(label) {
+		label = launchAgent
+	}
 	switch {
 	case runtime.GOOS == "linux" && runtime.GOARCH == "amd64" && exists(filepath.Join(home, ".config", "systemd", "user", serviceUnit)) && onPath("systemd-run"):
 		u.kind = kindSystemd
+	case runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" && exists(filepath.Join(home, "Library", "LaunchAgents", label+".plist")):
+		u.kind, u.label = kindLaunchd, label
 	default:
 		return u
 	}
@@ -193,6 +206,7 @@ func (u *Updater) Status(ctx context.Context) Status {
 		if status.State == StateFailed {
 			status.Error = lastLogLine(u.logPath())
 		}
+		u.forkStatus(ctx, &status)
 	case kindApp:
 		status.Method = MethodApp
 		u.mu.Lock()
@@ -230,8 +244,16 @@ func (u *Updater) lastLine(ctx context.Context) string {
 
 func launchdDomain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
 
+// updateJob is the launchd label of this host's update job.
+func (u *Updater) updateJob() string {
+	if u.label == "" {
+		return updateLabel
+	}
+	return u.label + "-update"
+}
+
 func (u *Updater) launchdState(ctx context.Context) State {
-	out, err := u.run(ctx, "launchctl", "print", launchdDomain()+"/"+updateLabel)
+	out, err := u.run(ctx, "launchctl", "print", launchdDomain()+"/"+u.updateJob())
 	if err != nil {
 		return StateIdle
 	}
@@ -260,6 +282,16 @@ func lastLogLine(path string) string {
 	}
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+func lastLogLines(path string, n int) []string {
+	data, err := os.ReadFile(path)
+	text := strings.TrimSpace(string(data))
+	if err != nil || text == "" {
+		return nil
+	}
+	lines := strings.Split(text, "\n")
+	return lines[max(0, len(lines)-n):]
 }
 
 // Start begins the update and returns once it is running. A desktop app host
@@ -293,6 +325,10 @@ func (u *Updater) startUpstream(ctx context.Context, version string) error { //n
 }
 
 func (u *Updater) startLaunchd(ctx context.Context) error {
+	return u.bootstrapUpdateJob(ctx, append([]string{"/bin/bash", "-c", launchdRun}, u.installerArgs()...))
+}
+
+func (u *Updater) bootstrapUpdateJob(ctx context.Context, args []string) error {
 	if err := os.MkdirAll(filepath.Dir(u.logPath()), 0o700); err != nil {
 		return err
 	}
@@ -300,23 +336,23 @@ func (u *Updater) startLaunchd(ctx context.Context) error {
 		return err
 	}
 	plist := filepath.Join(u.root, "update.plist")
-	if err := os.WriteFile(plist, u.launchdPlist(), 0o600); err != nil {
+	if err := os.WriteFile(plist, u.launchdPlist(args), 0o600); err != nil {
 		return err
 	}
-	_, _ = u.run(ctx, "launchctl", "bootout", launchdDomain()+"/"+updateLabel)
+	_, _ = u.run(ctx, "launchctl", "bootout", launchdDomain()+"/"+u.updateJob())
 	_, err := u.run(ctx, "launchctl", "bootstrap", launchdDomain(), plist)
 	return err
 }
 
-func (u *Updater) launchdPlist() []byte {
+func (u *Updater) launchdPlist(args []string) []byte {
 	var b bytes.Buffer
 	text := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>Label</key><string>` + updateLabel + `</string>
+<key>Label</key><string>` + text(u.updateJob()) + `</string>
 <key>ProgramArguments</key><array>`)
-	for _, arg := range append([]string{"/bin/bash", "-c", launchdRun}, u.installerArgs()...) {
+	for _, arg := range args {
 		b.WriteString("<string>" + text(arg) + "</string>")
 	}
 	b.WriteString("</array>\n<key>EnvironmentVariables</key><dict>")
@@ -344,7 +380,7 @@ func (u *Updater) defaultRoot() bool {
 
 func (u *Updater) installerEnv() []string {
 	var env []string
-	for _, name := range []string{"PATH", "HOME", "AO_DATA_DIR", "AO_RUN_FILE", "AO_PORT"} {
+	for _, name := range []string{"PATH", "HOME", "AO_DATA_DIR", "AO_RUN_FILE", "AO_PORT", "AO_HOST_SERVICE_LABEL"} {
 		if value := u.getenv(name); value != "" {
 			env = append(env, name+"="+value)
 		}

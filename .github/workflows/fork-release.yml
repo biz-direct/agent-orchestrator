@@ -5,9 +5,10 @@ name: Fork release
 # the Apple secrets are set, else unsigned with a warning; docs/macos-signing.md)
 # and Linux x64 desktop apps (via build-artifacts.yml) and attach them, sha256 digests and the updater
 # feed files (latest-mac.yml / latest-linux.yml) to a GitHub Release on this repo.
-# It also builds the Linux x64 worker host package (ao-host-linux-x64.tar.gz and
-# its .sha256) for the same version, on a Linux runner only, with
-# scripts/build-host-package.sh; servers install it with
+# It also builds the worker host packages, Linux x64 and Apple Silicon macOS
+# (ao-host-linux-x64.tar.gz and ao-host-darwin-arm64.tar.gz, each with
+# its .sha256) for the same version, with scripts/build-host-package.sh on a
+# Linux runner and on a Mac; servers install them with
 # scripts/install-worker-host.sh (docs/self-hosted-remote.md).
 # Replaces the external release conductor.
 #
@@ -134,7 +135,7 @@ jobs:
               # Skip only a complete, published release. A draft or one missing
               # assets is a broken release and must fail loudly, not be ignored.
               complete="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
-                --jq '(.isDraft | not) and ([.assets[].name] as $n | all("agent-orchestrator-'"$version"'-darwin-arm64.zip", "agent-orchestrator-'"$version"'-linux-x64.AppImage", "ao-host-linux-x64.tar.gz", "ao-host-linux-x64.tar.gz.sha256", "latest-mac.yml", "latest-linux.yml", "digests.json", "SHA256SUMS.txt"; . as $f | $n | index($f) != null))')"
+                --jq '(.isDraft | not) and ([.assets[].name] as $n | all("agent-orchestrator-'"$version"'-darwin-arm64.zip", "agent-orchestrator-'"$version"'-linux-x64.AppImage", "ao-host-linux-x64.tar.gz", "ao-host-linux-x64.tar.gz.sha256", "ao-host-darwin-arm64.tar.gz", "ao-host-darwin-arm64.tar.gz.sha256", "latest-mac.yml", "latest-linux.yml", "digests.json", "SHA256SUMS.txt"; . as $f | $n | index($f) != null))')"
               if [ "$complete" = true ]; then
                 echo "Release $tag already exists and is complete; nothing to do."
                 echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -244,8 +245,44 @@ jobs:
           chmod -R u+w "$GITHUB_WORKSPACE" 2>/dev/null || true
           find "$GITHUB_WORKSPACE" -mindepth 1 -delete || true
 
+  # The Apple Silicon server package (ao-host-darwin-arm64.tar.gz), built by the
+  # same script on a Mac: on the Mac that builds the app, or GitHub's for a tag.
+  host-package-mac:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true' && github.actor == 'luis-cortina' && github.triggering_actor == 'luis-cortina'
+    runs-on: ${{ fromJSON((github.ref_type == 'tag' || (inputs.runners || vars.AO_RUNNERS) == 'github-hosted') && '"macos-latest"' || '["self-hosted","macOS","ARM64","ao-mac"]') }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Build macOS worker host package
+        env:
+          AO_PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+          VITE_WORKOS_CLIENT_ID: ${{ vars.VITE_WORKOS_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VITE_WORKOS_CLIENT_ID" ]; then
+            echo "::error::Repository variable VITE_WORKOS_CLIENT_ID is required for release artifacts." >&2
+            exit 1
+          fi
+          scripts/build-host-package.sh
+      - name: Test the package with install.sh
+        run: bash scripts/install.test.sh frontend/dist-host/ao-host-darwin-arm64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-host
+          path: frontend/dist-host/ao-host-darwin-arm64.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+      - name: Remove the build output
+        if: always() && runner.environment == 'self-hosted'
+        continue-on-error: true
+        run: rm -rf frontend/dist-host frontend/daemon frontend/tmux frontend/resources/acp-runtime
+
   publish:
-    needs: [prepare, build, host-package]
+    needs: [prepare, build, host-package, host-package-mac]
     if: needs.prepare.outputs.skip != 'true' && github.actor == 'luis-cortina' && github.triggering_actor == 'luis-cortina'
     runs-on: ubuntu-latest
     permissions:
@@ -268,7 +305,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: release-dist
-          pattern: "{mac-arm64,linux,linux-host}"
+          pattern: "{mac-arm64,linux,linux-host,mac-host}"
           merge-multiple: true
       - name: Version file names, generate updater feeds and digests
         shell: bash
@@ -285,9 +322,11 @@ jobs:
           test -s latest-mac.yml && test -s latest-linux.yml
           # Blockmap sidecars are not published (see frontend/scripts/feed.mjs).
           rm -f ./*.blockmap
-          test -s ao-host-linux-x64.tar.gz
-          sha256sum ao-host-linux-x64.tar.gz > ao-host-linux-x64.tar.gz.sha256
-          sha256sum agent-orchestrator-* ao-host-linux-x64.tar.gz > SHA256SUMS.txt
+          for host in ao-host-linux-x64.tar.gz ao-host-darwin-arm64.tar.gz; do
+            test -s "$host"
+            sha256sum "$host" > "$host.sha256"
+          done
+          sha256sum agent-orchestrator-* ao-host-linux-x64.tar.gz ao-host-darwin-arm64.tar.gz > SHA256SUMS.txt
           jq -Rn '[inputs | split("  ") | {(.[1]): .[0]}] | add' SHA256SUMS.txt > digests.json
           ls -l
           { echo '### Release assets'; echo '```'; cat SHA256SUMS.txt latest-mac.yml latest-linux.yml; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -311,6 +350,8 @@ jobs:
             "release-dist/agent-orchestrator-$VERSION-linux-x64.AppImage" \
             release-dist/ao-host-linux-x64.tar.gz \
             release-dist/ao-host-linux-x64.tar.gz.sha256 \
+            release-dist/ao-host-darwin-arm64.tar.gz \
+            release-dist/ao-host-darwin-arm64.tar.gz.sha256 \
             release-dist/latest-mac.yml \
             release-dist/latest-linux.yml \
             release-dist/digests.json \

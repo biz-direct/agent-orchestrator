@@ -212,9 +212,6 @@ func TestStartReleaseRefusals(t *testing.T) {
 	if err := (&Updater{}).StartRelease(ctx, "0.3.3", false); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("unsupported host err = %v", err)
 	}
-	if err := (&Updater{kind: kindLaunchd}).StartRelease(ctx, "0.3.3", false); !errors.Is(err, ErrUnsupported) {
-		t.Errorf("launchd host err = %v", err)
-	}
 	f := &forkSystemd{killMode: "process"}
 	if err := forkUpdater(t, f, nil).StartRelease(ctx, "https://evil.example/pkg", false); !errors.Is(err, ErrInvalidVersion) {
 		t.Errorf("url version err = %v", err)
@@ -422,7 +419,7 @@ func TestStatusLogTail(t *testing.T) {
 }
 
 func TestReleasePublished(t *testing.T) {
-	releaseServer(t, releaseFiles("0.3.4", "package", ""))
+	releaseServer(t, map[string]string{"/releases/download/v0.3.4/ao-host-linux-x64.tar.gz.sha256": "sum"})
 	ctx := context.Background()
 	if ok, err := ReleasePublished(ctx, "0.3.4"); err != nil || !ok {
 		t.Fatalf("published release: %v, %v", ok, err)
