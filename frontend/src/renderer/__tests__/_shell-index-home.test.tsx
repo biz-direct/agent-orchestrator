@@ -9,6 +9,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@tanstack/react-router")>()),
 	createFileRoute: () => (options: unknown) => ({ options, useSearch: () => h.search }),
 }));
+vi.mock("../hooks/useMasterChief", () => ({ useMasterChiefLanding: () => {} }));
 vi.mock("../components/NewChatPage", () => ({
 	NewChatPage: ({ home, projectId }: { home?: boolean; projectId: string }) => (
 		<div data-testid="new-chat-page" data-home={String(Boolean(home))} data-project={projectId} />

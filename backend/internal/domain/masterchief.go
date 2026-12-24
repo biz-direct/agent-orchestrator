@@ -362,6 +362,7 @@ type MasterChiefAdmission struct {
 // MasterChiefSetupStep is where guided setup stands.
 type MasterChiefSetupStep string
 
+// Guided setup steps, in order.
 const (
 	SetupStepDiscovery  MasterChiefSetupStep = "discovery"
 	SetupStepGoals      MasterChiefSetupStep = "goals"
@@ -375,6 +376,7 @@ const (
 // MasterChiefLanding is the page the desktop app opens on.
 type MasterChiefLanding string
 
+// Landing choices.
 const (
 	LandingUnchanged   MasterChiefLanding = "unchanged"
 	LandingMasterChief MasterChiefLanding = "masterchief"
@@ -444,6 +446,7 @@ type MasterChiefCertification struct {
 // MasterChiefRequestState is where one question to MasterChief stands.
 type MasterChiefRequestState string
 
+// Request states.
 const (
 	RequestQueued      MasterChiefRequestState = "queued"
 	RequestRunning     MasterChiefRequestState = "running"

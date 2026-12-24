@@ -31,7 +31,7 @@ const (
 	CoverageReportsUnreadable  = "reports_unreadable"
 )
 
-var quietTimePattern = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+var quietTimePattern = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
 
 // DiscoveredProject is one registered project as setup lists it.
 type DiscoveredProject struct {
