@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Building2 } from "@/components/app-icons";
 import { Button } from "@/components/ui/button";
@@ -9,86 +10,10 @@ import {
 	useMasterChiefAvailability,
 	useSetMasterChiefActive,
 } from "../../hooks/useMasterChief";
-import { apiErrorCode, apiErrorDetails, apiErrorRequestId } from "../../lib/api-client";
 import { formatRelativeTime } from "../../lib/usage-format";
-
-const DENIED_KEYS = {
-	not_active: "masterchief.denied.not_active",
-	paused: "masterchief.denied.paused",
-	scope_denied: "masterchief.denied.scope_denied",
-	channel_denied: "masterchief.denied.channel_denied",
-	agent_caller: "masterchief.denied.agent_caller",
-	unsupported_consultation: "masterchief.denied.unsupported_consultation",
-	no_certified_model: "masterchief.denied.no_certified_model",
-} as const;
-
-const AVAILABILITY_KEYS = {
-	active: "masterchief.availability.active",
-	busy: "masterchief.availability.busy",
-	cold: "masterchief.availability.cold",
-	stopped: "masterchief.availability.stopped",
-	absent: "masterchief.availability.absent",
-	unsupported: "masterchief.availability.unsupported",
-	uncertain: "masterchief.availability.uncertain",
-} as const;
-
-const REASON_KEYS = {
-	no_orchestrator: "masterchief.reason.no_orchestrator",
-	idle: "masterchief.reason.idle",
-	working: "masterchief.reason.working",
-	waiting_input: "masterchief.reason.waiting_input",
-	hibernated: "masterchief.reason.hibernated",
-	parked: "masterchief.reason.parked",
-	no_live_controller: "masterchief.reason.no_live_controller",
-	terminated: "masterchief.reason.terminated",
-	exited: "masterchief.reason.exited",
-	moved: "masterchief.reason.moved",
-	start_failed: "masterchief.reason.start_failed",
-	starting: "masterchief.reason.starting",
-	status_checking: "masterchief.reason.status_checking",
-	status_unavailable: "masterchief.reason.status_unavailable",
-	terminal_mode: "masterchief.reason.terminal_mode",
-	ambiguous_candidates: "masterchief.reason.ambiguous_candidates",
-	no_signal: "masterchief.reason.no_signal",
-	sessions_unreadable: "masterchief.reason.sessions_unreadable",
-} as const;
-
-type DeniedReason = keyof typeof DENIED_KEYS;
-
-function isDeniedReason(reason: unknown): reason is DeniedReason {
-	return typeof reason === "string" && Object.hasOwn(DENIED_KEYS, reason);
-}
-
-function reasonKey(reason: string) {
-	return Object.hasOwn(REASON_KEYS, reason) ? REASON_KEYS[reason as keyof typeof REASON_KEYS] : "masterchief.reason.other";
-}
-
-/** The safe explanation of a failed MasterChief call: a refusal reason, a stale version, or neither. */
-export function masterChiefFailure(error: unknown): { kind: "denied" | "conflict" | "failed"; reason?: DeniedReason; requestId?: string } {
-	const envelope = error instanceof Error ? error.cause : error;
-	const code = apiErrorCode(envelope);
-	const requestId = apiErrorRequestId(envelope);
-	if (code === "MASTERCHIEF_DENIED") {
-		const reason = apiErrorDetails(envelope)?.reason;
-		return { kind: "denied", reason: isDeniedReason(reason) ? reason : undefined, requestId };
-	}
-	if (code === "MASTERCHIEF_VERSION_CONFLICT") return { kind: "conflict", requestId };
-	return { kind: "failed", requestId };
-}
-
-function FailureNotice({ error }: { error: unknown }) {
-	const { t } = useTranslation();
-	const failure = masterChiefFailure(error);
-	const text = failure.kind === "denied"
-		? (failure.reason ? t(DENIED_KEYS[failure.reason]) : t("masterchief.denied.generic"))
-		: failure.kind === "conflict" ? t("masterchief.conflict") : t("masterchief.failed");
-	return (
-		<div role="alert" className="flex flex-col gap-0.5">
-			<p className="text-sm text-foreground">{text}</p>
-			{failure.requestId ? <p className="font-mono text-caption text-passive">{t("masterchief.requestId", { id: failure.requestId })}</p> : null}
-		</div>
-	);
-}
+import { MasterChiefBriefingView } from "./MasterChiefBriefing";
+import { MasterChiefInboxView } from "./MasterChiefInbox";
+import { AVAILABILITY_KEYS, FailureNotice, reasonKey } from "./shared";
 
 export function MasterChiefView() {
 	const { t } = useTranslation();
@@ -96,7 +21,8 @@ export function MasterChiefView() {
 	const setActive = useSetMasterChiefActive();
 	const data = status.data;
 	const enrolled = data?.state === "active" || data?.state === "paused";
-	const availability = useMasterChiefAvailability(enrolled);
+	const triage = (data?.capability.version ?? 0) >= 2;
+	const availability = useMasterChiefAvailability(enrolled && !triage);
 
 	const toggle = (current: MasterChiefStatus) => {
 		setActive.mutate({ active: current.state !== "active", expectedVersion: current.identity?.version ?? 0 });
@@ -145,18 +71,20 @@ export function MasterChiefView() {
 						</section>
 					) : null}
 					{setActive.isError ? <FailureNotice error={setActive.error} /> : null}
-					{data && enrolled ? <EnrolledState availability={availability} status={data} /> : null}
+					{data && enrolled ? <EnrolledState availability={availability} status={data} triage={triage} /> : null}
 				</div>
 			</div>
 		</div>
 	);
 }
 
-function EnrolledState({ status, availability }: {
+function EnrolledState({ status, availability, triage }: {
 	status: MasterChiefStatus;
 	availability: ReturnType<typeof useMasterChiefAvailability>;
+	triage: boolean;
 }) {
 	const { t, i18n } = useTranslation();
+	const [tab, setTab] = useState<"briefing" | "inbox">("briefing");
 	const now = new Date();
 	const since = status.state === "active" ? status.identity?.activatedAt : status.identity?.pausedAt;
 	const page: MasterChiefAvailability | undefined = availability.data;
@@ -166,6 +94,15 @@ function EnrolledState({ status, availability }: {
 				{status.state === "active" ? t("masterchief.onSince", { when: since ? formatRelativeTime(since, now, i18n.language) : "" })
 					: t("masterchief.pausedSince", { when: since ? formatRelativeTime(since, now, i18n.language) : "" })}
 			</p>
+			{triage ? (
+				<>
+					<div role="group" aria-label={t("masterchief.views")} className="flex items-center gap-1">
+						<Button aria-pressed={tab === "briefing"} onClick={() => setTab("briefing")} size="sm" type="button" variant="ghost">{t("masterchief.tab.briefing")}</Button>
+						<Button aria-pressed={tab === "inbox"} onClick={() => setTab("inbox")} size="sm" type="button" variant="ghost">{t("masterchief.tab.inbox")}</Button>
+					</div>
+					{tab === "briefing" ? <MasterChiefBriefingView /> : <MasterChiefInboxView paused={status.state === "paused"} />}
+				</>
+			) : (
 			<section aria-labelledby="masterchief-projects" className="flex flex-col gap-2">
 				<div className="flex items-baseline justify-between gap-3">
 					<h2 id="masterchief-projects" className="text-subtitle font-semibold text-foreground">{t("masterchief.projects")}</h2>
@@ -196,6 +133,7 @@ function EnrolledState({ status, availability }: {
 					</>
 				) : null}
 			</section>
+			)}
 		</>
 	);
 }

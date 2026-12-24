@@ -5,9 +5,15 @@ import { apiErrorException } from "../lib/api-error-exception";
 
 export type MasterChiefStatus = components["schemas"]["MasterChiefResponse"];
 export type MasterChiefAvailability = components["schemas"]["MasterChiefAvailabilityResponse"];
+export type MasterChiefBriefing = components["schemas"]["MasterChiefBriefingResponse"];
+export type MasterChiefInbox = components["schemas"]["MasterChiefInboxResponse"];
+export type MasterChiefInboxItem = components["schemas"]["MasterChiefInboxItem"];
+export type MasterChiefInboxAction = components["schemas"]["UpdateMasterChiefInboxItemRequest"]["action"];
 
 export const masterChiefQueryKey = ["masterchief"] as const;
 export const masterChiefAvailabilityQueryKey = ["masterchief", "availability"] as const;
+export const masterChiefBriefingQueryKey = ["masterchief", "briefing"] as const;
+export const masterChiefInboxQueryKey = ["masterchief", "inbox"] as const;
 
 const MISSING_ROUTE_CODES = new Set(["ROUTE_NOT_FOUND", "NOT_IMPLEMENTED"]);
 
@@ -39,6 +45,8 @@ export function useSetMasterChiefActive() {
 		onSuccess: (data) => {
 			queryClient.setQueryData(masterChiefQueryKey, data);
 			void queryClient.invalidateQueries({ queryKey: masterChiefAvailabilityQueryKey });
+			void queryClient.invalidateQueries({ queryKey: masterChiefBriefingQueryKey });
+			void queryClient.invalidateQueries({ queryKey: masterChiefInboxQueryKey });
 		},
 		onError: () => void queryClient.invalidateQueries({ queryKey: masterChiefQueryKey }),
 	});
@@ -54,5 +62,59 @@ export function useMasterChiefAvailability(enabled: boolean) {
 		},
 		enabled,
 		refetchInterval: 30_000,
+	});
+}
+
+export function useMasterChiefBriefing(enabled: boolean) {
+	return useQuery({
+		queryKey: masterChiefBriefingQueryKey,
+		queryFn: async (): Promise<MasterChiefBriefing> => {
+			const { data, error } = await apiClient.GET("/api/v1/masterchief/briefing", { params: { query: { limit: 100 } } });
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		enabled,
+		refetchInterval: 30_000,
+	});
+}
+
+/** Reads a session's reports only when its drawer is open; reading wakes nothing. */
+export function useMasterChiefSource(sessionId: string, enabled: boolean) {
+	return useQuery({
+		queryKey: ["masterchief", "source", sessionId],
+		queryFn: async () => {
+			const { data, error } = await apiClient.GET("/api/v1/masterchief/sources/{sessionId}", { params: { path: { sessionId } } });
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		enabled,
+	});
+}
+
+export function useMasterChiefInbox(enabled: boolean) {
+	return useQuery({
+		queryKey: masterChiefInboxQueryKey,
+		queryFn: async (): Promise<MasterChiefInbox> => {
+			const { data, error } = await apiClient.GET("/api/v1/masterchief/inbox");
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		enabled,
+		refetchInterval: 30_000,
+	});
+}
+
+export function useUpdateMasterChiefInbox() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async ({ id, action, expectedVersion, snoozeUntil }: { id: string; action: MasterChiefInboxAction; expectedVersion: number; snoozeUntil?: string }) => {
+			const { data, error } = await apiClient.PUT("/api/v1/masterchief/inbox/{id}", {
+				params: { path: { id } },
+				body: { action, expectedVersion, ...(snoozeUntil ? { snoozeUntil } : {}) },
+			});
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		onSettled: () => void queryClient.invalidateQueries({ queryKey: masterChiefInboxQueryKey }),
 	});
 }
