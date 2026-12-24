@@ -72,6 +72,14 @@ type Store interface {
 	FinishMasterChiefRequest(ctx context.Context, id string, state domain.MasterChiefRequestState, reason, answerMessageID string, at time.Time) (bool, error)
 	InterruptMasterChiefRequests(ctx context.Context, reason string, at time.Time) (int64, error)
 	MasterChiefRequests(ctx context.Context, limit int) ([]domain.MasterChiefRequest, error)
+	CreateMasterChiefIntent(ctx context.Context, in domain.MasterChiefIntent) (domain.MasterChiefIntent, bool, error)
+	MasterChiefIntent(ctx context.Context, id string) (domain.MasterChiefIntent, bool, error)
+	MasterChiefIntentByClientKey(ctx context.Context, clientKey string) (domain.MasterChiefIntent, bool, error)
+	ConfirmMasterChiefIntent(ctx context.Context, id string, expectedVersion int64, payloadHash string, at time.Time) (bool, error)
+	CloseMasterChiefIntent(ctx context.Context, id string, state domain.MasterChiefIntentState, reason string, at time.Time) (bool, error)
+	FinishMasterChiefIntent(ctx context.Context, id string, state domain.MasterChiefIntentState, reason, receipt string, at time.Time) (bool, error)
+	MasterChiefIntentsInState(ctx context.Context, state domain.MasterChiefIntentState, limit int) ([]domain.MasterChiefIntent, error)
+	MasterChiefIntents(ctx context.Context, limit int) ([]domain.MasterChiefIntent, error)
 }
 
 // Sessions is the session read model; it never acquires a controller.
@@ -93,6 +101,10 @@ type Deps struct {
 	AOVersion string
 	// ScratchDir holds self-test scratch homes.
 	ScratchDir string
+	// Delivery hands confirmed instructions to live project orchestrators.
+	Delivery Delivery
+	// Wake resumes one hibernated Chat session; nil leaves wake unavailable.
+	Wake func(context.Context, domain.SessionID) error
 }
 
 // Service is the MasterChief use-case layer.
@@ -277,7 +289,8 @@ func Evaluate(state domain.MasterChiefState, caller domain.MasterChiefCallerKind
 		case domain.MasterChiefActionPause, domain.MasterChiefActionInspect, domain.MasterChiefActionBriefing, domain.MasterChiefActionInboxRead,
 			domain.MasterChiefActionThreadRead, domain.MasterChiefActionCapacity, domain.MasterChiefActionSetCapacity,
 			domain.MasterChiefActionSetupRead, domain.MasterChiefActionSetupUpdate, domain.MasterChiefActionChairRead,
-			domain.MasterChiefActionChairUpdate, domain.MasterChiefActionAskCancel:
+			domain.MasterChiefActionChairUpdate, domain.MasterChiefActionAskCancel,
+			domain.MasterChiefActionIntentRead, domain.MasterChiefActionIntentClose:
 			return domain.MasterChiefReasonAllowed
 		}
 		return domain.MasterChiefReasonPaused

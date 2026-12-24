@@ -747,6 +747,7 @@ const (
 	wakeForWork controllerAdmission = iota
 	wakeForSettings
 	queueIfAsleep
+	liveOnly
 )
 
 func (s *Service) admitController(ctx context.Context, id domain.SessionID, admission controllerAdmission) (*Controller, func(), error) {
@@ -811,13 +812,13 @@ func (s *Service) admitController(ctx context.Context, id domain.SessionID, admi
 					return controller, release, nil
 				}
 			}
-			if !s.isWaking(id) {
+			if !s.isWaking(id) || admission == liveOnly {
 				gate.unlock()
 				return nil, nil, ErrNoController
 			}
 		}
 		gate.unlock()
-		if rec.HibernatedAt != nil && admission == queueIfAsleep {
+		if rec.HibernatedAt != nil && (admission == queueIfAsleep || admission == liveOnly) {
 			return nil, nil, errAsleep
 		}
 		if err := s.wakeHibernated(ctx, id); err != nil {

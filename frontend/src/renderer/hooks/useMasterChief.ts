@@ -16,6 +16,8 @@ export type MasterChiefSetup = components["schemas"]["MasterChiefSetupResponse"]
 export type MasterChiefSetupChange = components["schemas"]["SetMasterChiefSetupRequest"];
 export type MasterChiefChair = components["schemas"]["MasterChiefChairResponse"];
 export type MasterChiefRequest = components["schemas"]["MasterChiefRequest"];
+export type MasterChiefIntent = components["schemas"]["MasterChiefIntent"];
+export type MasterChiefWakeOffer = components["schemas"]["MasterChiefWakeOffer"];
 
 export const masterChiefQueryKey = ["masterchief"] as const;
 export const masterChiefAvailabilityQueryKey = ["masterchief", "availability"] as const;
@@ -25,6 +27,7 @@ export const masterChiefCapacityQueryKey = ["masterchief", "capacity"] as const;
 export const masterChiefSetupQueryKey = ["masterchief", "setup"] as const;
 export const masterChiefChairQueryKey = ["masterchief", "chair"] as const;
 export const masterChiefRequestsQueryKey = ["masterchief", "requests"] as const;
+export const masterChiefIntentsQueryKey = ["masterchief", "intents"] as const;
 
 const MISSING_ROUTE_CODES = new Set(["ROUTE_NOT_FOUND", "NOT_IMPLEMENTED"]);
 
@@ -278,6 +281,69 @@ export function useCancelMasterChiefRequest() {
 		},
 	});
 }
+
+function inFlight(intent: MasterChiefIntent) {
+	return intent.state === "confirmed" || (intent.state === "handed_off" && intent.kind === "instruct" && intent.progress !== "completed" && intent.progress !== "failed" && intent.progress !== "interrupted" && intent.progress !== "cancelled");
+}
+
+/** Polls while a handoff is under way, so accepted, started and completed show up. */
+export function useMasterChiefIntents(enabled: boolean) {
+	return useQuery({
+		queryKey: masterChiefIntentsQueryKey,
+		queryFn: async (): Promise<MasterChiefIntent[]> => {
+			const { data, error } = await apiClient.GET("/api/v1/masterchief/intents", { params: { query: { limit: 50 } } });
+			if (error) throw apiErrorException(error);
+			return data.intents;
+		},
+		enabled,
+		refetchInterval: (query) => (query.state.data?.some(inFlight) ? 3_000 : false),
+	});
+}
+
+export function usePrepareMasterChiefInstruction() {
+	return useMutation({
+		mutationFn: async (body: { clientKey: string; messageId: string; projectId?: string }) => {
+			const { data, error } = await apiClient.POST("/api/v1/masterchief/instructions", { body });
+			if (error) throw apiErrorException(error);
+			return data.intent;
+		},
+	});
+}
+
+export function usePrepareMasterChiefWake() {
+	return useMutation({
+		mutationFn: async (body: { clientKey: string; projectId: string }) => {
+			const { data, error } = await apiClient.POST("/api/v1/masterchief/wakes", { body });
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+	});
+}
+
+function useIntentAction(action: "confirm" | "cancel" | "reconcile") {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (intent: MasterChiefIntent) => {
+			const params = { path: { intentId: intent.id } };
+			const result = action === "confirm"
+				? await apiClient.POST("/api/v1/masterchief/intents/{intentId}/confirm", { params, body: { expectedVersion: intent.version, payloadHash: intent.payloadHash } })
+				: action === "cancel"
+					? await apiClient.POST("/api/v1/masterchief/intents/{intentId}/cancel", { params })
+					: await apiClient.POST("/api/v1/masterchief/intents/{intentId}/reconcile", { params });
+			if (result.error) throw apiErrorException(result.error);
+			return result.data;
+		},
+		onSettled: () => {
+			void queryClient.invalidateQueries({ queryKey: masterChiefIntentsQueryKey });
+			void queryClient.invalidateQueries({ queryKey: masterChiefAvailabilityQueryKey });
+			void queryClient.invalidateQueries({ queryKey: masterChiefBriefingQueryKey });
+		},
+	});
+}
+
+export const useConfirmMasterChiefIntent = () => useIntentAction("confirm");
+export const useCancelMasterChiefIntent = () => useIntentAction("cancel");
+export const useReconcileMasterChiefIntent = () => useIntentAction("reconcile");
 
 let landingChecked = false;
 

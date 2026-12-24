@@ -52,6 +52,10 @@ const (
 	MasterChiefActionChairUpdate MasterChiefAction = "chair_update"
 	MasterChiefActionAsk         MasterChiefAction = "ask"
 	MasterChiefActionAskCancel   MasterChiefAction = "ask_cancel"
+	MasterChiefActionInstruct    MasterChiefAction = "instruct"
+	MasterChiefActionWake        MasterChiefAction = "wake"
+	MasterChiefActionIntentRead  MasterChiefAction = "intent_read"
+	MasterChiefActionIntentClose MasterChiefAction = "intent_cancel"
 )
 
 // Mutates reports whether the action changes durable MasterChief state.
@@ -59,7 +63,8 @@ func (a MasterChiefAction) Mutates() bool {
 	switch a {
 	case MasterChiefActionActivate, MasterChiefActionPause, MasterChiefActionInboxUpdate,
 		MasterChiefActionThreadWrite, MasterChiefActionSetCapacity, MasterChiefActionSetupUpdate,
-		MasterChiefActionChairUpdate, MasterChiefActionAsk, MasterChiefActionAskCancel:
+		MasterChiefActionChairUpdate, MasterChiefActionAsk, MasterChiefActionAskCancel,
+		MasterChiefActionInstruct, MasterChiefActionWake, MasterChiefActionIntentClose:
 		return true
 	}
 	return false
@@ -478,4 +483,71 @@ type MasterChiefRequest struct {
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 	FinishedAt        *time.Time
+}
+
+// MasterChiefIntentKind is what a confirmed intent does once.
+type MasterChiefIntentKind string
+
+// Intent kinds.
+const (
+	IntentInstruct MasterChiefIntentKind = "instruct"
+	IntentWake     MasterChiefIntentKind = "wake"
+)
+
+// MasterChiefIntentState is where one single-use intent stands.
+type MasterChiefIntentState string
+
+// Intent states. Confirmed means its one handoff is under way.
+const (
+	IntentPrepared  MasterChiefIntentState = "prepared"
+	IntentConfirmed MasterChiefIntentState = "confirmed"
+	IntentHandedOff MasterChiefIntentState = "handed_off"
+	IntentUncertain MasterChiefIntentState = "uncertain"
+	IntentFailed    MasterChiefIntentState = "failed"
+	IntentCancelled MasterChiefIntentState = "cancelled"
+	IntentExpired   MasterChiefIntentState = "expired"
+	IntentStale     MasterChiefIntentState = "stale"
+)
+
+// Open reports whether the intent can still be confirmed or cancelled.
+func (s MasterChiefIntentState) Open() bool { return s == IntentPrepared }
+
+// MasterChiefWakeKind says what waking a target would take.
+type MasterChiefWakeKind string
+
+// Wake kinds. Only resume is carried out; the rest are manual guidance.
+const (
+	WakeResume  MasterChiefWakeKind = "resume"
+	WakeRestore MasterChiefWakeKind = "restore"
+	WakeCreate  MasterChiefWakeKind = "create"
+	WakeNone    MasterChiefWakeKind = "none"
+	WakeManual  MasterChiefWakeKind = "manual"
+)
+
+// MasterChiefIntent is one operator action frozen for review and confirmed at
+// most once: the exact text and target generation it was shown with.
+type MasterChiefIntent struct {
+	ID          string
+	ClientKey   string
+	Kind        MasterChiefIntentKind
+	State       MasterChiefIntentState
+	Reason      string
+	ProjectID   ProjectID
+	ProjectName string
+	SessionID   SessionID
+	Generation  string
+	Permissions PermissionMode
+	MessageID   string
+	RequestID   string
+	Text        string
+	PayloadHash string
+	WakeKind    MasterChiefWakeKind
+	Epoch       int64
+	Version     int64
+	Receipt     string
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	DecidedAt   *time.Time
+	FinishedAt  *time.Time
 }

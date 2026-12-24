@@ -7,15 +7,18 @@ import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "../ConfirmDialog";
 import {
 	type MasterChiefChair,
+	type MasterChiefIntent,
 	type MasterChiefRequest,
 	useAskMasterChief,
 	useCancelMasterChiefRequest,
 	useMasterChiefChair,
+	useMasterChiefIntents,
 	useMasterChiefRequests,
 	useSetMasterChiefChair,
 } from "../../hooks/useMasterChief";
 import { type MasterChiefMessage, useMasterChiefThread } from "../../hooks/useMasterChiefThread";
 import { type OutboxEntry, useMasterChiefOutbox } from "../../stores/masterchief-outbox-store";
+import { InstructAction } from "./MasterChiefInstruct";
 import { FailureNotice } from "./shared";
 
 const BOTTOM_SLACK_PX = 32;
@@ -25,6 +28,8 @@ const FAILURE_KEYS = {
 	conflict: "masterchief.thread.failedConflict",
 	failed: "masterchief.thread.failed",
 } as const;
+
+type Instructing = { intents: MasterChiefIntent[]; paused: boolean };
 
 type Asking = { chair: MasterChiefChair | undefined; requests: MasterChiefRequest[]; paused: boolean; onAsk: (messageId: string) => void; onCancel: (id: string) => void };
 
@@ -55,11 +60,13 @@ function askReasonKey(reason: string | undefined) {
 	return ASK_REASON_KEYS[(reason ?? "") as keyof typeof ASK_REASON_KEYS] ?? ASK_REASON_KEYS.provider_failed;
 }
 
-export function MasterChiefConversation({ threadId, paused, askable = false }: { threadId: string; paused: boolean; askable?: boolean }) {
+export function MasterChiefConversation({ threadId, paused, askable = false, instructable = false }: { threadId: string; paused: boolean; askable?: boolean; instructable?: boolean }) {
 	const { t } = useTranslation();
 	const thread = useMasterChiefThread(threadId, !paused);
 	const chair = useMasterChiefChair(askable);
 	const requests = useMasterChiefRequests(askable);
+	const intents = useMasterChiefIntents(instructable);
+	const instructing: Instructing | null = instructable ? { intents: intents.data ?? [], paused } : null;
 	const ask = useAskMasterChief();
 	const cancel = useCancelMasterChiefRequest();
 	const setChair = useSetMasterChiefChair();
@@ -175,7 +182,7 @@ export function MasterChiefConversation({ threadId, paused, askable = false }: {
 						<p className="py-6 text-center text-sm text-muted-foreground">{t("masterchief.thread.empty")}</p>
 					) : null}
 					<ol aria-label={t("masterchief.thread.log")} className="flex flex-col gap-3" role="log">
-						{thread.messages.map((message) => <SavedMessage asking={asking} key={message.id} message={message} />)}
+						{thread.messages.map((message) => <SavedMessage asking={asking} instructing={instructing} key={message.id} message={message} />)}
 						{thread.outbox.map((entry) => (
 							<UnsentMessage
 								entry={entry}
@@ -240,7 +247,7 @@ function MessageHeader({ author, at }: { author: string; at: string }) {
 	);
 }
 
-function SavedMessage({ message, asking }: { message: MasterChiefMessage; asking: Asking | null }) {
+function SavedMessage({ message, asking, instructing }: { message: MasterChiefMessage; asking: Asking | null; instructing: Instructing | null }) {
 	const { t } = useTranslation();
 	const author = message.authorKind === "operator" ? t("masterchief.thread.you") : t("masterchief.thread.chief");
 	const request = asking?.requests.find((r) => r.questionMessageId === message.id);
@@ -252,6 +259,7 @@ function SavedMessage({ message, asking }: { message: MasterChiefMessage; asking
 				<div className="flex flex-wrap items-center gap-2">
 					<span className="text-caption text-passive">{t("masterchief.thread.saved")}</span>
 					{asking ? <AskState asking={asking} messageId={message.id} request={request} /> : null}
+					{instructing ? <InstructAction intents={instructing.intents} messageId={message.id} paused={instructing.paused} /> : null}
 				</div>
 			) : null}
 		</li>

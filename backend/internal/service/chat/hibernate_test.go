@@ -743,6 +743,52 @@ func TestRelayChatTurnWithIDWakesHibernatedSession(t *testing.T) {
 	}
 }
 
+func TestDeliverLiveSendsOnceToALiveSessionAndNeverWakesASleepingOne(t *testing.T) {
+	ctx := context.Background()
+	opts := ports.MessageDeliveryOptions{AuthoredByUser: true, SenderName: "MasterChief"}
+	h, old := settledHibernationHarness(t, domain.TurnStateCompleted)
+	first, err := h.svc.DeliverLive(ctx, testSession, "ship it", "mc-instruct-1", opts)
+	if err != nil || first.ID == "" {
+		t.Fatalf("DeliverLive to a live session = %+v, %v", first, err)
+	}
+	again, err := h.svc.DeliverLive(ctx, testSession, "ship it", "mc-instruct-1", opts)
+	shipped := 0
+	for _, text := range old.sentTexts() {
+		if text == "ship it" {
+			shipped++
+		}
+	}
+	if err != nil || again.ID != first.ID || shipped != 1 {
+		t.Fatalf("a retried delivery = %+v, %v, sent %v; want the first turn and one send", again, err, old.sentTexts())
+	}
+	if turn, found, err := h.svc.DeliveredTurn(ctx, testSession, "mc-instruct-1"); err != nil || !found || turn.ID != first.ID {
+		t.Fatalf("DeliveredTurn = %+v, %v, %v; want the delivered turn", turn, found, err)
+	}
+
+	cold, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+	var wakes atomic.Int32
+	cold.svc.SetWakeCallback(func(ctx context.Context, _ domain.SessionID) error {
+		wakes.Add(1)
+		return errors.New("live delivery must not wake")
+	})
+	if hibernated, err := cold.svc.HibernateChat(ctx, testSession); err != nil || !hibernated {
+		t.Fatalf("HibernateChat = %v, %v", hibernated, err)
+	}
+	if _, err := cold.svc.DeliverLive(ctx, testSession, "and tag it", "mc-instruct-2", opts); !errors.Is(err, ports.ErrChatNotLive) {
+		t.Fatalf("DeliverLive to a hibernated session = %v, want ErrChatNotLive", err)
+	}
+	settleBriefly()
+	if _, found, err := cold.svc.DeliveredTurn(ctx, testSession, "mc-instruct-2"); err != nil || found {
+		t.Fatalf("a refused delivery left a turn: found=%v, %v", found, err)
+	}
+	if n := wakes.Load(); n != 0 {
+		t.Fatalf("live delivery woke the session %d times", n)
+	}
+	if rec, _, err := cold.st.GetSession(ctx, testSession); err != nil || rec.HibernatedAt == nil {
+		t.Fatalf("session after a refused delivery: marker=%v, %v; want still hibernated", rec.HibernatedAt, err)
+	}
+}
+
 // A relay that read the session just before hibernation recorded its marker
 // waits on the controller gate, then finds the session asleep. It must queue
 // and return rather than wake inline: its caller may hold the session's input
