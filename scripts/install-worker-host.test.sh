@@ -109,9 +109,37 @@ if out="$(run "$fresh" --version 9.9.6)"; then fail "a missing release was accep
 [[ "$out" == *"could not download ao-host-linux-x64.tar.gz"* && ! -s "$calls" ]] || fail "missing release: $out"
 pass "a release without a package or checksum is refused"
 
-# 6. Only Linux x64, and only valid versions.
-if out="$(env -i PATH="$root/bin:/usr/bin:/bin" HOME="$fresh" AO_WORKER_HOST_UNAME="Darwin arm64" bash "$installer" --version 9.9.9 2>&1)"; then fail "macOS accepted"; fi
-[[ "$out" == *"Linux x64 only"* ]] || fail "platform message: $out"
+# 6. An Apple Silicon Mac gets the macOS package, and a host set up under its
+#    LaunchAgent (a label of its own here) is updated in place.
+tar -czf "$mirror/download/v9.9.9/ao-host-darwin-arm64.tar.gz" -C "$pkg_dir" resources
+printf '%s  ao-host-darwin-arm64.tar.gz\n' "$(sha "$mirror/download/v9.9.9/ao-host-darwin-arm64.tar.gz")" > "$mirror/download/v9.9.9/ao-host-darwin-arm64.tar.gz.sha256"
+mac_want="$(sha "$mirror/download/v9.9.9/ao-host-darwin-arm64.tar.gz")"
+mac() { # home, args...
+	local home="$1"; shift
+	env -i PATH="$root/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" \
+		AO_WORKER_HOST_RELEASES_URL="file://$mirror" AO_WORKER_HOST_SETUP="$root/setup-stub.sh" \
+		AO_WORKER_HOST_UNAME="Darwin arm64" AO_HOST_SERVICE_LABEL=dev.example.ao-test \
+		bash "$installer" "$@" 2>&1
+}
+macfresh="$root/macfresh"; mkdir -p "$macfresh"; : > "$calls"
+out="$(mac "$macfresh" --version 9.9.9)" || { printf '%s\n' "$out"; fail "macOS install"; }
+line="$(cat "$calls")"
+[[ "$line" == "--bundle "*"/ao-host-darwin-arm64.tar.gz | $mac_want" && "$line" != *--upgrade* ]] || fail "macOS install called setup as: $line"
+macold="$root/macold"
+mkdir -p "$macold/.ao/host/releases/20260101000000-1/resources/daemon" "$macold/Library/LaunchAgents"
+printf '#!/bin/sh\necho "9.9.0 (test)"\n' > "$macold/.ao/host/releases/20260101000000-1/resources/daemon/ao"
+chmod +x "$macold/.ao/host/releases/20260101000000-1/resources/daemon/ao"
+ln -s "$macold/.ao/host/releases/20260101000000-1" "$macold/.ao/host/current"
+printf '#!/bin/sh\n' > "$macold/.ao/host/run-daemon.sh"; chmod +x "$macold/.ao/host/run-daemon.sh"
+: > "$macold/Library/LaunchAgents/dev.example.ao-test.plist"
+: > "$calls"
+out="$(mac "$macold" --version 9.9.9)" || { printf '%s\n' "$out"; fail "macOS update"; }
+[[ "$(cat "$calls")" == "--bundle "*" --upgrade | $mac_want" ]] || fail "macOS update called setup as: $(cat "$calls")"
+pass "an Apple Silicon Mac installs the macOS package and updates its LaunchAgent host in place"
+
+# 7. Only Linux x64 and Apple Silicon, and only valid versions.
+if out="$(env -i PATH="$root/bin:/usr/bin:/bin" HOME="$fresh" AO_WORKER_HOST_UNAME="Darwin x86_64" bash "$installer" --version 9.9.9 2>&1)"; then fail "Intel macOS accepted"; fi
+[[ "$out" == *"Linux x64 and Apple Silicon macOS only"* ]] || fail "platform message: $out"
 if out="$(run "$fresh" --version 'latest; rm -rf /')"; then fail "a bad version was accepted"; fi
 [[ "$out" == *"--version must look like"* ]] || fail "version message: $out"
 pass "other platforms and malformed versions are refused"

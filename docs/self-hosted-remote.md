@@ -89,8 +89,10 @@ pairing code.
 
 ### Other install options
 
-This fork publishes no nightly and no arm64 host package. For a package you
-built yourself, use `scripts/setup-self-hosted.sh --bundle <package>`.
+This fork publishes no nightly and no Linux arm64 host package; it does
+publish one for Apple Silicon Macs (see [Use a Mac as a
+server](#use-a-mac-as-a-server)). For a package you built yourself, use
+`scripts/setup-self-hosted.sh --bundle <package>`.
 
 **A trusted LAN/VPN** instead of the tunnel: end the command with
 `bash -s -- -- --lan` (the default for a new install). This uses plaintext HTTP and pairing
@@ -221,8 +223,9 @@ Run `~/.local/bin/ao remote off` to stop remote access.
 
 For macOS or another service manager, use the
 [lower-level installer](../scripts/setup-self-hosted.sh); pass `--nightly` to
-select the nightly channel. On macOS it installs
-a LaunchAgent that runs only while the user is logged in; for a container,
+select the nightly channel (Linux only in this fork). On macOS it installs this
+fork's Apple Silicon package as a LaunchAgent that runs only while the user is
+logged in (see [Use a Mac as a server](#use-a-mac-as-a-server)); for a container,
 use `--install-only` and supervise `ao daemon` yourself. Windows is not a
 native host. Projects still need their own build dependencies on the host.
 
@@ -285,11 +288,13 @@ tokens, the environment or home folder contents.
 
 ### Install or update a server
 
-Every fork release carries the Linux x64 worker host package
-(`ao-host-linux-x64.tar.gz`) and its `.sha256`, for the same version as the Mac
-app. On the server (Linux x64 with glibc as new as Ubuntu 22.04, systemd user
-services, `git`, `curl` and `python3`), as the user who will own the sessions,
-run one command, naming the version your Mac runs:
+Every fork release carries the worker host packages for Linux x64
+(`ao-host-linux-x64.tar.gz`) and, from the first release after 0.4.2, Apple
+Silicon macOS (`ao-host-darwin-arm64.tar.gz`), each with its `.sha256`, for the
+same version as the desktop app. On the server (Linux x64 with glibc as new as
+Ubuntu 22.04, systemd user services, `git`, `curl` and `python3`; or an Apple
+Silicon Mac, see [Use a Mac as a server](#use-a-mac-as-a-server)), as the user
+who will own the sessions, run one command, naming the version your desktop runs:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- --version <version>
@@ -317,8 +322,98 @@ curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/
   command, so the install commands above run it first.
 - Arguments after `--` go to `setup-self-hosted.sh`.
 - For a package you built yourself (`scripts/build-host-package.sh` on a
-  Linux x64 machine), use `scripts/setup-self-hosted.sh --bundle <package>`
-  (add `--upgrade` on an installed server).
+  Linux x64 machine or an Apple Silicon Mac), use
+  `scripts/setup-self-hosted.sh --bundle <package>` (add `--upgrade` on an
+  installed server).
+
+### Use a Mac as a server
+
+An Apple Silicon Mac can run workers for another computer the same way, from
+the same releases (tested on macOS 26). Its service is a LaunchAgent,
+`~/Library/LaunchAgents/dev.aoagents.self-hosted.plist`, and AO lives under
+`~/.ao/host` as on Linux. Intel Macs are not supported.
+
+On the Mac, signed in as the user who will own the sessions (an admin account
+is not needed, and should not be the one you use day to day if others share
+the Mac), in Terminal:
+
+1. Install Apple's command line tools for `git`: `xcode-select --install`.
+2. Install `gh` 2.73 or newer (`brew install gh`, or the package from
+   https://cli.github.com/), Claude Code
+   (`curl -fsSL https://claude.ai/install.sh | bash`) and, for Codex workers,
+   Codex (`brew install codex`). `provision-worker-host.sh` is Ubuntu-only, so
+   on a Mac these are installed by hand.
+3. Sign in, each once: `gh auth login`, then `gh auth setup-git` so git uses
+   that sign-in for https remotes; `claude auth login`; `codex login
+   --device-auth`. Set the commit identity with `git config --global
+   user.name` and `user.email`. Claude Code and `gh` keep their sign-ins in
+   the login keychain.
+4. Install the server, naming the version your desktop runs:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- --version <version>
+   ```
+
+   It checks the package's SHA-256, installs it under `~/.ao/host`, loads the
+   LaunchAgent, turns on remote access on the local network and prints the
+   address and a pairing code. On your desktop, add the server with
+   **Settings → Servers → Add server** (or `ao worker-host add`).
+
+Keeping it running:
+
+- **Sleep.** A new install turns on the daemon's keep-awake option, saved with
+  its settings and applied at each start: while the daemon runs it holds
+  `caffeinate -i`, so the Mac does not sleep when idle; the display may still
+  turn off. To turn it off, run on the Mac `curl -fsS -X POST
+  http://127.0.0.1:3001/api/v1/mobile/keep-awake -d '{"enabled":false}'`
+  (an update keeps the choice). It does not stop a
+  forced sleep (the Apple menu, or closing a laptop's lid without an external
+  display). On a desktop Mac, also turn on **System Settings → Energy →
+  Start up automatically after a power failure**, and keep a laptop on power
+  with its lid open.
+- **Logout.** A LaunchAgent runs inside the user's login session. A locked
+  screen is fine, and so is switching to another user. Logging out stops the
+  service and ends the user's processes, worker sessions included.
+- **Reboot.** After a restart nothing runs until that user logs in; then
+  launchd starts the service and the desktop reconnects. To have that happen
+  unattended, turn on **System Settings → Users & Groups → Automatically log
+  in as** that user. macOS offers it only while FileVault is off; with
+  FileVault on, someone has to log in after each restart (for a planned one,
+  `sudo fdesetup authrestart` unlocks the disk once). A system LaunchDaemon
+  would start at boot without a login, but the login keychain holding the
+  Claude Code and `gh` sign-ins stays locked until that user logs in, so
+  workers could not sign in; the installer does not offer it.
+- **Firewall.** With the macOS firewall on (it is off by default), macOS may
+  ask on the Mac's screen to allow incoming connections for `ao`, and may ask
+  again after an update, because each release is a new binary. Allow it, or
+  keep the firewall off on a trusted network.
+
+To look at it: `~/.local/bin/ao status`,
+`launchctl print gui/$(id -u)/dev.aoagents.self-hosted` for the service, and
+`~/.ao/host/logs/daemon.log` and `daemon.err` for its output. Updates from your
+desktop work as on Linux (see the next section): the server runs the install in
+the `dev.aoagents.self-hosted-update` launchd job and logs it to
+`~/.ao/host/logs/update.log`. Running workers keep going during the restart,
+because they run in their own process sessions, which launchd does not stop
+with the service.
+
+To remove it, first stop its workers from your desktop and remove the server
+there, then on the Mac:
+
+```sh
+launchctl bootout gui/$(id -u)/dev.aoagents.self-hosted
+launchctl bootout gui/$(id -u)/dev.aoagents.self-hosted-update 2>/dev/null
+rm ~/Library/LaunchAgents/dev.aoagents.self-hosted.plist
+rm -rf ~/.ao/host ~/.local/bin/ao
+```
+
+That leaves AO's data in `~/.ao` (projects, worktrees, logs); delete it too to
+remove everything.
+
+`AO_HOST_SERVICE_LABEL` names a different LaunchAgent, so a second instance can
+run beside the first, for example to test a release with its own `HOME`,
+`AO_DATA_DIR`, `AO_RUN_FILE` and `AO_PORT`. The update job is then named
+`<label>-update`.
 
 ### Update a server from this computer
 
@@ -337,13 +432,16 @@ last lines of the update log. The route is `POST /api/v1/worker-hosts/{name}/upd
 `GET /api/v1/worker-hosts/{name}` reports progress in `update`.
 
 - This computer tells the server, over the paired channel, to update itself.
-  The server downloads that release's `ao-host-linux-x64.tar.gz` and `.sha256`
+  The server downloads that release's `ao-host-linux-x64.tar.gz` (on a Mac
+  `ao-host-darwin-arm64.tar.gz`) and `.sha256`
   from `github.com/biz-direct/agent-orchestrator` only (the request names a
   version, never a URL), refuses a missing or mismatched checksum, and installs
   it with that release's `setup-self-hosted.sh --upgrade`, the same path as
   `install-worker-host.sh`. The install runs in the transient
-  `ao-self-hosted-update` systemd user unit, so it outlives the service
-  restart it causes; read it with
+  `ao-self-hosted-update` systemd user unit (on a Mac, the
+  `dev.aoagents.self-hosted-update` launchd job, logged to
+  `~/.ao/host/logs/update.log`), so it outlives the service restart it causes;
+  read it with
   `journalctl --user -u ao-self-hosted-update.service --no-pager`. The
   package (about 100 MB) and script are downloaded to `~/.ao/host/updates`
   and removed once the install succeeds; a failed update's stay until the
@@ -371,10 +469,10 @@ last lines of the update log. The route is `POST /api/v1/worker-hosts/{name}/upd
   `install-worker-host.sh --force`. After that one update the server has the
   route and is updated through it. A server not installed as a service by the
   installer cannot be updated from here; the refusal gives the command to run
-  on it. Neither can a macOS server (its service runs under launchd, and fork
-  releases carry a server package for Linux x64 only) or one without a systemd
-  user service: the command checks first and nothing is written there; the
-  refusal says why.
+  on it. Neither can a macOS server from before the route (it predates the
+  macOS server package, so it was not installed from this fork) or one without
+  a systemd user service: the command checks first and nothing is written
+  there; the refusal says why and gives the command to run on the server.
 
 ### Keep servers updated automatically
 
@@ -398,12 +496,15 @@ are `GET`/`PATCH /api/v1/worker-host-settings` and `autoUpdate` on
   every 6 hours. The row shows why and when the next try is, and the
   orchestrators of the projects that ran workers on that server are told once
   per release. A release this computer cannot install there (before 0.3.3, or
-  a macOS server) is not retried until this computer's release changes.
+  a server from before the update route that is not a Linux systemd service) is
+  not retried until this computer's release changes. A Mac server asked for a
+  release without a macOS package (0.4.2 and older) fails like any update that
+  cannot download its package, and is retried as above.
 - Each server row shows when it last updated, and to which release.
 - Only a release build updates servers. A desktop run from a checkout updates
   nothing (it reports upstream's version, not a fork release), and before the
   first update to a release this computer confirms that release is published
-  with its `ao-host-linux-x64.tar.gz.sha256`. A release that is not is shown as
+  with its `ao-host-linux-x64.tar.gz.sha256` (published with the macOS one). A release that is not is shown as
   "No matching release", with no retries and no notice; this computer asks
   again after an hour, so a release published later is picked up. A check
   that gets no answer within 15 seconds waits for the next pass.

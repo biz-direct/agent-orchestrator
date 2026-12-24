@@ -173,7 +173,8 @@ func (s *Service) startUpdate(ctx context.Context, c *client, name, target strin
 		var unsupported *unsupportedServerError
 		if errors.As(err, &unsupported) {
 			return UpdateView{}, apierr.Conflict("WORKER_HOST_UPDATE_UNSUPPORTED",
-				fmt.Sprintf("Server %s cannot be updated from here: %s. Fork releases carry a server package for Linux x64 only; update Orchestrator on that computer instead.", name, err.Error()), nil)
+				fmt.Sprintf("Server %s cannot be updated from here: %s. On the server, run: %s", name, err.Error(), UpdateCommand(target)),
+				map[string]any{"updateCommand": UpdateCommand(target)})
 		}
 		return UpdateView{}, apierr.Unavailable("WORKER_HOST_UPDATE_FAILED", "Could not start the update on server "+name+": "+err.Error())
 	}

@@ -20,6 +20,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,12 +37,22 @@ var (
 	// allowPlainHTTP lets tests serve releases over http://; production
 	// downloads and their redirects must stay on https.
 	allowPlainHTTP = false
+	// forkHostAsset is the worker host package each fork release carries for
+	// this host's platform, with forkHostAsset+".sha256" next to it.
+	forkHostAsset = hostAsset(runtime.GOOS, runtime.GOARCH)
 )
 
+func hostAsset(goos, goarch string) string {
+	if goarch == "amd64" {
+		goarch = "x64"
+	}
+	return "ao-host-" + goos + "-" + goarch + ".tar.gz"
+}
+
 const (
-	// forkHostAsset is the worker host package each fork release carries,
-	// with forkHostAsset+".sha256" next to it.
-	forkHostAsset = "ao-host-linux-x64.tar.gz"
+	// publishedAsset is the package whose checksum ReleasePublished looks
+	// for: every fork release carries it, and the macOS one beside it.
+	publishedAsset = "ao-host-linux-x64.tar.gz"
 	// UpdateCapability is announced by GET /api/v1/identity
 	// (workerHostUpdate): this host updates itself to a named fork release on
 	// POST /api/v1/remote-host/update. A host without it must not be sent
@@ -122,9 +133,6 @@ func (u *Updater) StartRelease(ctx context.Context, version string, force bool) 
 		return ErrUnsupported
 	case kindApp:
 		return u.startApp(version)
-	case kindLaunchd:
-		// Fork releases carry no macOS server package.
-		return ErrUnsupported
 	}
 	version, err := NormalizeVersion(version)
 	if err != nil {
@@ -153,7 +161,9 @@ func (u *Updater) StartRelease(ctx context.Context, version string, force bool) 
 			return err
 		}
 	}
-	_, _ = u.run(ctx, "systemctl", "--user", "reset-failed", updateUnit)
+	if u.kind == kindSystemd {
+		_, _ = u.run(ctx, "systemctl", "--user", "reset-failed", updateUnit)
+	}
 	u.forkMu.Lock()
 	u.preparing, u.prepErr, u.target = true, "", version
 	u.forkMu.Unlock()
@@ -163,8 +173,12 @@ func (u *Updater) StartRelease(ctx context.Context, version string, force bool) 
 
 // refuseSessionStop refuses when the service would stop the host's live
 // sessions on restart. setup-self-hosted.sh writes KillMode=process, which
-// leaves them running for the next daemon to adopt.
+// leaves them running for the next daemon to adopt. launchd stops only the
+// daemon's process group, and sessions run in their own process sessions.
 func (u *Updater) refuseSessionStop(ctx context.Context) error {
+	if u.kind == kindLaunchd {
+		return nil
+	}
 	out, err := u.run(ctx, "systemctl", "--user", "show", "--property=KillMode", "--value", serviceUnit)
 	if err == nil && strings.TrimSpace(string(out)) == "process" {
 		return nil
@@ -210,6 +224,9 @@ func (u *Updater) prepare(ctx context.Context, version string) error {
 	bundle, setup, err := fetchRelease(ctx, u.client(), version, dir)
 	if err != nil {
 		return err
+	}
+	if u.kind == kindLaunchd {
+		return u.bootstrapUpdateJob(ctx, append([]string{"/bin/bash", "-c", launchdTimeout + forkServiceRun, "ao-host-update"}, setup, bundle))
 	}
 	_, err = u.run(ctx, "systemd-run", u.forkStartArgs(setup, bundle)...)
 	return err
@@ -260,7 +277,7 @@ func ReleasePublished(ctx context.Context, version string) (bool, error) {
 	}
 	version = strings.TrimPrefix(version, "v")
 	c := (&Updater{}).client()
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, forkReleasesURL+"/download/v"+version+"/"+forkHostAsset+".sha256", http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, forkReleasesURL+"/download/v"+version+"/"+publishedAsset+".sha256", http.NoBody)
 	if err != nil {
 		return false, err
 	}
@@ -547,6 +564,9 @@ func (u *Updater) removeDownloads() {
 }
 
 func (u *Updater) logTail(ctx context.Context) []string {
+	if u.kind == kindLaunchd {
+		return lastLogLines(u.logPath(), logTailLines)
+	}
 	invocation, err := u.run(ctx, "systemctl", "--user", "show", "--property=InvocationID", "--value", updateUnit)
 	if err != nil || strings.TrimSpace(string(invocation)) == "" {
 		return nil

@@ -48,6 +48,9 @@ host_root="${AO_HOST_INSTALL_DIR:-$HOME/.ao/host}"
 umask 077
 mkdir -p "$host_root/releases"
 command -v python3 >/dev/null || { printf '%s\n' 'python3 is required for host setup.' >&2; exit 1; }
+# FORK: standard library only, without site: a Mac's own Python can put a folder macOS guards
+# (~/Documents) on sys.path through a .pth file, and under launchd reading it waits on a privacy prompt.
+python3() { command python3 -I -S "$@"; }
 
 # Python locks Bash's inherited fd; the lock remains while Bash holds fd 9 and
 # the kernel releases it after SIGKILL. This also works when piped to bash.
@@ -92,8 +95,9 @@ trap cleanup EXIT
 platform="$(uname -s)"
 arch="$(uname -m)"
 case "$platform:$arch" in
-	Darwin:arm64) asset='agent-orchestrator-darwin-arm64.zip' ;;
-	Darwin:x86_64) asset='agent-orchestrator-darwin-x64.zip' ;;
+	# FORK: a Mac installs this fork's server package, never upstream's app (fork#77).
+	Darwin:arm64) asset='ao-host-darwin-arm64.tar.gz' ;;
+	Darwin:x86_64) printf '%s\n' 'This fork publishes a macOS server package for Apple Silicon only; build one with scripts/build-host-package.sh and pass --bundle.' >&2; exit 1 ;;
 	Linux:x86_64) asset='agent-orchestrator-linux-x64.AppImage' ;;
 	# No arm64 Linux desktop app: releases carry the headless host package instead.
 	Linux:aarch64|Linux:arm64) asset='ao-host-linux-arm64.tar.gz' ;;
@@ -101,7 +105,10 @@ case "$platform:$arch" in
 esac
 command -v git >/dev/null || { printf '%s\n' 'git is required for Orchestrator projects and worktrees.' >&2; exit 1; }
 service_file="$HOME/.config/systemd/user/ao-self-hosted.service"
-[[ "$platform" == Darwin ]] && service_file="$HOME/Library/LaunchAgents/dev.aoagents.self-hosted.plist"
+# FORK: AO_HOST_SERVICE_LABEL names the LaunchAgent, so a second instance can be installed beside another.
+launchd_label="${AO_HOST_SERVICE_LABEL:-dev.aoagents.self-hosted}"
+[[ "$launchd_label" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { printf 'AO_HOST_SERVICE_LABEL is not a launchd label: %s\n' "$launchd_label" >&2; exit 1; }
+[[ "$platform" == Darwin ]] && service_file="$HOME/Library/LaunchAgents/$launchd_label.plist"
 if "$upgrade" && [[ ! -L "$host_root/current" || ! -x "$host_root/run-daemon.sh" || ! -f "$service_file" ]]; then
 	printf '%s\n' '--upgrade needs a host installed as a service by this script.' >&2; exit 1
 fi
@@ -131,8 +138,13 @@ if [[ -n "$bundle" ]]; then
 else
 	command -v curl >/dev/null || { printf '%s\n' 'curl is required.' >&2; exit 1; }
 	metadata="$stage/release.json"
-	release_api='https://api.github.com/repos/OrchestratorInc/agent-orchestrator/releases/latest'
-	"$nightly" && release_api='https://api.github.com/repos/OrchestratorInc/agent-orchestrator/releases?per_page=100'
+	release_repo=OrchestratorInc/agent-orchestrator
+	if [[ "$platform" == Darwin ]]; then
+		"$nightly" && { printf '%s\n' 'This fork publishes no nightly; install a release.' >&2; exit 1; }
+		release_repo=biz-direct/agent-orchestrator
+	fi
+	release_api="https://api.github.com/repos/$release_repo/releases/latest"
+	"$nightly" && release_api="https://api.github.com/repos/$release_repo/releases?per_page=100"
 	curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 "$release_api" -o "$metadata"
 	asset_info="$(python3 - "$metadata" "$asset" "$nightly" <<'PY'
 import json, re, sys
@@ -146,7 +158,9 @@ if sys.argv[3] == 'true':
 item = next((a for a in release.get('assets', []) if a['name'] == sys.argv[2]), None)
 if not item or not re.fullmatch(r'sha256:[0-9a-f]{64}', item.get('digest') or ''):
     hint = ('; this release predates Linux arm64 support: build from source with'
-            ' bootstrap-self-hosted.sh --source-ref main, or pass --bundle') if sys.argv[2].startswith('ao-host-') else ''
+            ' bootstrap-self-hosted.sh --source-ref main, or pass --bundle') if sys.argv[2].startswith('ao-host-linux-') else ''
+    if sys.argv[2].startswith('ao-host-darwin-'):
+        hint = '; this release predates macOS server packages: build one with scripts/build-host-package.sh and pass --bundle'
     raise SystemExit(f'No verified release asset: {sys.argv[2]}{hint}')
 print(f"Downloading Orchestrator release: {release['tag_name']}", file=sys.stderr)
 print(item['browser_download_url'])
@@ -293,6 +307,11 @@ for name in AO_DATA_DIR AO_RUN_FILE AO_PORT; do
 		printf 'export %s=%q\n' "$name" "${!name}" >> "$runner"
 	fi
 done
+if [[ "$platform" == Darwin ]]; then
+	# FORK: launchd sets HOME from the user record, not from this shell, and the
+	# daemon's update finds its LaunchAgent by this label.
+	printf 'export HOME=%q AO_HOST_SERVICE_LABEL=%q\n' "$HOME" "$launchd_label" >> "$runner"
+fi
 printf 'exec %q daemon\n' "$host_root/current/resources/daemon/ao" >> "$runner"
 chmod 700 "$runner"
 fi
@@ -341,13 +360,13 @@ if [[ "$platform" == Linux ]]; then
 		exit 1
 	fi
 else
-	plist="$HOME/Library/LaunchAgents/dev.aoagents.self-hosted.plist"
+	plist="$service_file"
 	mkdir -p "$(dirname "$plist")" "$host_root/logs"
 	if ! "$upgrade"; then
-	AO_HOST_PLIST="$plist" AO_HOST_RUNNER="$runner" AO_HOST_LOG_DIR="$host_root/logs" python3 - <<'PY'
+	AO_HOST_PLIST="$plist" AO_HOST_RUNNER="$runner" AO_HOST_LOG_DIR="$host_root/logs" AO_HOST_LABEL="$launchd_label" python3 - <<'PY'
 import os, plistlib
 data = {
-    'Label': 'dev.aoagents.self-hosted',
+    'Label': os.environ['AO_HOST_LABEL'],
     'ProgramArguments': [os.environ['AO_HOST_RUNNER']],
     'RunAtLoad': True,
     'KeepAlive': True,
@@ -445,6 +464,28 @@ with urllib.request.urlopen(f"http://127.0.0.1:{sys.argv[1]}/api/v1/mobile/statu
 print("off" if not status.get("enabled") else "loopback" if status.get("loopbackOnly") else "lan")
 PY
 }
+
+# FORK: a new Mac server turns on the daemon's saved keep-awake option
+# (caffeinate -i while it runs); an upgrade keeps the user's choice.
+keep_awake() {
+	local port
+	port="$("$host_root/current/resources/daemon/ao" status --json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("port", ""))')"
+	[[ "$port" =~ ^[0-9]+$ ]] || return 1
+	python3 - "$port" <<'PY'
+import json, sys, urllib.request
+request = urllib.request.Request(f"http://127.0.0.1:{sys.argv[1]}/api/v1/mobile/keep-awake", data=b'{"enabled":true}', headers={"Content-Type": "application/json"}, method="POST")
+with urllib.request.urlopen(request, timeout=10) as response:
+    if not json.load(response).get("keepAwake", {}).get("enabled"):
+        raise SystemExit(1)
+PY
+}
+if [[ "$platform" == Darwin ]] && ! "$upgrade"; then
+	if keep_awake >/dev/null 2>&1; then
+		printf '%s\n' 'Keep-awake is on: this Mac does not sleep when idle while Orchestrator runs.'
+	else
+		printf '%s\n' 'Warning: could not turn on keep-awake; set this Mac never to sleep when idle in System Settings → Energy.' >&2
+	fi
+fi
 
 if "$upgrade"; then
 	install_cli_link
