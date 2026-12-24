@@ -363,3 +363,54 @@ export function useMasterChiefLanding(open: () => void) {
 		if (setup.data?.landing === "masterchief") open();
 	}, [enrolled, open, setup.data, setup.isPending, status.isPending]);
 }
+
+export type MasterChiefConsultation = components["schemas"]["MasterChiefConsultation"];
+
+export const masterChiefConsultationsQueryKey = ["masterchief", "consultations"] as const;
+
+/** Polls while any consultation is open, so each recipient's progress shows up. */
+export function useMasterChiefConsultations(enabled: boolean) {
+	return useQuery({
+		queryKey: masterChiefConsultationsQueryKey,
+		queryFn: async (): Promise<MasterChiefConsultation[]> => {
+			const { data, error } = await apiClient.GET("/api/v1/masterchief/consultations", { params: { query: { limit: 50 } } });
+			if (error) throw apiErrorException(error);
+			return data.consultations;
+		},
+		enabled,
+		refetchInterval: (query) => (query.state.data?.some((c) => c.state === "open") ? 2_000 : false),
+	});
+}
+
+export function usePrepareMasterChiefConsultation() {
+	return useMutation({
+		mutationFn: async (body: { clientKey: string; messageId: string; projectIds?: string[] }) => {
+			const { data, error } = await apiClient.POST("/api/v1/masterchief/consultations", { body });
+			if (error) throw apiErrorException(error);
+			return data.consultation;
+		},
+	});
+}
+
+function useConsultationAction(action: "confirm" | "cancel") {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async ({ consultation, recordedOnly }: { consultation: MasterChiefConsultation; recordedOnly?: boolean }) => {
+			const params = { path: { consultationId: consultation.id } };
+			const result = action === "confirm"
+				? await apiClient.POST("/api/v1/masterchief/consultations/{consultationId}/confirm", {
+					params, body: { expectedVersion: consultation.version, payloadHash: consultation.payloadHash, recordedOnly },
+				})
+				: await apiClient.POST("/api/v1/masterchief/consultations/{consultationId}/cancel", { params });
+			if (result.error) throw apiErrorException(result.error);
+			return result.data;
+		},
+		onSettled: () => {
+			void queryClient.invalidateQueries({ queryKey: masterChiefConsultationsQueryKey });
+			void queryClient.invalidateQueries({ queryKey: masterChiefCapacityQueryKey });
+		},
+	});
+}
+
+export const useConfirmMasterChiefConsultation = () => useConsultationAction("confirm");
+export const useCancelMasterChiefConsultation = () => useConsultationAction("cancel");

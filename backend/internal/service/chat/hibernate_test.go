@@ -2562,3 +2562,103 @@ func TestStaleEndpointRefreshPreservesQueueHoldAfterFailure(t *testing.T) {
 		}
 	})
 }
+
+type consultForkDriver struct {
+	fakeDriver
+	forks  *atomic.Int32
+	config *ports.ChatStartConfig
+	answer *confinedTestConversation
+}
+
+func (consultForkDriver) ConfinesTextOnlyTurns() bool { return true }
+
+func (d consultForkDriver) ForkIntoHost(ctx context.Context, _, anchor string, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+	if anchor != "" || cfg.AcquireForkSource == nil {
+		return nil, errors.New("consultation copies current context under a source hold")
+	}
+	_, release, err := cfg.AcquireForkSource(ctx)
+	if err != nil {
+		return nil, err
+	}
+	release()
+	d.forks.Add(1)
+	*d.config = cfg
+	return d.answer, nil
+}
+
+func TestConsultForkAnswersFromAConfinedCopyAndNeverTouchesTheSource(t *testing.T) {
+	var forks atomic.Int32
+	var forkConfig ports.ChatStartConfig
+	answer := ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderItemID: "m", Text: "Billing is blocked on the tax rate."}
+	copyConv := func(report ports.ChatConfinementReport) *confinedTestConversation {
+		return &confinedTestConversation{report: report, backgroundTestConversation: &backgroundTestConversation{
+			terminatingConversation: &terminatingConversation{fakeConversation: newFakeConversation()}, reply: []ports.ChatEvent{answer},
+		}}
+	}
+	fork := copyConv(ports.ChatConfinementReport{Observed: true})
+	h, conv := hibernationHarnessWith(t, domain.TurnStateCompleted, func(opts *chatsvc.Options) {
+		opts.HibernationEnabled = func() bool { return true }
+		base := opts.Drivers.(fakeRegistry).driver.(fakeDriver)
+		opts.Drivers = fakeRegistry{driver: consultForkDriver{fakeDriver: base, forks: &forks, config: &forkConfig, answer: fork}}
+	})
+	conv.caps = productionCaps()
+	conv.caps[ports.ChatCapabilityForkCurrent] = true
+	ctx := context.Background()
+	sent := len(conv.sentMessages())
+	req := ports.ConsultRequest{SessionID: testSession, Harness: domain.HarnessCodex, ProviderConversationID: conv.ProviderConversationID(), Prompt: "where is billing?"}
+
+	got, err := h.svc.ConsultFork(ctx, req)
+	if err != nil || got.Text != answer.Text {
+		t.Fatalf("ConsultFork = %+v, %v; want the copy's answer", got, err)
+	}
+	if !forkConfig.DisableTools || !forkConfig.ReadOnly || !forkConfig.IsolatedEnv || !forkConfig.DisableNetwork || !forkConfig.Ephemeral {
+		t.Fatalf("copy launched without confinement: %+v", forkConfig)
+	}
+	for key := range forkConfig.Env {
+		if strings.HasPrefix(key, "AO_") {
+			t.Fatalf("copy inherited %s from the source session", key)
+		}
+	}
+	if !fork.terminated.Load() {
+		t.Fatal("the copy was left running")
+	}
+	if n := len(conv.sentMessages()); n != sent {
+		t.Fatalf("source got %d new sends; a consultation must never send to it", n-sent)
+	}
+
+	pinned := req
+	pinned.Pin = func(context.Context) error { return ports.ErrChatConsultSourceChanged }
+	if _, err := h.svc.ConsultFork(ctx, pinned); !errors.Is(err, ports.ErrChatConsultSourceChanged) {
+		t.Fatalf("pin refused = %v, want source changed", err)
+	}
+	moved := req
+	moved.ProviderConversationID = "another-thread"
+	if _, err := h.svc.ConsultFork(ctx, moved); !errors.Is(err, ports.ErrChatConsultSourceChanged) {
+		t.Fatalf("replaced provider conversation = %v, want source changed", err)
+	}
+	*fork = *copyConv(ports.ChatConfinementReport{Observed: true, Tools: []string{"Bash"}})
+	if got, err := h.svc.ConsultFork(ctx, req); !errors.Is(err, ports.ErrChatConfinementUnconfirmed) || got.Text != "" {
+		t.Fatalf("copy that loaded a tool = %+v, %v; want the answer discarded", got, err)
+	}
+	if n := forks.Load(); n != 2 {
+		t.Fatalf("copies made = %d, want 2 (refused pins make none)", n)
+	}
+
+	var wakes atomic.Int32
+	h.svc.SetWakeCallback(func(context.Context, domain.SessionID) error {
+		wakes.Add(1)
+		return errors.New("a consultation must not wake")
+	})
+	if hibernated, err := h.svc.HibernateChat(ctx, testSession); err != nil || !hibernated {
+		t.Fatalf("HibernateChat = %v, %v", hibernated, err)
+	}
+	if _, err := h.svc.ConsultFork(ctx, req); !errors.Is(err, ports.ErrChatNotLive) {
+		t.Fatalf("consulting a hibernated session = %v, want not live", err)
+	}
+	if wakes.Load() != 0 || forks.Load() != 2 {
+		t.Fatal("consulting a hibernated session woke it or copied it")
+	}
+	if rec, _, _ := h.st.GetSession(ctx, testSession); rec.HibernatedAt == nil {
+		t.Fatal("session no longer hibernated after a consultation")
+	}
+}

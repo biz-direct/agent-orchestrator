@@ -48,6 +48,12 @@ UPDATE masterchief_reservations
 SET state = 'released', reason = sqlc.arg(reason), finished_at = sqlc.arg(at), updated_at = sqlc.arg(at)
 WHERE id = sqlc.arg(id) AND state = 'held';
 
+-- Running work the adapter refused before any provider call costs nothing.
+-- name: ReturnUnsentMasterChiefReservation :execrows
+UPDATE masterchief_reservations
+SET state = 'released', reason = sqlc.arg(reason), finished_at = sqlc.arg(at), updated_at = sqlc.arg(at)
+WHERE id = sqlc.arg(id) AND state = 'running';
+
 -- name: ReleaseHeldMasterChiefReservations :execrows
 UPDATE masterchief_reservations
 SET state = 'released', reason = sqlc.arg(reason), finished_at = sqlc.arg(at), updated_at = sqlc.arg(at)

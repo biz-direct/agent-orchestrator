@@ -620,6 +620,52 @@ type MasterchiefChair struct {
 	UpdatedAt       time.Time
 }
 
+type MasterchiefConsultTarget struct {
+	ID                     string
+	ConsultationID         string
+	Position               int64
+	ProjectID              string
+	ProjectName            string
+	SessionID              string
+	Generation             string
+	Harness                string
+	ProviderConversationID string
+	AnchorTurnID           string
+	Availability           string
+	AvailabilityReason     string
+	State                  string
+	Reason                 string
+	Attempt                int64
+	ReservationID          string
+	AnswerMessageID        string
+	Late                   int64
+	ObservedAt             time.Time
+	ClaimedAt              sql.NullTime
+	SubmittedAt            sql.NullTime
+	FinishedAt             sql.NullTime
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+}
+
+type MasterchiefConsultation struct {
+	ID                string
+	ClientKey         string
+	QuestionMessageID string
+	Recorded          int64
+	State             string
+	Reason            string
+	Epoch             int64
+	Version           int64
+	PayloadHash       string
+	ExpiresAt         time.Time
+	DeadlineAt        sql.NullTime
+	SummaryMessageID  string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	ConfirmedAt       sql.NullTime
+	ClosedAt          sql.NullTime
+}
+
 type MasterchiefDecision struct {
 	ID                  string
 	RequestID           string
@@ -704,18 +750,19 @@ type MasterchiefIntent struct {
 }
 
 type MasterchiefMessage struct {
-	ID          string
-	ThreadID    string
-	Sequence    int64
-	AuthorKind  string
-	AuthorID    string
-	AuthorLabel string
-	ClientKey   string
-	ReplyToID   sql.NullString
-	Channel     string
-	Text        string
-	CreatedAt   time.Time
-	ClaimsJson  sql.NullString
+	ID             string
+	ThreadID       string
+	Sequence       int64
+	AuthorKind     string
+	AuthorID       string
+	AuthorLabel    string
+	ClientKey      string
+	ReplyToID      sql.NullString
+	Channel        string
+	Text           string
+	CreatedAt      time.Time
+	ClaimsJson     sql.NullString
+	ProvenanceJson sql.NullString
 }
 
 type MasterchiefRequest struct {

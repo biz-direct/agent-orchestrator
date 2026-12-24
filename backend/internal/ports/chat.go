@@ -33,6 +33,11 @@ var (
 	// ErrChatNotLive means a session has no running controller to take a
 	// message now; nothing was queued for it and nothing woke it.
 	ErrChatNotLive = errors.New("chat session is not live")
+	// ErrChatConsultSourceChanged means a consultation's source session was
+	// replaced or moved past the turn the caller pinned.
+	ErrChatConsultSourceChanged = errors.New("chat consultation source changed")
+	// ErrChatConsultSourceBusy means a consultation's source has a turn running.
+	ErrChatConsultSourceBusy = errors.New("chat consultation source is busy")
 	// ErrChatDriverUnavailable means the driver exists but its binary or
 	// bridge is missing.
 	ErrChatDriverUnavailable = errors.New("chat driver unavailable")
@@ -768,6 +773,25 @@ type ConfinedTurnRequest struct {
 	Prompt       string
 	ScratchHome  string
 	ScratchEnv   map[string]string
+}
+
+// ConsultRequest asks one live session's conversation a question through a
+// confined copy of it.
+type ConsultRequest struct {
+	SessionID              domain.SessionID
+	Harness                domain.AgentHarness
+	ProviderConversationID string
+	SystemPrompt           string
+	Prompt                 string
+	// Pin runs while the source is held quiet; an error refuses the copy.
+	Pin func(context.Context) error
+}
+
+// ChatConsultation is what a confined copy answered.
+type ChatConsultation struct {
+	Text   string
+	Usage  *ChatUsage
+	Report ChatConfinementReport
 }
 
 // ChatConfinedTurn is the answer of a confined turn and what the provider reported.

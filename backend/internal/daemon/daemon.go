@@ -1869,7 +1869,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	masterChief := masterchiefsvc.New(masterchiefsvc.Deps{
 		Store: store, Sessions: sessionSvc, LiveChat: chatSvc.HasLiveChatController, Logger: log,
 		Chair: chair, AOVersion: buildVersion, ScratchDir: filepath.Join(cfg.DataDir, "background-tasks"),
-		Delivery: chatSvc, Wake: masterChiefWake,
+		Delivery: chatSvc, Wake: masterChiefWake, Consulter: chatSvc,
 	})
 	if err := masterChief.RecoverWork(ctx); err != nil {
 		log.Warn("masterchief: recover work after restart", "error", err)

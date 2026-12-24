@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -131,9 +132,6 @@ func TestPolicyDenialsWinAndAreRecordedWithoutContent(t *testing.T) {
 	if _, err := svc.Status(ctx, agent); reasonOf(err) != domain.MasterChiefReasonAgentCaller {
 		t.Fatalf("read by an agent = %v, want agent_caller", err)
 	}
-	if err := svc.Consult(ctx, local); reasonOf(err) != domain.MasterChiefReasonUnsupportedConsultation {
-		t.Fatalf("consult = %v, want unsupported_consultation", err)
-	}
 	if err := svc.AuthorizeEgress(ctx, local, masterchief.EgressRequest{ProviderAccount: "claude:default", EvidenceCount: 3}); reasonOf(err) != domain.MasterChiefReasonNoCertifiedModel {
 		t.Fatalf("egress = %v, want no_certified_model", err)
 	}
@@ -154,7 +152,6 @@ func TestPolicyDenialsWinAndAreRecordedWithoutContent(t *testing.T) {
 		{domain.MasterChiefReasonNotActive, "req-local", false},
 		{domain.MasterChiefReasonScopeDenied, "req-grant", false},
 		{domain.MasterChiefReasonAgentCaller, "req-agent", false},
-		{domain.MasterChiefReasonUnsupportedConsultation, "req-local", false},
 		{domain.MasterChiefReasonNoCertifiedModel, "req-local", false},
 		{domain.MasterChiefReasonAllowed, "req-local", true},
 	} {
@@ -167,8 +164,8 @@ func TestPolicyDenialsWinAndAreRecordedWithoutContent(t *testing.T) {
 	if egress.EgressProvider != "claude:default" || egress.EgressEvidenceCount != 3 {
 		t.Errorf("egress decision = %+v, want the provider account and evidence count", egress)
 	}
-	if len(decisions) != 6 {
-		t.Errorf("recorded %d decisions, want 6: allowed reads are not kept", len(decisions))
+	if len(decisions) != 5 {
+		t.Errorf("recorded %d decisions, want 5: allowed reads are not kept", len(decisions))
 	}
 }
 
@@ -186,7 +183,9 @@ func TestEvaluate(t *testing.T) {
 		{domain.MasterChiefActive, domain.MasterChiefCallerGrant, domain.MasterChiefActionInspect, domain.MasterChiefReasonScopeDenied},
 		{domain.MasterChiefActive, domain.MasterChiefCallerKind("operator"), domain.MasterChiefActionRead, domain.MasterChiefReasonAgentCaller},
 		{domain.MasterChiefActive, domain.MasterChiefCallerLocal, domain.MasterChiefActionInboxUpdate, domain.MasterChiefReasonAllowed},
-		{domain.MasterChiefActive, domain.MasterChiefCallerLocal, domain.MasterChiefActionConsult, domain.MasterChiefReasonUnsupportedConsultation},
+		{domain.MasterChiefActive, domain.MasterChiefCallerLocal, domain.MasterChiefActionConsult, domain.MasterChiefReasonAllowed},
+		{domain.MasterChiefActive, domain.MasterChiefCallerAgent, domain.MasterChiefActionConsult, domain.MasterChiefReasonAgentCaller},
+		{domain.MasterChiefPaused, domain.MasterChiefCallerLocal, domain.MasterChiefActionConsult, domain.MasterChiefReasonPaused},
 		{domain.MasterChiefPaused, domain.MasterChiefCallerLocal, domain.MasterChiefActionInspect, domain.MasterChiefReasonAllowed},
 		{domain.MasterChiefPaused, domain.MasterChiefCallerLocal, domain.MasterChiefActionInboxUpdate, domain.MasterChiefReasonPaused},
 		{domain.MasterChiefPaused, domain.MasterChiefCallerLocal, domain.MasterChiefActionModelEgress, domain.MasterChiefReasonPaused},
@@ -1714,5 +1713,473 @@ func TestWakeResumesOnlyTheNamedHibernatedSessionOnce(t *testing.T) {
 	f.sessions.set(awake, f.orchestrator("orch-web-2", "web", true, domain.PermissionModeDefault), ended, parked)
 	if read, err := f.svc.ReconcileIntent(f.ctx, local, unsure.Intent.Intent.ID); err != nil || read.Intent.State != domain.IntentHandedOff || len(f.waker.calls()) != wakes {
 		t.Fatalf("reconcile once awake = %+v, %v; want handed off by read-back, with no second resume", read.Intent, err)
+	}
+}
+
+// providerFacts plays the Chat conversation rows: each orchestrator's
+// provider thread and its latest finished provider turn.
+type providerFacts struct {
+	*sqlite.Store
+	mu      sync.Mutex
+	threads map[domain.SessionID]string
+	turns   map[domain.SessionID]string
+}
+
+func (p *providerFacts) set(id domain.SessionID, thread, turn string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.threads[id], p.turns[id] = thread, turn
+}
+
+func (p *providerFacts) ConversationForSession(_ context.Context, id domain.SessionID) (domain.ConversationRecord, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.threads[id]; !ok {
+		return domain.ConversationRecord{}, errors.New("no conversation")
+	}
+	return domain.ConversationRecord{ID: "conv-" + string(id), ActiveBranchID: string(id)}, nil
+}
+
+func (p *providerFacts) ConversationBranch(_ context.Context, _, branchID string) (domain.ConversationBranch, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return domain.ConversationBranch{ID: branchID, ProviderConversationID: p.threads[domain.SessionID(branchID)]}, nil
+}
+
+func (p *providerFacts) LatestFinishedProviderTurn(_ context.Context, _ string, id domain.SessionID) (string, *time.Time, bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	turn := p.turns[id]
+	return turn, nil, turn != "", nil
+}
+
+// fakeConsulter plays the confined copy: it checks the caller's pins as the
+// real source hold does, then answers through a per-test script.
+type fakeConsulter struct {
+	mu     sync.Mutex
+	calls  []ports.ConsultRequest
+	answer func(ctx context.Context, req ports.ConsultRequest) (ports.ChatConsultation, error)
+}
+
+func (f *fakeConsulter) ConsultFork(ctx context.Context, req ports.ConsultRequest) (ports.ChatConsultation, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, req)
+	answer := f.answer
+	f.mu.Unlock()
+	return answer(ctx, req)
+}
+
+func (f *fakeConsulter) asked(id domain.SessionID) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if c.SessionID == id {
+			n++
+		}
+	}
+	return n
+}
+
+type consultFixture struct {
+	*intentFixture
+	facts     *providerFacts
+	consulter *fakeConsulter
+}
+
+func newConsultFixture(t *testing.T, answerTimeout time.Duration, projects ...string) *consultFixture {
+	base := newIntentFixture(t, projects...)
+	f := &consultFixture{intentFixture: base, facts: &providerFacts{Store: base.st, threads: map[domain.SessionID]string{}, turns: map[domain.SessionID]string{}},
+		consulter: &fakeConsulter{}}
+	f.svc = f.service(answerTimeout)
+	if _, err := f.svc.SetChair(f.ctx, local, masterchief.ChairUpdate{Consent: true}, 0); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f *consultFixture) service(answerTimeout time.Duration) *masterchief.Service {
+	return masterchief.New(masterchief.Deps{Store: f.facts, Sessions: f.sessions, Delivery: f.delivery, Wake: f.waker.wake,
+		Consulter: f.consulter, Chair: &fakeChair{kind: providerRefuses, version: "2.1.357"}, AOVersion: "0.4.2-test",
+		ScratchDir: f.t.TempDir(), AnswerTimeout: answerTimeout, RetryAfter: time.Millisecond,
+		Clock:    func() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.now },
+		LiveChat: func(id domain.SessionID) bool { f.mu.Lock(); defer f.mu.Unlock(); return f.live[id] }})
+}
+
+func (f *consultFixture) claude(id, project string) domain.Session {
+	s := f.orchestrator(id, project, true, domain.PermissionModeDefault)
+	s.Harness = domain.HarnessClaudeCode
+	f.facts.set(s.ID, "thread-"+id, "turn-1")
+	return s
+}
+
+func (f *consultFixture) ask(key, text string, recordedOnly bool) domain.MasterChiefConsultation {
+	f.t.Helper()
+	msg := f.say("msg-"+key, text)
+	prepared, created, err := f.svc.PrepareConsultation(f.ctx, local, masterchief.PrepareConsultation{ClientKey: key, MessageID: msg.ID})
+	if err != nil || !created {
+		f.t.Fatalf("prepare %q = %v, %v", key, created, err)
+	}
+	opened, err := f.svc.ConfirmConsultation(f.ctx, local, prepared.ID, masterchief.ConfirmConsultation{
+		ExpectedVersion: prepared.Version, PayloadHash: prepared.PayloadHash, RecordedOnly: recordedOnly,
+	})
+	if err != nil {
+		f.t.Fatalf("confirm %q = %v", key, err)
+	}
+	return opened
+}
+
+func (f *consultFixture) await(id string, done func(domain.MasterChiefConsultation) bool) domain.MasterChiefConsultation {
+	f.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		c, err := f.svc.Consultation(f.ctx, local, id)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if done(c) {
+			return c
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("consultation never got there: %+v", c)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func summarized(c domain.MasterChiefConsultation) bool { return c.SummaryMessageID != "" }
+
+func targetOf(c domain.MasterChiefConsultation, project string) domain.MasterChiefConsultTarget {
+	for _, t := range c.Targets {
+		if t.ProjectID == domain.ProjectID(project) {
+			return t
+		}
+	}
+	return domain.MasterChiefConsultTarget{}
+}
+
+func (f *consultFixture) thread() []domain.MasterChiefMessage {
+	f.t.Helper()
+	page, err := f.svc.Messages(f.ctx, local, f.home, masterchief.MessageCursor{Limit: 100})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return page.Messages
+}
+
+func (f *lockedSessions) update(s domain.Session) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.sessions {
+		if f.sessions[i].ID == s.ID {
+			f.sessions[i] = s
+		}
+	}
+}
+
+func TestConsultationsRouteEachAnswerToItsOwnQuestionAndNeverWakeOrReplace(t *testing.T) {
+	f := newConsultFixture(t, time.Minute, "alpha", "beta", "gamma")
+	alpha, beta := f.claude("orch-alpha", "alpha"), f.claude("orch-beta", "beta")
+	gamma := f.claude("orch-gamma", "gamma")
+	gamma.HibernatedAt = &f.now
+	f.mu.Lock()
+	f.live[gamma.ID] = false
+	f.mu.Unlock()
+	f.sessions.set(alpha, beta, gamma)
+
+	vague := f.say("msg-vague-1", "what is blocked?")
+	if _, _, err := f.svc.PrepareConsultation(f.ctx, local, masterchief.PrepareConsultation{ClientKey: "consult-vague", MessageID: vague.ID}); err == nil {
+		t.Fatal("a question naming no project was prepared; there is no implicit recipient")
+	}
+
+	interleave, pinned := make(chan struct{}), make(chan struct{})
+	f.consulter.answer = func(ctx context.Context, req ports.ConsultRequest) (ports.ChatConsultation, error) {
+		switch {
+		case req.SessionID == beta.ID:
+			replaced := beta
+			replaced.CleanupGeneration = 2
+			f.sessions.update(replaced)
+		case req.SessionID == alpha.ID && strings.Contains(req.Prompt, "deploy"):
+			asleep := alpha
+			asleep.HibernatedAt = &f.now
+			f.sessions.update(asleep)
+			return ports.ChatConsultation{}, ports.ErrChatNotLive
+		}
+		if err := req.Pin(ctx); err != nil {
+			return ports.ChatConsultation{}, err
+		}
+		if req.SessionID == alpha.ID {
+			close(pinned)
+			<-interleave
+		}
+		return ports.ChatConsultation{Text: string(req.SessionID) + " answers: " + req.Prompt, Report: ports.ChatConfinementReport{Observed: true}}, nil
+	}
+
+	billing := f.ask("consult-billing", "@alpha @beta @gamma where is billing?", false)
+	if got := targetOf(billing, "gamma"); got.State != domain.TargetHeld || got.Reason != masterchief.ReasonWakeRequired {
+		t.Fatalf("hibernated gamma = %s/%s, want held for a wake decision", got.State, got.Reason)
+	}
+	<-pinned
+	billing = f.await(billing.ID, func(c domain.MasterChiefConsultation) bool { return targetOf(c, "beta").State.Settled() })
+	if got := targetOf(billing, "beta"); got.State != domain.TargetFailed || got.Reason != masterchief.ReasonTargetChanged {
+		t.Fatalf("beta replaced at the delivery boundary = %s/%s, want failed target_changed", got.State, got.Reason)
+	}
+	f.facts.set(alpha.ID, "thread-orch-alpha", "turn-2-direct-user")
+	deploy := f.ask("consult-deploy", "@alpha when is the deploy?", false)
+	deploy = f.await(deploy.ID, func(c domain.MasterChiefConsultation) bool {
+		got := targetOf(c, "alpha")
+		return got.State == domain.TargetHeld && got.Reason == masterchief.ReasonWakeRequired && got.Attempt == 0
+	})
+	close(interleave)
+	billing = f.await(billing.ID, func(c domain.MasterChiefConsultation) bool {
+		return targetOf(c, "alpha").State == domain.TargetAnswered
+	})
+
+	f.advance(3 * time.Minute)
+	billing = f.await(billing.ID, summarized)
+	deploy = f.await(deploy.ID, summarized)
+	if got := targetOf(deploy, "alpha"); got.State != domain.TargetUnanswered || got.Reason != masterchief.ReasonWakeRequired {
+		t.Fatalf("alpha asleep at the delivery boundary = %s/%s, want unanswered wake_required", got.State, got.Reason)
+	}
+	if got := targetOf(billing, "gamma"); got.State != domain.TargetUnanswered || f.consulter.asked(gamma.ID) != 0 {
+		t.Fatalf("gamma = %s and asked %d times; a sleeping target is never asked", got.State, f.consulter.asked(gamma.ID))
+	}
+	if n := len(f.waker.calls()); n != 0 {
+		t.Fatalf("wakes = %d, want none", n)
+	}
+	if n := f.delivery.count(); n != 0 {
+		t.Fatalf("live deliveries = %d; a consultation never sends to an orchestrator", n)
+	}
+
+	var answers []domain.MasterChiefMessage
+	summaries := map[string]string{}
+	for _, m := range f.thread() {
+		switch m.AuthorKind {
+		case domain.MasterChiefAuthorProject:
+			answers = append(answers, m)
+		case domain.MasterChiefAuthorChief:
+			summaries[m.ReplyToID] = m.Text
+		}
+	}
+	if len(answers) != 1 || answers[0].AuthorID != "alpha" || answers[0].ReplyToID != billing.QuestionMessageID ||
+		answers[0].Text != "orch-alpha answers: @alpha @beta @gamma where is billing?" {
+		t.Fatalf("project answers = %+v, want only alpha's reply to the billing question", answers)
+	}
+	var provenance domain.MasterChiefProvenance
+	if err := json.Unmarshal([]byte(answers[0].ProvenanceJSON), &provenance); err != nil || provenance.ConsultationID != billing.ID ||
+		provenance.TargetID != targetOf(billing, "alpha").ID || provenance.Generation != "orch-alpha:1" || provenance.AnchorTurnID != "turn-1" {
+		t.Fatalf("provenance = %+v, %v; want the billing consultation's alpha target at turn-1", provenance, err)
+	}
+	want := "1 of 3 answered. Answered: alpha. No answer from: beta (target changed); gamma (wake required). This is a partial result."
+	if got := summaries[billing.QuestionMessageID]; got != want {
+		t.Fatalf("billing summary = %q, want %q", got, want)
+	}
+	if got := summaries[deploy.QuestionMessageID]; got != "0 of 1 answered. No answer from: alpha (wake required)." {
+		t.Fatalf("deploy summary = %q", got)
+	}
+}
+
+func TestConsultationRecoversAtTheReserveDispatchAndReceiptBoundaries(t *testing.T) {
+	f := newConsultFixture(t, time.Minute, "alpha", "beta", "gamma")
+	alpha, beta, gamma := f.claude("orch-alpha", "alpha"), f.claude("orch-beta", "beta"), f.claude("orch-gamma", "gamma")
+	f.sessions.set(alpha, beta, gamma)
+	msg := f.say("msg-status", "@alpha @beta @gamma status?")
+	prepared, _, err := f.svc.PrepareConsultation(f.ctx, local, masterchief.PrepareConsultation{ClientKey: "consult-status", MessageID: msg.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if won, err := f.st.ConfirmMasterChiefConsultation(f.ctx, prepared.ID, prepared.Version, prepared.PayloadHash, false, f.now.Add(2*time.Minute), f.now); err != nil || !won {
+		t.Fatalf("confirm = %v, %v", won, err)
+	}
+	reserve, dispatch, receipt := targetOf(prepared, "alpha"), targetOf(prepared, "beta"), targetOf(prepared, "gamma")
+	for _, target := range []domain.MasterChiefConsultTarget{reserve, dispatch, receipt} {
+		if ok, err := f.st.ClaimMasterChiefConsultTarget(f.ctx, target.ID, "turn-1", masterchief.MaxConsultAttempts, f.now); err != nil || !ok {
+			t.Fatalf("claim %s = %v, %v", target.ProjectID, ok, err)
+		}
+	}
+	for _, target := range []domain.MasterChiefConsultTarget{dispatch, receipt} {
+		if ok, err := f.st.SubmitMasterChiefConsultTarget(f.ctx, target.ID, "", f.now); err != nil || !ok {
+			t.Fatalf("submit %s = %v, %v", target.ProjectID, ok, err)
+		}
+	}
+	if _, _, err := f.st.AppendMasterChiefMessage(f.ctx, domain.MasterChiefMessage{ID: "answer-gamma", ThreadID: f.home,
+		AuthorKind: domain.MasterChiefAuthorProject, AuthorID: "gamma", AuthorLabel: "gamma", ClientKey: "consult:" + receipt.ID,
+		ReplyToID: msg.ID, Channel: "consultation", Text: "gamma is green", CreatedAt: f.now}); err != nil {
+		t.Fatal(err)
+	}
+
+	f.consulter.answer = func(ctx context.Context, req ports.ConsultRequest) (ports.ChatConsultation, error) {
+		if err := req.Pin(ctx); err != nil {
+			return ports.ChatConsultation{}, err
+		}
+		return ports.ChatConsultation{Text: string(req.SessionID) + " is green", Report: ports.ChatConfinementReport{Observed: true}}, nil
+	}
+	for restart := range 2 {
+		f.svc = f.service(time.Minute)
+		if err := f.svc.RecoverWork(f.ctx); err != nil {
+			t.Fatalf("restart %d: %v", restart, err)
+		}
+		done := f.await(prepared.ID, summarized)
+		if got := targetOf(done, "alpha"); got.State != domain.TargetAnswered || got.Attempt != 1 {
+			t.Fatalf("restart %d: claim never handed off = %s attempt %d, want retried and answered on its one counted attempt", restart, got.State, got.Attempt)
+		}
+		if got := targetOf(done, "beta"); got.State != domain.TargetUncertain || got.Reason != masterchief.ReasonInterrupted {
+			t.Fatalf("restart %d: handoff under way = %s/%s, want uncertain and not asked again", restart, got.State, got.Reason)
+		}
+		if got := targetOf(done, "gamma"); got.State != domain.TargetAnswered || got.AnswerMessageID != "answer-gamma" {
+			t.Fatalf("restart %d: saved but unbound answer = %s %q, want bound to the saved message", restart, got.State, got.AnswerMessageID)
+		}
+	}
+	if a, b, g := f.consulter.asked(alpha.ID), f.consulter.asked(beta.ID), f.consulter.asked(gamma.ID); a != 1 || b != 0 || g != 0 {
+		t.Fatalf("asked after restarts: alpha %d, beta %d, gamma %d; want 1, 0, 0", a, b, g)
+	}
+	answers, summaries := 0, 0
+	for _, m := range f.thread() {
+		if m.ReplyToID != msg.ID {
+			continue
+		}
+		switch m.AuthorKind {
+		case domain.MasterChiefAuthorProject:
+			answers++
+		case domain.MasterChiefAuthorChief:
+			summaries++
+			if !strings.Contains(m.Text, "2 of 3 answered") || !strings.Contains(m.Text, "beta (interrupted)") {
+				t.Fatalf("summary = %q, want two answers and beta named as interrupted", m.Text)
+			}
+		}
+	}
+	if answers != 2 || summaries != 1 {
+		t.Fatalf("thread holds %d answers and %d summaries, want 2 and 1", answers, summaries)
+	}
+}
+
+func TestConsultationKeepsALateAnswerOnceAndCancelStopsOnlyWhatIsPending(t *testing.T) {
+	f := newConsultFixture(t, 50*time.Millisecond, "alpha", "beta")
+	alpha, beta := f.claude("orch-alpha", "alpha"), f.claude("orch-beta", "beta")
+	f.sessions.set(alpha, beta)
+	release := make(chan struct{})
+	f.consulter.answer = func(ctx context.Context, req ports.ConsultRequest) (ports.ChatConsultation, error) {
+		if err := req.Pin(ctx); err != nil {
+			return ports.ChatConsultation{}, err
+		}
+		if req.SessionID == alpha.ID {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ports.ChatConsultation{}, ctx.Err()
+			}
+		}
+		return ports.ChatConsultation{Text: "late but true", Report: ports.ChatConfinementReport{Observed: true}}, nil
+	}
+	slow := f.ask("consult-slow", "@alpha @beta anything?", false)
+	slow = f.await(slow.ID, func(c domain.MasterChiefConsultation) bool {
+		return targetOf(c, "alpha").State == domain.TargetTimedOut && targetOf(c, "beta").State == domain.TargetAnswered
+	})
+	f.advance(3 * time.Minute)
+	slow = f.await(slow.ID, summarized)
+	close(release)
+	slow = f.await(slow.ID, func(c domain.MasterChiefConsultation) bool {
+		return targetOf(c, "alpha").State == domain.TargetAnswered
+	})
+	if got := targetOf(slow, "alpha"); !got.Late {
+		t.Fatal("an answer after its deadline was not marked late")
+	}
+	var summaries []string
+	for _, m := range f.thread() {
+		if m.AuthorKind == domain.MasterChiefAuthorChief && m.ReplyToID == slow.QuestionMessageID {
+			summaries = append(summaries, m.Text)
+		}
+	}
+	if len(summaries) != 1 || !strings.Contains(summaries[0], "alpha (answer timed out)") {
+		t.Fatalf("summaries = %q, want one, written before the late answer and never rewritten", summaries)
+	}
+
+	hold := make(chan struct{})
+	f.consulter.answer = func(ctx context.Context, req ports.ConsultRequest) (ports.ChatConsultation, error) {
+		close(hold)
+		<-ctx.Done()
+		return ports.ChatConsultation{}, ctx.Err()
+	}
+	asleep := beta
+	asleep.HibernatedAt = &f.now
+	f.mu.Lock()
+	f.live[beta.ID] = false
+	f.mu.Unlock()
+	f.sessions.set(alpha, asleep)
+	stopped := f.ask("consult-stop", "@alpha @beta stop?", false)
+	<-hold
+	stopped, err := f.svc.CancelConsultation(f.ctx, local, stopped.ID)
+	if err != nil || stopped.State != domain.ConsultationCancelled || !summarized(stopped) {
+		t.Fatalf("cancel = %+v, %v; want cancelled with its summary", stopped, err)
+	}
+	if got := targetOf(stopped, "alpha"); got.State != domain.TargetCancelled || got.Reason != masterchief.ReasonAskedCancelled {
+		t.Fatalf("alpha asked then cancelled = %s/%s", got.State, got.Reason)
+	}
+	if got := targetOf(stopped, "beta"); got.State != domain.TargetCancelled || got.Reason != masterchief.ReasonCancelled {
+		t.Fatalf("beta never asked = %s/%s", got.State, got.Reason)
+	}
+
+	recorded := f.ask("consult-recorded", "@alpha @beta just the facts", true)
+	recorded = f.await(recorded.ID, summarized)
+	f.consulter.mu.Lock()
+	asked := len(f.consulter.calls)
+	f.consulter.mu.Unlock()
+	for _, target := range recorded.Targets {
+		if target.State != domain.TargetRecorded {
+			t.Fatalf("recorded-only target %s = %s", target.ProjectID, target.State)
+		}
+	}
+	if len(f.consulter.calls) != asked || f.delivery.count() != 0 || len(f.waker.calls()) != 0 {
+		t.Fatal("a recorded-only request contacted a project")
+	}
+}
+
+func TestConsultationWaitsForCapacityAndABusySourceWithoutSpendingAttemptsOrWindow(t *testing.T) {
+	projects := []string{"p1", "p2", "p3", "p4", "p5"}
+	f := newConsultFixture(t, time.Minute, projects...)
+	var sessions []domain.Session
+	for _, p := range projects {
+		sessions = append(sessions, f.claude("orch-"+p, p))
+	}
+	f.sessions.set(sessions...)
+	const busyRefusals = masterchief.DefaultWindowUnits + 1
+	gate := make(chan struct{})
+	var started, busy atomic.Int32
+	f.consulter.answer = func(ctx context.Context, req ports.ConsultRequest) (ports.ChatConsultation, error) {
+		if req.SessionID == "orch-p5" && busy.Add(1) <= busyRefusals {
+			return ports.ChatConsultation{}, ports.ErrChatConsultSourceBusy
+		}
+		if err := req.Pin(ctx); err != nil {
+			return ports.ChatConsultation{}, err
+		}
+		if started.Add(1) <= 3 {
+			<-gate
+		}
+		return ports.ChatConsultation{Text: "fine", Report: ports.ChatConfinementReport{Observed: true}}, nil
+	}
+	c := f.ask("consult-five", "@p1 @p2 @p3 @p4 @p5 status?", false)
+	f.await(c.ID, func(domain.MasterChiefConsultation) bool { return started.Load() == 3 })
+	time.Sleep(time.Second)
+	held := f.await(c.ID, func(domain.MasterChiefConsultation) bool { return true })
+	for _, target := range held.Targets {
+		if target.State.Settled() {
+			t.Fatalf("%s settled as %s (%s) while capacity was full", target.ProjectID, target.State, target.Reason)
+		}
+	}
+	close(gate)
+	done := f.await(c.ID, summarized)
+	for _, target := range done.Targets {
+		if target.State != domain.TargetAnswered || target.Attempt != 1 {
+			t.Errorf("%s = %s (%s) after %d attempts, want answered on its one counted attempt", target.ProjectID, target.State, target.Reason, target.Attempt)
+		}
+	}
+	for _, s := range sessions {
+		if want := map[bool]int{true: busyRefusals + 1, false: 1}[s.ID == "orch-p5"]; f.consulter.asked(s.ID) != want {
+			t.Errorf("%s handed to the adapter %d times, want %d", s.ID, f.consulter.asked(s.ID), want)
+		}
+	}
+	if view, err := f.svc.Capacity(f.ctx, local); err != nil || view.WindowUsed != len(projects) || view.Active != 0 {
+		t.Fatalf("capacity after %d refusals before the copy = used %d, active %d (%v), want only the %d answers counted",
+			busyRefusals, view.WindowUsed, view.Active, err, len(projects))
 	}
 }

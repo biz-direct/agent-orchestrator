@@ -90,6 +90,7 @@ function EnrolledState({ status, availability, triage }: {
 	const conversation = (status.capability.version ?? 0) >= 3 && Boolean(status.identity?.homeThreadId);
 	const chair = (status.capability.version ?? 0) >= 4;
 	const instruct = (status.capability.version ?? 0) >= 5;
+	const consult = (status.capability.version ?? 0) >= 6;
 	const [tab, setTab] = useState<"conversation" | "briefing" | "inbox" | "capacity" | "setup">(conversation ? "conversation" : "briefing");
 	const paused = status.state === "paused";
 	const now = new Date();
@@ -110,7 +111,7 @@ function EnrolledState({ status, availability, triage }: {
 						{conversation ? <Button aria-pressed={tab === "capacity"} onClick={() => setTab("capacity")} size="sm" type="button" variant="ghost">{t("masterchief.tab.capacity")}</Button> : null}
 						{chair ? <Button aria-pressed={tab === "setup"} onClick={() => setTab("setup")} size="sm" type="button" variant="ghost">{t("masterchief.tab.setup")}</Button> : null}
 					</div>
-					{tab === "conversation" && status.identity ? <MasterChiefConversation askable={chair} instructable={instruct} paused={paused} threadId={status.identity.homeThreadId} />
+					{tab === "conversation" && status.identity ? <MasterChiefConversation askable={chair} consultable={consult} instructable={instruct} paused={paused} threadId={status.identity.homeThreadId} />
 						: tab === "inbox" ? <MasterChiefInboxView paused={paused} />
 						: tab === "capacity" ? <MasterChiefCapacityView />
 						: tab === "setup" ? <MasterChiefSetupView paused={paused} />
