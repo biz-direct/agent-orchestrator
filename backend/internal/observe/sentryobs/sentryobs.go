@@ -316,6 +316,8 @@ var safeErrorCodes = map[string]struct{}{
 	"HOST_PROJECT_REMOVE_FAILED":          {},
 	"HOST_PROJECT_FOLDER_REMOVE_FAILED":   {},
 	"LINK_PREVIEW_FETCH_FAILED":           {},
+	"MASTERCHIEF_FAILED":                  {},
+	"MASTERCHIEF_UNREADABLE":              {},
 	"MOBILE_BROWSER_CONTROL":              {},
 	"MOBILE_DISABLE":                      {},
 	"MOBILE_ENABLE":                       {},
