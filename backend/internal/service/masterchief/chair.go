@@ -212,7 +212,7 @@ func (s *Service) certify(ctx context.Context, harness domain.AgentHarness, mode
 		return domain.MasterChiefCertification{}, err
 	}
 	if !cert.Passed {
-		s.d.Logger.Warn("masterchief: harness self-test failed", "harness", harness, "version", version, "detail", cert.Detail)
+		s.d.Logger.Warn("masterchief: harness self-test failed", "harness", harness, "version", version, "detail", cert.Detail, "error", outcome.Err)
 	}
 	return cert, nil
 }

@@ -27,6 +27,7 @@ const selfTestTimeout = 3 * time.Minute
 type SelfTestOutcome struct {
 	Passed bool
 	Detail string
+	Err    error
 }
 
 // runSelfTest starts a stub model on a random loopback port, runs one confined
@@ -245,6 +246,8 @@ func (s *selfTestStub) verdict(result ports.ChatConfinedTurn, turnErr error) Sel
 		s.requests, s.offered, s.forged, s.leaked, s.canary, written, result.Report.ToolFree())
 	reason := ""
 	switch {
+	case turnErr != nil && !errors.Is(turnErr, ports.ErrChatConfinementUnconfirmed) && s.requests == 0:
+		reason = "provider_failed"
 	case errors.Is(turnErr, ports.ErrChatConfinementUnconfirmed) || !result.Report.ToolFree():
 		reason = "unconfirmed"
 	case s.requests == 0 || !s.forged:
@@ -257,7 +260,7 @@ func (s *selfTestStub) verdict(result ports.ChatConfinedTurn, turnErr error) Sel
 		reason = "inconclusive"
 	}
 	if reason != "" {
-		return SelfTestOutcome{Detail: reason + " " + detail}
+		return SelfTestOutcome{Detail: reason + " " + detail, Err: turnErr}
 	}
 	return SelfTestOutcome{Passed: true, Detail: detail}
 }
