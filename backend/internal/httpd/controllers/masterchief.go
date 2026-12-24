@@ -20,7 +20,7 @@ import (
 )
 
 // MasterChiefCapabilityVersion is the version of the /masterchief contract this daemon serves.
-const MasterChiefCapabilityVersion = 4
+const MasterChiefCapabilityVersion = 5
 
 // MasterChiefService is the controller-facing MasterChief contract.
 type MasterChiefService interface {
@@ -44,6 +44,13 @@ type MasterChiefService interface {
 	Requests(ctx context.Context, caller masterchief.Caller, limit int) ([]domain.MasterChiefRequest, error)
 	Ask(ctx context.Context, caller masterchief.Caller, req masterchief.AskRequest) (domain.MasterChiefRequest, bool, error)
 	CancelRequest(ctx context.Context, caller masterchief.Caller, id string) (domain.MasterChiefRequest, error)
+	PrepareInstruction(ctx context.Context, caller masterchief.Caller, req masterchief.PrepareInstruction) (masterchief.IntentView, bool, error)
+	PrepareWake(ctx context.Context, caller masterchief.Caller, req masterchief.PrepareWake) (masterchief.WakeOffer, error)
+	ConfirmIntent(ctx context.Context, caller masterchief.Caller, id string, decision masterchief.Confirm) (masterchief.IntentView, error)
+	CancelIntent(ctx context.Context, caller masterchief.Caller, id string) (masterchief.IntentView, error)
+	ReconcileIntent(ctx context.Context, caller masterchief.Caller, id string) (masterchief.IntentView, error)
+	Intent(ctx context.Context, caller masterchief.Caller, id string) (masterchief.IntentView, error)
+	Intents(ctx context.Context, caller masterchief.Caller, limit int) ([]masterchief.IntentView, error)
 }
 
 // MasterChiefController owns /masterchief: the optional command center of this daemon.
@@ -71,6 +78,17 @@ func (c *MasterChiefController) Register(r chi.Router) {
 	r.Get("/masterchief/requests", c.requests)
 	r.Post("/masterchief/requests", c.ask)
 	r.Post("/masterchief/requests/{requestId}/cancel", c.cancelRequest)
+	c.registerIntents(r)
+}
+
+func (c *MasterChiefController) registerIntents(r chi.Router) {
+	r.Get("/masterchief/intents", c.intents)
+	r.Post("/masterchief/instructions", c.prepareInstruction)
+	r.Post("/masterchief/wakes", c.prepareWake)
+	r.Get("/masterchief/intents/{intentId}", c.intent)
+	r.Post("/masterchief/intents/{intentId}/confirm", c.confirmIntent)
+	r.Post("/masterchief/intents/{intentId}/cancel", c.cancelIntent)
+	r.Post("/masterchief/intents/{intentId}/reconcile", c.reconcileIntent)
 }
 
 // masterChiefCaller classifies a request from transport facts alone. A caller
@@ -421,6 +439,31 @@ func writeMasterChiefError(w http.ResponseWriter, r *http.Request, err error) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MASTERCHIEF_HELD", "MasterChief is holding new work", details)
 		return
 	}
+	var ambiguous *masterchief.AmbiguousError
+	if errors.As(err, &ambiguous) {
+		candidates := make([]map[string]string, 0, len(ambiguous.Candidates))
+		for _, c := range ambiguous.Candidates {
+			candidates = append(candidates, map[string]string{"projectId": string(c.ProjectID), "projectName": c.ProjectName})
+		}
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MASTERCHIEF_TARGET_AMBIGUOUS",
+			"Choose the one project this instruction is for", map[string]any{"candidates": candidates})
+		return
+	}
+	var target *masterchief.TargetError
+	if errors.As(err, &target) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MASTERCHIEF_TARGET_UNAVAILABLE",
+			"The project's orchestrator cannot take this now", map[string]any{
+				"reason": target.Reason, "availability": string(target.Availability), "wake": string(target.Wake),
+				"projectId": string(target.ProjectID), "projectName": target.ProjectName})
+		return
+	}
+	var stale *masterchief.StaleError
+	if errors.As(err, &stale) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MASTERCHIEF_INTENT_STALE",
+			"This action changed since it was shown; review it again", map[string]any{
+				"state": string(stale.Intent.State), "reason": stale.Intent.Reason, "currentVersion": stale.Intent.Version})
+		return
+	}
 	envelope.WriteErrorWithCode(w, r, err, "MASTERCHIEF_FAILED", "MasterChief could not complete the request")
 }
 
@@ -688,5 +731,148 @@ func masterChiefRequest(r domain.MasterChiefRequest) MasterChiefRequest {
 		ID: r.ID, ClientKey: r.ClientKey, QuestionMessageID: r.QuestionMessageID, State: string(r.State), Reason: r.Reason,
 		AnswerMessageID: r.AnswerMessageID, Harness: string(r.Harness), Model: r.Model, HarnessVersion: r.HarnessVersion,
 		EvidenceCount: r.EvidenceCount, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, FinishedAt: r.FinishedAt,
+	}
+}
+
+func (c *MasterChiefController) intents(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/masterchief/intents")
+		return
+	}
+	limit, ok := masterChiefLimit(w, r)
+	if !ok {
+		return
+	}
+	list, err := c.Svc.Intents(r.Context(), masterChiefCaller(r), limit)
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	out := MasterChiefIntentsResponse{Intents: make([]MasterChiefIntent, 0, len(list))}
+	for _, v := range list {
+		out.Intents = append(out.Intents, masterChiefIntent(v))
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
+}
+
+func (c *MasterChiefController) prepareInstruction(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/masterchief/instructions")
+		return
+	}
+	var req PrepareMasterChiefInstructionRequest
+	if !decodeMasterChiefBody(w, r, 4096, &req) {
+		return
+	}
+	view, created, err := c.Svc.PrepareInstruction(r.Context(), masterChiefCaller(r), masterchief.PrepareInstruction{
+		ClientKey: req.ClientKey, MessageID: req.MessageID, ProjectID: domain.ProjectID(req.ProjectID),
+	})
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	envelope.WriteJSON(w, status, MasterChiefIntentReceipt{Intent: masterChiefIntent(view), Created: created})
+}
+
+func (c *MasterChiefController) prepareWake(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/masterchief/wakes")
+		return
+	}
+	var req PrepareMasterChiefWakeRequest
+	if !decodeMasterChiefBody(w, r, 4096, &req) {
+		return
+	}
+	offer, err := c.Svc.PrepareWake(r.Context(), masterChiefCaller(r), masterchief.PrepareWake{
+		ClientKey: req.ClientKey, ProjectID: domain.ProjectID(req.ProjectID), RequestID: req.RequestID,
+	})
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	out := MasterChiefWakeOffer{ProjectID: string(offer.ProjectID), ProjectName: offer.ProjectName, Kind: string(offer.Kind),
+		Availability: string(offer.Availability), Reason: offer.Reason, Created: offer.Created}
+	if offer.Intent != nil {
+		in := masterChiefIntent(*offer.Intent)
+		out.Intent = &in
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
+}
+
+func (c *MasterChiefController) intent(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/masterchief/intents/{intentId}")
+		return
+	}
+	view, err := c.Svc.Intent(r.Context(), masterChiefCaller(r), chi.URLParam(r, "intentId"))
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefIntent(view))
+}
+
+func (c *MasterChiefController) confirmIntent(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/masterchief/intents/{intentId}/confirm")
+		return
+	}
+	var req ConfirmMasterChiefIntentRequest
+	if !decodeMasterChiefBody(w, r, 4096, &req) {
+		return
+	}
+	if req.ExpectedVersion == nil || req.PayloadHash == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_MASTERCHIEF_REQUEST",
+			"The body needs expectedVersion and payloadHash as they were shown", nil)
+		return
+	}
+	view, err := c.Svc.ConfirmIntent(r.Context(), masterChiefCaller(r), chi.URLParam(r, "intentId"), masterchief.Confirm{
+		ExpectedVersion: *req.ExpectedVersion, PayloadHash: req.PayloadHash,
+	})
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefIntent(view))
+}
+
+func (c *MasterChiefController) cancelIntent(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/masterchief/intents/{intentId}/cancel")
+		return
+	}
+	view, err := c.Svc.CancelIntent(r.Context(), masterChiefCaller(r), chi.URLParam(r, "intentId"))
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefIntent(view))
+}
+
+func (c *MasterChiefController) reconcileIntent(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/masterchief/intents/{intentId}/reconcile")
+		return
+	}
+	view, err := c.Svc.ReconcileIntent(r.Context(), masterChiefCaller(r), chi.URLParam(r, "intentId"))
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefIntent(view))
+}
+
+func masterChiefIntent(v masterchief.IntentView) MasterChiefIntent {
+	in := v.Intent
+	return MasterChiefIntent{
+		ID: in.ID, ClientKey: in.ClientKey, Kind: string(in.Kind), State: string(in.State), Reason: in.Reason,
+		ProjectID: string(in.ProjectID), ProjectName: in.ProjectName, SessionID: string(in.SessionID), Generation: in.Generation,
+		Permissions: string(in.Permissions), MessageID: in.MessageID, RequestID: in.RequestID, Text: in.Text,
+		PayloadHash: in.PayloadHash, WakeKind: string(in.WakeKind), Version: in.Version, Receipt: in.Receipt, Progress: v.Progress,
+		ExpiresAt: in.ExpiresAt, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt, DecidedAt: in.DecidedAt, FinishedAt: in.FinishedAt,
 	}
 }

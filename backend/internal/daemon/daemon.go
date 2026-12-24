@@ -1860,9 +1860,16 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	hostUpdater.SetLiveSessions(liveSessionIDs(sessionSvc))
 	hostParker, _ := wiredSessMgr.(controllers.HostCapacityParker)
 	chair, _ := wiredSessMgr.(masterchiefsvc.ChairRunner)
+	var masterChiefWake func(context.Context, domain.SessionID) error
+	if waker, ok := wiredSessMgr.(interface {
+		WakeHibernatedChat(context.Context, domain.SessionID) error
+	}); ok {
+		masterChiefWake = waker.WakeHibernatedChat
+	}
 	masterChief := masterchiefsvc.New(masterchiefsvc.Deps{
 		Store: store, Sessions: sessionSvc, LiveChat: chatSvc.HasLiveChatController, Logger: log,
 		Chair: chair, AOVersion: buildVersion, ScratchDir: filepath.Join(cfg.DataDir, "background-tasks"),
+		Delivery: chatSvc, Wake: masterChiefWake,
 	})
 	if err := masterChief.RecoverWork(ctx); err != nil {
 		log.Warn("masterchief: recover work after restart", "error", err)

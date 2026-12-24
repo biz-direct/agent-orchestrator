@@ -458,3 +458,85 @@ type MasterChiefRequestReceipt struct {
 type MasterChiefRequestPath struct {
 	RequestID string `path:"requestId"`
 }
+
+// MasterChiefIntent is one operator action frozen for review and carried out
+// at most once. Text is the exact instruction that would be sent.
+type MasterChiefIntent struct {
+	ID          string     `json:"id"`
+	ClientKey   string     `json:"clientKey"`
+	Kind        string     `json:"kind" enum:"instruct,wake"`
+	State       string     `json:"state" enum:"prepared,confirmed,handed_off,uncertain,failed,cancelled,expired,stale"`
+	Reason      string     `json:"reason,omitempty"`
+	ProjectID   string     `json:"projectId"`
+	ProjectName string     `json:"projectName"`
+	SessionID   string     `json:"sessionId"`
+	Generation  string     `json:"generation"`
+	Permissions string     `json:"permissions,omitempty"`
+	MessageID   string     `json:"messageId,omitempty"`
+	RequestID   string     `json:"requestId,omitempty"`
+	Text        string     `json:"text,omitempty"`
+	PayloadHash string     `json:"payloadHash"`
+	WakeKind    string     `json:"wakeKind,omitempty" enum:"resume,restore,create,none,manual"`
+	Version     int64      `json:"version"`
+	Receipt     string     `json:"receipt,omitempty"`
+	Progress    string     `json:"progress,omitempty" description:"Where a handed-off instruction stands in the project's own turn: accepted, started, completed, failed, interrupted or cancelled"`
+	ExpiresAt   time.Time  `json:"expiresAt"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	UpdatedAt   time.Time  `json:"updatedAt"`
+	DecidedAt   *time.Time `json:"decidedAt,omitempty"`
+	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
+}
+
+// MasterChiefIntentsResponse lists the newest intents first.
+type MasterChiefIntentsResponse struct {
+	Intents []MasterChiefIntent `json:"intents"`
+}
+
+// MasterChiefIntentsParams pages the intent list.
+type MasterChiefIntentsParams struct {
+	Limit int `query:"limit" description:"Page size, 1 to 100; default 20."`
+}
+
+// MasterChiefIntentPath names one intent.
+type MasterChiefIntentPath struct {
+	IntentID string `path:"intentId"`
+}
+
+// PrepareMasterChiefInstructionRequest freezes one operator message for one
+// project. With no projectId, the one project the message mentions is used.
+type PrepareMasterChiefInstructionRequest struct {
+	ClientKey string `json:"clientKey"`
+	MessageID string `json:"messageId"`
+	ProjectID string `json:"projectId,omitempty"`
+}
+
+// MasterChiefIntentReceipt is the stored intent; Created is false on a replay.
+type MasterChiefIntentReceipt struct {
+	Intent  MasterChiefIntent `json:"intent"`
+	Created bool              `json:"created"`
+}
+
+// PrepareMasterChiefWakeRequest asks what waking one project would take.
+type PrepareMasterChiefWakeRequest struct {
+	ClientKey string `json:"clientKey"`
+	ProjectID string `json:"projectId"`
+	RequestID string `json:"requestId,omitempty"`
+}
+
+// MasterChiefWakeOffer is what waking a project would take. Only a resume
+// carries an intent to confirm; the other kinds are manual guidance.
+type MasterChiefWakeOffer struct {
+	ProjectID    string             `json:"projectId"`
+	ProjectName  string             `json:"projectName"`
+	Kind         string             `json:"kind" enum:"resume,restore,create,none,manual"`
+	Availability string             `json:"availability,omitempty"`
+	Reason       string             `json:"reason,omitempty"`
+	Intent       *MasterChiefIntent `json:"intent,omitempty"`
+	Created      bool               `json:"created"`
+}
+
+// ConfirmMasterChiefIntentRequest is the decision on the intent as it was shown.
+type ConfirmMasterChiefIntentRequest struct {
+	ExpectedVersion *int64 `json:"expectedVersion"`
+	PayloadHash     string `json:"payloadHash"`
+}

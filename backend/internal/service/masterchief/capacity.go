@@ -140,8 +140,12 @@ func (s *Service) RecoverWork(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if released+uncertain+interrupted > 0 {
-		s.d.Logger.Info("masterchief: recovered work after restart", "released", released, "uncertain", uncertain, "interrupted", interrupted)
+	handoffs, err := s.recoverIntents(ctx)
+	if err != nil {
+		return err
+	}
+	if released+uncertain+interrupted+int64(handoffs) > 0 {
+		s.d.Logger.Info("masterchief: recovered work after restart", "released", released, "uncertain", uncertain, "interrupted", interrupted, "handoffs", handoffs)
 	}
 	return nil
 }

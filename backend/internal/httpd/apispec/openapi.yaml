@@ -7408,6 +7408,306 @@ paths:
         last read
       tags:
       - masterchief
+  /api/v1/masterchief/instructions:
+    post:
+      operationId: prepareMasterChiefInstruction
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrepareMasterChiefInstructionRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefIntentReceipt'
+          description: OK
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefIntentReceipt'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Freeze one operator message for one project orchestrator; nothing is
+        sent until it is confirmed
+      tags:
+      - masterchief
+  /api/v1/masterchief/intents:
+    get:
+      operationId: listMasterChiefIntents
+      parameters:
+      - description: Page size, 1 to 100; default 20.
+        in: query
+        name: limit
+        schema:
+          description: Page size, 1 to 100; default 20.
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefIntentsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the newest instructions and wakes prepared from MasterChief, with
+        how each handoff stands
+      tags:
+      - masterchief
+  /api/v1/masterchief/intents/{intentId}:
+    get:
+      operationId: getMasterChiefIntent
+      parameters:
+      - in: path
+        name: intentId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefIntent'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read one intent and how its handoff stands
+      tags:
+      - masterchief
+  /api/v1/masterchief/intents/{intentId}/cancel:
+    post:
+      operationId: cancelMasterChiefIntent
+      parameters:
+      - in: path
+        name: intentId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefIntent'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Fence a prepared intent, or abandon an uncertain one without undoing
+        what was done
+      tags:
+      - masterchief
+  /api/v1/masterchief/intents/{intentId}/confirm:
+    post:
+      operationId: confirmMasterChiefIntent
+      parameters:
+      - in: path
+        name: intentId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmMasterChiefIntentRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefIntent'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Carry out a prepared intent once, exactly as shown; a replay returns
+        the first result
+      tags:
+      - masterchief
+  /api/v1/masterchief/intents/{intentId}/reconcile:
+    post:
+      operationId: reconcileMasterChiefIntent
+      parameters:
+      - in: path
+        name: intentId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefIntent'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read back, by its stable key, whether an uncertain instruction reached
+        the project; never sends
+      tags:
+      - masterchief
   /api/v1/masterchief/requests:
     get:
       operationId: listMasterChiefRequests
@@ -7863,6 +8163,62 @@ paths:
           description: Not Implemented
       summary: Save an operator message; the same clientKey and text return the first
         receipt, and nothing is sent to a model or project
+      tags:
+      - masterchief
+  /api/v1/masterchief/wakes:
+    post:
+      operationId: prepareMasterChiefWake
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrepareMasterChiefWakeRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefWakeOffer'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Say what waking one project would take; only a resume of a hibernated
+        orchestrator is offered to confirm
       tags:
       - masterchief
   /api/v1/mobile/browser-control:
@@ -32701,6 +33057,18 @@ components:
       required:
       - entries
       type: object
+    ConfirmMasterChiefIntentRequest:
+      properties:
+        expectedVersion:
+          type:
+          - "null"
+          - integer
+        payloadHash:
+          type: string
+      required:
+      - expectedVersion
+      - payloadHash
+      type: object
     ConnectorEnvelope:
       properties:
         connector:
@@ -39349,6 +39717,118 @@ components:
       - partial
       - items
       type: object
+    MasterChiefIntent:
+      properties:
+        clientKey:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        decidedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        expiresAt:
+          format: date-time
+          type: string
+        finishedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        generation:
+          type: string
+        id:
+          type: string
+        kind:
+          enum:
+          - instruct
+          - wake
+          type: string
+        messageId:
+          type: string
+        payloadHash:
+          type: string
+        permissions:
+          type: string
+        progress:
+          description: 'Where a handed-off instruction stands in the project''s own
+            turn: accepted, started, completed, failed, interrupted or cancelled'
+          type: string
+        projectId:
+          type: string
+        projectName:
+          type: string
+        reason:
+          type: string
+        receipt:
+          type: string
+        requestId:
+          type: string
+        sessionId:
+          type: string
+        state:
+          enum:
+          - prepared
+          - confirmed
+          - handed_off
+          - uncertain
+          - failed
+          - cancelled
+          - expired
+          - stale
+          type: string
+        text:
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+        version:
+          format: int64
+          type: integer
+        wakeKind:
+          enum:
+          - resume
+          - restore
+          - create
+          - none
+          - manual
+          type: string
+      required:
+      - id
+      - clientKey
+      - kind
+      - state
+      - projectId
+      - projectName
+      - sessionId
+      - generation
+      - payloadHash
+      - version
+      - expiresAt
+      - createdAt
+      - updatedAt
+      type: object
+    MasterChiefIntentReceipt:
+      properties:
+        created:
+          type: boolean
+        intent:
+          $ref: '#/components/schemas/MasterChiefIntent'
+      required:
+      - intent
+      - created
+      type: object
+    MasterChiefIntentsResponse:
+      properties:
+        intents:
+          items:
+            $ref: '#/components/schemas/MasterChiefIntent'
+          type: array
+      required:
+      - intents
+      type: object
     MasterChiefMessage:
       properties:
         authorKind:
@@ -39695,6 +40175,34 @@ components:
       required:
       - sessionId
       - reports
+      type: object
+    MasterChiefWakeOffer:
+      properties:
+        availability:
+          type: string
+        created:
+          type: boolean
+        intent:
+          $ref: '#/components/schemas/MasterChiefIntent'
+        kind:
+          enum:
+          - resume
+          - restore
+          - create
+          - none
+          - manual
+          type: string
+        projectId:
+          type: string
+        projectName:
+          type: string
+        reason:
+          type: string
+      required:
+      - projectId
+      - projectName
+      - kind
+      - created
       type: object
     MasterChiefWork:
       properties:
@@ -41829,6 +42337,30 @@ components:
           type: string
       required:
       - path
+      type: object
+    PrepareMasterChiefInstructionRequest:
+      properties:
+        clientKey:
+          type: string
+        messageId:
+          type: string
+        projectId:
+          type: string
+      required:
+      - clientKey
+      - messageId
+      type: object
+    PrepareMasterChiefWakeRequest:
+      properties:
+        clientKey:
+          type: string
+        projectId:
+          type: string
+        requestId:
+          type: string
+      required:
+      - clientKey
+      - projectId
       type: object
     PrepareTaskResponse:
       properties:

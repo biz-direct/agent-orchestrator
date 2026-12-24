@@ -1281,3 +1281,438 @@ func TestSetupDiscoversWithoutStartingWorkAndKeepsDecisions(t *testing.T) {
 		t.Fatalf("coverage with unreadable sessions = %+v, %v; want each project labeled incomplete", partial.Coverage, err)
 	}
 }
+
+type lockedSessions struct {
+	mu       sync.Mutex
+	sessions []domain.Session
+}
+
+func (f *lockedSessions) List(_ context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error) {
+	if !filter.OrchestratorOnly {
+		panic("intents must list orchestrators only")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]domain.Session(nil), f.sessions...), nil
+}
+
+func (f *lockedSessions) set(sessions ...domain.Session) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sessions = sessions
+}
+
+type fakeDelivery struct {
+	mu        sync.Mutex
+	sends     []string
+	landed    map[string]domain.ConversationTurn
+	failAfter bool
+	state     domain.TurnState
+}
+
+func (f *fakeDelivery) DeliverLive(_ context.Context, id domain.SessionID, text, clientID string, opts ports.MessageDeliveryOptions) (domain.ConversationTurn, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if turn, ok := f.landed[clientID]; ok {
+		return turn, nil
+	}
+	if !opts.AuthoredByUser {
+		panic("an operator instruction must stay user-authored")
+	}
+	f.sends = append(f.sends, string(id)+"|"+text)
+	turn := domain.ConversationTurn{ID: "turn-" + clientID, State: f.state}
+	if f.landed == nil {
+		f.landed = map[string]domain.ConversationTurn{}
+	}
+	f.landed[clientID] = turn
+	if f.failAfter {
+		return domain.ConversationTurn{}, errors.New("acknowledgement lost")
+	}
+	return turn, nil
+}
+
+func (f *fakeDelivery) DeliveredTurn(_ context.Context, _ domain.SessionID, clientID string) (domain.ConversationTurn, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	turn, ok := f.landed[clientID]
+	return turn, ok, nil
+}
+
+func (f *fakeDelivery) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.sends)
+}
+
+type fakeWake struct {
+	mu       sync.Mutex
+	woken    []domain.SessionID
+	err      error
+	hold     chan struct{}
+	deadline bool
+}
+
+func (f *fakeWake) wake(ctx context.Context, id domain.SessionID) error {
+	f.mu.Lock()
+	f.woken = append(f.woken, id)
+	_, limited := ctx.Deadline()
+	f.deadline = f.deadline || limited
+	hold, err := f.hold, f.err
+	f.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	return err
+}
+
+func (f *fakeWake) set(hold chan struct{}, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hold, f.err = hold, err
+}
+
+func (f *intentFixture) settled(id string) masterchief.IntentView {
+	f.t.Helper()
+	for range 500 {
+		v, err := f.svc.Intent(f.ctx, local, id)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if v.Intent.State != domain.IntentConfirmed {
+			return v
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	f.t.Fatalf("intent %s never settled", id)
+	return masterchief.IntentView{}
+}
+
+func (f *fakeWake) calls() []domain.SessionID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]domain.SessionID(nil), f.woken...)
+}
+
+type intentFixture struct {
+	t        *testing.T
+	ctx      context.Context
+	st       *sqlite.Store
+	sessions *lockedSessions
+	delivery *fakeDelivery
+	waker    *fakeWake
+	now      time.Time
+	mu       sync.Mutex
+	live     map[domain.SessionID]bool
+	svc      *masterchief.Service
+	home     string
+}
+
+func newIntentFixture(t *testing.T, projects ...string) *intentFixture {
+	f := &intentFixture{t: t, ctx: context.Background(), st: sqlitetest.MustOpen(t), sessions: &lockedSessions{},
+		delivery: &fakeDelivery{state: domain.TurnStateRunning}, waker: &fakeWake{}, now: time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC),
+		live: map[domain.SessionID]bool{}}
+	for _, id := range projects {
+		if err := f.st.UpsertProject(f.ctx, domain.ProjectRecord{ID: id, DisplayName: id, Path: "/tmp/" + id, RegisteredAt: f.now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.svc = masterchief.New(masterchief.Deps{Store: f.st, Sessions: f.sessions, Delivery: f.delivery, Wake: f.waker.wake,
+		Clock:    func() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.now },
+		LiveChat: func(id domain.SessionID) bool { f.mu.Lock(); defer f.mu.Unlock(); return f.live[id] }})
+	st, err := f.svc.SetActive(f.ctx, local, true, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.home = st.Identity.HomeThreadID
+	return f
+}
+
+func (f *intentFixture) orchestrator(id, project string, live bool, permissions domain.PermissionMode) domain.Session {
+	s := domain.Session{Status: domain.StatusIdle, StatusReadiness: "ready"}
+	s.ID, s.ProjectID, s.Kind, s.Mode, s.UpdatedAt = domain.SessionID(id), domain.ProjectID(project), domain.KindOrchestrator, domain.SessionModeChat, f.now
+	s.CleanupGeneration = 1
+	s.Metadata.Permissions = permissions
+	f.mu.Lock()
+	f.live[s.ID] = live
+	f.mu.Unlock()
+	return s
+}
+
+func (f *intentFixture) say(key, text string) domain.MasterChiefMessage {
+	receipt, err := f.svc.PostMessage(f.ctx, local, f.home, masterchief.PostMessage{ClientKey: key, Text: text})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return receipt.Message
+}
+
+func (f *intentFixture) advance(d time.Duration) {
+	f.mu.Lock()
+	f.now = f.now.Add(d)
+	f.mu.Unlock()
+}
+
+func staleReason(err error) string {
+	var stale *masterchief.StaleError
+	if errors.As(err, &stale) {
+		return stale.Intent.Reason
+	}
+	return ""
+}
+
+func TestInstructionLandsOnceExactlyAsConfirmedAndNeverReachesAColdTarget(t *testing.T) {
+	f := newIntentFixture(t, "alpha", "beta", "gamma")
+	alpha := f.orchestrator("orch-alpha", "alpha", true, domain.PermissionModeDefault)
+	beta := f.orchestrator("orch-beta", "beta", true, domain.PermissionModeDefault)
+	gamma := f.orchestrator("orch-gamma", "gamma", false, domain.PermissionModeDefault)
+	gamma.HibernatedAt = &f.now
+	f.sessions.set(alpha, beta, gamma)
+
+	vague := f.say("msg-vague-1", "do that")
+	_, _, err := f.svc.PrepareInstruction(f.ctx, local, masterchief.PrepareInstruction{ClientKey: "intent-vague", MessageID: vague.ID})
+	var ambiguous *masterchief.AmbiguousError
+	if !errors.As(err, &ambiguous) || len(ambiguous.Candidates) != 2 {
+		t.Fatalf("an instruction naming no project with two live ones = %v, want a choice of two", err)
+	}
+
+	msg := f.say("msg-alpha-1", "@alpha ship the release notes")
+	prepared, created, err := f.svc.PrepareInstruction(f.ctx, local, masterchief.PrepareInstruction{ClientKey: "intent-alpha", MessageID: msg.ID})
+	if err != nil || !created || prepared.Intent.ProjectID != "alpha" || prepared.Intent.Text != msg.Text || prepared.Intent.State != domain.IntentPrepared {
+		t.Fatalf("prepare = %+v, %v; want alpha with the exact text", prepared.Intent, err)
+	}
+	if f.delivery.count() != 0 {
+		t.Fatal("preparing sent the instruction before it was confirmed")
+	}
+	in := prepared.Intent
+	if _, err := f.svc.ConfirmIntent(f.ctx, local, in.ID, masterchief.Confirm{ExpectedVersion: in.Version, PayloadHash: "edited"}); staleReason(err) != "" || err == nil {
+		t.Fatalf("a confirmation of other text = %v, want refused", err)
+	}
+
+	var wg sync.WaitGroup
+	results := make([]masterchief.IntentView, 6)
+	errs := make([]error, 6)
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i], errs[i] = f.svc.ConfirmIntent(f.ctx, local, in.ID, masterchief.Confirm{ExpectedVersion: in.Version, PayloadHash: in.PayloadHash})
+		}(i)
+	}
+	wg.Wait()
+	if f.delivery.count() != 1 || f.delivery.sends[0] != "orch-alpha|@alpha ship the release notes" {
+		t.Fatalf("deliveries = %v, want the exact text once to alpha", f.delivery.sends)
+	}
+	done, err := f.svc.Intent(f.ctx, local, in.ID)
+	if err != nil || done.Intent.State != domain.IntentHandedOff || done.Intent.Receipt == "" || done.Progress != "started" {
+		t.Fatalf("after confirm = %+v %q, %v; want handed off with a receipt and started", done.Intent, done.Progress, err)
+	}
+	for i := range results {
+		if errs[i] == nil && results[i].Intent.Receipt != "" && results[i].Intent.Receipt != done.Intent.Receipt {
+			t.Fatalf("confirmation %d got another receipt %q", i, results[i].Intent.Receipt)
+		}
+	}
+	if again, err := f.svc.ConfirmIntent(f.ctx, local, in.ID, masterchief.Confirm{ExpectedVersion: in.Version, PayloadHash: in.PayloadHash}); err != nil || again.Intent.Receipt != done.Intent.Receipt || f.delivery.count() != 1 {
+		t.Fatalf("a replayed click = %+v, %v; want the first receipt and no second send", again.Intent, err)
+	}
+
+	f.delivery.failAfter = true
+	lost := f.say("msg-alpha-2", "@alpha tag v1")
+	lp, _, err := f.svc.PrepareInstruction(f.ctx, local, masterchief.PrepareInstruction{ClientKey: "intent-lost", MessageID: lost.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.svc.ConfirmIntent(f.ctx, local, lp.Intent.ID, masterchief.Confirm{ExpectedVersion: lp.Intent.Version, PayloadHash: lp.Intent.PayloadHash})
+	if err != nil || got.Intent.State != domain.IntentHandedOff || f.delivery.count() != 2 {
+		t.Fatalf("a lost acknowledgement = %+v, %v; want read back as handed off after one send", got.Intent, err)
+	}
+	f.delivery.failAfter = false
+
+	cold := f.say("msg-gamma-1", "@gamma rebuild")
+	if _, _, err := f.svc.PrepareInstruction(f.ctx, local, masterchief.PrepareInstruction{ClientKey: "intent-cold", MessageID: cold.ID}); err == nil {
+		t.Fatal("an instruction to a hibernated orchestrator was prepared")
+	} else if target := new(masterchief.TargetError); !errors.As(err, &target) || target.Reason != masterchief.ReasonWakeRequired || target.Wake != domain.WakeResume {
+		t.Fatalf("cold target = %v, want wake_required with a resume offer", err)
+	}
+
+	cases := []struct {
+		key, reason string
+		change      func()
+	}{
+		{"intent-replaced", masterchief.ReasonTargetChanged, func() {
+			f.sessions.set(f.orchestrator("orch-alpha-2", "alpha", true, domain.PermissionModeDefault), beta, gamma)
+		}},
+		{"intent-perm", masterchief.ReasonPermissionsChanged, func() {
+			f.sessions.set(f.orchestrator("orch-alpha", "alpha", true, domain.PermissionModeBypassPermissions), beta, gamma)
+		}},
+		{"intent-slept", masterchief.ReasonWakeRequired, func() {
+			f.mu.Lock()
+			f.live["orch-alpha"] = false
+			f.mu.Unlock()
+		}},
+		{"intent-expired", masterchief.ReasonExpired, func() { f.advance(masterchief.IntentLifetime) }},
+	}
+	for i, c := range cases {
+		f.sessions.set(f.orchestrator("orch-alpha", "alpha", true, domain.PermissionModeDefault), beta, gamma)
+		m := f.say(fmt.Sprintf("msg-case-%d", i), "@alpha "+c.key)
+		p, _, err := f.svc.PrepareInstruction(f.ctx, local, masterchief.PrepareInstruction{ClientKey: c.key, MessageID: m.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.change()
+		before := f.delivery.count()
+		_, err = f.svc.ConfirmIntent(f.ctx, local, p.Intent.ID, masterchief.Confirm{ExpectedVersion: p.Intent.Version, PayloadHash: p.Intent.PayloadHash})
+		if staleReason(err) != c.reason || f.delivery.count() != before {
+			t.Fatalf("%s: confirm = %v, want refused %s with nothing sent", c.key, err, c.reason)
+		}
+	}
+}
+
+func TestInstructionHandoffUnderWayAtRestartIsReadBackNeverResent(t *testing.T) {
+	f := newIntentFixture(t, "alpha")
+	f.sessions.set(f.orchestrator("orch-alpha", "alpha", true, domain.PermissionModeDefault))
+	for _, landed := range []bool{true, false} {
+		m := f.say(fmt.Sprintf("msg-restart-%t", landed), "@alpha deploy")
+		p, _, err := f.svc.PrepareInstruction(f.ctx, local, masterchief.PrepareInstruction{ClientKey: fmt.Sprintf("intent-restart-%t", landed), MessageID: m.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := f.st.ConfirmMasterChiefIntent(f.ctx, p.Intent.ID, p.Intent.Version, p.Intent.PayloadHash, f.now); err != nil || !ok {
+			t.Fatalf("claim = %v, %v", ok, err)
+		}
+		if landed {
+			_, _ = f.delivery.DeliverLive(f.ctx, "orch-alpha", m.Text, "masterchief-instruct-"+p.Intent.ID, ports.MessageDeliveryOptions{AuthoredByUser: true})
+		}
+		sends := f.delivery.count()
+		if err := f.svc.RecoverWork(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.svc.Intent(f.ctx, local, p.Intent.ID)
+		want := domain.IntentUncertain
+		if landed {
+			want = domain.IntentHandedOff
+		}
+		if err != nil || got.Intent.State != want || f.delivery.count() != sends {
+			t.Fatalf("landed=%t after restart = %+v, %v; want %s with nothing resent", landed, got.Intent, err, want)
+		}
+		if !landed {
+			abandoned, err := f.svc.CancelIntent(f.ctx, local, p.Intent.ID)
+			if err != nil || abandoned.Intent.State != domain.IntentCancelled || abandoned.Intent.Reason != masterchief.ReasonAbandoned {
+				t.Fatalf("abandon = %+v, %v; want cancelled as abandoned", abandoned.Intent, err)
+			}
+		}
+	}
+}
+
+func TestWakeResumesOnlyTheNamedHibernatedSessionOnce(t *testing.T) {
+	f := newIntentFixture(t, "odoo", "web", "old", "none", "lot")
+	hibernated := func(id, project string) domain.Session {
+		s := f.orchestrator(id, project, false, domain.PermissionModeDefault)
+		s.HibernatedAt = &f.now
+		return s
+	}
+	ended := f.orchestrator("orch-old", "old", false, domain.PermissionModeDefault)
+	ended.IsTerminated = true
+	parked := f.orchestrator("orch-lot", "lot", false, domain.PermissionModeDefault)
+	parked.Parked = &domain.SessionParking{ParkedAt: f.now, Reason: domain.ParkReasonIdle}
+	f.sessions.set(hibernated("orch-odoo", "odoo"), hibernated("orch-web", "web"), ended, parked)
+
+	if _, err := f.svc.Briefing(f.ctx, local, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Inspect(f.ctx, local, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	for project, want := range map[domain.ProjectID]domain.MasterChiefWakeKind{"old": domain.WakeRestore, "none": domain.WakeCreate, "lot": domain.WakeManual} {
+		offer, err := f.svc.PrepareWake(f.ctx, local, masterchief.PrepareWake{ClientKey: "wake-" + string(project), ProjectID: project})
+		if err != nil || offer.Kind != want || offer.Intent != nil {
+			t.Fatalf("%s offer = %+v, %v; want %s guidance with nothing to confirm", project, offer, err, want)
+		}
+	}
+	offer, err := f.svc.PrepareWake(f.ctx, local, masterchief.PrepareWake{ClientKey: "wake-odoo-1", ProjectID: "odoo"})
+	if err != nil || offer.Kind != domain.WakeResume || offer.Intent == nil {
+		t.Fatalf("odoo offer = %+v, %v; want a resume to confirm", offer, err)
+	}
+	if len(f.waker.calls()) != 0 {
+		t.Fatal("reading, inspecting or preparing woke a session")
+	}
+	in := offer.Intent.Intent
+	slow := make(chan struct{})
+	f.waker.set(slow, nil)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = f.svc.ConfirmIntent(f.ctx, local, in.ID, masterchief.Confirm{ExpectedVersion: in.Version, PayloadHash: in.PayloadHash})
+		}()
+	}
+	wg.Wait()
+	if pending, err := f.svc.Intent(f.ctx, local, in.ID); err != nil || pending.Intent.State != domain.IntentConfirmed {
+		t.Fatalf("while the resume runs = %+v, %v; want confirmed, not cut off", pending.Intent, err)
+	}
+	close(slow)
+	f.waker.set(nil, nil)
+	if done := f.settled(in.ID); done.Intent.State != domain.IntentHandedOff {
+		t.Fatalf("slow resume = %+v, want handed off", done.Intent)
+	}
+	if calls := f.waker.calls(); len(calls) != 1 || calls[0] != "orch-odoo" {
+		t.Fatalf("wakes = %v, want orch-odoo once and nobody else", calls)
+	}
+	f.waker.mu.Lock()
+	limited := f.waker.deadline
+	f.waker.mu.Unlock()
+	if limited {
+		t.Fatal("the resume ran under a MasterChief deadline; the resume bounds its own attempts")
+	}
+	if again, err := f.svc.ConfirmIntent(f.ctx, local, in.ID, masterchief.Confirm{ExpectedVersion: in.Version, PayloadHash: in.PayloadHash}); err != nil || again.Intent.State != domain.IntentHandedOff || len(f.waker.calls()) != 1 {
+		t.Fatalf("retry of the same wake = %+v, %v; want the first result and no second resume", again.Intent, err)
+	}
+
+	awake := f.orchestrator("orch-odoo", "odoo", true, domain.PermissionModeDefault)
+	second, err := f.svc.PrepareWake(f.ctx, local, masterchief.PrepareWake{ClientKey: "wake-web-1", ProjectID: "web"})
+	if err != nil || second.Intent == nil {
+		t.Fatal(err)
+	}
+	f.sessions.set(awake, hibernated("orch-web-2", "web"), ended, parked)
+	if _, err := f.svc.ConfirmIntent(f.ctx, local, second.Intent.Intent.ID, masterchief.Confirm{ExpectedVersion: second.Intent.Intent.Version, PayloadHash: second.Intent.Intent.PayloadHash}); staleReason(err) != masterchief.ReasonTargetChanged {
+		t.Fatalf("a wake for a replaced session = %v, want refused target_changed", err)
+	}
+	if len(f.waker.calls()) != 1 {
+		t.Fatalf("wakes = %v, want still one", f.waker.calls())
+	}
+
+	f.waker.set(nil, errors.New("provider would not start"))
+	failing, err := f.svc.PrepareWake(f.ctx, local, masterchief.PrepareWake{ClientKey: "wake-web-2", ProjectID: "web"})
+	if err != nil || failing.Intent == nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.ConfirmIntent(f.ctx, local, failing.Intent.Intent.ID, masterchief.Confirm{ExpectedVersion: failing.Intent.Intent.Version, PayloadHash: failing.Intent.Intent.PayloadHash}); err != nil {
+		t.Fatal(err)
+	}
+	if failed := f.settled(failing.Intent.Intent.ID); failed.Intent.State != domain.IntentFailed || failed.Intent.Reason != masterchief.ReasonResumeFailed {
+		t.Fatalf("failed resume = %+v; want failed with its reason", failed.Intent)
+	}
+
+	f.waker.set(nil, context.DeadlineExceeded)
+	unsure, err := f.svc.PrepareWake(f.ctx, local, masterchief.PrepareWake{ClientKey: "wake-web-3", ProjectID: "web"})
+	if err != nil || unsure.Intent == nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.ConfirmIntent(f.ctx, local, unsure.Intent.Intent.ID, masterchief.Confirm{ExpectedVersion: unsure.Intent.Intent.Version, PayloadHash: unsure.Intent.Intent.PayloadHash}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.settled(unsure.Intent.Intent.ID); got.Intent.State != domain.IntentUncertain {
+		t.Fatalf("timed-out resume = %+v, want uncertain", got.Intent)
+	}
+	wakes := len(f.waker.calls())
+	if still, err := f.svc.ReconcileIntent(f.ctx, local, unsure.Intent.Intent.ID); err != nil || still.Intent.State != domain.IntentUncertain {
+		t.Fatalf("reconcile while still asleep = %+v, %v; want uncertain", still.Intent, err)
+	}
+	f.mu.Lock()
+	f.live["orch-web-2"] = true
+	f.mu.Unlock()
+	f.sessions.set(awake, f.orchestrator("orch-web-2", "web", true, domain.PermissionModeDefault), ended, parked)
+	if read, err := f.svc.ReconcileIntent(f.ctx, local, unsure.Intent.Intent.ID); err != nil || read.Intent.State != domain.IntentHandedOff || len(f.waker.calls()) != wakes {
+		t.Fatalf("reconcile once awake = %+v, %v; want handed off by read-back, with no second resume", read.Intent, err)
+	}
+}

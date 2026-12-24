@@ -677,6 +677,32 @@ type MasterchiefInboxItem struct {
 	ResolvedAt  sql.NullTime
 }
 
+type MasterchiefIntent struct {
+	ID          string
+	ClientKey   string
+	Kind        string
+	State       string
+	Reason      string
+	ProjectID   string
+	ProjectName string
+	SessionID   string
+	Generation  string
+	Permissions string
+	MessageID   string
+	RequestID   string
+	Text        string
+	PayloadHash string
+	WakeKind    string
+	Epoch       int64
+	Version     int64
+	Receipt     string
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	DecidedAt   sql.NullTime
+	FinishedAt  sql.NullTime
+}
+
 type MasterchiefMessage struct {
 	ID          string
 	ThreadID    string
