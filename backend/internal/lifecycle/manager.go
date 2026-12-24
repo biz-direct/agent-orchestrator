@@ -7,6 +7,7 @@ package lifecycle
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1520,8 +1521,10 @@ func (m *Manager) inUseSinceMerge(ctx context.Context, rec domain.SessionRecord)
 	if err != nil {
 		return false, err
 	}
+	anyMerged := slices.ContainsFunc(prs, func(pr domain.PullRequest) bool { return pr.Merged })
 	for _, pr := range prs {
-		if !pr.Merged {
+		// A remote worker can complete with every PR closed unmerged; those closes then stand in for the merge.
+		if !pr.Merged && (anyMerged || !pr.Closed) {
 			continue
 		}
 		if pr.StateChangedAt.IsZero() || (!used.After(pr.StateChangedAt) && !rec.Metadata.EngagedAt.Equal(pr.StateChangedAt)) {
