@@ -15,6 +15,7 @@ import { MasterChiefBriefingView } from "./MasterChiefBriefing";
 import { MasterChiefCapacityView } from "./MasterChiefCapacity";
 import { MasterChiefConversation } from "./MasterChiefConversation";
 import { MasterChiefInboxView } from "./MasterChiefInbox";
+import { MasterChiefSetupView } from "./MasterChiefSetup";
 import { AVAILABILITY_KEYS, FailureNotice, reasonKey } from "./shared";
 
 export function MasterChiefView() {
@@ -87,7 +88,8 @@ function EnrolledState({ status, availability, triage }: {
 }) {
 	const { t, i18n } = useTranslation();
 	const conversation = (status.capability.version ?? 0) >= 3 && Boolean(status.identity?.homeThreadId);
-	const [tab, setTab] = useState<"conversation" | "briefing" | "inbox" | "capacity">(conversation ? "conversation" : "briefing");
+	const chair = (status.capability.version ?? 0) >= 4;
+	const [tab, setTab] = useState<"conversation" | "briefing" | "inbox" | "capacity" | "setup">(conversation ? "conversation" : "briefing");
 	const paused = status.state === "paused";
 	const now = new Date();
 	const since = status.state === "active" ? status.identity?.activatedAt : status.identity?.pausedAt;
@@ -105,10 +107,12 @@ function EnrolledState({ status, availability, triage }: {
 						<Button aria-pressed={tab === "briefing"} onClick={() => setTab("briefing")} size="sm" type="button" variant="ghost">{t("masterchief.tab.briefing")}</Button>
 						<Button aria-pressed={tab === "inbox"} onClick={() => setTab("inbox")} size="sm" type="button" variant="ghost">{t("masterchief.tab.inbox")}</Button>
 						{conversation ? <Button aria-pressed={tab === "capacity"} onClick={() => setTab("capacity")} size="sm" type="button" variant="ghost">{t("masterchief.tab.capacity")}</Button> : null}
+						{chair ? <Button aria-pressed={tab === "setup"} onClick={() => setTab("setup")} size="sm" type="button" variant="ghost">{t("masterchief.tab.setup")}</Button> : null}
 					</div>
-					{tab === "conversation" && status.identity ? <MasterChiefConversation paused={paused} threadId={status.identity.homeThreadId} />
+					{tab === "conversation" && status.identity ? <MasterChiefConversation askable={chair} paused={paused} threadId={status.identity.homeThreadId} />
 						: tab === "inbox" ? <MasterChiefInboxView paused={paused} />
 						: tab === "capacity" ? <MasterChiefCapacityView />
+						: tab === "setup" ? <MasterChiefSetupView paused={paused} />
 						: <MasterChiefBriefingView />}
 				</>
 			) : (

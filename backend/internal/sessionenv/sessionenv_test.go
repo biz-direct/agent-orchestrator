@@ -103,3 +103,23 @@ func TestConfineKeepsOnlyProviderEnvironment(t *testing.T) {
 		t.Fatalf("confine = %#v, want %#v", got, want)
 	}
 }
+
+func TestConfineScratchKeepsNoAccountHomeOrProxy(t *testing.T) {
+	environ := []string{
+		"HOME=/Users/me", "USER=me", "LANG=en_CA.UTF-8", "LC_ALL=C", "TMPDIR=/tmp/x", "PATH=/opt/bin:/usr/bin",
+		"ANTHROPIC_API_KEY=real", "CLAUDE_CODE_OAUTH_TOKEN=real", "CLAUDE_CONFIG_DIR=/Users/me/.claude", "AWS_PROFILE=prod",
+		"HTTPS_PROXY=http://proxy", "XDG_CONFIG_HOME=/Users/me/.config", "AO_DATA_DIR=/Users/me/.ao", "GOOGLE_APPLICATION_CREDENTIALS=/k.json",
+	}
+	got := confineScratch(environ, "/scratch/home", map[string]string{"ANTHROPIC_BASE_URL": "http://127.0.0.1:9", "ANTHROPIC_API_KEY": "stub"}, false)
+	want := map[string]string{
+		"USER": "me", "LANG": "en_CA.UTF-8", "LC_ALL": "C", "TMPDIR": "/tmp/x", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+		"HOME": "/scratch/home", "USERPROFILE": "/scratch/home", "APPDATA": "/scratch/home/AppData/Roaming", "LOCALAPPDATA": "/scratch/home/AppData/Local",
+		"XDG_CONFIG_HOME": "/scratch/home/.config", "XDG_DATA_HOME": "/scratch/home/.local/share", "XDG_CACHE_HOME": "/scratch/home/.cache",
+		"XDG_STATE_HOME": "/scratch/home/.local/state", "CLAUDE_CONFIG_DIR": "/scratch/home/.claude",
+		"NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
+		"ANTHROPIC_BASE_URL": "http://127.0.0.1:9", "ANTHROPIC_API_KEY": "stub",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("confineScratch = %v\nwant %v", got, want)
+	}
+}

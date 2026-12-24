@@ -1,8 +1,19 @@
+import { useNavigate } from "@tanstack/react-router";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { ConfirmDialog } from "../ConfirmDialog";
+import {
+	type MasterChiefChair,
+	type MasterChiefRequest,
+	useAskMasterChief,
+	useCancelMasterChiefRequest,
+	useMasterChiefChair,
+	useMasterChiefRequests,
+	useSetMasterChiefChair,
+} from "../../hooks/useMasterChief";
 import { type MasterChiefMessage, useMasterChiefThread } from "../../hooks/useMasterChiefThread";
 import { type OutboxEntry, useMasterChiefOutbox } from "../../stores/masterchief-outbox-store";
 import { FailureNotice } from "./shared";
@@ -15,9 +26,70 @@ const FAILURE_KEYS = {
 	failed: "masterchief.thread.failed",
 } as const;
 
-export function MasterChiefConversation({ threadId, paused }: { threadId: string; paused: boolean }) {
+type Asking = { chair: MasterChiefChair | undefined; requests: MasterChiefRequest[]; paused: boolean; onAsk: (messageId: string) => void; onCancel: (id: string) => void };
+
+const ENDED_KEYS = {
+	failed: "masterchief.ask.ended.failed",
+	refused: "masterchief.ask.ended.refused",
+	cancelled: "masterchief.ask.ended.cancelled",
+	interrupted: "masterchief.ask.ended.interrupted",
+} as const;
+
+const ASK_REASON_KEYS = {
+	no_consent: "masterchief.ask.reason.no_consent",
+	no_certified_model: "masterchief.ask.reason.uncertified",
+	uncertified: "masterchief.ask.reason.uncertified",
+	confinement_unconfirmed: "masterchief.ask.reason.confinement_unconfirmed",
+	invalid_answer: "masterchief.ask.reason.invalid_answer",
+	provider_failed: "masterchief.ask.reason.provider_failed",
+	evidence_unreadable: "masterchief.ask.reason.evidence_unreadable",
+	cancelled: "masterchief.ask.reason.cancelled",
+	paused: "masterchief.ask.reason.paused",
+	restarted: "masterchief.ask.reason.restarted",
+	concurrency_full: "masterchief.ask.reason.concurrency_full",
+	window_exhausted: "masterchief.ask.reason.window_exhausted",
+	no_enforceable_bound: "masterchief.ask.reason.no_enforceable_bound",
+} as const;
+
+function askReasonKey(reason: string | undefined) {
+	return ASK_REASON_KEYS[(reason ?? "") as keyof typeof ASK_REASON_KEYS] ?? ASK_REASON_KEYS.provider_failed;
+}
+
+export function MasterChiefConversation({ threadId, paused, askable = false }: { threadId: string; paused: boolean; askable?: boolean }) {
 	const { t } = useTranslation();
 	const thread = useMasterChiefThread(threadId, !paused);
+	const chair = useMasterChiefChair(askable);
+	const requests = useMasterChiefRequests(askable);
+	const ask = useAskMasterChief();
+	const cancel = useCancelMasterChiefRequest();
+	const setChair = useSetMasterChiefChair();
+	const [consentFor, setConsentFor] = useState<string | null>(null);
+	const startAsk = (messageId: string) => {
+		if (!chair.data?.consented) {
+			setConsentFor(messageId);
+			return;
+		}
+		ask.mutate({ clientKey: `ask:${crypto.randomUUID()}`, messageId });
+	};
+	const consentAndAsk = () => {
+		const messageId = consentFor;
+		const current = chair.data;
+		if (!messageId || !current) return;
+		setChair.mutate({ expectedVersion: current.version, harness: current.harness, model: current.model, consent: true }, {
+			onSuccess: () => {
+				setConsentFor(null);
+				ask.mutate({ clientKey: `ask:${crypto.randomUUID()}`, messageId });
+			},
+		});
+	};
+	const answered = (requests.data ?? []).filter((r) => r.state === "answered").length;
+	const { catchUp } = thread;
+	useEffect(() => {
+		if (answered > 0) void catchUp();
+	}, [answered, catchUp]);
+	const asking: Asking | null = askable ? {
+		chair: chair.data, requests: requests.data ?? [], paused, onAsk: startAsk, onCancel: (id) => cancel.mutate(id),
+	} : null;
 	const draft = useMasterChiefOutbox((state) => state.drafts[threadId] ?? "");
 	const setDraft = useMasterChiefOutbox((state) => state.setDraft);
 	const listRef = useRef<HTMLDivElement>(null);
@@ -78,7 +150,12 @@ export function MasterChiefConversation({ threadId, paused }: { threadId: string
 	return (
 		<section aria-labelledby="masterchief-thread" className="flex flex-col gap-3">
 			<h2 id="masterchief-thread" className="text-subtitle font-semibold text-foreground">{t("masterchief.thread.heading")}</h2>
-			<p className="text-xs text-muted-foreground">{t("masterchief.thread.savedOnly")}</p>
+			<p className="text-xs text-muted-foreground">{askable ? t("masterchief.ask.note") : t("masterchief.thread.savedOnly")}</p>
+			{askable && (chair.data?.certification === "failed" || chair.data?.certification === "unavailable") ? (
+				<p className="text-xs text-muted-foreground" role="status">{t("masterchief.ask.unavailable")}</p>
+			) : null}
+			{ask.isError ? <FailureNotice error={ask.error} /> : null}
+			{cancel.isError ? <FailureNotice error={cancel.error} /> : null}
 			{thread.error ? (
 				<div className="flex flex-col items-start gap-2">
 					<FailureNotice error={thread.error} />
@@ -98,7 +175,7 @@ export function MasterChiefConversation({ threadId, paused }: { threadId: string
 						<p className="py-6 text-center text-sm text-muted-foreground">{t("masterchief.thread.empty")}</p>
 					) : null}
 					<ol aria-label={t("masterchief.thread.log")} className="flex flex-col gap-3" role="log">
-						{thread.messages.map((message) => <SavedMessage key={message.id} message={message} />)}
+						{thread.messages.map((message) => <SavedMessage asking={asking} key={message.id} message={message} />)}
 						{thread.outbox.map((entry) => (
 							<UnsentMessage
 								entry={entry}
@@ -137,6 +214,17 @@ export function MasterChiefConversation({ threadId, paused }: { threadId: string
 					</Button>
 				</div>
 			</div>
+			<ConfirmDialog
+				busy={setChair.isPending}
+				busyLabel={t("masterchief.chair.saving")}
+				confirmLabel={t("masterchief.ask.consentConfirm")}
+				description={t("masterchief.ask.consentBody", { harness: "Claude Code" })}
+				error={setChair.isError ? t("masterchief.ask.consentFailed") : null}
+				onConfirm={consentAndAsk}
+				onOpenChange={(open) => { if (!open) setConsentFor(null); }}
+				open={consentFor !== null}
+				title={t("masterchief.ask.consentTitle")}
+			/>
 		</section>
 	);
 }
@@ -152,15 +240,82 @@ function MessageHeader({ author, at }: { author: string; at: string }) {
 	);
 }
 
-function SavedMessage({ message }: { message: MasterChiefMessage }) {
+function SavedMessage({ message, asking }: { message: MasterChiefMessage; asking: Asking | null }) {
 	const { t } = useTranslation();
 	const author = message.authorKind === "operator" ? t("masterchief.thread.you") : t("masterchief.thread.chief");
+	const request = asking?.requests.find((r) => r.questionMessageId === message.id);
 	return (
 		<li className="flex flex-col gap-1">
 			<MessageHeader at={message.createdAt} author={author} />
-			<p className="text-sm whitespace-pre-wrap text-foreground">{message.text}</p>
-			{message.authorKind === "operator" ? <span className="text-caption text-passive">{t("masterchief.thread.saved")}</span> : null}
+			{message.claims?.length ? <Claims claims={message.claims} /> : <p className="text-sm whitespace-pre-wrap text-foreground">{message.text}</p>}
+			{message.authorKind === "operator" ? (
+				<div className="flex flex-wrap items-center gap-2">
+					<span className="text-caption text-passive">{t("masterchief.thread.saved")}</span>
+					{asking ? <AskState asking={asking} messageId={message.id} request={request} /> : null}
+				</div>
+			) : null}
 		</li>
+	);
+}
+
+function AskState({ asking, messageId, request }: { asking: Asking; messageId: string; request: MasterChiefRequest | undefined }) {
+	const { t } = useTranslation();
+	const usable = asking.chair && asking.chair.certification !== "failed" && asking.chair.certification !== "unavailable";
+	if (request && (request.state === "queued" || request.state === "running")) {
+		return (
+			<>
+				<span className="text-caption text-muted-foreground" role="status">{t("masterchief.ask.answering")}</span>
+				<Button onClick={() => asking.onCancel(request.id)} size="xs" type="button" variant="ghost">{t("masterchief.ask.cancel")}</Button>
+			</>
+		);
+	}
+	if (request?.state === "answered") return null;
+	return (
+		<>
+			{request ? <span className="text-caption text-muted-foreground" role="status">{t(ENDED_KEYS[request.state as keyof typeof ENDED_KEYS] ?? ENDED_KEYS.failed, { reason: t(askReasonKey(request.reason)) })}</span> : null}
+			<Button disabled={asking.paused || !usable} onClick={() => asking.onAsk(messageId)} size="xs" type="button" variant="secondary">
+				{request ? t("masterchief.ask.again") : t("masterchief.ask.button")}
+			</Button>
+		</>
+	);
+}
+
+function Claims({ claims }: { claims: NonNullable<MasterChiefMessage["claims"]> }) {
+	const { t, i18n } = useTranslation();
+	const navigate = useNavigate();
+	const format = new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" });
+	return (
+		<ul className="flex flex-col gap-2">
+			{claims.map((claim, index) => (
+				<li className="flex flex-col gap-1" key={`${index}:${claim.text}`}>
+					<p className="text-sm text-foreground">
+						{claim.text}
+						{claim.kind === "inference" ? <span className="ms-2 text-caption text-muted-foreground">{t("masterchief.ask.kind.inference")}</span>
+							: claim.kind === "unknown" ? <span className="ms-2 text-caption text-muted-foreground">{t("masterchief.ask.kind.unknown")}</span> : null}
+					</p>
+					{claim.evidence.length > 0 ? (
+						<div className="flex flex-wrap items-center gap-1">
+							{claim.evidence.map((e) => {
+								const label = t("masterchief.ask.source", { name: e.sessionName || e.projectName, when: format.format(new Date(e.at)) });
+								return e.sessionId ? (
+									<Button
+										key={e.id}
+										onClick={() => void navigate({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: e.projectId, sessionId: e.sessionId ?? "" } })}
+										size="xs"
+										type="button"
+										variant="quiet"
+									>
+										{label}
+									</Button>
+								) : (
+									<span className="text-caption text-muted-foreground" key={e.id}>{label}</span>
+								);
+							})}
+						</div>
+					) : null}
+				</li>
+			))}
+		</ul>
 	);
 }
 

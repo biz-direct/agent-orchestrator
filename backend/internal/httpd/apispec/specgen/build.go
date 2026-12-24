@@ -1100,6 +1100,22 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersMasterChiefWork":                   "MasterChiefWork",
 	"ControllersMasterChiefCapacityResponse":       "MasterChiefCapacityResponse",
 	"ControllersSetMasterChiefCapacityRequest":     "SetMasterChiefCapacityRequest",
+	"ControllersMasterChiefClaim":                  "MasterChiefClaim",
+	"ControllersMasterChiefEvidence":               "MasterChiefEvidence",
+	"ControllersMasterChiefSetupProject":           "MasterChiefSetupProject",
+	"ControllersMasterChiefGroupProposal":          "MasterChiefGroupProposal",
+	"ControllersMasterChiefGroup":                  "MasterChiefGroup",
+	"ControllersMasterChiefCoverageGap":            "MasterChiefCoverageGap",
+	"ControllersMasterChiefCoverage":               "MasterChiefCoverage",
+	"ControllersMasterChiefSetupResponse":          "MasterChiefSetupResponse",
+	"ControllersSetMasterChiefSetupRequest":        "SetMasterChiefSetupRequest",
+	"ControllersDecideMasterChiefGroupRequest":     "DecideMasterChiefGroupRequest",
+	"ControllersMasterChiefChairResponse":          "MasterChiefChairResponse",
+	"ControllersSetMasterChiefChairRequest":        "SetMasterChiefChairRequest",
+	"ControllersMasterChiefRequest":                "MasterChiefRequest",
+	"ControllersMasterChiefRequestsResponse":       "MasterChiefRequestsResponse",
+	"ControllersAskMasterChiefRequest":             "AskMasterChiefRequest",
+	"ControllersMasterChiefRequestReceipt":         "MasterChiefRequestReceipt",
 	// legacyimport report
 	"LegacyimportReport": "ImportReport",
 	// service/project entities + DTOs
@@ -4942,6 +4958,84 @@ func masterChiefOperations() []operation {
 				{http.StatusOK, controllers.MasterChiefCapacityResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
+			}, denied...),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/masterchief/setup", id: "getMasterChiefSetup", tag: "masterchief",
+			summary: "Read the guided-setup choices with a fresh, read-only discovery of registered projects and what it covered",
+			resps:   append([]respUnit{{http.StatusOK, controllers.MasterChiefSetupResponse{}}}, denied...),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/masterchief/setup", id: "setMasterChiefSetup", tag: "masterchief",
+			summary: "Replace the guided-setup choices at the version last read; skip keeps them for later",
+			reqBody: controllers.SetMasterChiefSetupRequest{},
+			resps: append([]respUnit{
+				{http.StatusOK, controllers.MasterChiefSetupResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+			}, denied...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/masterchief/setup/groups", id: "decideMasterChiefGroup", tag: "masterchief",
+			summary: "Accept or reject one current group proposal; rejecting stores no association",
+			reqBody: controllers.DecideMasterChiefGroupRequest{},
+			resps: append([]respUnit{
+				{http.StatusOK, controllers.MasterChiefSetupResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+			}, denied...),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/masterchief/chair", id: "getMasterChiefChair", tag: "masterchief",
+			summary: "Read the harness MasterChief answers with, the operator's consent and the self-test result of its installed version",
+			resps:   append([]respUnit{{http.StatusOK, controllers.MasterChiefChairResponse{}}}, denied...),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/masterchief/chair", id: "setMasterChiefChair", tag: "masterchief",
+			summary: "Choose the harness and model MasterChief answers with and record consent to send it evidence",
+			reqBody: controllers.SetMasterChiefChairRequest{},
+			resps: append([]respUnit{
+				{http.StatusOK, controllers.MasterChiefChairResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+			}, denied...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/masterchief/chair/self-test", id: "certifyMasterChiefChair", tag: "masterchief",
+			summary: "Run the self-test of the installed harness version against a local stub; no account or evidence is used",
+			resps: append([]respUnit{
+				{http.StatusOK, controllers.MasterChiefChairResponse{}},
+				{http.StatusConflict, envelope.APIError{}},
+			}, denied...),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/masterchief/requests", id: "listMasterChiefRequests", tag: "masterchief",
+			summary:    "List the newest questions MasterChief was asked and how each ended",
+			pathParams: []any{controllers.MasterChiefRequestsParams{}},
+			resps: append([]respUnit{
+				{http.StatusOK, controllers.MasterChiefRequestsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+			}, denied...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/masterchief/requests", id: "askMasterChief", tag: "masterchief",
+			summary: "Ask MasterChief to answer one operator message from cited local facts; the same clientKey returns the first request",
+			reqBody: controllers.AskMasterChiefRequest{},
+			resps: append([]respUnit{
+				{http.StatusCreated, controllers.MasterChiefRequestReceipt{}},
+				{http.StatusOK, controllers.MasterChiefRequestReceipt{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+			}, denied...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/masterchief/requests/{requestId}/cancel", id: "cancelMasterChiefRequest", tag: "masterchief",
+			summary:    "Stop an open request; it ends cancelled and its reserved work is settled or released",
+			pathParams: []any{controllers.MasterChiefRequestPath{}},
+			resps: append([]respUnit{
+				{http.StatusOK, controllers.MasterChiefRequest{}},
+				{http.StatusNotFound, envelope.APIError{}},
 			}, denied...),
 		},
 	}

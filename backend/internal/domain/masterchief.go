@@ -46,13 +46,20 @@ const (
 	MasterChiefActionCapacity    MasterChiefAction = "capacity_read"
 	MasterChiefActionSetCapacity MasterChiefAction = "capacity_update"
 	MasterChiefActionAdmit       MasterChiefAction = "admit"
+	MasterChiefActionSetupRead   MasterChiefAction = "setup_read"
+	MasterChiefActionSetupUpdate MasterChiefAction = "setup_update"
+	MasterChiefActionChairRead   MasterChiefAction = "chair_read"
+	MasterChiefActionChairUpdate MasterChiefAction = "chair_update"
+	MasterChiefActionAsk         MasterChiefAction = "ask"
+	MasterChiefActionAskCancel   MasterChiefAction = "ask_cancel"
 )
 
 // Mutates reports whether the action changes durable MasterChief state.
 func (a MasterChiefAction) Mutates() bool {
 	switch a {
 	case MasterChiefActionActivate, MasterChiefActionPause, MasterChiefActionInboxUpdate,
-		MasterChiefActionThreadWrite, MasterChiefActionSetCapacity:
+		MasterChiefActionThreadWrite, MasterChiefActionSetCapacity, MasterChiefActionSetupUpdate,
+		MasterChiefActionChairUpdate, MasterChiefActionAsk, MasterChiefActionAskCancel:
 		return true
 	}
 	return false
@@ -71,6 +78,7 @@ const (
 	MasterChiefReasonAgentCaller             MasterChiefReason = "agent_caller"
 	MasterChiefReasonUnsupportedConsultation MasterChiefReason = "unsupported_consultation"
 	MasterChiefReasonNoCertifiedModel        MasterChiefReason = "no_certified_model"
+	MasterChiefReasonNoConsent               MasterChiefReason = "no_consent"
 )
 
 // MasterChiefCallerKind is how the policy classified the caller, from transport facts only.
@@ -278,7 +286,9 @@ type MasterChiefMessage struct {
 	ReplyToID   string
 	Channel     string
 	Text        string
-	CreatedAt   time.Time
+	// ClaimsJSON is a chief answer's validated claims; empty for operator messages.
+	ClaimsJSON string
+	CreatedAt  time.Time
 }
 
 // MasterChiefCapacity is the operator's ceiling on optional MasterChief work.
@@ -347,4 +357,125 @@ type MasterChiefAdmission struct {
 	Capacity     MasterChiefCapacity
 	Active       int
 	WindowUsed   int
+}
+
+// MasterChiefSetupStep is where guided setup stands.
+type MasterChiefSetupStep string
+
+// Guided setup steps, in order.
+const (
+	SetupStepDiscovery  MasterChiefSetupStep = "discovery"
+	SetupStepGoals      MasterChiefSetupStep = "goals"
+	SetupStepQuietHours MasterChiefSetupStep = "quiet_hours"
+	SetupStepLanding    MasterChiefSetupStep = "landing"
+	SetupStepHistory    MasterChiefSetupStep = "history"
+	SetupStepGroups     MasterChiefSetupStep = "groups"
+	SetupStepDone       MasterChiefSetupStep = "done"
+)
+
+// MasterChiefLanding is the page the desktop app opens on.
+type MasterChiefLanding string
+
+// Landing choices.
+const (
+	LandingUnchanged   MasterChiefLanding = "unchanged"
+	LandingMasterChief MasterChiefLanding = "masterchief"
+)
+
+// HistoryScopeActive reads only the live organization: no old or archived transcript.
+const HistoryScopeActive = "active"
+
+// MasterChiefSetup is the operator's guided-setup choices. Version 0 means none were saved.
+type MasterChiefSetup struct {
+	Step         MasterChiefSetupStep
+	Goals        string
+	QuietStart   string
+	QuietEnd     string
+	Landing      MasterChiefLanding
+	HistoryScope string
+	SkippedAt    *time.Time
+	CompletedAt  *time.Time
+	Version      int64
+	UpdatedAt    *time.Time
+}
+
+// Group decisions on a proposed grouping.
+const (
+	GroupAccepted = "accepted"
+	GroupRejected = "rejected"
+)
+
+// MasterChiefGroup is an operator decision on a proposed project grouping.
+// Members bind to a project's registration, so a re-registered project is new.
+type MasterChiefGroup struct {
+	ID          string
+	ProposalKey string
+	Name        string
+	State       string
+	DecidedAt   time.Time
+	Projects    []MasterChiefGroupProject
+}
+
+// MasterChiefGroupProject is one accepted member of a group.
+type MasterChiefGroupProject struct {
+	ProjectID    ProjectID
+	RegisteredAt time.Time
+}
+
+// MasterChiefChair is the harness and model MasterChief answers with, and the
+// operator's consent to send evidence to that provider.
+type MasterChiefChair struct {
+	Harness         AgentHarness
+	Model           string
+	ConsentProvider string
+	ConsentAt       *time.Time
+	Version         int64
+	UpdatedAt       *time.Time
+}
+
+// MasterChiefCertification is the self-test result for one harness version on one AO build.
+type MasterChiefCertification struct {
+	Harness        AgentHarness
+	HarnessVersion string
+	AOVersion      string
+	Passed         bool
+	Detail         string
+	CheckedAt      time.Time
+}
+
+// MasterChiefRequestState is where one question to MasterChief stands.
+type MasterChiefRequestState string
+
+// Request states.
+const (
+	RequestQueued      MasterChiefRequestState = "queued"
+	RequestRunning     MasterChiefRequestState = "running"
+	RequestAnswered    MasterChiefRequestState = "answered"
+	RequestFailed      MasterChiefRequestState = "failed"
+	RequestCancelled   MasterChiefRequestState = "cancelled"
+	RequestInterrupted MasterChiefRequestState = "interrupted"
+	RequestRefused     MasterChiefRequestState = "refused"
+)
+
+// Terminal reports whether no more work happens for the request.
+func (s MasterChiefRequestState) Terminal() bool {
+	return s != RequestQueued && s != RequestRunning
+}
+
+// MasterChiefRequest is one question the operator asked MasterChief to answer.
+type MasterChiefRequest struct {
+	ID                string
+	ClientKey         string
+	QuestionMessageID string
+	State             MasterChiefRequestState
+	Reason            string
+	ReservationID     string
+	AnswerMessageID   string
+	Harness           AgentHarness
+	Model             string
+	HarnessVersion    string
+	EvidenceCount     int
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	FinishedAt        *time.Time
 }

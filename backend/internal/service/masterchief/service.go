@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,6 +58,20 @@ type Store interface {
 	UpdateMasterChiefInboxEvidence(ctx context.Context, item domain.InboxItem, expectedVersion int64) (bool, error)
 	SetMasterChiefInboxState(ctx context.Context, item domain.InboxItem, expectedVersion int64) (bool, error)
 	MasterChiefInboxItems(ctx context.Context, limit int) ([]domain.InboxItem, error)
+	MasterChiefSetup(ctx context.Context) (domain.MasterChiefSetup, bool, error)
+	SetMasterChiefSetup(ctx context.Context, setup domain.MasterChiefSetup, expectedVersion int64, at time.Time) (bool, error)
+	MasterChiefGroups(ctx context.Context) ([]domain.MasterChiefGroup, error)
+	DecideMasterChiefGroup(ctx context.Context, g domain.MasterChiefGroup) (domain.MasterChiefGroup, bool, error)
+	MasterChiefChair(ctx context.Context) (domain.MasterChiefChair, bool, error)
+	SetMasterChiefChair(ctx context.Context, c domain.MasterChiefChair, expectedVersion int64, at time.Time) (bool, error)
+	MasterChiefCertification(ctx context.Context, harness domain.AgentHarness, harnessVersion, aoVersion string) (domain.MasterChiefCertification, bool, error)
+	RecordMasterChiefCertification(ctx context.Context, c domain.MasterChiefCertification) error
+	CreateMasterChiefRequest(ctx context.Context, r domain.MasterChiefRequest) (domain.MasterChiefRequest, bool, error)
+	MasterChiefRequest(ctx context.Context, id string) (domain.MasterChiefRequest, bool, error)
+	StartMasterChiefRequest(ctx context.Context, id, reservationID, harnessVersion string, evidenceCount int, at time.Time) (bool, error)
+	FinishMasterChiefRequest(ctx context.Context, id string, state domain.MasterChiefRequestState, reason, answerMessageID string, at time.Time) (bool, error)
+	InterruptMasterChiefRequests(ctx context.Context, reason string, at time.Time) (int64, error)
+	MasterChiefRequests(ctx context.Context, limit int) ([]domain.MasterChiefRequest, error)
 }
 
 // Sessions is the session read model; it never acquires a controller.
@@ -72,10 +87,21 @@ type Deps struct {
 	LiveChat func(domain.SessionID) bool
 	Clock    func() time.Time
 	Logger   *slog.Logger
+	// Chair runs MasterChief's confined turns; nil leaves only the deterministic briefing.
+	Chair ChairRunner
+	// AOVersion is this build, part of every certification.
+	AOVersion string
+	// ScratchDir holds self-test scratch homes.
+	ScratchDir string
 }
 
 // Service is the MasterChief use-case layer.
-type Service struct{ d Deps }
+type Service struct {
+	d         Deps
+	mu        sync.Mutex
+	running   map[string]context.CancelFunc
+	certifyMu sync.Mutex
+}
 
 // New constructs a Service.
 func New(d Deps) *Service {
@@ -85,7 +111,7 @@ func New(d Deps) *Service {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
-	return &Service{d: d}
+	return &Service{d: d, running: map[string]context.CancelFunc{}}
 }
 
 // Caller is what the transport says about a request; nothing a body carries.
@@ -150,6 +176,9 @@ func (s *Service) SetActive(ctx context.Context, caller Caller, active bool, exp
 		}
 		return Status{}, versionConflict(current)
 	}
+	if !active {
+		s.cancelAllRequests()
+	}
 	s.record(ctx, caller, action, domain.MasterChiefReasonAllowed, true, chief.Epoch, "", 0)
 	return statusOf(chief, true), nil
 }
@@ -157,11 +186,14 @@ func (s *Service) SetActive(ctx context.Context, caller Caller, active bool, exp
 // EgressRequest is a request to send evidence to a model provider account.
 type EgressRequest struct {
 	ProviderAccount string
+	Harness         domain.AgentHarness
+	HarnessVersion  string
 	EvidenceCount   int
 }
 
-// AuthorizeEgress decides whether evidence may leave for a model. No adapter is
-// certified for MasterChief yet, so every request is refused and recorded.
+// AuthorizeEgress decides whether evidence may leave for a model: only to the
+// certified harness, at a version whose self-test passed on this build, with
+// the operator's consent for that provider. Every decision is recorded.
 func (s *Service) AuthorizeEgress(ctx context.Context, caller Caller, req EgressRequest) error {
 	chief, found, err := s.d.Store.MasterChief(ctx)
 	if err != nil {
@@ -169,12 +201,30 @@ func (s *Service) AuthorizeEgress(ctx context.Context, caller Caller, req Egress
 	}
 	action := domain.MasterChiefActionModelEgress
 	reason := Evaluate(statusOf(chief, found).State, caller.Kind, action)
+	if reason == domain.MasterChiefReasonAllowed {
+		reason = s.egressReadiness(ctx, req)
+	}
 	allowed := reason == domain.MasterChiefReasonAllowed
 	s.record(ctx, caller, action, reason, allowed, chief.Epoch, req.ProviderAccount, req.EvidenceCount)
 	if !allowed {
 		return &DeniedError{Action: action, Reason: reason}
 	}
 	return nil
+}
+
+func (s *Service) egressReadiness(ctx context.Context, req EgressRequest) domain.MasterChiefReason {
+	if req.Harness != CertifiedHarness || req.HarnessVersion == "" {
+		return domain.MasterChiefReasonNoCertifiedModel
+	}
+	cert, found, err := s.d.Store.MasterChiefCertification(ctx, req.Harness, req.HarnessVersion, s.d.AOVersion)
+	if err != nil || !found || !cert.Passed {
+		return domain.MasterChiefReasonNoCertifiedModel
+	}
+	chair, _, err := s.chair(ctx)
+	if err != nil || chair.Harness != req.Harness || chair.ConsentAt == nil || chair.ConsentProvider != string(req.Harness) {
+		return domain.MasterChiefReasonNoConsent
+	}
+	return domain.MasterChiefReasonAllowed
 }
 
 // Consult is the Ask path. No consultation adapter exists yet, so it is refused.
@@ -216,8 +266,6 @@ func Evaluate(state domain.MasterChiefState, caller domain.MasterChiefCallerKind
 	switch action {
 	case domain.MasterChiefActionConsult:
 		return domain.MasterChiefReasonUnsupportedConsultation
-	case domain.MasterChiefActionModelEgress:
-		return domain.MasterChiefReasonNoCertifiedModel
 	case domain.MasterChiefActionRead, domain.MasterChiefActionActivate:
 		return domain.MasterChiefReasonAllowed
 	}
@@ -227,7 +275,9 @@ func Evaluate(state domain.MasterChiefState, caller domain.MasterChiefCallerKind
 	case domain.MasterChiefPaused:
 		switch action {
 		case domain.MasterChiefActionPause, domain.MasterChiefActionInspect, domain.MasterChiefActionBriefing, domain.MasterChiefActionInboxRead,
-			domain.MasterChiefActionThreadRead, domain.MasterChiefActionCapacity, domain.MasterChiefActionSetCapacity:
+			domain.MasterChiefActionThreadRead, domain.MasterChiefActionCapacity, domain.MasterChiefActionSetCapacity,
+			domain.MasterChiefActionSetupRead, domain.MasterChiefActionSetupUpdate, domain.MasterChiefActionChairRead,
+			domain.MasterChiefActionChairUpdate, domain.MasterChiefActionAskCancel:
 			return domain.MasterChiefReasonAllowed
 		}
 		return domain.MasterChiefReasonPaused

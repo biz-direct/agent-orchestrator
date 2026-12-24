@@ -342,3 +342,47 @@ func TestRunBackgroundTaskForwardsImagesOnlyWhenSupported(t *testing.T) {
 		}
 	})
 }
+
+type confinedTestConversation struct {
+	*backgroundTestConversation
+	report ports.ChatConfinementReport
+}
+
+func (c *confinedTestConversation) ConfinementReport() ports.ChatConfinementReport { return c.report }
+
+func TestRunConfinedTurnKeepsAnAnswerOnlyWhenTheProviderConfirmedNoTools(t *testing.T) {
+	answer := ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderItemID: "m", Text: `{"claims":[]}`}
+	usage := ports.ChatEvent{Kind: ports.ChatEventUsage, Usage: &ports.ChatUsage{InputTokens: 900, OutputTokens: 40, TotalsKnown: true}}
+	run := func(report ports.ChatConfinementReport, withReporter bool) (ports.ChatConfinedTurn, bool, error) {
+		base := &backgroundTestConversation{terminatingConversation: &terminatingConversation{fakeConversation: newFakeConversation()}, reply: []ports.ChatEvent{usage, answer}}
+		var conversation ports.ChatConversation = base
+		if withReporter {
+			conversation = &confinedTestConversation{backgroundTestConversation: base, report: report}
+		}
+		service := chatsvc.New(chatsvc.Options{Drivers: fakeRegistry{driver: confinedDriver{fakeDriver{conv: conversation}}}, NewID: func() string { return "id" }})
+		turn, err := service.RunConfinedTurn(context.Background(), domain.HarnessClaudeCode, ports.ChatStartConfig{SystemPrompt: "answer"}, "what needs me?")
+		return turn, base.terminated.Load(), err
+	}
+	for name, report := range map[string]ports.ChatConfinementReport{
+		"never reported": {},
+		"tool loaded":    {Observed: true, Tools: []string{"Bash"}},
+		"server loaded":  {Observed: true, MCPServers: []string{"ao"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			turn, terminated, err := run(report, true)
+			if !errors.Is(err, ports.ErrChatConfinementUnconfirmed) || turn.Text != "" {
+				t.Fatalf("RunConfinedTurn = %+v, %v; want the answer discarded as unconfirmed", turn, err)
+			}
+			if !terminated {
+				t.Fatal("provider was left running")
+			}
+		})
+	}
+	if _, _, err := run(ports.ChatConfinementReport{}, false); !errors.Is(err, ports.ErrChatUnsupported) {
+		t.Fatalf("provider that cannot report what it loaded = %v, want unsupported", err)
+	}
+	turn, _, err := run(ports.ChatConfinementReport{Observed: true}, true)
+	if err != nil || turn.Text != `{"claims":[]}` || turn.Usage == nil || turn.Usage.InputTokens != 900 {
+		t.Fatalf("confirmed tool-free turn = %+v, %v; want the answer and its usage", turn, err)
+	}
+}

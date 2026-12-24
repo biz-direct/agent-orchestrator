@@ -1034,6 +1034,31 @@ func (c *conversation) askServerOrigins(sessionID string) {
 	}()
 }
 
+func (c *conversation) recordClaudeInit(tools []string, servers []claudeToolServer) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.confinement.Observed = true
+	for _, tool := range tools {
+		if !slices.Contains(c.confinement.Tools, tool) {
+			c.confinement.Tools = append(c.confinement.Tools, tool)
+		}
+	}
+	for _, server := range servers {
+		if !slices.Contains(c.confinement.MCPServers, server.Name) {
+			c.confinement.MCPServers = append(c.confinement.MCPServers, server.Name)
+		}
+	}
+}
+
+// ConfinementReport is every tool and tool server Claude Code said it loaded.
+func (c *conversation) ConfinementReport() ports.ChatConfinementReport {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return ports.ChatConfinementReport{
+		Observed: c.confinement.Observed, Tools: slices.Clone(c.confinement.Tools), MCPServers: slices.Clone(c.confinement.MCPServers),
+	}
+}
+
 func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 	now := make(map[string]ports.ChatMCPServer, len(reported))
 	order := make([]string, 0, len(reported))
@@ -1131,6 +1156,7 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 			Subtype    string             `json:"subtype"`
 			State      string             `json:"state"`
 			MCPServers []claudeToolServer `json:"mcp_servers"`
+			Tools      []string           `json:"tools"`
 			Suggestion string             `json:"suggestion"`
 		} `json:"message"`
 		Meta map[string]any `json:"_meta"`
@@ -1162,6 +1188,7 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 		return nil
 	}
 	if payload.Message.Subtype == "init" {
+		c.recordClaudeInit(payload.Message.Tools, payload.Message.MCPServers)
 		c.reportClaudeToolServers(payload.Message.MCPServers)
 		if len(payload.Message.MCPServers) > 0 {
 			c.askServerOrigins(sessionID)

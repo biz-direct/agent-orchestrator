@@ -9,6 +9,7 @@ const DENIED_KEYS = {
 	agent_caller: "masterchief.denied.agent_caller",
 	unsupported_consultation: "masterchief.denied.unsupported_consultation",
 	no_certified_model: "masterchief.denied.no_certified_model",
+	no_consent: "masterchief.denied.no_consent",
 } as const;
 
 export const AVAILABILITY_KEYS = {

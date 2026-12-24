@@ -42,7 +42,7 @@ func (s *Store) AppendMasterChiefMessage(ctx context.Context, msg domain.MasterC
 	if err := q.InsertMasterChiefMessage(ctx, gen.InsertMasterChiefMessageParams{
 		ID: msg.ID, ThreadID: msg.ThreadID, Sequence: msg.Sequence, AuthorKind: string(msg.AuthorKind), AuthorID: msg.AuthorID,
 		AuthorLabel: msg.AuthorLabel, ClientKey: msg.ClientKey, ReplyToID: nullString(msg.ReplyToID), Channel: msg.Channel,
-		Text: msg.Text, CreatedAt: msg.CreatedAt,
+		Text: msg.Text, ClaimsJson: nullString(msg.ClaimsJSON), CreatedAt: msg.CreatedAt,
 	}); err != nil {
 		return domain.MasterChiefMessage{}, false, errors.Errorf("insert masterchief message: %w", err)
 	}
@@ -103,7 +103,7 @@ func masterChiefMessageFromGen(r gen.MasterchiefMessage) domain.MasterChiefMessa
 	return domain.MasterChiefMessage{
 		ID: r.ID, ThreadID: r.ThreadID, Sequence: r.Sequence, AuthorKind: domain.MasterChiefAuthorKind(r.AuthorKind),
 		AuthorID: r.AuthorID, AuthorLabel: r.AuthorLabel, ClientKey: r.ClientKey, ReplyToID: r.ReplyToID.String,
-		Channel: r.Channel, Text: r.Text, CreatedAt: r.CreatedAt,
+		Channel: r.Channel, Text: r.Text, ClaimsJSON: r.ClaimsJson.String, CreatedAt: r.CreatedAt,
 	}
 }
 

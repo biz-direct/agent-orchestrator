@@ -20,7 +20,7 @@ import (
 )
 
 // MasterChiefCapabilityVersion is the version of the /masterchief contract this daemon serves.
-const MasterChiefCapabilityVersion = 3
+const MasterChiefCapabilityVersion = 4
 
 // MasterChiefService is the controller-facing MasterChief contract.
 type MasterChiefService interface {
@@ -35,6 +35,15 @@ type MasterChiefService interface {
 	PostMessage(ctx context.Context, caller masterchief.Caller, threadID string, in masterchief.PostMessage) (masterchief.MessageReceipt, error)
 	Capacity(ctx context.Context, caller masterchief.Caller) (masterchief.CapacityView, error)
 	SetCapacity(ctx context.Context, caller masterchief.Caller, c domain.MasterChiefCapacity, expectedVersion int64) (masterchief.CapacityView, error)
+	Setup(ctx context.Context, caller masterchief.Caller) (masterchief.SetupView, error)
+	SetSetup(ctx context.Context, caller masterchief.Caller, update masterchief.SetupUpdate, expectedVersion int64) (masterchief.SetupView, error)
+	DecideGroup(ctx context.Context, caller masterchief.Caller, proposalKey string, accept bool) (masterchief.SetupView, error)
+	Chair(ctx context.Context, caller masterchief.Caller) (masterchief.ChairView, error)
+	SetChair(ctx context.Context, caller masterchief.Caller, update masterchief.ChairUpdate, expectedVersion int64) (masterchief.ChairView, error)
+	Certify(ctx context.Context, caller masterchief.Caller) (masterchief.ChairView, error)
+	Requests(ctx context.Context, caller masterchief.Caller, limit int) ([]domain.MasterChiefRequest, error)
+	Ask(ctx context.Context, caller masterchief.Caller, req masterchief.AskRequest) (domain.MasterChiefRequest, bool, error)
+	CancelRequest(ctx context.Context, caller masterchief.Caller, id string) (domain.MasterChiefRequest, error)
 }
 
 // MasterChiefController owns /masterchief: the optional command center of this daemon.
@@ -53,6 +62,15 @@ func (c *MasterChiefController) Register(r chi.Router) {
 	r.Post("/masterchief/threads/{threadId}/messages", c.postMessage)
 	r.Get("/masterchief/capacity", c.capacity)
 	r.Put("/masterchief/capacity", c.setCapacity)
+	r.Get("/masterchief/setup", c.setup)
+	r.Put("/masterchief/setup", c.setSetup)
+	r.Post("/masterchief/setup/groups", c.decideGroup)
+	r.Get("/masterchief/chair", c.chair)
+	r.Put("/masterchief/chair", c.setChair)
+	r.Post("/masterchief/chair/self-test", c.certify)
+	r.Get("/masterchief/requests", c.requests)
+	r.Post("/masterchief/requests", c.ask)
+	r.Post("/masterchief/requests/{requestId}/cancel", c.cancelRequest)
 }
 
 // masterChiefCaller classifies a request from transport facts alone. A caller
@@ -296,6 +314,19 @@ func masterChiefMessage(m domain.MasterChiefMessage) MasterChiefMessage {
 	if m.AuthorKind == domain.MasterChiefAuthorOperator {
 		out.ClientKey = m.ClientKey
 	}
+	if m.ClaimsJSON != "" {
+		var claims []masterchief.Claim
+		if json.Unmarshal([]byte(m.ClaimsJSON), &claims) == nil {
+			for _, claim := range claims {
+				dto := MasterChiefClaim{Text: claim.Text, Kind: claim.Kind, Evidence: make([]MasterChiefEvidence, 0, len(claim.Evidence))}
+				for _, e := range claim.Evidence {
+					dto.Evidence = append(dto.Evidence, MasterChiefEvidence{ID: e.ID, Kind: e.Kind, ProjectID: string(e.ProjectID), ProjectName: e.ProjectName,
+						SessionID: string(e.SessionID), SessionName: e.SessionName, ReportID: e.ReportID, State: e.State, At: e.At})
+				}
+				out.Claims = append(out.Claims, dto)
+			}
+		}
+	}
 	return out
 }
 
@@ -381,6 +412,15 @@ func writeMasterChiefError(w http.ResponseWriter, r *http.Request, err error) {
 			map[string]any{"reason": string(denied.Reason), "action": string(denied.Action)})
 		return
 	}
+	var held *masterchief.HeldError
+	if errors.As(err, &held) {
+		details := map[string]any{"reason": string(held.Reason)}
+		if held.ResumesAt != nil {
+			details["resumesAt"] = held.ResumesAt.UTC().Format(time.RFC3339)
+		}
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MASTERCHIEF_HELD", "MasterChief is holding new work", details)
+		return
+	}
 	envelope.WriteErrorWithCode(w, r, err, "MASTERCHIEF_FAILED", "MasterChief could not complete the request")
 }
 
@@ -409,4 +449,244 @@ func masterChiefProjectAvailability(p domain.ProjectAvailability) MasterChiefPro
 			LatestFinishedTurnAt: t.LatestFinishedTurnAt}
 	}
 	return out
+}
+
+func decodeMasterChiefBody(w http.ResponseWriter, r *http.Request, limit int64, into any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(into); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_MASTERCHIEF_REQUEST",
+			"The body has an unknown field or is not valid JSON", nil)
+		return false
+	}
+	return true
+}
+
+func (c *MasterChiefController) setup(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/masterchief/setup")
+		return
+	}
+	view, err := c.Svc.Setup(r.Context(), masterChiefCaller(r))
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefSetup(view))
+}
+
+func (c *MasterChiefController) setSetup(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPut, "/api/v1/masterchief/setup")
+		return
+	}
+	var req SetMasterChiefSetupRequest
+	if !decodeMasterChiefBody(w, r, 16<<10, &req) {
+		return
+	}
+	if req.ExpectedVersion == nil || *req.ExpectedVersion < 0 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_MASTERCHIEF_REQUEST", "expectedVersion is required", nil)
+		return
+	}
+	view, err := c.Svc.SetSetup(r.Context(), masterChiefCaller(r), masterchief.SetupUpdate{
+		Step: domain.MasterChiefSetupStep(req.Step), Goals: req.Goals, QuietStart: req.QuietStart, QuietEnd: req.QuietEnd,
+		Landing: domain.MasterChiefLanding(req.Landing), HistoryScope: req.HistoryScope, Skip: req.Skip, Complete: req.Complete,
+	}, *req.ExpectedVersion)
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefSetup(view))
+}
+
+func (c *MasterChiefController) decideGroup(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/masterchief/setup/groups")
+		return
+	}
+	var req DecideMasterChiefGroupRequest
+	if !decodeMasterChiefBody(w, r, 4096, &req) {
+		return
+	}
+	if req.ProposalKey == "" || (req.Decision != "accept" && req.Decision != "reject") {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_MASTERCHIEF_REQUEST", "The body needs proposalKey and decision accept or reject", nil)
+		return
+	}
+	view, err := c.Svc.DecideGroup(r.Context(), masterChiefCaller(r), req.ProposalKey, req.Decision == "accept")
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefSetup(view))
+}
+
+func masterChiefSetup(v masterchief.SetupView) MasterChiefSetupResponse {
+	out := MasterChiefSetupResponse{
+		Saved: v.Saved, Version: v.Setup.Version, Step: string(v.Setup.Step), Goals: v.Setup.Goals, QuietStart: v.Setup.QuietStart,
+		QuietEnd: v.Setup.QuietEnd, Landing: string(v.Setup.Landing), HistoryScope: v.Setup.HistoryScope,
+		SkippedAt: v.Setup.SkippedAt, CompletedAt: v.Setup.CompletedAt,
+		Projects: make([]MasterChiefSetupProject, 0, len(v.Projects)), Proposals: make([]MasterChiefGroupProposal, 0, len(v.Proposals)),
+		Groups: make([]MasterChiefGroup, 0, len(v.Groups)),
+		Coverage: MasterChiefCoverage{Scope: v.Coverage.Scope, Projects: v.Coverage.Projects, Covered: v.Coverage.Covered,
+			Complete: v.Coverage.Complete, Incomplete: make([]MasterChiefCoverageGap, 0, len(v.Coverage.Incomplete)),
+			Archived: "not_processed", CheckedAt: v.Coverage.CheckedAt},
+	}
+	current := map[string]time.Time{}
+	for _, p := range v.Projects {
+		out.Projects = append(out.Projects, MasterChiefSetupProject{ProjectID: string(p.ProjectID), Name: p.Name,
+			RegisteredAt: p.RegisteredAt, ActiveSessions: p.ActiveSessions, Group: p.Group})
+		current[string(p.ProjectID)] = p.RegisteredAt
+		if reason, gap := v.Coverage.Incomplete[p.ProjectID]; gap {
+			out.Coverage.Incomplete = append(out.Coverage.Incomplete, MasterChiefCoverageGap{ProjectID: string(p.ProjectID), Reason: reason})
+		}
+	}
+	for _, p := range v.Proposals {
+		ids := make([]string, 0, len(p.Projects))
+		for _, id := range p.Projects {
+			ids = append(ids, string(id))
+		}
+		out.Proposals = append(out.Proposals, MasterChiefGroupProposal{Key: p.Key, Name: p.Name, ProjectIDs: ids})
+	}
+	for _, g := range v.Groups {
+		ids := []string{}
+		for _, m := range g.Projects {
+			if at, ok := current[string(m.ProjectID)]; ok && at.Equal(m.RegisteredAt.UTC()) {
+				ids = append(ids, string(m.ProjectID))
+			}
+		}
+		out.Groups = append(out.Groups, MasterChiefGroup{ID: g.ID, Name: g.Name, State: g.State, DecidedAt: g.DecidedAt, ProjectIDs: ids})
+	}
+	return out
+}
+
+func (c *MasterChiefController) chair(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/masterchief/chair")
+		return
+	}
+	view, err := c.Svc.Chair(r.Context(), masterChiefCaller(r))
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefChair(view))
+}
+
+func (c *MasterChiefController) setChair(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPut, "/api/v1/masterchief/chair")
+		return
+	}
+	var req SetMasterChiefChairRequest
+	if !decodeMasterChiefBody(w, r, 4096, &req) {
+		return
+	}
+	if req.ExpectedVersion == nil || *req.ExpectedVersion < 0 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_MASTERCHIEF_REQUEST", "expectedVersion is required", nil)
+		return
+	}
+	view, err := c.Svc.SetChair(r.Context(), masterChiefCaller(r), masterchief.ChairUpdate{
+		Harness: domain.AgentHarness(req.Harness), Model: req.Model, Consent: req.Consent,
+	}, *req.ExpectedVersion)
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefChair(view))
+}
+
+func (c *MasterChiefController) certify(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/masterchief/chair/self-test")
+		return
+	}
+	view, err := c.Svc.Certify(r.Context(), masterChiefCaller(r))
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefChair(view))
+}
+
+func masterChiefChair(v masterchief.ChairView) MasterChiefChairResponse {
+	supported := make([]string, 0, len(v.Supported))
+	for _, h := range v.Supported {
+		supported = append(supported, string(h))
+	}
+	out := MasterChiefChairResponse{
+		Saved: v.Saved, Version: v.Chair.Version, Harness: string(v.Chair.Harness), Model: v.Chair.Model, Supported: supported,
+		Consented: v.Consented(), HarnessVersion: v.HarnessVersion, Certification: v.Certification, Detail: v.Detail, CheckedAt: v.CheckedAt,
+	}
+	if out.Consented {
+		out.ConsentAt = v.Chair.ConsentAt
+	}
+	return out
+}
+
+func (c *MasterChiefController) requests(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/masterchief/requests")
+		return
+	}
+	limit := 0
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_LIMIT", "limit must be a positive number", nil)
+			return
+		}
+		limit = n
+	}
+	list, err := c.Svc.Requests(r.Context(), masterChiefCaller(r), limit)
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	out := MasterChiefRequestsResponse{Requests: make([]MasterChiefRequest, 0, len(list))}
+	for _, req := range list {
+		out.Requests = append(out.Requests, masterChiefRequest(req))
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
+}
+
+func (c *MasterChiefController) ask(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/masterchief/requests")
+		return
+	}
+	var req AskMasterChiefRequest
+	if !decodeMasterChiefBody(w, r, 4096, &req) {
+		return
+	}
+	stored, created, err := c.Svc.Ask(r.Context(), masterChiefCaller(r), masterchief.AskRequest{ClientKey: req.ClientKey, MessageID: req.MessageID})
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	envelope.WriteJSON(w, status, MasterChiefRequestReceipt{Request: masterChiefRequest(stored), Created: created})
+}
+
+func (c *MasterChiefController) cancelRequest(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/masterchief/requests/{requestId}/cancel")
+		return
+	}
+	stored, err := c.Svc.CancelRequest(r.Context(), masterChiefCaller(r), chi.URLParam(r, "requestId"))
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefRequest(stored))
+}
+
+func masterChiefRequest(r domain.MasterChiefRequest) MasterChiefRequest {
+	return MasterChiefRequest{
+		ID: r.ID, ClientKey: r.ClientKey, QuestionMessageID: r.QuestionMessageID, State: string(r.State), Reason: r.Reason,
+		AnswerMessageID: r.AnswerMessageID, Harness: string(r.Harness), Model: r.Model, HarnessVersion: r.HarnessVersion,
+		EvidenceCount: r.EvidenceCount, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, FinishedAt: r.FinishedAt,
+	}
 }

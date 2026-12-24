@@ -52,6 +52,8 @@ var (
 	ErrSessionOpenElsewhere = errors.New("this is open elsewhere; close it there to continue here")
 	// ErrChatUsageLimited means a usage limit refused resuming the conversation.
 	ErrChatUsageLimited = errors.New("the agent's account is at its usage limit")
+	// ErrChatConfinementUnconfirmed means the provider did not confirm a tool-free turn.
+	ErrChatConfinementUnconfirmed = errors.New("the provider did not confirm a tool-free turn")
 	// ErrChatRecoveryInconclusive means a detached provider host may still own
 	// live work, but this daemon could not safely attach to it. Startup recovery
 	// must preserve the durable session and worktree rather than treating the
@@ -740,6 +742,38 @@ type ChatConfigOptionController interface {
 	SetConfigOption(ctx context.Context, id string, value ChatConfigOptionValue) ([]ChatConfigOption, error)
 }
 
+// ChatConfinementReport is what a provider said it loaded for a conversation,
+// joined over every report it sent.
+type ChatConfinementReport struct {
+	Observed   bool
+	Tools      []string
+	MCPServers []string
+}
+
+// ToolFree reports that the provider confirmed it loaded no tool and no tool server.
+func (r ChatConfinementReport) ToolFree() bool {
+	return r.Observed && len(r.Tools) == 0 && len(r.MCPServers) == 0
+}
+
+// ConfinedTurnRequest is one text-only turn that belongs to no session.
+// ScratchHome, when set, runs it with a scratch home and no provider account
+// variable but ScratchEnv, as a self-test against a local stub does.
+type ConfinedTurnRequest struct {
+	Harness      domain.AgentHarness
+	Model        string
+	SystemPrompt string
+	Prompt       string
+	ScratchHome  string
+	ScratchEnv   map[string]string
+}
+
+// ChatConfinedTurn is the answer of a confined turn and what the provider reported.
+type ChatConfinedTurn struct {
+	Text   string
+	Usage  *ChatUsage
+	Report ChatConfinementReport
+}
+
 // ChatUsage is token accounting for a conversation.
 //
 // ContextWindow and ContextUsed are what make a "how full is this conversation"
@@ -1006,6 +1040,11 @@ type (
 	// and honor IsolatedEnv. Background tasks run only on such drivers.
 	ChatTextOnlyConfiner interface {
 		ConfinesTextOnlyTurns() bool
+	}
+	// ChatConfinementReporter is a conversation that reports the tools and tool
+	// servers its provider said it loaded.
+	ChatConfinementReporter interface {
+		ConfinementReport() ChatConfinementReport
 	}
 	// ChatForkDeleter removes only a provider fork ID positively registered to
 	// an AO side conversation. The caller must never pass a main thread ID.

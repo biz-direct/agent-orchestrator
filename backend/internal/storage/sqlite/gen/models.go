@@ -601,6 +601,25 @@ type MasterchiefCapacity struct {
 	UpdatedAt         time.Time
 }
 
+type MasterchiefCertification struct {
+	Harness        string
+	HarnessVersion string
+	AoVersion      string
+	Passed         int64
+	Detail         string
+	CheckedAt      time.Time
+}
+
+type MasterchiefChair struct {
+	ID              int64
+	Harness         string
+	Model           string
+	ConsentProvider sql.NullString
+	ConsentAt       sql.NullTime
+	Version         int64
+	UpdatedAt       time.Time
+}
+
 type MasterchiefDecision struct {
 	ID                  string
 	RequestID           string
@@ -612,6 +631,20 @@ type MasterchiefDecision struct {
 	EgressProvider      string
 	EgressEvidenceCount int64
 	CreatedAt           time.Time
+}
+
+type MasterchiefGroup struct {
+	ID          string
+	ProposalKey string
+	Name        string
+	State       string
+	DecidedAt   time.Time
+}
+
+type MasterchiefGroupProject struct {
+	GroupID      string
+	ProjectID    string
+	RegisteredAt time.Time
 }
 
 type MasterchiefIdentity struct {
@@ -656,6 +689,24 @@ type MasterchiefMessage struct {
 	Channel     string
 	Text        string
 	CreatedAt   time.Time
+	ClaimsJson  sql.NullString
+}
+
+type MasterchiefRequest struct {
+	ID                string
+	ClientKey         string
+	QuestionMessageID string
+	State             string
+	Reason            string
+	ReservationID     sql.NullString
+	AnswerMessageID   sql.NullString
+	Harness           string
+	Model             string
+	HarnessVersion    string
+	EvidenceCount     int64
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	FinishedAt        sql.NullTime
 }
 
 type MasterchiefReservation struct {
@@ -673,6 +724,20 @@ type MasterchiefReservation struct {
 	CreatedAt    time.Time
 	StartedAt    sql.NullTime
 	FinishedAt   sql.NullTime
+	UpdatedAt    time.Time
+}
+
+type MasterchiefSetup struct {
+	ID           int64
+	Step         string
+	Goals        string
+	QuietStart   sql.NullString
+	QuietEnd     sql.NullString
+	Landing      string
+	HistoryScope string
+	SkippedAt    sql.NullTime
+	CompletedAt  sql.NullTime
+	Version      int64
 	UpdatedAt    time.Time
 }
 

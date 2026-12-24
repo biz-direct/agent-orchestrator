@@ -8,6 +8,7 @@ package sessionenv
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
@@ -292,4 +293,43 @@ func systemPATH(env map[string]string, windows bool) string {
 	}
 	system32 := root + `\System32`
 	return strings.Join([]string{system32, root, system32 + `\Wbem`, system32 + `\WindowsPowerShell\v1.0`}, ";")
+}
+
+// ConfineScratch is Confine for a self-test against a local stub: the user's
+// home, account, proxy and config variables are dropped, home directories point
+// under home, and overlay is the only provider configuration.
+func ConfineScratch(home string, overlay map[string]string) map[string]string {
+	return confineScratch(os.Environ(), home, overlay, runtime.GOOS == "windows")
+}
+
+var scratchNames = []string{
+	"USER", "LOGNAME", "USERNAME", "LANG", "LANGUAGE", "TZ", "TMPDIR", "TMP", "TEMP",
+	"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "PROGRAMDATA", "PROGRAMFILES",
+}
+
+func confineScratch(environ []string, home string, overlay map[string]string, caseInsensitive bool) map[string]string {
+	out := map[string]string{}
+	for _, entry := range environ {
+		key, value, ok := strings.Cut(entry, "=")
+		name := key
+		if caseInsensitive {
+			name = strings.ToUpper(key)
+		}
+		if ok && (slices.Contains(scratchNames, name) || strings.HasPrefix(name, "LC_")) {
+			out[key] = value
+		}
+	}
+	for key, value := range map[string]string{
+		"HOME": home, "USERPROFILE": home, "APPDATA": filepath.Join(home, "AppData", "Roaming"), "LOCALAPPDATA": filepath.Join(home, "AppData", "Local"),
+		"XDG_CONFIG_HOME": filepath.Join(home, ".config"), "XDG_DATA_HOME": filepath.Join(home, ".local", "share"),
+		"XDG_CACHE_HOME": filepath.Join(home, ".cache"), "XDG_STATE_HOME": filepath.Join(home, ".local", "state"),
+		"CLAUDE_CONFIG_DIR": filepath.Join(home, ".claude"), "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
+	} {
+		out[key] = value
+	}
+	for key, value := range overlay {
+		out[key] = value
+	}
+	out["PATH"] = systemPATH(out, caseInsensitive)
+	return out
 }
