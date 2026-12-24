@@ -88,7 +88,7 @@ os_release="$sysroot/etc/os-release"
 os_id="$(sed -n 's/^ID=//p' "$os_release" 2>/dev/null | tr -d '"' || true)"
 os_ver="$(sed -n 's/^VERSION_ID=//p' "$os_release" 2>/dev/null | tr -d '"' || true)"
 if [[ "$os" != Linux || "$os_id" != ubuntu || ( "$os_ver" != 22.04 && "$os_ver" != 24.04 ) ]]; then
-	die "this script supports Ubuntu 22.04 and 24.04 only (this is ${os_id:-$os} ${os_ver}); on other Linux x64 servers use install-worker-host.sh and install the tools yourself"
+	die "this script supports Ubuntu 22.04 and 24.04 only (this is ${os_id:-$os} ${os_ver}); on an Apple Silicon Mac or another Linux x64 server use install-worker-host.sh and install the tools yourself (docs/self-hosted-remote.md)"
 fi
 [[ "$arch" == x86_64 || "$arch" == amd64 ]] || die "this script supports x86_64 only (this server is $arch)"
 
