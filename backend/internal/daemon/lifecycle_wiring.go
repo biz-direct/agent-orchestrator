@@ -993,6 +993,10 @@ func (c chatLauncher) RunBackgroundTask(ctx context.Context, harness domain.Agen
 	return c.svc.RunBackgroundTask(ctx, harness, cfg, prompt, content...)
 }
 
+func (c chatLauncher) RunConfinedTurn(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (ports.ChatConfinedTurn, error) {
+	return c.svc.RunConfinedTurn(ctx, harness, cfg, prompt)
+}
+
 func (c chatLauncher) StartChatTurn(ctx context.Context, id domain.SessionID, text string) (string, error) {
 	return c.svc.StartChatTurn(ctx, id, text)
 }

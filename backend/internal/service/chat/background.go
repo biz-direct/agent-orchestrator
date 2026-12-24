@@ -18,15 +18,68 @@ func (s *Service) RunBackgroundTask(ctx context.Context, harness domain.AgentHar
 	if !hasPrompt && len(content) == 0 {
 		return "", errors.New("background task prompt is empty")
 	}
+	conversation, err := s.startBackgroundConversation(ctx, harness, &cfg)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if cleanupErr := cleanupUnpublishedConversation(conversation, true); err == nil && cleanupErr != nil {
+			err = errors.Errorf("stop background %s task: %w", harness, cleanupErr)
+		}
+	}()
+
+	filtered := filterBackgroundTaskContent(content, conversation.Capabilities())
+	if !hasPrompt && len(filtered) == 0 {
+		return "", errors.New("background task prompt is empty")
+	}
+	return runBackgroundTurn(ctx, harness, conversation, backgroundTurnText(cfg.SystemPrompt, prompt, hasPrompt), filtered, nil)
+}
+
+// RunConfinedTurn runs one text-only turn as RunBackgroundTask does, and keeps
+// its answer only when the provider confirmed it loaded no tool and no tool
+// server. A provider that cannot report what it loaded is refused.
+func (s *Service) RunConfinedTurn(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (_ ports.ChatConfinedTurn, err error) {
+	if strings.TrimSpace(prompt) == "" {
+		return ports.ChatConfinedTurn{}, errors.New("confined turn prompt is empty")
+	}
+	conversation, err := s.startBackgroundConversation(ctx, harness, &cfg)
+	if err != nil {
+		return ports.ChatConfinedTurn{}, err
+	}
+	defer func() {
+		if cleanupErr := cleanupUnpublishedConversation(conversation, true); err == nil && cleanupErr != nil {
+			err = errors.Errorf("stop confined %s turn: %w", harness, cleanupErr)
+		}
+	}()
+	reporter, ok := conversation.(ports.ChatConfinementReporter)
+	if !ok {
+		return ports.ChatConfinedTurn{}, errors.Errorf("confined turn for %s: %w", harness, ports.ErrChatUnsupported)
+	}
+	var usage *ports.ChatUsage
+	text, turnErr := runBackgroundTurn(ctx, harness, conversation, backgroundTurnText(cfg.SystemPrompt, prompt, true), nil, func(u ports.ChatUsage) {
+		usage = &u
+	})
+	result := ports.ChatConfinedTurn{Usage: usage, Report: reporter.ConfinementReport()}
+	if !result.Report.ToolFree() {
+		return result, errors.Errorf("confined %s turn: %w", harness, ports.ErrChatConfinementUnconfirmed)
+	}
+	if turnErr != nil {
+		return result, turnErr
+	}
+	result.Text = text
+	return result, nil
+}
+
+func (s *Service) startBackgroundConversation(ctx context.Context, harness domain.AgentHarness, cfg *ports.ChatStartConfig) (ports.ChatConversation, error) {
 	if s.newID == nil {
-		return "", errors.New("background task id factory is unavailable")
+		return nil, errors.New("background task id factory is unavailable")
 	}
 	driver, err := s.drivers.Driver(harness)
 	if err != nil {
-		return "", errors.Errorf("background task driver for %s: %w", harness, err)
+		return nil, errors.Errorf("background task driver for %s: %w", harness, err)
 	}
 	if confiner, ok := driver.(ports.ChatTextOnlyConfiner); !ok || !confiner.ConfinesTextOnlyTurns() {
-		return "", errors.Errorf("background task for %s: %w", harness, ports.ErrChatUnsupported)
+		return nil, errors.Errorf("background task for %s: %w", harness, ports.ErrChatUnsupported)
 	}
 
 	cfg.SessionID = domain.SessionID("background-" + s.newID())
@@ -40,32 +93,25 @@ func (s *Service) RunBackgroundTask(ctx context.Context, harness domain.AgentHar
 	cfg.IsolatedEnv = true
 	cfg.MCPServers = nil
 	cfg.PromptSuggestions = false
-	conversation, err := driver.Start(ctx, cfg)
+	conversation, err := driver.Start(ctx, *cfg)
 	if err != nil {
-		return "", errors.Errorf("start background %s task: %w", harness, err)
+		return nil, errors.Errorf("start background %s task: %w", harness, err)
 	}
-	defer func() {
-		if cleanupErr := cleanupUnpublishedConversation(conversation, true); err == nil && cleanupErr != nil {
-			err = errors.Errorf("stop background %s task: %w", harness, cleanupErr)
-		}
-	}()
+	return conversation, nil
+}
 
-	filtered := filterBackgroundTaskContent(content, conversation.Capabilities())
-	if !hasPrompt && len(filtered) == 0 {
-		return "", errors.New("background task prompt is empty")
+// Send the generation request as the turn itself. The input can describe
+// arbitrary work, and some providers act on it when it is sent unqualified.
+func backgroundTurnText(systemPrompt, prompt string, hasPrompt bool) string {
+	instructions := strings.TrimSpace(systemPrompt)
+	if instructions == "" {
+		return prompt
 	}
-
-	// Send the generation request as the turn itself. The input can describe
-	// arbitrary work, and some providers act on it when it is sent unqualified.
-	if instructions := strings.TrimSpace(cfg.SystemPrompt); instructions != "" {
-		if hasPrompt {
-			input, _ := json.Marshal(prompt)
-			prompt = instructions + "\n\nInput data (JSON string):\n" + string(input)
-		} else {
-			prompt = instructions
-		}
+	if !hasPrompt {
+		return instructions
 	}
-	return runBackgroundTurn(ctx, harness, conversation, prompt, filtered)
+	input, _ := json.Marshal(prompt)
+	return instructions + "\n\nInput data (JSON string):\n" + string(input)
 }
 
 func filterBackgroundTaskContent(content []ports.ChatContent, caps ports.ChatCapabilities) []ports.ChatContent {
@@ -92,7 +138,7 @@ func filterBackgroundTaskContent(content []ports.ChatContent, caps ports.ChatCap
 	return filtered
 }
 
-func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, conversation ports.ChatConversation, prompt string, content []ports.ChatContent) (string, error) {
+func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, conversation ports.ChatConversation, prompt string, content []ports.ChatContent, onUsage func(ports.ChatUsage)) (string, error) {
 	settings, err := backgroundTaskSettings(ctx, conversation)
 	if err != nil {
 		return "", errors.Errorf("configure background %s task: %w", harness, err)
@@ -138,6 +184,10 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 				}
 				if text := strings.TrimSpace(event.Text); text != "" {
 					texts[event.ProviderItemID] = text
+				}
+			case ports.ChatEventUsage:
+				if onUsage != nil && event.Usage != nil {
+					onUsage(*event.Usage)
 				}
 			case ports.ChatEventApprovalRequested, ports.ChatEventInputRequested:
 				return "", errors.New("background task requested user interaction")

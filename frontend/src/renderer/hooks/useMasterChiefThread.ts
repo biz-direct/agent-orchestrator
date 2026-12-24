@@ -156,5 +156,5 @@ export function useMasterChiefThread(threadId: string, canWrite: boolean) {
 
 	const discard = useCallback((clientKey: string) => remove(threadId, [clientKey]), [remove, threadId]);
 
-	return { messages, outbox, hasOlder, loaded, error, loadingOlder, loadOlder, reload, send, retry: deliver, discard };
+	return { messages, outbox, hasOlder, loaded, error, loadingOlder, loadOlder, reload, catchUp, send, retry: deliver, discard };
 }

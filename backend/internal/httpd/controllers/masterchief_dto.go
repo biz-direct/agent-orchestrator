@@ -204,6 +204,28 @@ type MasterChiefMessage struct {
 	Channel     string    `json:"channel"`
 	Text        string    `json:"text"`
 	CreatedAt   time.Time `json:"createdAt"`
+	// Claims is a chief answer's sentences, each with the evidence it cites.
+	Claims []MasterChiefClaim `json:"claims,omitempty"`
+}
+
+// MasterChiefClaim is one validated sentence of a chief answer.
+type MasterChiefClaim struct {
+	Text     string                `json:"text"`
+	Kind     string                `json:"kind" enum:"cited,inference,unknown"`
+	Evidence []MasterChiefEvidence `json:"evidence"`
+}
+
+// MasterChiefEvidence is one local fact a claim cites, with its time.
+type MasterChiefEvidence struct {
+	ID          string    `json:"id"`
+	Kind        string    `json:"kind" enum:"report,project"`
+	ProjectID   string    `json:"projectId"`
+	ProjectName string    `json:"projectName"`
+	SessionID   string    `json:"sessionId,omitempty"`
+	SessionName string    `json:"sessionName,omitempty"`
+	ReportID    string    `json:"reportId,omitempty"`
+	State       string    `json:"state"`
+	At          time.Time `json:"at"`
 }
 
 // MasterChiefMessagesResponse is a contiguous page of a thread, oldest first.
@@ -286,4 +308,153 @@ type SetMasterChiefCapacityRequest struct {
 	WindowUnits       int    `json:"windowUnits"`
 	WindowMinutes     int    `json:"windowMinutes"`
 	SpendCeilingCents *int64 `json:"spendCeilingCents,omitempty"`
+}
+
+// MasterChiefSetupProject is one registered project setup discovered.
+type MasterChiefSetupProject struct {
+	ProjectID      string    `json:"projectId"`
+	Name           string    `json:"name"`
+	RegisteredAt   time.Time `json:"registeredAt"`
+	ActiveSessions int       `json:"activeSessions"`
+	Group          string    `json:"group,omitempty"`
+}
+
+// MasterChiefGroupProposal is a suggested grouping awaiting the operator.
+type MasterChiefGroupProposal struct {
+	Key        string   `json:"key"`
+	Name       string   `json:"name"`
+	ProjectIDs []string `json:"projectIds"`
+}
+
+// MasterChiefGroup is a decided grouping. Projects lists accepted members that
+// still have the registration they were accepted with.
+type MasterChiefGroup struct {
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	State      string    `json:"state" enum:"accepted,rejected"`
+	DecidedAt  time.Time `json:"decidedAt"`
+	ProjectIDs []string  `json:"projectIds"`
+}
+
+// MasterChiefCoverageGap is one project the active read did not reach.
+type MasterChiefCoverageGap struct {
+	ProjectID string `json:"projectId"`
+	Reason    string `json:"reason" enum:"sessions_unreadable,reports_unreadable"`
+}
+
+// MasterChiefCoverage says what reading the active organization reached.
+// Archived and old transcripts are never read in this release.
+type MasterChiefCoverage struct {
+	Scope      string                   `json:"scope" enum:"active"`
+	Projects   int                      `json:"projects"`
+	Covered    int                      `json:"covered"`
+	Complete   bool                     `json:"complete"`
+	Incomplete []MasterChiefCoverageGap `json:"incomplete"`
+	Archived   string                   `json:"archived" enum:"not_processed"`
+	CheckedAt  time.Time                `json:"checkedAt"`
+}
+
+// MasterChiefSetupResponse is the saved setup with a fresh discovery.
+type MasterChiefSetupResponse struct {
+	Saved        bool                       `json:"saved"`
+	Version      int64                      `json:"version"`
+	Step         string                     `json:"step" enum:"discovery,goals,quiet_hours,landing,history,groups,done"`
+	Goals        string                     `json:"goals"`
+	QuietStart   string                     `json:"quietStart,omitempty"`
+	QuietEnd     string                     `json:"quietEnd,omitempty"`
+	Landing      string                     `json:"landing" enum:"unchanged,masterchief"`
+	HistoryScope string                     `json:"historyScope" enum:"active"`
+	SkippedAt    *time.Time                 `json:"skippedAt,omitempty"`
+	CompletedAt  *time.Time                 `json:"completedAt,omitempty"`
+	Projects     []MasterChiefSetupProject  `json:"projects"`
+	Proposals    []MasterChiefGroupProposal `json:"proposals"`
+	Groups       []MasterChiefGroup         `json:"groups"`
+	Coverage     MasterChiefCoverage        `json:"coverage"`
+}
+
+// SetMasterChiefSetupRequest replaces the setup choices.
+type SetMasterChiefSetupRequest struct {
+	ExpectedVersion *int64 `json:"expectedVersion"`
+	Step            string `json:"step,omitempty"`
+	Goals           string `json:"goals"`
+	QuietStart      string `json:"quietStart,omitempty"`
+	QuietEnd        string `json:"quietEnd,omitempty"`
+	Landing         string `json:"landing,omitempty"`
+	HistoryScope    string `json:"historyScope,omitempty"`
+	Skip            bool   `json:"skip,omitempty"`
+	Complete        bool   `json:"complete,omitempty"`
+}
+
+// DecideMasterChiefGroupRequest accepts or rejects one current proposal.
+type DecideMasterChiefGroupRequest struct {
+	ProposalKey string `json:"proposalKey"`
+	Decision    string `json:"decision" enum:"accept,reject"`
+}
+
+// MasterChiefChairResponse is the harness MasterChief answers with and whether
+// its installed version passed the self-test on this build.
+type MasterChiefChairResponse struct {
+	Saved          bool       `json:"saved"`
+	Version        int64      `json:"version"`
+	Harness        string     `json:"harness"`
+	Model          string     `json:"model"`
+	Supported      []string   `json:"supported"`
+	Consented      bool       `json:"consented"`
+	ConsentAt      *time.Time `json:"consentAt,omitempty"`
+	HarnessVersion string     `json:"harnessVersion,omitempty"`
+	Certification  string     `json:"certification" enum:"passed,failed,not_run,unavailable"`
+	Detail         string     `json:"detail,omitempty"`
+	CheckedAt      *time.Time `json:"checkedAt,omitempty"`
+}
+
+// SetMasterChiefChairRequest saves the chair and the operator's consent.
+type SetMasterChiefChairRequest struct {
+	ExpectedVersion *int64 `json:"expectedVersion"`
+	Harness         string `json:"harness,omitempty"`
+	Model           string `json:"model,omitempty"`
+	Consent         bool   `json:"consent"`
+}
+
+// MasterChiefRequest is one question MasterChief was asked to answer.
+type MasterChiefRequest struct {
+	ID                string     `json:"id"`
+	ClientKey         string     `json:"clientKey"`
+	QuestionMessageID string     `json:"questionMessageId"`
+	State             string     `json:"state" enum:"queued,running,answered,failed,cancelled,interrupted,refused"`
+	Reason            string     `json:"reason,omitempty"`
+	AnswerMessageID   string     `json:"answerMessageId,omitempty"`
+	Harness           string     `json:"harness"`
+	Model             string     `json:"model"`
+	HarnessVersion    string     `json:"harnessVersion,omitempty"`
+	EvidenceCount     int        `json:"evidenceCount"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	UpdatedAt         time.Time  `json:"updatedAt"`
+	FinishedAt        *time.Time `json:"finishedAt,omitempty"`
+}
+
+// MasterChiefRequestsResponse lists the newest requests first.
+type MasterChiefRequestsResponse struct {
+	Requests []MasterChiefRequest `json:"requests"`
+}
+
+// MasterChiefRequestsParams pages the request list.
+type MasterChiefRequestsParams struct {
+	Limit int `query:"limit" description:"Page size, 1 to 100; default 20."`
+}
+
+// AskMasterChiefRequest asks MasterChief to answer one operator message.
+type AskMasterChiefRequest struct {
+	ClientKey string `json:"clientKey"`
+	MessageID string `json:"messageId"`
+}
+
+// MasterChiefRequestReceipt is the stored request; Created is false on a replay.
+type MasterChiefRequestReceipt struct {
+	Request MasterChiefRequest `json:"request"`
+	Created bool               `json:"created"`
+}
+
+// MasterChiefRequestPath names one request.
+type MasterChiefRequestPath struct {
+	RequestID string `path:"requestId"`
 }

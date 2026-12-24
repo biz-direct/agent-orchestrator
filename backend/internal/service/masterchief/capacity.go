@@ -136,8 +136,12 @@ func (s *Service) RecoverWork(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if released+uncertain > 0 {
-		s.d.Logger.Info("masterchief: recovered work after restart", "released", released, "uncertain", uncertain)
+	interrupted, err := s.d.Store.InterruptMasterChiefRequests(ctx, ReasonRestarted, s.d.Clock())
+	if err != nil {
+		return err
+	}
+	if released+uncertain+interrupted > 0 {
+		s.d.Logger.Info("masterchief: recovered work after restart", "released", released, "uncertain", uncertain, "interrupted", interrupted)
 	}
 	return nil
 }

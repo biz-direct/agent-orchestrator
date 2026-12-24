@@ -165,6 +165,7 @@ type conversation struct {
 	sessionID         string
 	reportedSessionID string
 	reportedServers   map[string]ports.ChatMCPServer
+	confinement       ports.ChatConfinementReport
 	// askedServerOrigins stops askServerOrigins repeating a call that worked.
 	askedServerOrigins bool
 	capabilities       ports.ChatCapabilities

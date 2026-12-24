@@ -10,8 +10,8 @@ SELECT CAST(COALESCE(MAX(sequence), 0) AS INTEGER) AS max_sequence
 FROM masterchief_messages WHERE thread_id = ?;
 
 -- name: InsertMasterChiefMessage :exec
-INSERT INTO masterchief_messages (id, thread_id, sequence, author_kind, author_id, author_label, client_key, reply_to_id, channel, text, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO masterchief_messages (id, thread_id, sequence, author_kind, author_id, author_label, client_key, reply_to_id, channel, text, claims_json, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: ListMasterChiefMessagesAfter :many
 SELECT * FROM masterchief_messages

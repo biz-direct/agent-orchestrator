@@ -1859,7 +1859,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// FORK: a host update that would stop live sessions is refused over them.
 	hostUpdater.SetLiveSessions(liveSessionIDs(sessionSvc))
 	hostParker, _ := wiredSessMgr.(controllers.HostCapacityParker)
-	masterChief := masterchiefsvc.New(masterchiefsvc.Deps{Store: store, Sessions: sessionSvc, LiveChat: chatSvc.HasLiveChatController, Logger: log})
+	chair, _ := wiredSessMgr.(masterchiefsvc.ChairRunner)
+	masterChief := masterchiefsvc.New(masterchiefsvc.Deps{
+		Store: store, Sessions: sessionSvc, LiveChat: chatSvc.HasLiveChatController, Logger: log,
+		Chair: chair, AOVersion: buildVersion, ScratchDir: filepath.Join(cfg.DataDir, "background-tasks"),
+	})
 	if err := masterChief.RecoverWork(ctx); err != nil {
 		log.Warn("masterchief: recover work after restart", "error", err)
 	}

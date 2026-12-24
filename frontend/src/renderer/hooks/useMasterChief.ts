@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -11,12 +12,19 @@ export type MasterChiefInboxItem = components["schemas"]["MasterChiefInboxItem"]
 export type MasterChiefInboxAction = components["schemas"]["UpdateMasterChiefInboxItemRequest"]["action"];
 export type MasterChiefCapacity = components["schemas"]["MasterChiefCapacityResponse"];
 export type MasterChiefCapacityChange = components["schemas"]["SetMasterChiefCapacityRequest"];
+export type MasterChiefSetup = components["schemas"]["MasterChiefSetupResponse"];
+export type MasterChiefSetupChange = components["schemas"]["SetMasterChiefSetupRequest"];
+export type MasterChiefChair = components["schemas"]["MasterChiefChairResponse"];
+export type MasterChiefRequest = components["schemas"]["MasterChiefRequest"];
 
 export const masterChiefQueryKey = ["masterchief"] as const;
 export const masterChiefAvailabilityQueryKey = ["masterchief", "availability"] as const;
 export const masterChiefBriefingQueryKey = ["masterchief", "briefing"] as const;
 export const masterChiefInboxQueryKey = ["masterchief", "inbox"] as const;
 export const masterChiefCapacityQueryKey = ["masterchief", "capacity"] as const;
+export const masterChiefSetupQueryKey = ["masterchief", "setup"] as const;
+export const masterChiefChairQueryKey = ["masterchief", "chair"] as const;
+export const masterChiefRequestsQueryKey = ["masterchief", "requests"] as const;
 
 const MISSING_ROUTE_CODES = new Set(["ROUTE_NOT_FOUND", "NOT_IMPLEMENTED"]);
 
@@ -51,6 +59,7 @@ export function useSetMasterChiefActive() {
 			void queryClient.invalidateQueries({ queryKey: masterChiefBriefingQueryKey });
 			void queryClient.invalidateQueries({ queryKey: masterChiefInboxQueryKey });
 			void queryClient.invalidateQueries({ queryKey: masterChiefCapacityQueryKey });
+			void queryClient.invalidateQueries({ queryKey: masterChiefRequestsQueryKey });
 		},
 		onError: () => void queryClient.invalidateQueries({ queryKey: masterChiefQueryKey }),
 	});
@@ -147,4 +156,144 @@ export function useSetMasterChiefCapacity() {
 		onSuccess: (data) => queryClient.setQueryData(masterChiefCapacityQueryKey, data),
 		onError: () => void queryClient.invalidateQueries({ queryKey: masterChiefCapacityQueryKey }),
 	});
+}
+
+export function useMasterChiefSetup(enabled: boolean) {
+	return useQuery({
+		queryKey: masterChiefSetupQueryKey,
+		queryFn: async (): Promise<MasterChiefSetup> => {
+			const { data, error } = await apiClient.GET("/api/v1/masterchief/setup");
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		enabled,
+	});
+}
+
+export function useSetMasterChiefSetup() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (body: MasterChiefSetupChange) => {
+			const { data, error } = await apiClient.PUT("/api/v1/masterchief/setup", { body });
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		onSuccess: (data) => queryClient.setQueryData(masterChiefSetupQueryKey, data),
+		onError: () => void queryClient.invalidateQueries({ queryKey: masterChiefSetupQueryKey }),
+	});
+}
+
+export function useDecideMasterChiefGroup() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async ({ proposalKey, decision }: { proposalKey: string; decision: "accept" | "reject" }) => {
+			const { data, error } = await apiClient.POST("/api/v1/masterchief/setup/groups", { body: { proposalKey, decision } });
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		onSuccess: (data) => queryClient.setQueryData(masterChiefSetupQueryKey, data),
+		onError: () => void queryClient.invalidateQueries({ queryKey: masterChiefSetupQueryKey }),
+	});
+}
+
+export function useMasterChiefChair(enabled: boolean) {
+	return useQuery({
+		queryKey: masterChiefChairQueryKey,
+		queryFn: async (): Promise<MasterChiefChair> => {
+			const { data, error } = await apiClient.GET("/api/v1/masterchief/chair");
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		enabled,
+	});
+}
+
+export function useSetMasterChiefChair() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (body: components["schemas"]["SetMasterChiefChairRequest"]) => {
+			const { data, error } = await apiClient.PUT("/api/v1/masterchief/chair", { body });
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		onSuccess: (data) => queryClient.setQueryData(masterChiefChairQueryKey, data),
+		onError: () => void queryClient.invalidateQueries({ queryKey: masterChiefChairQueryKey }),
+	});
+}
+
+export function useCertifyMasterChiefChair() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async () => {
+			const { data, error } = await apiClient.POST("/api/v1/masterchief/chair/self-test");
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		onSuccess: (data) => queryClient.setQueryData(masterChiefChairQueryKey, data),
+		onSettled: () => void queryClient.invalidateQueries({ queryKey: masterChiefChairQueryKey }),
+	});
+}
+
+/** Polls while a request is still open, so its end and its answer show up. */
+export function useMasterChiefRequests(enabled: boolean) {
+	return useQuery({
+		queryKey: masterChiefRequestsQueryKey,
+		queryFn: async (): Promise<MasterChiefRequest[]> => {
+			const { data, error } = await apiClient.GET("/api/v1/masterchief/requests", { params: { query: { limit: 50 } } });
+			if (error) throw apiErrorException(error);
+			return data.requests;
+		},
+		enabled,
+		refetchInterval: (query) => (query.state.data?.some((r) => r.state === "queued" || r.state === "running") ? 2_000 : false),
+	});
+}
+
+export function useAskMasterChief() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async ({ clientKey, messageId }: { clientKey: string; messageId: string }) => {
+			const { data, error } = await apiClient.POST("/api/v1/masterchief/requests", { body: { clientKey, messageId } });
+			if (error) throw apiErrorException(error);
+			return data.request;
+		},
+		onSettled: () => {
+			void queryClient.invalidateQueries({ queryKey: masterChiefRequestsQueryKey });
+			void queryClient.invalidateQueries({ queryKey: masterChiefChairQueryKey });
+			void queryClient.invalidateQueries({ queryKey: masterChiefCapacityQueryKey });
+		},
+	});
+}
+
+export function useCancelMasterChiefRequest() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (requestId: string) => {
+			const { data, error } = await apiClient.POST("/api/v1/masterchief/requests/{requestId}/cancel", { params: { path: { requestId } } });
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		onSettled: () => {
+			void queryClient.invalidateQueries({ queryKey: masterChiefRequestsQueryKey });
+			void queryClient.invalidateQueries({ queryKey: masterChiefCapacityQueryKey });
+		},
+	});
+}
+
+let landingChecked = false;
+
+/** Opens MasterChief once per app start when the operator chose it as the landing page. */
+export function useMasterChiefLanding(open: () => void) {
+	const status = useMasterChief();
+	const enrolled = (status.data?.capability.version ?? 0) >= 4 && (status.data?.state === "active" || status.data?.state === "paused");
+	const setup = useMasterChiefSetup(enrolled && !landingChecked);
+	useEffect(() => {
+		if (landingChecked || status.isPending) return;
+		if (!enrolled) {
+			landingChecked = true;
+			return;
+		}
+		if (setup.isPending) return;
+		landingChecked = true;
+		if (setup.data?.landing === "masterchief") open();
+	}, [enrolled, open, setup.data, setup.isPending, status.isPending]);
 }

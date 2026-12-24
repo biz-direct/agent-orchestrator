@@ -72,6 +72,13 @@ func TestMasterChiefIsOnlyForThisComputersUnscopedCallers(t *testing.T) {
 		{name: "unknown thread", method: http.MethodPost, path: "/api/v1/masterchief/threads/x/messages", body: `{"clientKey":"desktop:abcdefgh","text":"hi"}`, status: http.StatusNotFound, code: "MASTERCHIEF_THREAD_NOT_FOUND"},
 		{name: "agent caller writes", method: http.MethodPost, path: "/api/v1/masterchief/threads/x/messages", body: `{"clientKey":"desktop:abcdefgh","text":"hi"}`, headers: map[string]string{caller.Header: "api-1"}, status: http.StatusForbidden, code: "MASTERCHIEF_DENIED", reason: "agent_caller"},
 		{name: "agent token reads thread", method: http.MethodGet, path: "/api/v1/masterchief/threads/x/messages", headers: map[string]string{"Authorization": "Bearer " + token}, status: http.StatusForbidden, code: "GRANT_REFUSED", reason: "not_in_catalog"},
+		{name: "agent caller asks", method: http.MethodPost, path: "/api/v1/masterchief/requests", body: `{"clientKey":"desktop:abcdefgh","messageId":"m"}`, headers: map[string]string{caller.Header: "api-1"}, status: http.StatusForbidden, code: "MASTERCHIEF_DENIED", reason: "agent_caller"},
+		{name: "agent token asks", method: http.MethodPost, path: "/api/v1/masterchief/requests", body: `{"clientKey":"desktop:abcdefgh","messageId":"m"}`, headers: map[string]string{"Authorization": "Bearer " + token}, status: http.StatusForbidden, code: "GRANT_REFUSED", reason: "not_in_catalog"},
+		{name: "agent caller consents", method: http.MethodPut, path: "/api/v1/masterchief/chair", body: `{"expectedVersion":0,"consent":true}`, headers: map[string]string{caller.Header: "api-1"}, status: http.StatusForbidden, code: "MASTERCHIEF_DENIED", reason: "agent_caller"},
+		{name: "agent caller runs the self-test", method: http.MethodPost, path: "/api/v1/masterchief/chair/self-test", headers: map[string]string{caller.Header: "api-1"}, status: http.StatusForbidden, code: "MASTERCHIEF_DENIED", reason: "agent_caller"},
+		{name: "agent token reads setup", method: http.MethodGet, path: "/api/v1/masterchief/setup", headers: map[string]string{"Authorization": "Bearer " + token}, status: http.StatusForbidden, code: "GRANT_REFUSED", reason: "not_in_catalog"},
+		{name: "tool grant in chair body", method: http.MethodPut, path: "/api/v1/masterchief/chair", body: `{"expectedVersion":0,"consent":true,"tools":["Bash"]}`, status: http.StatusBadRequest, code: "INVALID_MASTERCHIEF_REQUEST"},
+		{name: "unknown request", method: http.MethodPost, path: "/api/v1/masterchief/requests/x/cancel", status: http.StatusNotFound, code: "MASTERCHIEF_REQUEST_NOT_FOUND"},
 		{name: "dispatch in message body", method: http.MethodPost, path: "/api/v1/masterchief/threads/x/messages", body: `{"clientKey":"desktop:abcdefgh","text":"hi","targets":["p-1"]}`, status: http.StatusBadRequest, code: "INVALID_MASTERCHIEF_REQUEST"},
 	} {
 		req := httptest.NewRequest(c.method, c.path, strings.NewReader(c.body))
@@ -95,7 +102,7 @@ func TestMasterChiefIsOnlyForThisComputersUnscopedCallers(t *testing.T) {
 		}
 	}
 
-	for _, path := range []string{"/api/v1/masterchief", "/api/v1/masterchief/availability", "/api/v1/masterchief/briefing", "/api/v1/masterchief/inbox", "/api/v1/masterchief/capacity", "/api/v1/masterchief/threads/x/messages"} {
+	for _, path := range []string{"/api/v1/masterchief", "/api/v1/masterchief/availability", "/api/v1/masterchief/briefing", "/api/v1/masterchief/inbox", "/api/v1/masterchief/capacity", "/api/v1/masterchief/threads/x/messages", "/api/v1/masterchief/setup", "/api/v1/masterchief/chair", "/api/v1/masterchief/requests"} {
 		w := httptest.NewRecorder()
 		lanControlBlock(router).ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		if w.Code != http.StatusNotFound {

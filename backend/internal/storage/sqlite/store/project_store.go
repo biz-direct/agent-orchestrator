@@ -340,7 +340,8 @@ func (s *Store) CountProjectsIncludingArchived(ctx context.Context) (int, error)
 }
 
 // ArchiveProject soft-deletes a project and reports whether a row was affected.
-// Its open PR watches end with it, so they never hold PR watch slots.
+// Its open PR watches end with it, so they never hold PR watch slots, and
+// MasterChief forgets its group memberships, so adding it again starts ungrouped.
 func (s *Store) ArchiveProject(ctx context.Context, id string, at time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -354,8 +355,10 @@ func (s *Store) ArchiveProject(ctx context.Context, id string, at time.Time) (bo
 			return err
 		}
 		archived = true
-		_, err = q.CancelOpenOrchestratorPRWatchesByProject(ctx, gen.CancelOpenOrchestratorPRWatchesByProjectParams{ClosedAt: nullTime(at.UTC()), ProjectID: id})
-		return err
+		if _, err := q.CancelOpenOrchestratorPRWatchesByProject(ctx, gen.CancelOpenOrchestratorPRWatchesByProjectParams{ClosedAt: nullTime(at.UTC()), ProjectID: id}); err != nil {
+			return err
+		}
+		return q.DeleteMasterChiefGroupProjectsByProject(ctx, id)
 	})
 	return archived, err
 }
