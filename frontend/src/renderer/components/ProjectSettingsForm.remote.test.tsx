@@ -31,6 +31,7 @@ vi.mock("../lib/host-clients", () => {
 			return () => mocks.listeners.delete(listener);
 		},
 		clientForHost,
+		isWorkerHost: () => false,
 		clientForSessionHost: (hostId?: string) => hostId ? clientForHost(hostId) : { GET: mocks.localGet, POST: mocks.localPost, PUT: mocks.localPut },
 	};
 });

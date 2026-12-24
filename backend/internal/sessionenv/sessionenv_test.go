@@ -1,6 +1,7 @@
 package sessionenv
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -82,5 +83,23 @@ func TestScrubForDaemonMarkerSetToFalse(t *testing.T) {
 	}
 	if !MarkerSet("1") || !MarkerSet("yes") || MarkerSet("False") {
 		t.Fatal("MarkerSet disagrees with caller detection")
+	}
+}
+
+func TestConfineKeepsOnlyProviderEnvironment(t *testing.T) {
+	got := confine([]string{
+		"HOME=/home/u", "LANG=C.UTF-8", "https_proxy=http://proxy", "ANTHROPIC_API_KEY=user-key",
+		"PATH=/opt/ao/bin:/usr/bin", "AO_DATA_DIR=/data", "GITHUB_TOKEN=secret", "SSH_AUTH_SOCK=/agent",
+	}, map[string]string{
+		"AO_SESSION_ID": "s-1", "AO_PROJECT_ID": "p", "PATH": "/opt/ao/bin:/usr/bin", "CLAUDE_CONFIG_DIR": "/account",
+		"ANTHROPIC_API_KEY": "", "AO_CODEX_ENDPOINT_BASE_URL": "https://gateway", "CODEX_HOME": "/codex",
+	}, false)
+	want := map[string]string{
+		"HOME": "/home/u", "LANG": "C.UTF-8", "https_proxy": "http://proxy", "ANTHROPIC_API_KEY": "",
+		"CLAUDE_CONFIG_DIR": "/account", "AO_CODEX_ENDPOINT_BASE_URL": "https://gateway", "CODEX_HOME": "/codex",
+		"PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("confine = %#v, want %#v", got, want)
 	}
 }

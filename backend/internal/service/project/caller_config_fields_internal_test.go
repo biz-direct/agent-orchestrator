@@ -31,6 +31,8 @@ var grantRefusedAddFields = []string{
 	"ContainerReap", "AutoPark", "WorkersRequestReview",
 	"DefaultPipeline", "TrustPipelineCommands", "DefaultCrew",
 	"BrowserTemporary", "Attribution",
+	"ReviewerRules", "ReviewerRulesFile", "Identity", "DoneReports", "SilentWorkers",
+	"Paused", "Routines", "Digest", "Retention",
 }
 
 var grantRefusedRoleAgentFields = []string{"TerminateOnPRMerge", "Launch"}

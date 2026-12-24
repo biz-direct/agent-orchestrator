@@ -1,12 +1,11 @@
 package notify
 
 import (
+	"cmp"
 	"fmt"
-	"net/url"
 	"strings"
 	"unicode"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -23,9 +22,9 @@ func enrich(intent Intent) (domain.NotificationRecord, error) {
 	if !intent.Type.Valid() {
 		return domain.NotificationRecord{}, domain.ErrInvalidNotificationType
 	}
-	if intent.Type == domain.NotificationBrowserApproval || intent.Type == domain.NotificationAccountUsageExhausted ||
-		intent.Type == domain.NotificationUsageLimitStopped || intent.Type == domain.NotificationQueuedStartStarted ||
-		intent.Type == domain.NotificationQueuedStartFailed {
+	if intent.Type == domain.NotificationAccountUsageExhausted || intent.Type == domain.NotificationUsageLimitStopped ||
+		intent.Type == domain.NotificationQueuedStartStarted || intent.Type == domain.NotificationQueuedStartFailed ||
+		intent.Type == domain.NotificationOrchestratorMessage || intent.Type == domain.NotificationTurnFinished {
 		if rec.SourceKey == "" {
 			return domain.NotificationRecord{}, domain.ErrInvalidNotificationRecord
 		}
@@ -60,8 +59,6 @@ func titleForIntent(intent Intent) string {
 		return fmt.Sprintf("Review complete for %s", prLabel(intent))
 	case domain.NotificationReviewChangesRequested:
 		return fmt.Sprintf("Review found changes for %s", prLabel(intent))
-	case domain.NotificationBrowserApproval:
-		return "Approval needed"
 	case domain.NotificationAccountUsageExhausted:
 		return "Started on an account with no usage left"
 	case domain.NotificationUsageLimitStopped:
@@ -70,6 +67,10 @@ func titleForIntent(intent Intent) string {
 		return "Queued task started"
 	case domain.NotificationQueuedStartFailed:
 		return "Queued task not started"
+	case domain.NotificationOrchestratorMessage:
+		return oneLine(cmp.Or(strings.TrimSpace(intent.Title), sessionLabel(intent)))
+	case domain.NotificationTurnFinished:
+		return oneLine(cmp.Or(strings.TrimSpace(intent.Title), sessionLabel(intent)+" replied"))
 	default:
 		return "Notification"
 	}
@@ -78,7 +79,7 @@ func titleForIntent(intent Intent) string {
 func bodyForIntent(intent Intent) string {
 	switch intent.Type {
 	case domain.NotificationNeedsInput:
-		return "Your agent is waiting on you to continue."
+		return cmp.Or(strings.TrimSpace(intent.Body), domain.NeedsInputBody)
 	case domain.NotificationReadyToMerge:
 		if session := sessionLabel(intent); session != "session" {
 			return fmt.Sprintf("PR from session %s is ready to merge. CI passed with no blocking review feedback.", session)
@@ -102,14 +103,16 @@ func bodyForIntent(intent Intent) string {
 		return "Orchestrator finished reviewing this pull request and approved it."
 	case domain.NotificationReviewChangesRequested:
 		return "Orchestrator finished reviewing this pull request and found changes to address."
-	case domain.NotificationBrowserApproval:
-		return approvalBody(intent)
 	case domain.NotificationAccountUsageExhausted:
 		return accountUsageBody(intent)
 	case domain.NotificationUsageLimitStopped:
 		return usageLimitStoppedBody(intent)
 	case domain.NotificationQueuedStartStarted, domain.NotificationQueuedStartFailed:
 		return queuedStartBody(intent)
+	case domain.NotificationOrchestratorMessage:
+		return strings.TrimSpace(intent.Body)
+	case domain.NotificationTurnFinished:
+		return cmp.Or(strings.TrimSpace(intent.Body), "Finished replying to your message.")
 	default:
 		return ""
 	}
@@ -135,40 +138,6 @@ func prLabel(intent Intent) string {
 	return "PR"
 }
 
-// maxApprovalBody caps an approval banner on a lock screen.
-const maxApprovalBody = 140
-
-// approvalVerbs name each approval kind. The banner is built from these, the
-// session's name and the host only: never the approval's own summary.
-var approvalVerbs = map[string]string{
-	approval.CategoryPayment:    "make a payment",
-	approval.CategoryMessage:    "send a message",
-	approval.CategoryPublish:    "post or publish",
-	approval.CategoryDelete:     "delete something",
-	approval.CategorySecurity:   "change a security setting",
-	approval.CategoryAccount:    "change account details",
-	approval.CategorySubmit:     "submit a form",
-	approval.CategoryCredential: "use a saved login",
-}
-
-// approvalBody reads "<agent> wants to <kind>[ on <host>]" as one plain line.
-func approvalBody(intent Intent) string {
-	verb, ok := approvalVerbs[strings.TrimSpace(intent.ApprovalCategory)]
-	if !ok {
-		verb = "run a browser action"
-	}
-	text := fmt.Sprintf("%s wants to %s", oneLine(sessionLabel(intent)), verb)
-	if host := siteHost(intent.ApprovalSite); host != "" {
-		text += " on " + host
-	}
-	if runes := []rune(text); len(runes) > maxApprovalBody {
-		text = strings.TrimSpace(string(runes[:maxApprovalBody-1])) + "…"
-	}
-	return text
-}
-
-// oneLine drops line breaks, control and format characters (bidi overrides)
-// so untrusted text cannot change how a banner reads.
 func oneLine(s string) string {
 	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
@@ -176,14 +145,6 @@ func oneLine(s string) string {
 		}
 		return r
 	}, s)), " ")
-}
-
-func siteHost(site string) string {
-	u, err := url.Parse(strings.TrimSpace(site))
-	if err != nil || u.Host == "" {
-		return ""
-	}
-	return u.Host
 }
 
 // accountUsageBody names the session, the used-up account and when it resets,

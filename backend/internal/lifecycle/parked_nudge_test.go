@@ -243,7 +243,7 @@ func TestParkedWakeDoesNotHoldUpOtherSessions(t *testing.T) {
 		close(parked.gate)
 		t.Fatal("a parked worker's slow wake held up the polls")
 	}
-	if len(msg.msgs) != 2 || st.notice("run-live") != domain.ReviewWorkerNoticeSent || st.notice("run-slow") != domain.ReviewWorkerNoticePending {
+	if len(msg.msgs) != 1 || st.notice("run-live") != domain.ReviewWorkerNoticeSent || st.notice("run-slow") != domain.ReviewWorkerNoticePending {
 		t.Fatalf("while the wake runs: pane=%v live notice=%q parked notice=%q", msg.msgs, st.notice("run-live"), st.notice("run-slow"))
 	}
 	close(parked.gate)

@@ -34,7 +34,11 @@ type builtinPromptRecord struct {
 type builtinPromptShape struct {
 	Role                  sessionPromptRole       `json:"role"`
 	Standalone            bool                    `json:"standalone,omitempty"`
-	Onboarding            bool                    `json:"onboarding,omitempty"`
+	Chat                  bool                    `json:"chat,omitempty"`
+	HasParent             bool                    `json:"hasParent,omitempty"`
+	Automation            bool                    `json:"automation,omitempty"`
+	StartedByUser         bool                    `json:"startedByUser,omitempty"`
+	V2                    bool                    `json:"v2,omitempty"`
 	RemoteWorker          bool                    `json:"remoteWorker,omitempty"`
 	CodexChat             bool                    `json:"codexChat,omitempty"`
 	ProjectID             string                  `json:"projectId,omitempty"`
@@ -66,7 +70,11 @@ func builtinShapeOf(cfg systemPromptConfig) builtinPromptShape {
 	return builtinPromptShape{
 		Role:                  cfg.Role,
 		Standalone:            cfg.Standalone,
-		Onboarding:            cfg.Onboarding,
+		Chat:                  cfg.Chat,
+		HasParent:             cfg.HasParent,
+		Automation:            cfg.Automation,
+		StartedByUser:         cfg.StartedByUser,
+		V2:                    cfg.V2,
 		RemoteWorker:          cfg.RemoteWorker,
 		CodexChat:             cfg.CodexChat,
 		ProjectID:             promptPlaceholder(cfg.Project.ID, "<project-id>"),
@@ -85,11 +93,15 @@ func builtinShapeOf(cfg systemPromptConfig) builtinPromptShape {
 
 func (s builtinPromptShape) config() systemPromptConfig {
 	return systemPromptConfig{
-		Role:         s.Role,
-		Standalone:   s.Standalone,
-		Onboarding:   s.Onboarding,
-		RemoteWorker: s.RemoteWorker,
-		CodexChat:    s.CodexChat,
+		Role:          s.Role,
+		Standalone:    s.Standalone,
+		Chat:          s.Chat,
+		HasParent:     s.HasParent,
+		Automation:    s.Automation,
+		StartedByUser: s.StartedByUser,
+		V2:            s.V2,
+		RemoteWorker:  s.RemoteWorker,
+		CodexChat:     s.CodexChat,
 		Project: promptProject{
 			ID: s.ProjectID, Name: s.ProjectName, Repo: s.Repo, DefaultBranch: s.DefaultBranch, Path: s.Path,
 			WorkersRequestReview: s.WorkersRequestReview, RoutingMode: s.RoutingMode, RoutingCategories: s.RoutingCategories,
@@ -150,6 +162,10 @@ func (r builtinPromptRecord) outdated() bool {
 }
 
 func (m *Manager) stageBuiltinPrompt(id domain.SessionID, cfg systemPromptConfig) {
+	if cfg.V2 && cfg.Role == sessionPromptRoleOrchestrator {
+		m.pendingBuiltin.Delete(id)
+		return
+	}
 	data, err := json.Marshal(newBuiltinPromptRecord(cfg))
 	if err != nil {
 		return

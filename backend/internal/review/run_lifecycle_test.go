@@ -322,7 +322,7 @@ func TestReaperBootPassKeepsReadoptableReviewersAndReapsTheRest(t *testing.T) {
 	t.Run("launch interrupted by the restart", func(t *testing.T) {
 		launcher := &fakeLauncher{handle: "review-mer-1", alive: true, killOnDestroy: true}
 		s := newLifecycleEngine(t, launcher)
-		review, err := s.upsertReview(context.Background(), s.worker, domain.ReviewerClaudeCode, "review-mer-1", "", "launch-1", domain.ActivityActive, *s.now)
+		review, err := s.upsertReview(context.Background(), s.worker, domain.ReviewerClaudeCode, "review-mer-1", "", "launch-1", "", domain.ActivityActive, *s.now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -485,7 +485,7 @@ func TestBootPassLeavesARunATriggerRacedInAlone(t *testing.T) {
 func TestBootPassDoesNotBlockBehindAHungTrigger(t *testing.T) {
 	launcher := &fakeLauncher{handle: "review-mer-1", alive: true}
 	s := newLifecycleEngine(t, launcher)
-	review, err := s.upsertReview(context.Background(), s.worker, domain.ReviewerClaudeCode, "review-mer-1", "", "launch-1", domain.ActivityActive, *s.now)
+	review, err := s.upsertReview(context.Background(), s.worker, domain.ReviewerClaudeCode, "review-mer-1", "", "launch-1", "", domain.ActivityActive, *s.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -553,7 +553,7 @@ func TestBootPassKeepsAReviewerServingThisDaemonsRun(t *testing.T) {
 	launcher := &fakeLauncher{handle: "review-mer-1", alive: true}
 	s := newLifecycleEngine(t, launcher)
 	ctx := context.Background()
-	review, err := s.upsertReview(ctx, s.worker, domain.ReviewerClaudeCode, "review-mer-1", "", "launch-1", domain.ActivityActive, *s.now)
+	review, err := s.upsertReview(ctx, s.worker, domain.ReviewerClaudeCode, "review-mer-1", "", "launch-1", "", domain.ActivityActive, *s.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -565,7 +565,7 @@ func TestBootPassKeepsAReviewerServingThisDaemonsRun(t *testing.T) {
 	s.restartBeforeBoot(t, after, RunLifecycleConfig{})
 	s.advance(time.Second)
 	// This daemon replaces the reviewer (launch-2) for another PR.
-	if _, err := s.upsertReview(ctx, s.worker, domain.ReviewerClaudeCode, "review-mer-1", "", "launch-2", domain.ActivityActive, *s.now); err != nil {
+	if _, err := s.upsertReview(ctx, s.worker, domain.ReviewerClaudeCode, "review-mer-1", "", "launch-2", "", domain.ActivityActive, *s.now); err != nil {
 		t.Fatal(err)
 	}
 	current := domain.ReviewRun{ID: "run-current", ReviewID: review.ID, SessionID: s.worker.ID, Harness: review.Harness, PRURL: "https://github.com/o/r/pull/2", TargetSHA: "sha2", Status: domain.ReviewRunRunning, CreatedAt: *s.now}

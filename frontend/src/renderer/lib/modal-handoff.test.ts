@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { beginModalHandoff } from "./modal-handoff";
 
 const standIn = () => document.querySelector("[data-slot='modal-handoff-backdrop']");
@@ -15,6 +15,9 @@ function addOverlay(state?: "open" | "closed"): HTMLElement {
 beforeEach(() => {
 	vi.useFakeTimers();
 });
+
+// A handoff left running ends by timer; let it end before the test DOM goes away.
+afterAll(() => new Promise((resolve) => setTimeout(resolve, 350)));
 
 afterEach(() => {
 	vi.runAllTimers();

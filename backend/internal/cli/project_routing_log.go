@@ -84,6 +84,6 @@ func newProjectRoutingLogCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().IntVar(&limit, "limit", 100, "Maximum decisions to show (1–1000)")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit full decisions as JSON, including task prompts")
+	markJSON(cmd).Flags().BoolVar(&asJSON, "json", false, "Emit full decisions as JSON, including task prompts")
 	return cmd
 }

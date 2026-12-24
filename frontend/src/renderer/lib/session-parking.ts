@@ -4,7 +4,6 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { conversationQueryKey } from "../hooks/useConversation";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { appI18n, type MessageKey } from "../i18n";
-import { isBotSession } from "./bots";
 import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "./api-client";
 import { clientForSessionHost } from "./host-clients";
 import {
@@ -82,7 +81,6 @@ export function canParkSession(session: WorkspaceSession | undefined): boolean {
 			!session.hostId &&
 			!session.cloud &&
 			!isOrchestratorSession(session) &&
-			!isBotSession(session) &&
 			sessionIsActive(session) &&
 			!session.parked &&
 			!session.needsResume &&

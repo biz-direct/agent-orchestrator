@@ -130,7 +130,9 @@ it("shows a remote worker's live conversation from its server and sends there, w
 	await userEvent.click(await screen.findByRole("button", { name: "Open inspector panel" }));
 	await screen.findByRole("complementary", { name: "Session inspector" });
 	expect(screen.queryByRole("tab", { name: "Browser" })).not.toBeInTheDocument();
-	await userEvent.click(screen.getByRole("tab", { name: "Files" }));
+	await userEvent.click(await screen.findByTestId("inspector-add-tab"));
+	expect(screen.queryByTestId("inspector-launcher-item-browser")).not.toBeInTheDocument();
+	await userEvent.click(await screen.findByTestId("inspector-launcher-item-files"));
 	expect(await screen.findByRole("region", { name: "Session files" })).toBeInTheDocument();
 	await waitFor(() => expect(server.requests).toContain(`${LIVE}/api/v1/sessions/${SESSION_ID}/workspace/manifest`));
 	// Nothing about the worker went to this computer's own session routes.

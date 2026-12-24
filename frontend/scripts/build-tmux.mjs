@@ -78,6 +78,7 @@ const downloadsRoot = join(repoRoot, ".cache", "bundled-tmux", "downloads");
 const sourceRoot = join(cacheRoot, "src");
 const prefix = join(cacheRoot, "prefix");
 const cachedBinary = join(cacheRoot, "tmux");
+const cachedLicenses = join(cacheRoot, "licenses");
 const stampPath = join(cacheRoot, "complete.json");
 const expectedStamp =
 	JSON.stringify({ buildRevision: BUILD_REVISION, platform: process.platform, arch: process.arch, sources: SOURCES }, null, 2) +
@@ -85,7 +86,17 @@ const expectedStamp =
 
 mkdirSync(downloadsRoot, { recursive: true });
 
-if (!existsSync(cachedBinary) || !existsSync(stampPath) || readFileSync(stampPath, "utf8") !== expectedStamp) {
+function licenseSourcePath(source) {
+	const cachedPath = join(cachedLicenses, `${source.name}.txt`);
+	return existsSync(cachedPath) ? cachedPath : join(sourceRoot, source.directory, source.license);
+}
+
+if (
+	!existsSync(cachedBinary) ||
+	!existsSync(stampPath) ||
+	readFileSync(stampPath, "utf8") !== expectedStamp ||
+	!SOURCES.every((source) => existsSync(licenseSourcePath(source)))
+) {
 	await build();
 }
 
@@ -95,7 +106,7 @@ mkdirSync(join(outputRoot, "licenses"), { recursive: true });
 copyFileSync(cachedBinary, outputBinary);
 chmodSync(outputBinary, 0o755);
 for (const source of SOURCES) {
-	copyFileSync(join(sourceRoot, source.directory, source.license), join(outputRoot, "licenses", `${source.name}.txt`));
+	copyFileSync(licenseSourcePath(source), join(outputRoot, "licenses", `${source.name}.txt`));
 }
 writeFileSync(
 	join(outputRoot, "VERSIONS.json"),
@@ -225,6 +236,10 @@ async function build() {
 	if (process.platform === "darwin") assertNoUnsafeWeakImports([builtBinary]);
 	copyFileSync(builtBinary, cachedBinary);
 	chmodSync(cachedBinary, 0o755);
+	mkdirSync(cachedLicenses, { recursive: true });
+	for (const source of SOURCES) {
+		copyFileSync(join(sourceRoot, source.directory, source.license), join(cachedLicenses, `${source.name}.txt`));
+	}
 	writeFileSync(stampPath, expectedStamp);
 }
 

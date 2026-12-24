@@ -575,11 +575,6 @@ func workersParkingLeavesRunning() []autoParkSkipCase {
 			rec.Kind = domain.KindOrchestrator
 			st.sessions["mer-1"] = rec
 		}},
-		{name: "bot", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
-			rec := st.sessions["mer-1"]
-			rec.ProjectID, rec.BotID = "", "bot-1"
-			st.sessions["mer-1"] = rec
-		}},
 		{name: "placed here by another AO daemon", setup: func(_ *Manager, st *reportingStore, _ *viewerGate) {
 			st.delegated = map[domain.SessionID]time.Duration{"mer-1": 0}
 		}},

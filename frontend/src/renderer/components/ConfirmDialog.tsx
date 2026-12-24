@@ -145,7 +145,9 @@ export function ConfirmDialog({
 						aria-label={confirmAriaLabel}
 						type="button"
 						variant={destructive ? "destructive" : confirmSecondary ? "secondary" : "primary"}
-						disabled={busy || confirmDisabled}
+						loading={busy}
+						loadingLabel={busyLabel}
+						disabled={confirmDisabled}
 						onClick={onConfirm}
 					>
 						{confirmLabel}

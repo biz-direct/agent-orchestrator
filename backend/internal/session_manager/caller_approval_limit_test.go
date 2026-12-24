@@ -314,6 +314,10 @@ func TestNoModeNamedStartsAsBefore(t *testing.T) {
 				return refused
 			}
 			if project == "" {
+				// Codex's default is full access, above the orchestrator's default.
+				if h == domain.HarnessCodex {
+					return refused
+				}
 				return modeDefault
 			}
 			return project
@@ -354,55 +358,6 @@ func TestNoModeNamedStartsAsBefore(t *testing.T) {
 				})
 			}
 		}
-	}
-}
-
-// A bot session gets the same caller limit, with the bot's own mode for the
-// role in place of the project's: a token is held to it, else auto; a calling
-// session only on a mode it names; the desktop is unchanged.
-func TestBotSpawnHoldsTheModeToTheCallersLimit(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		caller    func(home domain.SessionID) context.Context
-		botMode   domain.PermissionMode
-		requested domain.PermissionMode
-		refused   bool
-		mode      domain.PermissionMode
-	}{
-		{name: "token naming bypass", caller: func(domain.SessionID) context.Context { return tokenCaller }, requested: modeBypass, refused: true},
-		{name: "token with no mode", caller: func(domain.SessionID) context.Context { return tokenCaller }, mode: modeAuto},
-		{name: "token naming default", caller: func(domain.SessionID) context.Context { return tokenCaller }, requested: modeDefault, mode: modeDefault},
-		{name: "token, bot set to accept-edits, no mode", caller: func(domain.SessionID) context.Context { return tokenCaller }, botMode: modeEdits, mode: modeEdits},
-		{name: "token, bot set to accept-edits, auto", caller: func(domain.SessionID) context.Context { return tokenCaller }, botMode: modeEdits, requested: modeAuto, refused: true},
-		{name: "token, bot set to bypass, no mode", caller: func(domain.SessionID) context.Context { return tokenCaller }, botMode: modeBypass, mode: modeBypass},
-		{name: "the home session naming bypass", caller: func(home domain.SessionID) context.Context { return sessionCaller(string(home)) }, requested: modeBypass, refused: true},
-		{name: "the home session with no mode", caller: func(home domain.SessionID) context.Context { return sessionCaller(string(home)) }, mode: modeAuto},
-		{name: "the desktop naming bypass", caller: func(domain.SessionID) context.Context { return desktopCaller }, requested: modeBypass, mode: modeBypass},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newBotFixture(t)
-			bot := f.st.bots["bot-1"]
-			bot.Settings.Worker = domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Permissions: tc.botMode}}
-			f.st.bots["bot-1"] = bot
-			home := f.spawnHome(t)
-			before := len(f.chat.started)
-			_, _, _, err := f.m.Spawn(tc.caller(home.ID), ports.SpawnConfig{
-				Kind: domain.KindWorker, ParentSessionID: home.ID, Prompt: "Fix it",
-				AgentConfig: ports.AgentConfig{Permissions: tc.requested},
-			})
-			if tc.refused {
-				if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) || len(f.chat.started) != before {
-					t.Fatalf("spawn error = %v, chats started %d; want a refusal", err, len(f.chat.started)-before)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(f.chat.started) != before+1 || f.chat.started[before].Permissions != tc.mode {
-				t.Fatalf("started %+v, want one chat in %q", f.chat.started[before:], tc.mode)
-			}
-		})
 	}
 }
 

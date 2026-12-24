@@ -1,3 +1,4 @@
+import { Pressable } from "./ui/pressable";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { InspectorSection as Section, inspectorEmptyClass } from "@aoagents/product-ui";
@@ -464,14 +465,14 @@ function StageRow({ stage, report, validation, onOpenConversation }: { stage: St
 			<div className="flex items-baseline justify-between gap-2">
 			<span className="min-w-0 truncate">
 				{onOpenConversation ? (
-					<button
+					<Pressable
 						type="button"
 						className="text-left underline-offset-2 hover:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
 						aria-label={t("inspector.pipeline.openConversation", { stage: stage.id })}
 						onClick={onOpenConversation}
 					>
 						{stage.id}
-					</button>
+					</Pressable>
 				) : (
 					stage.id
 				)}

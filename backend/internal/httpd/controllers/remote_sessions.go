@@ -90,7 +90,7 @@ func (c *SessionsController) getRemote(w http.ResponseWriter, r *http.Request) {
 // remoteListFilter maps the list query to the remote workers it can match.
 // Filters a remote worker cannot satisfy match none.
 func remoteListFilter(filter sessionsvc.ListFilter) (workerhost.RemoteListFilter, bool) {
-	if filter.Cursor != "" || filter.OrchestratorOnly || filter.BotID != "" || filter.ParentSessionID != "" || filter.PRState != "" {
+	if filter.Cursor != "" || filter.OrchestratorOnly || filter.ParentSessionID != "" || filter.PRState != "" {
 		return workerhost.RemoteListFilter{}, false
 	}
 	return workerhost.RemoteListFilter{LocalProjectID: string(filter.ProjectID), Active: filter.Active, Kind: filter.Kind}, true

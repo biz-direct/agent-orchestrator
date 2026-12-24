@@ -315,7 +315,7 @@ func newPipelineStartCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&stage, "override-stage", "", "Stage whose harness/model to override (user only)")
 	f.StringVar(&harness, "harness", "", "Harness override for --override-stage (user only)")
 	f.StringVar(&model, "model", "", "Model override for --override-stage (user only)")
-	f.BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -342,7 +342,7 @@ func newPipelineStatusCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&session, "session", "", "Worker session id (default: AO_SESSION_ID)")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -432,7 +432,7 @@ func newPipelineControlCommand(ctx *commandContext, action, short string) *cobra
 	if action == "resume" {
 		f.BoolVar(&restore, "restore-conversation", false, "Recovery decision (user only): restore the stage's lost conversation, then continue; AO never starts a fresh one in its place")
 	}
-	f.BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -473,7 +473,7 @@ func newPipelineAuthorizeRepairsCommand(ctx *commandContext) *cobra.Command {
 	f.IntVar(&count, "count", 1, "Number of additional repairs to authorize")
 	f.StringVar(&reason, "reason", "", "Why (recorded with the authorization)")
 	f.StringVar(&key, "request-key", "", "Idempotency key; repeating the same key never grants twice")
-	f.BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 
@@ -558,7 +558,7 @@ func newPipelineSubmitCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&outcome, "outcome", "", `Stage outcome: "succeeded" or "failed"`)
 	f.StringVar(&summary, "summary", "", "Short description of what the stage did or why it failed")
 	f.StringVar(&reportFile, "report-file", "", `Structured specialist report as JSON ("-" reads stdin): findings, commands, remainingIssues, defects`)
-	f.BoolVar(&jsonOutput, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 

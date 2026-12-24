@@ -1,3 +1,4 @@
+import { Pressable } from "./ui/pressable";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, PencilLine, UserPlus, X } from "@/components/app-icons";
@@ -150,7 +151,7 @@ export function SessionRoleTab({
 	const closeAction = (
 		<Tooltip>
 			<TooltipTrigger asChild>
-				<button
+				<Pressable
 					aria-label={t("session.crew.removeRole", { role: role.role })}
 					className="grid size-icon-sm place-items-center rounded-sm text-passive hover:bg-interactive-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent/50"
 					onClick={(event) => {
@@ -160,7 +161,7 @@ export function SessionRoleTab({
 					type="button"
 				>
 					<X aria-hidden="true" className="size-icon-sm" />
-				</button>
+				</Pressable>
 			</TooltipTrigger>
 			<TooltipContent side="bottom">{t("session.crew.removeRole", { role: role.role })}</TooltipContent>
 		</Tooltip>

@@ -99,7 +99,7 @@ func newQueueListCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", "", "Only this project's queued starts")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Print JSON")
+	markJSON(cmd).Flags().BoolVar(&asJSON, "json", false, "Print JSON")
 	return cmd
 }
 

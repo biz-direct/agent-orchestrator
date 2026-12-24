@@ -1,8 +1,9 @@
 name: Linux arm64 host package
 
 # There is no arm64 Linux desktop app, so arm64 hosts install this headless
-# package (daemon, Node ACP runtime, tmux) with setup-self-hosted.sh. Pull
-# requests that touch its inputs build it too, so a break shows before a release.
+# package (daemon, Node ACP runtime, tmux) with setup-self-hosted.sh. Release
+# and nightly builds include it; pull requests build it only when they change
+# how it is packaged or installed.
 
 on:
   # Fork: tests run locally (scripts/fork-proof.sh), not on GitHub runners.
@@ -53,6 +54,21 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
+      - name: Check bundled tmux cache support
+        id: tmux-cache-support
+        run: |
+          if grep -q 'cachedLicenses' scripts/build-tmux.mjs 2>/dev/null; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cache bundled tmux
+        if: steps.tmux-cache-support.outputs.enabled == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/bundled-tmux/*/tmux
+            .cache/bundled-tmux/*/complete.json
+            .cache/bundled-tmux/*/licenses
+          key: bundled-tmux-v1-ubuntu-22.04-arm-linux-arm64-${{ hashFiles('frontend/scripts/build-tmux.mjs', 'frontend/scripts/tmux-version.mjs') }}
       - name: Verify WorkOS build configuration
         if: inputs.version != ''
         run: |
@@ -91,9 +107,13 @@ jobs:
       # No frontend `npm ci`: these scripts need only Node built-ins.
       - name: Build host package
         run: |
-          npm run build:daemon
-          npm run build:tmux
-          npm run build:acp-runtime
+          if [ -f ./scripts/prepare-package.mjs ]; then
+            node ./scripts/prepare-package.mjs --host
+          else
+            npm run build:daemon
+            npm run build:tmux
+            npm run build:acp-runtime
+          fi
           npm run build:host
       - name: Verify baked release telemetry
         if: steps.release-telemetry.outputs.enabled == 'true'
@@ -121,9 +141,9 @@ jobs:
       - name: Test install.sh with this package
         working-directory: ${{ github.workspace }}
         run: bash scripts/install.test.sh frontend/dist-host/ao-host-linux-arm64.tar.gz
-      # glibc 2.34, the package's floor. PR runs only: a slow mirror must not hold up a release.
+      # glibc 2.34, the package's floor. PR and nightly runs only: a slow mirror must not hold up a stable release.
       - name: Install on Amazon Linux 2023
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || contains(inputs.version, '-nightly.')
         working-directory: ${{ github.workspace }}
         run: |
           script="$(cat <<'SH'
