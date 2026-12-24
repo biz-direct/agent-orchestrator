@@ -10,6 +10,7 @@ import {
 	type MasterChiefWakeOffer,
 	useCancelMasterChiefIntent,
 	useConfirmMasterChiefIntent,
+	useMasterChiefIntents,
 	usePrepareMasterChiefInstruction,
 	usePrepareMasterChiefWake,
 	useReconcileMasterChiefIntent,
@@ -238,6 +239,10 @@ export function WakeAction({ projectId, projectName, paused }: { projectId: stri
 	const [result, setResult] = useState<MasterChiefIntent | null>(null);
 	const [staleReason, setStaleReason] = useState<string | null>(null);
 	const intent = offer?.intent;
+	const intents = useMasterChiefIntents(result !== null);
+	const reconcile = useReconcileMasterChiefIntent();
+	const listed = intents.data?.find((item) => item.id === result?.id);
+	const current = listed && result && listed.version > result.version ? listed : result;
 
 	const wake = () => {
 		if (!intent) return;
@@ -257,10 +262,25 @@ export function WakeAction({ projectId, projectName, paused }: { projectId: stri
 		});
 	};
 
-	if (result) {
-		return result.state === "handed_off"
-			? <span className="text-caption text-muted-foreground" role="status">{t("masterchief.wake.done", { project: projectName })}</span>
-			: <span className="text-caption text-muted-foreground" role="status">{t("masterchief.wake.ended", { project: projectName, reason: t(intentReasonKey(result.reason)) })}</span>;
+	if (current) {
+		if (current.state === "confirmed") {
+			return <span className="text-caption text-muted-foreground" role="status">{t("masterchief.wake.waking")}</span>;
+		}
+		if (current.state === "handed_off") {
+			return <span className="text-caption text-muted-foreground" role="status">{t("masterchief.wake.done", { project: projectName })}</span>;
+		}
+		return (
+			<span className="flex flex-wrap items-center gap-2">
+				<span className="text-caption text-muted-foreground" role="status">
+					{t("masterchief.wake.ended", { project: projectName, reason: t(intentReasonKey(current.reason)) })}
+				</span>
+				{current.state === "uncertain" ? (
+					<Button loading={reconcile.isPending} loadingLabel={t("masterchief.instruct.checking")} onClick={() => reconcile.mutate(current, { onSuccess: setResult })} size="xs" type="button" variant="quiet">
+						{t("masterchief.instruct.checkAgain")}
+					</Button>
+				) : null}
+			</span>
+		);
 	}
 	if (staleReason !== null) {
 		return <span className="text-caption text-muted-foreground" role="status">{t("masterchief.wake.stale", { reason: t(intentReasonKey(staleReason)) })}</span>;

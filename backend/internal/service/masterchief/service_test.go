@@ -1345,16 +1345,46 @@ func (f *fakeDelivery) count() int {
 }
 
 type fakeWake struct {
-	mu    sync.Mutex
-	woken []domain.SessionID
-	err   error
+	mu       sync.Mutex
+	woken    []domain.SessionID
+	err      error
+	hold     chan struct{}
+	deadline bool
 }
 
-func (f *fakeWake) wake(_ context.Context, id domain.SessionID) error {
+func (f *fakeWake) wake(ctx context.Context, id domain.SessionID) error {
+	f.mu.Lock()
+	f.woken = append(f.woken, id)
+	_, limited := ctx.Deadline()
+	f.deadline = f.deadline || limited
+	hold, err := f.hold, f.err
+	f.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	return err
+}
+
+func (f *fakeWake) set(hold chan struct{}, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.woken = append(f.woken, id)
-	return f.err
+	f.hold, f.err = hold, err
+}
+
+func (f *intentFixture) settled(id string) masterchief.IntentView {
+	f.t.Helper()
+	for range 500 {
+		v, err := f.svc.Intent(f.ctx, local, id)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if v.Intent.State != domain.IntentConfirmed {
+			return v
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	f.t.Fatalf("intent %s never settled", id)
+	return masterchief.IntentView{}
 }
 
 func (f *fakeWake) calls() []domain.SessionID {
@@ -1606,6 +1636,8 @@ func TestWakeResumesOnlyTheNamedHibernatedSessionOnce(t *testing.T) {
 		t.Fatal("reading, inspecting or preparing woke a session")
 	}
 	in := offer.Intent.Intent
+	slow := make(chan struct{})
+	f.waker.set(slow, nil)
 	var wg sync.WaitGroup
 	for range 2 {
 		wg.Add(1)
@@ -1615,8 +1647,22 @@ func TestWakeResumesOnlyTheNamedHibernatedSessionOnce(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	if pending, err := f.svc.Intent(f.ctx, local, in.ID); err != nil || pending.Intent.State != domain.IntentConfirmed {
+		t.Fatalf("while the resume runs = %+v, %v; want confirmed, not cut off", pending.Intent, err)
+	}
+	close(slow)
+	f.waker.set(nil, nil)
+	if done := f.settled(in.ID); done.Intent.State != domain.IntentHandedOff {
+		t.Fatalf("slow resume = %+v, want handed off", done.Intent)
+	}
 	if calls := f.waker.calls(); len(calls) != 1 || calls[0] != "orch-odoo" {
 		t.Fatalf("wakes = %v, want orch-odoo once and nobody else", calls)
+	}
+	f.waker.mu.Lock()
+	limited := f.waker.deadline
+	f.waker.mu.Unlock()
+	if limited {
+		t.Fatal("the resume ran under a MasterChief deadline; the resume bounds its own attempts")
 	}
 	if again, err := f.svc.ConfirmIntent(f.ctx, local, in.ID, masterchief.Confirm{ExpectedVersion: in.Version, PayloadHash: in.PayloadHash}); err != nil || again.Intent.State != domain.IntentHandedOff || len(f.waker.calls()) != 1 {
 		t.Fatalf("retry of the same wake = %+v, %v; want the first result and no second resume", again.Intent, err)
@@ -1635,13 +1681,38 @@ func TestWakeResumesOnlyTheNamedHibernatedSessionOnce(t *testing.T) {
 		t.Fatalf("wakes = %v, want still one", f.waker.calls())
 	}
 
-	f.waker.err = errors.New("provider would not start")
+	f.waker.set(nil, errors.New("provider would not start"))
 	failing, err := f.svc.PrepareWake(f.ctx, local, masterchief.PrepareWake{ClientKey: "wake-web-2", ProjectID: "web"})
 	if err != nil || failing.Intent == nil {
 		t.Fatal(err)
 	}
-	failed, err := f.svc.ConfirmIntent(f.ctx, local, failing.Intent.Intent.ID, masterchief.Confirm{ExpectedVersion: failing.Intent.Intent.Version, PayloadHash: failing.Intent.Intent.PayloadHash})
-	if err != nil || failed.Intent.State != domain.IntentFailed || failed.Intent.Reason != masterchief.ReasonResumeFailed {
-		t.Fatalf("failed resume = %+v, %v; want failed with its reason", failed.Intent, err)
+	if _, err := f.svc.ConfirmIntent(f.ctx, local, failing.Intent.Intent.ID, masterchief.Confirm{ExpectedVersion: failing.Intent.Intent.Version, PayloadHash: failing.Intent.Intent.PayloadHash}); err != nil {
+		t.Fatal(err)
+	}
+	if failed := f.settled(failing.Intent.Intent.ID); failed.Intent.State != domain.IntentFailed || failed.Intent.Reason != masterchief.ReasonResumeFailed {
+		t.Fatalf("failed resume = %+v; want failed with its reason", failed.Intent)
+	}
+
+	f.waker.set(nil, context.DeadlineExceeded)
+	unsure, err := f.svc.PrepareWake(f.ctx, local, masterchief.PrepareWake{ClientKey: "wake-web-3", ProjectID: "web"})
+	if err != nil || unsure.Intent == nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.ConfirmIntent(f.ctx, local, unsure.Intent.Intent.ID, masterchief.Confirm{ExpectedVersion: unsure.Intent.Intent.Version, PayloadHash: unsure.Intent.Intent.PayloadHash}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.settled(unsure.Intent.Intent.ID); got.Intent.State != domain.IntentUncertain {
+		t.Fatalf("timed-out resume = %+v, want uncertain", got.Intent)
+	}
+	wakes := len(f.waker.calls())
+	if still, err := f.svc.ReconcileIntent(f.ctx, local, unsure.Intent.Intent.ID); err != nil || still.Intent.State != domain.IntentUncertain {
+		t.Fatalf("reconcile while still asleep = %+v, %v; want uncertain", still.Intent, err)
+	}
+	f.mu.Lock()
+	f.live["orch-web-2"] = true
+	f.mu.Unlock()
+	f.sessions.set(awake, f.orchestrator("orch-web-2", "web", true, domain.PermissionModeDefault), ended, parked)
+	if read, err := f.svc.ReconcileIntent(f.ctx, local, unsure.Intent.Intent.ID); err != nil || read.Intent.State != domain.IntentHandedOff || len(f.waker.calls()) != wakes {
+		t.Fatalf("reconcile once awake = %+v, %v; want handed off by read-back, with no second resume", read.Intent, err)
 	}
 }

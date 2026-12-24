@@ -341,13 +341,13 @@ func (s *Service) ConfirmIntent(ctx context.Context, caller Caller, id string, d
 		return s.replay(ctx, current)
 	}
 	s.record(ctx, caller, action, domain.MasterChiefReasonAllowed, true, chief.Epoch, "", 0)
-	handoffCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), handoffTimeout)
-	defer cancel()
 	switch in.Kind {
 	case domain.IntentInstruct:
+		handoffCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), handoffTimeout)
 		s.handOffInstruction(handoffCtx, in)
+		cancel()
 	case domain.IntentWake:
-		s.resume(handoffCtx, in)
+		go s.resume(context.WithoutCancel(ctx), in)
 	}
 	done, err := s.intent(ctx, id)
 	if err != nil {
@@ -438,6 +438,29 @@ func (s *Service) handOffInstruction(ctx context.Context, in domain.MasterChiefI
 
 // reconcileInstruction reads back, by the intent's stable key, whether an
 // uncertain handoff landed. It never sends.
+func (s *Service) reconcile(ctx context.Context, in domain.MasterChiefIntent) {
+	switch in.Kind {
+	case domain.IntentInstruct:
+		s.reconcileInstruction(ctx, in)
+	case domain.IntentWake:
+		s.reconcileWake(ctx, in)
+	}
+}
+
+// reconcileWake settles an uncertain wake once the same session generation is live.
+func (s *Service) reconcileWake(ctx context.Context, in domain.MasterChiefIntent) {
+	if s.d.LiveChat == nil || !s.d.LiveChat(in.SessionID) {
+		return
+	}
+	item, err := s.projectAvailability(ctx, in.ProjectID)
+	if err != nil || item.Orchestrator == nil || item.Orchestrator.SessionID != in.SessionID || item.Orchestrator.Generation != in.Generation {
+		return
+	}
+	if _, err := s.d.Store.FinishMasterChiefIntent(ctx, in.ID, domain.IntentHandedOff, "", string(in.SessionID), s.d.Clock()); err != nil {
+		s.d.Logger.Warn("masterchief: reconcile wake", "intent", in.ID, "error", err)
+	}
+}
+
 func (s *Service) reconcileInstruction(ctx context.Context, in domain.MasterChiefIntent) {
 	if s.d.Delivery == nil {
 		return
@@ -514,8 +537,8 @@ func (s *Service) ReconcileIntent(ctx context.Context, caller Caller, id string)
 	if err != nil {
 		return IntentView{}, err
 	}
-	if in.State == domain.IntentUncertain && in.Kind == domain.IntentInstruct {
-		s.reconcileInstruction(ctx, in)
+	if in.State == domain.IntentUncertain {
+		s.reconcile(ctx, in)
 		if in, err = s.intent(ctx, id); err != nil {
 			return IntentView{}, err
 		}
@@ -568,9 +591,7 @@ func (s *Service) recoverIntents(ctx context.Context) (int, error) {
 		if _, err := s.d.Store.FinishMasterChiefIntent(ctx, in.ID, domain.IntentUncertain, ReasonInterrupted, "", s.d.Clock()); err != nil {
 			return 0, err
 		}
-		if in.Kind == domain.IntentInstruct {
-			s.reconcileInstruction(ctx, in)
-		}
+		s.reconcile(ctx, in)
 	}
 	return len(open), nil
 }
