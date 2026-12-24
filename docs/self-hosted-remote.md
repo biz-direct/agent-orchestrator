@@ -306,6 +306,15 @@ curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/
   updates it in place: the service restarts on the new release (and goes back
   to the old one if the daemon does not come up), and running sessions are kept.
   If that version is already installed it does nothing; `--force` reinstalls.
+- Once the service runs it turns on linger for the user (`loginctl
+  enable-linger`), so AO keeps running after logout and starts at boot. It
+  tries without sudo first (systemd's default policy allows it for your own
+  user from an active login), then `sudo -n`, then, only when you are at a
+  terminal, asks for your sudo password (Ctrl-C skips it). An agent over SSH
+  or an update from this computer never waits on a password. If linger stays off, the install still
+  succeeds and the output ends with a warning and the command to run, `sudo
+  loginctl enable-linger <user>`. Releases up to 0.3.20 only print that
+  command, so the install commands above run it first.
 - Arguments after `--` go to `setup-self-hosted.sh`.
 - For a package you built yourself (`scripts/build-host-package.sh` on a
   Linux x64 machine), use `scripts/setup-self-hosted.sh --bundle <package>`
