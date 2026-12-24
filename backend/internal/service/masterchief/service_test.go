@@ -1801,7 +1801,7 @@ func newConsultFixture(t *testing.T, answerTimeout time.Duration, projects ...st
 func (f *consultFixture) service(answerTimeout time.Duration) *masterchief.Service {
 	return masterchief.New(masterchief.Deps{Store: f.facts, Sessions: f.sessions, Delivery: f.delivery, Wake: f.waker.wake,
 		Consulter: f.consulter, Chair: &fakeChair{kind: providerRefuses, version: "2.1.357"}, AOVersion: "0.4.2-test",
-		ScratchDir: f.t.TempDir(), AnswerTimeout: answerTimeout,
+		ScratchDir: f.t.TempDir(), AnswerTimeout: answerTimeout, RetryAfter: time.Millisecond,
 		Clock:    func() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.now },
 		LiveChat: func(id domain.SessionID) bool { f.mu.Lock(); defer f.mu.Unlock(); return f.live[id] }})
 }
@@ -2134,7 +2134,7 @@ func TestConsultationKeepsALateAnswerOnceAndCancelStopsOnlyWhatIsPending(t *test
 	}
 }
 
-func TestConsultationWaitsForCapacityAndABusySourceWithoutSpendingAttempts(t *testing.T) {
+func TestConsultationWaitsForCapacityAndABusySourceWithoutSpendingAttemptsOrWindow(t *testing.T) {
 	projects := []string{"p1", "p2", "p3", "p4", "p5"}
 	f := newConsultFixture(t, time.Minute, projects...)
 	var sessions []domain.Session
@@ -2142,10 +2142,11 @@ func TestConsultationWaitsForCapacityAndABusySourceWithoutSpendingAttempts(t *te
 		sessions = append(sessions, f.claude("orch-"+p, p))
 	}
 	f.sessions.set(sessions...)
+	const busyRefusals = masterchief.DefaultWindowUnits + 1
 	gate := make(chan struct{})
 	var started, busy atomic.Int32
 	f.consulter.answer = func(ctx context.Context, req ports.ConsultRequest) (ports.ChatConsultation, error) {
-		if req.SessionID == "orch-p5" && busy.Add(1) <= 3 {
+		if req.SessionID == "orch-p5" && busy.Add(1) <= busyRefusals {
 			return ports.ChatConsultation{}, ports.ErrChatConsultSourceBusy
 		}
 		if err := req.Pin(ctx); err != nil {
@@ -2173,8 +2174,12 @@ func TestConsultationWaitsForCapacityAndABusySourceWithoutSpendingAttempts(t *te
 		}
 	}
 	for _, s := range sessions {
-		if want := map[bool]int{true: 4, false: 1}[s.ID == "orch-p5"]; f.consulter.asked(s.ID) != want {
+		if want := map[bool]int{true: busyRefusals + 1, false: 1}[s.ID == "orch-p5"]; f.consulter.asked(s.ID) != want {
 			t.Errorf("%s handed to the adapter %d times, want %d", s.ID, f.consulter.asked(s.ID), want)
 		}
+	}
+	if view, err := f.svc.Capacity(f.ctx, local); err != nil || view.WindowUsed != len(projects) || view.Active != 0 {
+		t.Fatalf("capacity after %d refusals before the copy = used %d, active %d (%v), want only the %d answers counted",
+			busyRefusals, view.WindowUsed, view.Active, err, len(projects))
 	}
 }

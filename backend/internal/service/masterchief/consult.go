@@ -23,6 +23,7 @@ import (
 const (
 	DefaultRoundTimeout  = 2 * time.Minute
 	DefaultAnswerTimeout = 45 * time.Second
+	DefaultRetryAfter    = 2 * time.Second
 	MaxConsultTargets    = 5
 	MaxConsultAttempts   = 2
 	ConsultPurpose       = "consultation"
@@ -263,6 +264,14 @@ func (s *Service) roundTimeout() time.Duration {
 	return DefaultRoundTimeout
 }
 
+func (s *Service) retryTicks() int {
+	wait := DefaultRetryAfter
+	if s.d.RetryAfter > 0 {
+		wait = s.d.RetryAfter
+	}
+	return max(int(wait/consultTick), 1)
+}
+
 func (s *Service) answerTimeout() time.Duration {
 	if s.d.AnswerTimeout > 0 {
 		return s.d.AnswerTimeout
@@ -298,7 +307,8 @@ func (s *Service) dispatch(ctx context.Context, id string, caller Caller) {
 	ticker := time.NewTicker(consultTick)
 	defer ticker.Stop()
 	running := map[string]bool{}
-	done := make(chan string, MaxConsultTargets)
+	resting := map[string]int{}
+	done := make(chan askOutcome, MaxConsultTargets)
 	for {
 		c, found, err := s.d.Store.MasterChiefConsultation(store, id)
 		if err != nil || !found {
@@ -306,7 +316,7 @@ func (s *Service) dispatch(ctx context.Context, id string, caller Caller) {
 		}
 		if c.State != domain.ConsultationOpen {
 			for len(running) > 0 {
-				delete(running, <-done)
+				delete(running, (<-done).targetID)
 			}
 			s.summarize(store, id)
 			return
@@ -331,11 +341,13 @@ func (s *Service) dispatch(ctx context.Context, id string, caller Caller) {
 					reason = ReasonRoundEnded
 				}
 				s.endTarget(store, t, domain.TargetUnanswered, reason)
+			case resting[t.ID] > 0:
 			case s.claim(ctx, t):
 				running[t.ID] = true
 				go func(t domain.MasterChiefConsultTarget) {
-					defer func() { done <- t.ID }()
-					s.ask(ctx, caller, c, t)
+					outcome := askOutcome{targetID: t.ID}
+					defer func() { done <- outcome }()
+					outcome.rest = s.ask(ctx, caller, c, t)
 				}(t)
 			}
 		}
@@ -345,10 +357,24 @@ func (s *Service) dispatch(ctx context.Context, id string, caller Caller) {
 		select {
 		case <-ctx.Done():
 		case finished := <-done:
-			delete(running, finished)
+			delete(running, finished.targetID)
+			if finished.rest {
+				resting[finished.targetID] = s.retryTicks()
+			}
 		case <-ticker.C:
+			for targetID := range resting {
+				resting[targetID]--
+				if resting[targetID] <= 0 {
+					delete(resting, targetID)
+				}
+			}
 		}
 	}
+}
+
+type askOutcome struct {
+	targetID string
+	rest     bool
 }
 
 func allSettled(c domain.MasterChiefConsultation) bool {
@@ -401,8 +427,10 @@ func (s *Service) hold(ctx context.Context, t domain.MasterChiefConsultTarget, r
 
 // ask runs one claimed target: egress policy, capacity, the handoff record,
 // then the confined consultation. A refusal before the handoff returns the
-// target to waiting; what happens after it is recorded as it happened.
-func (s *Service) ask(ctx context.Context, caller Caller, c domain.MasterChiefConsultation, t domain.MasterChiefConsultTarget) {
+// target to waiting; what happens after it is recorded as it happened. It
+// reports whether the target should rest before its next try: capacity held
+// it, or the adapter refused before copying anything.
+func (s *Service) ask(ctx context.Context, caller Caller, c domain.MasterChiefConsultation, t domain.MasterChiefConsultTarget) bool {
 	store := context.WithoutCancel(ctx)
 	if current, found, err := s.d.Store.MasterChiefConsultTarget(store, t.ID); err == nil && found {
 		t = current
@@ -412,43 +440,43 @@ func (s *Service) ask(ctx context.Context, caller Caller, c domain.MasterChiefCo
 	}
 	if s.d.Consulter == nil {
 		s.endTarget(store, t, domain.TargetUnsupported, ReasonUnsupported)
-		return
+		return false
 	}
 	question, found, err := s.d.Store.MasterChiefMessage(store, c.QuestionMessageID)
 	if err != nil || !found {
 		s.endTarget(store, t, domain.TargetFailed, ReasonQuestionNotFound)
-		return
+		return false
 	}
 	chair, _, err := s.chair(store)
 	if err != nil {
 		release(ReasonProviderFailed)
-		return
+		return false
 	}
 	cert, err := s.certify(ctx, CertifiedHarness, chair.Model, false)
 	if err != nil || !cert.Passed {
 		s.endTarget(store, t, domain.TargetFailed, ReasonUncertified)
-		return
+		return false
 	}
 	if err := s.AuthorizeEgress(ctx, caller, EgressRequest{
 		ProviderAccount: string(t.Harness), Harness: t.Harness, HarnessVersion: cert.HarnessVersion,
 	}); err != nil {
 		s.endTarget(store, t, domain.TargetFailed, heldReason(err))
-		return
+		return false
 	}
 	reservation, _, err := s.Admit(ctx, caller, AdmitRequest{RequestKey: "consult:" + t.ID + ":" + uuid.NewString(), Purpose: ConsultPurpose, Units: 1})
 	if err != nil {
 		release(ReasonCapacityHeld)
-		return
+		return true
 	}
 	if err := s.BeginWork(ctx, reservation.ID); err != nil {
 		_ = s.ReleaseWork(store, reservation.ID, ReasonPaused)
 		release(ReasonCapacityHeld)
-		return
+		return true
 	}
 	submitted, err := s.d.Store.SubmitMasterChiefConsultTarget(store, t.ID, reservation.ID, s.d.Clock())
 	if err != nil || !submitted {
-		_ = s.ReleaseWork(store, reservation.ID, ReasonCancelled)
-		return
+		_ = s.ReturnWork(store, reservation.ID, ReasonCancelled)
+		return false
 	}
 	answerTimer := time.AfterFunc(s.answerTimeout(), func() {
 		_, _ = s.d.Store.TimeOutMasterChiefConsultTarget(store, t.ID, ReasonAnswerTimedOut, s.d.Clock())
@@ -461,16 +489,19 @@ func (s *Service) ask(ctx context.Context, caller Caller, c domain.MasterChiefCo
 	})
 	cancel()
 	answerTimer.Stop()
+	if reason, unsent := unsentReason(consultErr); unsent {
+		if err := s.ReturnWork(store, reservation.ID, reason); err != nil {
+			s.d.Logger.Warn("masterchief: return consultation work", "target", t.ID, "error", err)
+		}
+		s.reopen(store, t, reason)
+		return true
+	}
 	if err := s.SettleWork(store, reservation.ID, usageOf(result.Usage), settleReason(consultErr)); err != nil {
 		s.d.Logger.Warn("masterchief: settle consultation", "target", t.ID, "error", err)
 	}
 	switch {
 	case consultErr == nil:
 		s.saveAnswer(store, c, t, question, result.Text)
-	case errors.Is(consultErr, ports.ErrChatNotLive):
-		s.reopen(store, t, ReasonWakeRequired)
-	case errors.Is(consultErr, ports.ErrChatConsultSourceBusy):
-		s.reopen(store, t, ReasonBusy)
 	case errors.Is(consultErr, ports.ErrChatConsultSourceChanged):
 		s.endTarget(store, t, domain.TargetFailed, ReasonTargetChanged)
 	case errors.Is(consultErr, ports.ErrChatConfinementUnconfirmed):
@@ -482,6 +513,19 @@ func (s *Service) ask(ctx context.Context, caller Caller, c domain.MasterChiefCo
 	default:
 		s.d.Logger.Warn("masterchief: consultation failed", "target", t.ID, "error", consultErr)
 		s.endTarget(store, t, domain.TargetFailed, ReasonProviderFailed)
+	}
+	return false
+}
+
+// unsentReason names a refusal the adapter makes before copying anything.
+func unsentReason(err error) (string, bool) {
+	switch {
+	case errors.Is(err, ports.ErrChatNotLive):
+		return ReasonWakeRequired, true
+	case errors.Is(err, ports.ErrChatConsultSourceBusy):
+		return ReasonBusy, true
+	default:
+		return "", false
 	}
 }
 

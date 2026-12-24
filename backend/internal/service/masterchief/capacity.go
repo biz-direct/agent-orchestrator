@@ -130,6 +130,12 @@ func (s *Service) ReleaseWork(ctx context.Context, id, reason string) error {
 	return err
 }
 
+// ReturnWork gives back running work that was refused before any provider call.
+func (s *Service) ReturnWork(ctx context.Context, id, reason string) error {
+	_, err := s.d.Store.ReturnUnsentMasterChiefReservation(ctx, id, reason, s.d.Clock())
+	return err
+}
+
 // RecoverWork runs once when the daemon starts, before any admission.
 func (s *Service) RecoverWork(ctx context.Context) error {
 	released, uncertain, err := s.d.Store.RecoverMasterChiefReservations(ctx, s.d.Clock())

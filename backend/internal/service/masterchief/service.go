@@ -48,6 +48,7 @@ type Store interface {
 	StartMasterChiefReservation(ctx context.Context, id string, at time.Time) (bool, error)
 	SettleMasterChiefReservation(ctx context.Context, id string, input, output *int64, reason string, at time.Time) (bool, error)
 	ReleaseMasterChiefReservation(ctx context.Context, id, reason string, at time.Time) (bool, error)
+	ReturnUnsentMasterChiefReservation(ctx context.Context, id, reason string, at time.Time) (bool, error)
 	RecoverMasterChiefReservations(ctx context.Context, at time.Time) (released, uncertain int64, err error)
 	MasterChiefReservations(ctx context.Context, windowStart time.Time, limit int) ([]domain.MasterChiefReservation, error)
 	MasterChiefWindowUsage(ctx context.Context, windowStart time.Time) (active, used int, err error)
@@ -129,9 +130,12 @@ type Deps struct {
 	Wake func(context.Context, domain.SessionID) error
 	// Consulter asks a live orchestrator through a confined copy; nil leaves consultation unsupported.
 	Consulter Consulter
-	// RoundTimeout and AnswerTimeout bound a consultation; zero takes the defaults.
+	// RoundTimeout and AnswerTimeout bound a consultation, and RetryAfter spaces
+	// the tries of a target that capacity or a busy source turned away; zero
+	// takes the defaults.
 	RoundTimeout  time.Duration
 	AnswerTimeout time.Duration
+	RetryAfter    time.Duration
 }
 
 // Service is the MasterChief use-case layer.

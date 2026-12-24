@@ -262,6 +262,27 @@ func (q *Queries) ReleaseMasterChiefReservation(ctx context.Context, arg Release
 	return result.RowsAffected()
 }
 
+const returnUnsentMasterChiefReservation = `-- name: ReturnUnsentMasterChiefReservation :execrows
+UPDATE masterchief_reservations
+SET state = 'released', reason = ?1, finished_at = ?2, updated_at = ?2
+WHERE id = ?3 AND state = 'running'
+`
+
+type ReturnUnsentMasterChiefReservationParams struct {
+	Reason string
+	At     sql.NullTime
+	ID     string
+}
+
+// Running work the adapter refused before any provider call costs nothing.
+func (q *Queries) ReturnUnsentMasterChiefReservation(ctx context.Context, arg ReturnUnsentMasterChiefReservationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, returnUnsentMasterChiefReservation, arg.Reason, arg.At, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const settleMasterChiefReservation = `-- name: SettleMasterChiefReservation :execrows
 UPDATE masterchief_reservations
 SET state = 'settled', usage_known = ?1, input_tokens = ?2,

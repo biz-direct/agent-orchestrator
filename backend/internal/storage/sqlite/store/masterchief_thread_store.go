@@ -289,6 +289,20 @@ func (s *Store) ReleaseMasterChiefReservation(ctx context.Context, id, reason st
 	return n == 1, nil
 }
 
+// ReturnUnsentMasterChiefReservation releases running work that was refused
+// before any provider call; false when it is no longer running.
+func (s *Store) ReturnUnsentMasterChiefReservation(ctx context.Context, id, reason string, at time.Time) (bool, error) {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return false, err
+	}
+	defer s.writeMu.Unlock()
+	n, err := s.qw.ReturnUnsentMasterChiefReservation(ctx, gen.ReturnUnsentMasterChiefReservationParams{Reason: reason, At: nullTime(at.UTC()), ID: id})
+	if err != nil {
+		return false, errors.Errorf("return masterchief reservation %s: %w", id, err)
+	}
+	return n == 1, nil
+}
+
 // RecoverMasterChiefReservations runs once at start, when no work of this
 // process exists: held work never started, so it is released; running work may
 // have reached a provider, so it becomes uncertain and keeps its units.
