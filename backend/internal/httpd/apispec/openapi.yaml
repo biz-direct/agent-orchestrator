@@ -7114,6 +7114,87 @@ paths:
         changing any report's delivery
       tags:
       - masterchief
+  /api/v1/masterchief/capacity:
+    get:
+      operationId: getMasterChiefCapacity
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefCapacityResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read the limits on optional MasterChief work, the current window, and
+        the work in it
+      tags:
+      - masterchief
+    put:
+      operationId: setMasterChiefCapacity
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetMasterChiefCapacityRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefCapacityResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Replace the limits on optional MasterChief work at the version last
+        read
+      tags:
+      - masterchief
   /api/v1/masterchief/inbox:
     get:
       operationId: getMasterChiefInbox
@@ -7243,6 +7324,147 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Read one session's newest state reports for the source drawer
+      tags:
+      - masterchief
+  /api/v1/masterchief/threads/{threadId}/messages:
+    get:
+      operationId: listMasterChiefMessages
+      parameters:
+      - description: Return messages after this sequence, oldest first. A cursor past
+          the thread's head returns resync.
+        in: query
+        name: after
+        schema:
+          description: Return messages after this sequence, oldest first. A cursor
+            past the thread's head returns resync.
+          format: int64
+          type: integer
+      - description: Return the messages just before this sequence. Without after
+          or before, the newest page.
+        in: query
+        name: before
+        schema:
+          description: Return the messages just before this sequence. Without after
+            or before, the newest page.
+          format: int64
+          type: integer
+      - description: Page size, 1 to 200; default 50.
+        in: query
+        name: limit
+        schema:
+          description: Page size, 1 to 200; default 50.
+          type: integer
+      - in: path
+        name: threadId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefMessagesResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a page of a MasterChief thread by sequence; a cursor past the
+        head asks the client to reload
+      tags:
+      - masterchief
+    post:
+      operationId: postMasterChiefMessage
+      parameters:
+      - in: path
+        name: threadId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostMasterChiefMessageRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefMessageReceipt'
+          description: OK
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefMessageReceipt'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Save an operator message; the same clientKey and text return the first
+        receipt, and nothing is sent to a model or project
       tags:
       - masterchief
   /api/v1/mobile/browser-control:
@@ -38309,6 +38531,87 @@ components:
       required:
       - version
       type: object
+    MasterChiefCapacityBounds:
+      properties:
+        maxConcurrent:
+          type: integer
+        maxWindowMinutes:
+          type: integer
+        maxWindowUnits:
+          type: integer
+        minWindowMinutes:
+          type: integer
+      required:
+      - maxConcurrent
+      - maxWindowUnits
+      - minWindowMinutes
+      - maxWindowMinutes
+      type: object
+    MasterChiefCapacityLimits:
+      properties:
+        maxConcurrent:
+          type: integer
+        spendCeilingCents:
+          type:
+          - "null"
+          - integer
+        version:
+          format: int64
+          type: integer
+        windowMinutes:
+          type: integer
+        windowUnits:
+          type: integer
+      required:
+      - maxConcurrent
+      - windowUnits
+      - windowMinutes
+      - version
+      type: object
+    MasterChiefCapacityResponse:
+      properties:
+        active:
+          type: integer
+        bounds:
+          $ref: '#/components/schemas/MasterChiefCapacityBounds'
+        hold:
+          enum:
+          - concurrency_full
+          - window_exhausted
+          - no_enforceable_bound
+          - paused
+          type: string
+        limits:
+          $ref: '#/components/schemas/MasterChiefCapacityLimits'
+        resumesAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        saved:
+          type: boolean
+        windowEnd:
+          format: date-time
+          type: string
+        windowStart:
+          format: date-time
+          type: string
+        windowUsed:
+          type: integer
+        work:
+          items:
+            $ref: '#/components/schemas/MasterChiefWork'
+          type: array
+      required:
+      - limits
+      - bounds
+      - saved
+      - windowStart
+      - windowEnd
+      - active
+      - windowUsed
+      - work
+      type: object
     MasterChiefIdentity:
       properties:
         activatedAt:
@@ -38442,6 +38745,78 @@ components:
       - partial
       - items
       type: object
+    MasterChiefMessage:
+      properties:
+        authorKind:
+          enum:
+          - operator
+          - chief
+          type: string
+        authorLabel:
+          type: string
+        channel:
+          type: string
+        clientKey:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        replyToId:
+          type: string
+        sequence:
+          format: int64
+          type: integer
+        text:
+          type: string
+        threadId:
+          type: string
+      required:
+      - id
+      - threadId
+      - sequence
+      - authorKind
+      - authorLabel
+      - channel
+      - text
+      - createdAt
+      type: object
+    MasterChiefMessageReceipt:
+      properties:
+        created:
+          type: boolean
+        message:
+          $ref: '#/components/schemas/MasterChiefMessage'
+      required:
+      - message
+      - created
+      type: object
+    MasterChiefMessagesResponse:
+      properties:
+        hasNewer:
+          type: boolean
+        hasOlder:
+          type: boolean
+        head:
+          format: int64
+          type: integer
+        messages:
+          items:
+            $ref: '#/components/schemas/MasterChiefMessage'
+          type: array
+        resync:
+          type: boolean
+        threadId:
+          type: string
+      required:
+      - threadId
+      - head
+      - messages
+      - hasOlder
+      - hasNewer
+      - resync
+      type: object
     MasterChiefOrchestrator:
       properties:
         evidenceAt:
@@ -38554,6 +38929,59 @@ components:
       required:
       - sessionId
       - reports
+      type: object
+    MasterChiefWork:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        finishedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        id:
+          type: string
+        inputTokens:
+          type:
+          - "null"
+          - integer
+        outputTokens:
+          type:
+          - "null"
+          - integer
+        purpose:
+          type: string
+        reason:
+          type: string
+        startedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        state:
+          enum:
+          - held
+          - running
+          - settled
+          - released
+          - uncertain
+          type: string
+        units:
+          type: integer
+        usageKnown:
+          type: boolean
+        windowStart:
+          format: date-time
+          type: string
+      required:
+      - id
+      - purpose
+      - units
+      - state
+      - windowStart
+      - usageKnown
+      - createdAt
       type: object
     MemoryPressureResponse:
       properties:
@@ -40579,6 +41007,18 @@ components:
       - valid
       - diagnostics
       - executable
+      type: object
+    PostMasterChiefMessageRequest:
+      properties:
+        clientKey:
+          type: string
+        replyToId:
+          type: string
+        text:
+          type: string
+      required:
+      - clientKey
+      - text
       type: object
     PostPRCommentRequest:
       properties:
@@ -45194,6 +45634,28 @@ components:
           type: string
       required:
       - title
+      type: object
+    SetMasterChiefCapacityRequest:
+      properties:
+        expectedVersion:
+          type:
+          - "null"
+          - integer
+        maxConcurrent:
+          type: integer
+        spendCeilingCents:
+          type:
+          - "null"
+          - integer
+        windowMinutes:
+          type: integer
+        windowUnits:
+          type: integer
+      required:
+      - expectedVersion
+      - maxConcurrent
+      - windowUnits
+      - windowMinutes
       type: object
     SetMasterChiefRequest:
       properties:

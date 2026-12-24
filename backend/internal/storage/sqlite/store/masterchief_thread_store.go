@@ -126,10 +126,19 @@ func (s *Store) SetMasterChiefCapacity(ctx context.Context, c domain.MasterChief
 		return false, err
 	}
 	defer s.writeMu.Unlock()
-	n, err := s.qw.UpsertMasterChiefCapacity(ctx, gen.UpsertMasterChiefCapacityParams{
-		MaxConcurrent: int64(c.MaxConcurrent), WindowUnits: int64(c.WindowUnits), WindowSeconds: int64(c.Window / time.Second),
-		SpendCeilingCents: ptrInt64ToNull(c.SpendCeilingCents), UpdatedAt: at.UTC(), ExpectedVersion: expectedVersion,
-	})
+	var n int64
+	var err error
+	if expectedVersion == 0 {
+		n, err = s.qw.InsertMasterChiefCapacity(ctx, gen.InsertMasterChiefCapacityParams{
+			MaxConcurrent: int64(c.MaxConcurrent), WindowUnits: int64(c.WindowUnits), WindowSeconds: int64(c.Window / time.Second),
+			SpendCeilingCents: ptrInt64ToNull(c.SpendCeilingCents), UpdatedAt: at.UTC(),
+		})
+	} else {
+		n, err = s.qw.UpdateMasterChiefCapacity(ctx, gen.UpdateMasterChiefCapacityParams{
+			MaxConcurrent: int64(c.MaxConcurrent), WindowUnits: int64(c.WindowUnits), WindowSeconds: int64(c.Window / time.Second),
+			SpendCeilingCents: ptrInt64ToNull(c.SpendCeilingCents), UpdatedAt: at.UTC(), ExpectedVersion: expectedVersion,
+		})
+	}
 	if err != nil {
 		return false, errors.Errorf("save masterchief capacity: %w", err)
 	}

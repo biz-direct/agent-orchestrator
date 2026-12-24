@@ -1,17 +1,16 @@
 -- name: GetMasterChiefCapacity :one
 SELECT * FROM masterchief_capacity WHERE id = 1;
 
--- name: UpsertMasterChiefCapacity :execrows
+-- name: InsertMasterChiefCapacity :execrows
 INSERT INTO masterchief_capacity (id, max_concurrent, window_units, window_seconds, spend_ceiling_cents, version, updated_at)
-VALUES (1, sqlc.arg(max_concurrent), sqlc.arg(window_units), sqlc.arg(window_seconds), sqlc.arg(spend_ceiling_cents), 1, sqlc.arg(updated_at))
-ON CONFLICT (id) DO UPDATE SET
-    max_concurrent = excluded.max_concurrent,
-    window_units = excluded.window_units,
-    window_seconds = excluded.window_seconds,
-    spend_ceiling_cents = excluded.spend_ceiling_cents,
-    version = masterchief_capacity.version + 1,
-    updated_at = excluded.updated_at
-WHERE masterchief_capacity.version = sqlc.arg(expected_version);
+VALUES (1, ?, ?, ?, ?, 1, ?)
+ON CONFLICT (id) DO NOTHING;
+
+-- name: UpdateMasterChiefCapacity :execrows
+UPDATE masterchief_capacity
+SET max_concurrent = sqlc.arg(max_concurrent), window_units = sqlc.arg(window_units), window_seconds = sqlc.arg(window_seconds),
+    spend_ceiling_cents = sqlc.arg(spend_ceiling_cents), version = version + 1, updated_at = sqlc.arg(updated_at)
+WHERE id = 1 AND version = sqlc.arg(expected_version);
 
 -- name: GetMasterChiefReservationByKey :one
 SELECT * FROM masterchief_reservations WHERE request_key = ?;
@@ -35,8 +34,8 @@ VALUES (?, ?, ?, ?, 'held', ?, ?, ?, ?);
 -- name: StartMasterChiefReservation :execrows
 UPDATE masterchief_reservations
 SET state = 'running', started_at = sqlc.arg(at), updated_at = sqlc.arg(at)
-WHERE id = sqlc.arg(id) AND state = 'held'
-  AND epoch = (SELECT chief.epoch FROM masterchief_identity AS chief WHERE chief.id = 1 AND chief.active = 1);
+WHERE masterchief_reservations.id = sqlc.arg(id) AND masterchief_reservations.state = 'held'
+  AND masterchief_reservations.epoch = (SELECT chief.epoch FROM masterchief_identity AS chief WHERE chief.id = 1 AND chief.active = 1);
 
 -- name: SettleMasterChiefReservation :execrows
 UPDATE masterchief_reservations
