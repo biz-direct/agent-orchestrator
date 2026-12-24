@@ -63,6 +63,63 @@ func (q *Queries) GetMasterChief(ctx context.Context) (MasterchiefIdentity, erro
 	return i, err
 }
 
+const getMasterChiefInboxItem = `-- name: GetMasterChiefInboxItem :one
+SELECT id, project_id, session_id, revision, report_state, category, state, snooze_until, explanation, version, source_at, first_seen_at, updated_at, resolved_at FROM masterchief_inbox_items WHERE id = ?
+`
+
+func (q *Queries) GetMasterChiefInboxItem(ctx context.Context, id string) (MasterchiefInboxItem, error) {
+	row := q.db.QueryRowContext(ctx, getMasterChiefInboxItem, id)
+	var i MasterchiefInboxItem
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.SessionID,
+		&i.Revision,
+		&i.ReportState,
+		&i.Category,
+		&i.State,
+		&i.SnoozeUntil,
+		&i.Explanation,
+		&i.Version,
+		&i.SourceAt,
+		&i.FirstSeenAt,
+		&i.UpdatedAt,
+		&i.ResolvedAt,
+	)
+	return i, err
+}
+
+const getMasterChiefInboxItemBySource = `-- name: GetMasterChiefInboxItemBySource :one
+SELECT id, project_id, session_id, revision, report_state, category, state, snooze_until, explanation, version, source_at, first_seen_at, updated_at, resolved_at FROM masterchief_inbox_items WHERE project_id = ? AND session_id = ?
+`
+
+type GetMasterChiefInboxItemBySourceParams struct {
+	ProjectID string
+	SessionID string
+}
+
+func (q *Queries) GetMasterChiefInboxItemBySource(ctx context.Context, arg GetMasterChiefInboxItemBySourceParams) (MasterchiefInboxItem, error) {
+	row := q.db.QueryRowContext(ctx, getMasterChiefInboxItemBySource, arg.ProjectID, arg.SessionID)
+	var i MasterchiefInboxItem
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.SessionID,
+		&i.Revision,
+		&i.ReportState,
+		&i.Category,
+		&i.State,
+		&i.SnoozeUntil,
+		&i.Explanation,
+		&i.Version,
+		&i.SourceAt,
+		&i.FirstSeenAt,
+		&i.UpdatedAt,
+		&i.ResolvedAt,
+	)
+	return i, err
+}
+
 const insertMasterChiefDecision = `-- name: InsertMasterChiefDecision :exec
 INSERT INTO masterchief_decisions (id, request_id, action, allowed, reason, caller_kind, epoch, egress_provider, egress_evidence_count, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -97,6 +154,102 @@ func (q *Queries) InsertMasterChiefDecision(ctx context.Context, arg InsertMaste
 	return err
 }
 
+const insertMasterChiefInboxItem = `-- name: InsertMasterChiefInboxItem :execrows
+INSERT INTO masterchief_inbox_items (id, project_id, session_id, revision, report_state, category, state, explanation, version, source_at, first_seen_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, 'open', '', 1, ?, ?, ?)
+ON CONFLICT (project_id, session_id) DO NOTHING
+`
+
+type InsertMasterChiefInboxItemParams struct {
+	ID          string
+	ProjectID   string
+	SessionID   string
+	Revision    string
+	ReportState string
+	Category    string
+	SourceAt    time.Time
+	FirstSeenAt time.Time
+	UpdatedAt   time.Time
+}
+
+func (q *Queries) InsertMasterChiefInboxItem(ctx context.Context, arg InsertMasterChiefInboxItemParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertMasterChiefInboxItem,
+		arg.ID,
+		arg.ProjectID,
+		arg.SessionID,
+		arg.Revision,
+		arg.ReportState,
+		arg.Category,
+		arg.SourceAt,
+		arg.FirstSeenAt,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const listLiveWorkerLatestReports = `-- name: ListLiveWorkerLatestReports :many
+SELECT s.id AS session_id, s.project_id AS project_id, s.display_name, s.owner_name, s.num,
+       r.id AS report_id, r.state AS report_state, r.note AS report_note, r.created_at AS reported_at
+FROM sessions s
+LEFT JOIN reports r ON r.id = (
+    SELECT latest.id FROM reports AS latest
+    WHERE latest.session_id = s.id AND latest.state <> ''
+    ORDER BY latest.created_at DESC, latest.id DESC
+    LIMIT 1
+)
+WHERE s.is_terminated = 0 AND s.kind = 'worker' AND s.is_task_preparation = 0 AND s.project_id IS NOT NULL
+ORDER BY s.project_id, s.id
+LIMIT ?1
+`
+
+type ListLiveWorkerLatestReportsRow struct {
+	SessionID   domain.SessionID
+	ProjectID   *domain.ProjectID
+	DisplayName string
+	OwnerName   string
+	Num         int64
+	ReportID    sql.NullString
+	ReportState sql.NullString
+	ReportNote  sql.NullString
+	ReportedAt  sql.NullTime
+}
+
+func (q *Queries) ListLiveWorkerLatestReports(ctx context.Context, rowLimit int64) ([]ListLiveWorkerLatestReportsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listLiveWorkerLatestReports, rowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLiveWorkerLatestReportsRow{}
+	for rows.Next() {
+		var i ListLiveWorkerLatestReportsRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.ProjectID,
+			&i.DisplayName,
+			&i.OwnerName,
+			&i.Num,
+			&i.ReportID,
+			&i.ReportState,
+			&i.ReportNote,
+			&i.ReportedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMasterChiefDecisions = `-- name: ListMasterChiefDecisions :many
 SELECT id, request_id, "action", allowed, reason, caller_kind, epoch, egress_provider, egress_evidence_count, created_at FROM masterchief_decisions ORDER BY created_at DESC, id DESC LIMIT ?
 `
@@ -121,6 +274,97 @@ func (q *Queries) ListMasterChiefDecisions(ctx context.Context, limit int64) ([]
 			&i.EgressProvider,
 			&i.EgressEvidenceCount,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMasterChiefInboxItems = `-- name: ListMasterChiefInboxItems :many
+SELECT id, project_id, session_id, revision, report_state, category, state, snooze_until, explanation, version, source_at, first_seen_at, updated_at, resolved_at FROM masterchief_inbox_items ORDER BY source_at DESC, id LIMIT ?1
+`
+
+func (q *Queries) ListMasterChiefInboxItems(ctx context.Context, rowLimit int64) ([]MasterchiefInboxItem, error) {
+	rows, err := q.db.QueryContext(ctx, listMasterChiefInboxItems, rowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MasterchiefInboxItem{}
+	for rows.Next() {
+		var i MasterchiefInboxItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.SessionID,
+			&i.Revision,
+			&i.ReportState,
+			&i.Category,
+			&i.State,
+			&i.SnoozeUntil,
+			&i.Explanation,
+			&i.Version,
+			&i.SourceAt,
+			&i.FirstSeenAt,
+			&i.UpdatedAt,
+			&i.ResolvedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionStateReports = `-- name: ListSessionStateReports :many
+SELECT id, state, note, created_at, repeat_count FROM reports
+WHERE session_id = ?1 AND state <> ''
+ORDER BY created_at DESC, id DESC
+LIMIT ?2
+`
+
+type ListSessionStateReportsParams struct {
+	SessionID string
+	RowLimit  int64
+}
+
+type ListSessionStateReportsRow struct {
+	ID          string
+	State       string
+	Note        string
+	CreatedAt   time.Time
+	RepeatCount int64
+}
+
+func (q *Queries) ListSessionStateReports(ctx context.Context, arg ListSessionStateReportsParams) ([]ListSessionStateReportsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionStateReports, arg.SessionID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSessionStateReportsRow{}
+	for rows.Next() {
+		var i ListSessionStateReportsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.State,
+			&i.Note,
+			&i.CreatedAt,
+			&i.RepeatCount,
 		); err != nil {
 			return nil, err
 		}
@@ -236,4 +480,80 @@ func (q *Queries) SelectLatestFinishedProviderTurn(ctx context.Context, arg Sele
 	var i SelectLatestFinishedProviderTurnRow
 	err := row.Scan(&i.ID, &i.ProviderTurnID, &i.CompletedAt)
 	return i, err
+}
+
+const setMasterChiefInboxState = `-- name: SetMasterChiefInboxState :execrows
+UPDATE masterchief_inbox_items
+SET state = ?1, snooze_until = ?2, resolved_at = ?3,
+    explanation = ?4, version = version + 1, updated_at = ?5
+WHERE id = ?6 AND version = ?7
+`
+
+type SetMasterChiefInboxStateParams struct {
+	State           string
+	SnoozeUntil     sql.NullTime
+	ResolvedAt      sql.NullTime
+	Explanation     string
+	UpdatedAt       time.Time
+	ID              string
+	ExpectedVersion int64
+}
+
+func (q *Queries) SetMasterChiefInboxState(ctx context.Context, arg SetMasterChiefInboxStateParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setMasterChiefInboxState,
+		arg.State,
+		arg.SnoozeUntil,
+		arg.ResolvedAt,
+		arg.Explanation,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.ExpectedVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateMasterChiefInboxEvidence = `-- name: UpdateMasterChiefInboxEvidence :execrows
+UPDATE masterchief_inbox_items
+SET revision = ?1, report_state = ?2, category = ?3,
+    state = ?4, snooze_until = ?5, explanation = ?6,
+    resolved_at = ?7, source_at = ?8,
+    version = version + 1, updated_at = ?9
+WHERE id = ?10 AND version = ?11
+`
+
+type UpdateMasterChiefInboxEvidenceParams struct {
+	Revision        string
+	ReportState     string
+	Category        string
+	State           string
+	SnoozeUntil     sql.NullTime
+	Explanation     string
+	ResolvedAt      sql.NullTime
+	SourceAt        time.Time
+	UpdatedAt       time.Time
+	ID              string
+	ExpectedVersion int64
+}
+
+func (q *Queries) UpdateMasterChiefInboxEvidence(ctx context.Context, arg UpdateMasterChiefInboxEvidenceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateMasterChiefInboxEvidence,
+		arg.Revision,
+		arg.ReportState,
+		arg.Category,
+		arg.State,
+		arg.SnoozeUntil,
+		arg.Explanation,
+		arg.ResolvedAt,
+		arg.SourceAt,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.ExpectedVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

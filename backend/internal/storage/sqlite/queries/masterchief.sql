@@ -62,3 +62,51 @@ WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
   ))
 ORDER BY conversation_turns.completed_at DESC, conversation_turns.rowid DESC
 LIMIT 1;
+
+-- name: ListLiveWorkerLatestReports :many
+SELECT s.id AS session_id, s.project_id AS project_id, s.display_name, s.owner_name, s.num,
+       r.id AS report_id, r.state AS report_state, r.note AS report_note, r.created_at AS reported_at
+FROM sessions s
+LEFT JOIN reports r ON r.id = (
+    SELECT latest.id FROM reports AS latest
+    WHERE latest.session_id = s.id AND latest.state <> ''
+    ORDER BY latest.created_at DESC, latest.id DESC
+    LIMIT 1
+)
+WHERE s.is_terminated = 0 AND s.kind = 'worker' AND s.is_task_preparation = 0 AND s.project_id IS NOT NULL
+ORDER BY s.project_id, s.id
+LIMIT sqlc.arg(row_limit);
+
+-- name: ListSessionStateReports :many
+SELECT id, state, note, created_at, repeat_count FROM reports
+WHERE session_id = sqlc.arg(session_id) AND state <> ''
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(row_limit);
+
+-- name: GetMasterChiefInboxItemBySource :one
+SELECT * FROM masterchief_inbox_items WHERE project_id = ? AND session_id = ?;
+
+-- name: GetMasterChiefInboxItem :one
+SELECT * FROM masterchief_inbox_items WHERE id = ?;
+
+-- name: InsertMasterChiefInboxItem :execrows
+INSERT INTO masterchief_inbox_items (id, project_id, session_id, revision, report_state, category, state, explanation, version, source_at, first_seen_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, 'open', '', 1, ?, ?, ?)
+ON CONFLICT (project_id, session_id) DO NOTHING;
+
+-- name: UpdateMasterChiefInboxEvidence :execrows
+UPDATE masterchief_inbox_items
+SET revision = sqlc.arg(revision), report_state = sqlc.arg(report_state), category = sqlc.arg(category),
+    state = sqlc.arg(state), snooze_until = sqlc.arg(snooze_until), explanation = sqlc.arg(explanation),
+    resolved_at = sqlc.arg(resolved_at), source_at = sqlc.arg(source_at),
+    version = version + 1, updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND version = sqlc.arg(expected_version);
+
+-- name: SetMasterChiefInboxState :execrows
+UPDATE masterchief_inbox_items
+SET state = sqlc.arg(state), snooze_until = sqlc.arg(snooze_until), resolved_at = sqlc.arg(resolved_at),
+    explanation = sqlc.arg(explanation), version = version + 1, updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND version = sqlc.arg(expected_version);
+
+-- name: ListMasterChiefInboxItems :many
+SELECT * FROM masterchief_inbox_items ORDER BY source_at DESC, id LIMIT sqlc.arg(row_limit);

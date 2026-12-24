@@ -121,3 +121,140 @@ func masterChiefFromGen(r gen.MasterchiefIdentity) domain.MasterChief {
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
 }
+
+// LiveWorkerLatestReports lists live workers, each with its newest state report.
+func (s *Store) LiveWorkerLatestReports(ctx context.Context, limit int) ([]domain.WorkerLatestReport, error) {
+	rows, err := s.qr.ListLiveWorkerLatestReports(ctx, int64(limit))
+	if err != nil {
+		return nil, errors.Errorf("list live worker reports: %w", err)
+	}
+	out := make([]domain.WorkerLatestReport, 0, len(rows))
+	for _, r := range rows {
+		if r.ProjectID == nil {
+			continue
+		}
+		w := domain.WorkerLatestReport{
+			SessionID: r.SessionID, ProjectID: *r.ProjectID, DisplayName: r.DisplayName, OwnerName: r.OwnerName, Num: r.Num,
+		}
+		if r.ReportID.Valid {
+			w.ReportID = r.ReportID.String
+			w.ReportState = domain.ReportState(r.ReportState.String)
+			w.ReportNote = r.ReportNote.String
+			w.ReportedAt = nullTimeToTimePtr(r.ReportedAt)
+		}
+		out = append(out, w)
+	}
+	return out, nil
+}
+
+// SessionStateReports lists a session's newest state reports first.
+func (s *Store) SessionStateReports(ctx context.Context, session domain.SessionID, limit int) ([]domain.SourceReport, error) {
+	rows, err := s.qr.ListSessionStateReports(ctx, gen.ListSessionStateReportsParams{SessionID: string(session), RowLimit: int64(limit)})
+	if err != nil {
+		return nil, errors.Errorf("list reports of %s: %w", session, err)
+	}
+	out := make([]domain.SourceReport, len(rows))
+	for i, r := range rows {
+		out[i] = domain.SourceReport{ID: r.ID, State: domain.ReportState(r.State), Note: r.Note, CreatedAt: r.CreatedAt, RepeatCount: r.RepeatCount}
+	}
+	return out, nil
+}
+
+// MasterChiefInboxItemBySource reads the item of one source; false when none.
+func (s *Store) MasterChiefInboxItemBySource(ctx context.Context, project domain.ProjectID, session domain.SessionID) (domain.InboxItem, bool, error) {
+	row, err := s.qr.GetMasterChiefInboxItemBySource(ctx, gen.GetMasterChiefInboxItemBySourceParams{ProjectID: string(project), SessionID: string(session)})
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.InboxItem{}, false, nil
+	}
+	if err != nil {
+		return domain.InboxItem{}, false, errors.Errorf("read inbox item of %s: %w", session, err)
+	}
+	return inboxItemFromGen(row), true, nil
+}
+
+// MasterChiefInboxItem reads one item; false when none.
+func (s *Store) MasterChiefInboxItem(ctx context.Context, id string) (domain.InboxItem, bool, error) {
+	row, err := s.qr.GetMasterChiefInboxItem(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.InboxItem{}, false, nil
+	}
+	if err != nil {
+		return domain.InboxItem{}, false, errors.Errorf("read inbox item %s: %w", id, err)
+	}
+	return inboxItemFromGen(row), true, nil
+}
+
+// CreateMasterChiefInboxItem inserts an open item; false when its source already has one.
+func (s *Store) CreateMasterChiefInboxItem(ctx context.Context, item domain.InboxItem) (bool, error) {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return false, err
+	}
+	defer s.writeMu.Unlock()
+	n, err := s.qw.InsertMasterChiefInboxItem(ctx, gen.InsertMasterChiefInboxItemParams{
+		ID: item.ID, ProjectID: string(item.ProjectID), SessionID: string(item.SessionID), Revision: item.Revision,
+		ReportState: string(item.ReportState), Category: string(item.Category),
+		SourceAt: item.SourceAt.UTC(), FirstSeenAt: item.FirstSeenAt.UTC(), UpdatedAt: item.UpdatedAt.UTC(),
+	})
+	if err != nil {
+		return false, errors.Errorf("create inbox item: %w", err)
+	}
+	return n == 1, nil
+}
+
+// UpdateMasterChiefInboxEvidence stores a new revision and the state it leads to;
+// false when the item is no longer at expectedVersion.
+func (s *Store) UpdateMasterChiefInboxEvidence(ctx context.Context, item domain.InboxItem, expectedVersion int64) (bool, error) {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return false, err
+	}
+	defer s.writeMu.Unlock()
+	n, err := s.qw.UpdateMasterChiefInboxEvidence(ctx, gen.UpdateMasterChiefInboxEvidenceParams{
+		Revision: item.Revision, ReportState: string(item.ReportState), Category: string(item.Category),
+		State: string(item.State), SnoozeUntil: timePtrToNullTime(item.SnoozeUntil), Explanation: string(item.Explanation),
+		ResolvedAt: timePtrToNullTime(item.ResolvedAt), SourceAt: item.SourceAt.UTC(), UpdatedAt: item.UpdatedAt.UTC(),
+		ID: item.ID, ExpectedVersion: expectedVersion,
+	})
+	if err != nil {
+		return false, errors.Errorf("update inbox item %s: %w", item.ID, err)
+	}
+	return n == 1, nil
+}
+
+// SetMasterChiefInboxState stores a handling change; false when the item is no
+// longer at expectedVersion.
+func (s *Store) SetMasterChiefInboxState(ctx context.Context, item domain.InboxItem, expectedVersion int64) (bool, error) {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return false, err
+	}
+	defer s.writeMu.Unlock()
+	n, err := s.qw.SetMasterChiefInboxState(ctx, gen.SetMasterChiefInboxStateParams{
+		State: string(item.State), SnoozeUntil: timePtrToNullTime(item.SnoozeUntil), ResolvedAt: timePtrToNullTime(item.ResolvedAt),
+		Explanation: string(item.Explanation), UpdatedAt: item.UpdatedAt.UTC(), ID: item.ID, ExpectedVersion: expectedVersion,
+	})
+	if err != nil {
+		return false, errors.Errorf("set inbox item %s: %w", item.ID, err)
+	}
+	return n == 1, nil
+}
+
+// MasterChiefInboxItems lists items, newest evidence first.
+func (s *Store) MasterChiefInboxItems(ctx context.Context, limit int) ([]domain.InboxItem, error) {
+	rows, err := s.qr.ListMasterChiefInboxItems(ctx, int64(limit))
+	if err != nil {
+		return nil, errors.Errorf("list inbox items: %w", err)
+	}
+	out := make([]domain.InboxItem, len(rows))
+	for i, r := range rows {
+		out[i] = inboxItemFromGen(r)
+	}
+	return out, nil
+}
+
+func inboxItemFromGen(r gen.MasterchiefInboxItem) domain.InboxItem {
+	return domain.InboxItem{
+		ID: r.ID, ProjectID: domain.ProjectID(r.ProjectID), SessionID: domain.SessionID(r.SessionID), Revision: r.Revision,
+		ReportState: domain.ReportState(r.ReportState), Category: domain.MasterChiefCategory(r.Category), State: domain.InboxState(r.State),
+		SnoozeUntil: nullTimeToTimePtr(r.SnoozeUntil), Explanation: domain.InboxExplanation(r.Explanation), Version: r.Version,
+		SourceAt: r.SourceAt, FirstSeenAt: r.FirstSeenAt, UpdatedAt: r.UpdatedAt, ResolvedAt: nullTimeToTimePtr(r.ResolvedAt),
+	}
+}

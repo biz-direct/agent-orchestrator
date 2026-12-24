@@ -58,6 +58,14 @@ func TestMasterChiefIsOnlyForThisComputersUnscopedCallers(t *testing.T) {
 		{name: "activate", method: http.MethodPut, path: "/api/v1/masterchief", body: `{"active":true,"expectedVersion":0}`, status: http.StatusOK},
 		{name: "agent token after activation", method: http.MethodGet, path: "/api/v1/masterchief/availability", headers: map[string]string{"Authorization": "Bearer " + token}, status: http.StatusForbidden, code: "GRANT_REFUSED", reason: "not_in_catalog"},
 		{name: "inspect", method: http.MethodGet, path: "/api/v1/masterchief/availability?limit=5", status: http.StatusOK},
+		{name: "briefing", method: http.MethodGet, path: "/api/v1/masterchief/briefing", status: http.StatusOK},
+		{name: "inbox", method: http.MethodGet, path: "/api/v1/masterchief/inbox", status: http.StatusOK},
+		{name: "source", method: http.MethodGet, path: "/api/v1/masterchief/sources/s-1", status: http.StatusOK},
+		{name: "agent token briefing", method: http.MethodGet, path: "/api/v1/masterchief/briefing", headers: map[string]string{"Authorization": "Bearer " + token}, status: http.StatusForbidden, code: "GRANT_REFUSED", reason: "not_in_catalog"},
+		{name: "agent caller inbox", method: http.MethodGet, path: "/api/v1/masterchief/inbox", headers: map[string]string{caller.Header: "api-1"}, status: http.StatusForbidden, code: "MASTERCHIEF_DENIED", reason: "agent_caller"},
+		{name: "agent caller handles item", method: http.MethodPut, path: "/api/v1/masterchief/inbox/x", body: `{"action":"acknowledge","expectedVersion":1}`, headers: map[string]string{caller.Header: "api-1"}, status: http.StatusForbidden, code: "MASTERCHIEF_DENIED", reason: "agent_caller"},
+		{name: "unknown item", method: http.MethodPut, path: "/api/v1/masterchief/inbox/x", body: `{"action":"acknowledge","expectedVersion":1}`, status: http.StatusNotFound, code: "MASTERCHIEF_INBOX_ITEM_NOT_FOUND"},
+		{name: "approval in body", method: http.MethodPut, path: "/api/v1/masterchief/inbox/x", body: `{"action":"acknowledge","expectedVersion":1,"approve":true}`, status: http.StatusBadRequest, code: "INVALID_MASTERCHIEF_REQUEST"},
 	} {
 		req := httptest.NewRequest(c.method, c.path, strings.NewReader(c.body))
 		for k, v := range c.headers {
@@ -80,7 +88,7 @@ func TestMasterChiefIsOnlyForThisComputersUnscopedCallers(t *testing.T) {
 		}
 	}
 
-	for _, path := range []string{"/api/v1/masterchief", "/api/v1/masterchief/availability"} {
+	for _, path := range []string{"/api/v1/masterchief", "/api/v1/masterchief/availability", "/api/v1/masterchief/briefing", "/api/v1/masterchief/inbox"} {
 		w := httptest.NewRecorder()
 		lanControlBlock(router).ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		if w.Code != http.StatusNotFound {
