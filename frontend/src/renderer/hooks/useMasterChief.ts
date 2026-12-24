@@ -9,11 +9,14 @@ export type MasterChiefBriefing = components["schemas"]["MasterChiefBriefingResp
 export type MasterChiefInbox = components["schemas"]["MasterChiefInboxResponse"];
 export type MasterChiefInboxItem = components["schemas"]["MasterChiefInboxItem"];
 export type MasterChiefInboxAction = components["schemas"]["UpdateMasterChiefInboxItemRequest"]["action"];
+export type MasterChiefCapacity = components["schemas"]["MasterChiefCapacityResponse"];
+export type MasterChiefCapacityChange = components["schemas"]["SetMasterChiefCapacityRequest"];
 
 export const masterChiefQueryKey = ["masterchief"] as const;
 export const masterChiefAvailabilityQueryKey = ["masterchief", "availability"] as const;
 export const masterChiefBriefingQueryKey = ["masterchief", "briefing"] as const;
 export const masterChiefInboxQueryKey = ["masterchief", "inbox"] as const;
+export const masterChiefCapacityQueryKey = ["masterchief", "capacity"] as const;
 
 const MISSING_ROUTE_CODES = new Set(["ROUTE_NOT_FOUND", "NOT_IMPLEMENTED"]);
 
@@ -47,6 +50,7 @@ export function useSetMasterChiefActive() {
 			void queryClient.invalidateQueries({ queryKey: masterChiefAvailabilityQueryKey });
 			void queryClient.invalidateQueries({ queryKey: masterChiefBriefingQueryKey });
 			void queryClient.invalidateQueries({ queryKey: masterChiefInboxQueryKey });
+			void queryClient.invalidateQueries({ queryKey: masterChiefCapacityQueryKey });
 		},
 		onError: () => void queryClient.invalidateQueries({ queryKey: masterChiefQueryKey }),
 	});
@@ -116,5 +120,31 @@ export function useUpdateMasterChiefInbox() {
 			return data;
 		},
 		onSettled: () => void queryClient.invalidateQueries({ queryKey: masterChiefInboxQueryKey }),
+	});
+}
+
+export function useMasterChiefCapacity(enabled: boolean) {
+	return useQuery({
+		queryKey: masterChiefCapacityQueryKey,
+		queryFn: async (): Promise<MasterChiefCapacity> => {
+			const { data, error } = await apiClient.GET("/api/v1/masterchief/capacity");
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		enabled,
+		refetchInterval: 15_000,
+	});
+}
+
+export function useSetMasterChiefCapacity() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (body: MasterChiefCapacityChange) => {
+			const { data, error } = await apiClient.PUT("/api/v1/masterchief/capacity", { body });
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		onSuccess: (data) => queryClient.setQueryData(masterChiefCapacityQueryKey, data),
+		onError: () => void queryClient.invalidateQueries({ queryKey: masterChiefCapacityQueryKey }),
 	});
 }

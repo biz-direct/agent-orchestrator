@@ -3,6 +3,7 @@ package masterchief_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -532,4 +533,256 @@ func find(items []masterchief.InboxEntry, id string) masterchief.InboxEntry {
 		}
 	}
 	return masterchief.InboxEntry{}
+}
+
+func apiCode(err error) string {
+	var api *apierr.Error
+	if errors.As(err, &api) {
+		return api.Code
+	}
+	return ""
+}
+
+func TestHomeThreadSavesEachClientKeyOnceInOneOrderAcrossRestart(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := sqlitetest.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := newService(st, &fakeSessions{}, nil)
+	on, err := svc.SetActive(ctx, local, true, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := on.Identity.HomeThreadID
+
+	const authors = 12
+	var wg sync.WaitGroup
+	receipts := make([]masterchief.MessageReceipt, authors)
+	errs := make([]error, authors)
+	for i := range authors {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			receipts[i], errs[i] = svc.PostMessage(ctx, local, thread, masterchief.PostMessage{ClientKey: fmt.Sprintf("desktop:key-%02d", i), Text: fmt.Sprintf("message %d", i)})
+		}(i)
+	}
+	wg.Wait()
+	seen := map[int64]bool{}
+	for i := range authors {
+		if errs[i] != nil || !receipts[i].Created {
+			t.Fatalf("post %d = %+v, %v; want a new message", i, receipts[i], errs[i])
+		}
+		if seq := receipts[i].Message.Sequence; seq < 1 || seq > authors || seen[seq] {
+			t.Fatalf("post %d got sequence %d; want a distinct position in 1..%d", i, seq, authors)
+		}
+		seen[receipts[i].Message.Sequence] = true
+	}
+
+	again, err := svc.PostMessage(ctx, local, thread, masterchief.PostMessage{ClientKey: "desktop:key-03", Text: "  message 3 "})
+	if err != nil || again.Created || again.Message.ID != receipts[3].Message.ID {
+		t.Fatalf("retry of a saved message = %+v, %v; want the first receipt", again, err)
+	}
+	if _, err := svc.PostMessage(ctx, local, thread, masterchief.PostMessage{ClientKey: "desktop:key-03", Text: "changed"}); apiCode(err) != "MASTERCHIEF_MESSAGE_KEY_REUSED" {
+		t.Fatalf("the same key with other text = %v, want a conflict", err)
+	}
+	if _, err := svc.PostMessage(ctx, local, "other-thread", masterchief.PostMessage{ClientKey: "desktop:key-99", Text: "x"}); apiCode(err) != "MASTERCHIEF_THREAD_NOT_FOUND" {
+		t.Fatalf("post to another thread = %v, want not found", err)
+	}
+
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := sqlite.OpenPreMigrated(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	svc = newService(restarted, &fakeSessions{}, nil)
+
+	newest, err := svc.Messages(ctx, local, thread, masterchief.MessageCursor{Limit: 5})
+	if err != nil || newest.Head != authors || len(newest.Messages) != 5 || !newest.HasOlder || newest.Messages[0].Sequence != authors-4 || newest.Messages[4].Sequence != authors {
+		t.Fatalf("newest page after restart = %+v, %v; want sequences %d..%d with older ones", newest, err, authors-4, authors)
+	}
+	older, err := svc.Messages(ctx, local, thread, masterchief.MessageCursor{Before: &newest.Messages[0].Sequence, Limit: 50})
+	if err != nil || len(older.Messages) != authors-5 || older.HasOlder || older.Messages[0].Sequence != 1 {
+		t.Fatalf("older page = %+v, %v; want 1..%d", older, err, authors-5)
+	}
+	after := int64(10)
+	missed, err := svc.Messages(ctx, local, thread, masterchief.MessageCursor{After: &after})
+	if err != nil || missed.Resync || len(missed.Messages) != 2 || missed.Messages[0].Sequence != 11 {
+		t.Fatalf("catch-up after 10 = %+v, %v; want 11 and 12", missed, err)
+	}
+	ahead := int64(authors + 30)
+	stale, err := svc.Messages(ctx, local, thread, masterchief.MessageCursor{After: &ahead})
+	if err != nil || !stale.Resync || len(stale.Messages) == 0 || stale.Messages[len(stale.Messages)-1].Sequence != authors {
+		t.Fatalf("cursor past the head = %+v, %v; want resync with the newest page", stale, err)
+	}
+
+	status, err := svc.Status(ctx, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetActive(ctx, local, false, status.Identity.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PostMessage(ctx, local, thread, masterchief.PostMessage{ClientKey: "desktop:key-paused", Text: "draft"}); reasonOf(err) != domain.MasterChiefReasonPaused {
+		t.Fatalf("post while paused = %v, want denied paused", err)
+	}
+	if page, err := svc.Messages(ctx, local, thread, masterchief.MessageCursor{}); err != nil || page.Head != authors {
+		t.Fatalf("read while paused = %+v, %v; want the saved thread", page, err)
+	}
+}
+
+func TestAdmissionReservesOnceFencesPausesAndSurvivesRestart(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := sqlitetest.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 24, 10, 10, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	clock := func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now }
+	advance := func(d time.Duration) { clockMu.Lock(); now = now.Add(d); clockMu.Unlock() }
+	open := func(st *sqlite.Store) *masterchief.Service {
+		return masterchief.New(masterchief.Deps{Store: st, Sessions: &fakeSessions{}, Clock: clock})
+	}
+	svc := open(st)
+	on, err := svc.SetActive(ctx, local, true, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetCapacity(ctx, local, domain.MasterChiefCapacity{MaxConcurrent: 1, WindowUnits: 3, Window: time.Hour}, 0); err != nil {
+		t.Fatalf("save limits: %v", err)
+	}
+
+	const racers = 8
+	var wg sync.WaitGroup
+	admitted := make([]bool, racers)
+	holds := make([]domain.MasterChiefHoldReason, racers)
+	for i := range racers {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, _, err := svc.Admit(ctx, local, masterchief.AdmitRequest{RequestKey: fmt.Sprintf("race-%d", i), Purpose: "briefing_answer", Units: 1})
+			var held *masterchief.HeldError
+			switch {
+			case err == nil:
+				admitted[i] = true
+			case errors.As(err, &held):
+				holds[i] = held.Reason
+			default:
+				t.Errorf("admit %d: %v", i, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	winner := -1
+	for i := range racers {
+		if admitted[i] {
+			if winner >= 0 {
+				t.Fatalf("racers %d and %d both took the only slot", winner, i)
+			}
+			winner = i
+		} else if holds[i] != domain.HoldConcurrencyFull {
+			t.Fatalf("racer %d held for %q, want concurrency_full", i, holds[i])
+		}
+	}
+	if winner < 0 {
+		t.Fatal("no racer was admitted")
+	}
+	first, dup, err := svc.Admit(ctx, local, masterchief.AdmitRequest{RequestKey: fmt.Sprintf("race-%d", winner), Purpose: "briefing_answer", Units: 1})
+	if err != nil || !dup {
+		t.Fatalf("the winner asking again = %+v dup=%v, %v; want its own reservation", first, dup, err)
+	}
+	view, err := svc.Capacity(ctx, local)
+	if err != nil || view.Active != 1 || view.WindowUsed != 1 || view.Hold != domain.HoldConcurrencyFull {
+		t.Fatalf("capacity after the race = %+v, %v; want one reservation, held for concurrency", view, err)
+	}
+
+	paused, err := svc.SetActive(ctx, local, false, on.Identity.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held *masterchief.HeldError
+	if err := svc.BeginWork(ctx, first.ID); !errors.As(err, &held) || held.Reason != domain.HoldPaused {
+		t.Fatalf("start after a pause = %v, want fenced as paused", err)
+	}
+	if again, dup, err := svc.Admit(ctx, local, masterchief.AdmitRequest{RequestKey: first.RequestKey, Purpose: "briefing_answer", Units: 1}); reasonOf(err) != domain.MasterChiefReasonPaused {
+		t.Fatalf("admit while paused = %+v dup=%v, %v; want denied paused", again, dup, err)
+	}
+	if _, err := svc.SetActive(ctx, local, true, paused.Identity.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.Admit(ctx, local, masterchief.AdmitRequest{RequestKey: first.RequestKey, Purpose: "briefing_answer", Units: 1}); !errors.As(err, &held) {
+		t.Fatalf("a fenced request asked again after resume = %v, want it held, not run", err)
+	}
+
+	work, _, err := svc.Admit(ctx, local, masterchief.AdmitRequest{RequestKey: "after-resume", Purpose: "briefing_answer", Units: 1})
+	if err != nil {
+		t.Fatalf("admit after resume: %v", err)
+	}
+	if err := svc.BeginWork(ctx, work.ID); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := sqlite.OpenPreMigrated(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	svc = open(restarted)
+	if err := svc.RecoverWork(ctx); err != nil {
+		t.Fatal(err)
+	}
+	interrupted, _, err := restarted.MasterChiefReservation(ctx, work.ID)
+	if err != nil || interrupted.State != domain.ReservationUncertain {
+		t.Fatalf("running work after restart = %+v, %v; want uncertain", interrupted, err)
+	}
+	view, err = svc.Capacity(ctx, local)
+	if err != nil || view.Active != 0 || view.WindowUsed != 1 {
+		t.Fatalf("capacity after restart = %+v, %v; want no slot held, the interrupted unit still counted and the fenced one not", view, err)
+	}
+	if err := svc.SettleWork(ctx, work.ID, masterchief.Usage{}, "late_result"); err != nil {
+		t.Fatalf("settle late: %v", err)
+	}
+	if err := svc.SettleWork(ctx, work.ID, masterchief.Usage{}, "late_result"); apiCode(err) != "MASTERCHIEF_WORK_SETTLED" {
+		t.Fatalf("second settlement = %v, want refused", err)
+	}
+	settled, _, _ := restarted.MasterChiefReservation(ctx, work.ID)
+	if settled.UsageKnown || settled.InputTokens != nil || settled.OutputTokens != nil {
+		t.Fatalf("settled without provider usage = %+v; want unknown, not zero", settled)
+	}
+
+	last, _, err := svc.Admit(ctx, local, masterchief.AdmitRequest{RequestKey: "third", Purpose: "briefing_answer", Units: 1})
+	if err != nil {
+		t.Fatalf("third unit: %v", err)
+	}
+	if err := svc.ReleaseWork(ctx, last.ID, "not_needed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.Admit(ctx, local, masterchief.AdmitRequest{RequestKey: "fourth", Purpose: "briefing_answer", Units: 3}); !errors.As(err, &held) || held.Reason != domain.HoldWindowExhausted || held.ResumesAt == nil || !held.ResumesAt.Equal(time.Date(2026, 12, 24, 11, 0, 0, 0, time.UTC)) {
+		t.Fatalf("over the window = %v, want held until the next window", err)
+	}
+	advance(time.Hour)
+	if _, _, err := svc.Admit(ctx, local, masterchief.AdmitRequest{RequestKey: "fourth", Purpose: "briefing_answer", Units: 3}); err != nil {
+		t.Fatalf("the same request in the next window = %v, want admitted", err)
+	}
+
+	capacity, _, _ := restarted.MasterChiefCapacity(ctx)
+	ceiling := int64(500)
+	if _, err := svc.SetCapacity(ctx, local, domain.MasterChiefCapacity{MaxConcurrent: 3, WindowUnits: 20, Window: time.Hour, SpendCeilingCents: &ceiling}, capacity.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.Admit(ctx, local, masterchief.AdmitRequest{RequestKey: "priced", Purpose: "briefing_answer", Units: 1}); !errors.As(err, &held) || held.Reason != domain.HoldNoEnforceableCost {
+		t.Fatalf("admit under a spend ceiling = %v, want refused: no enforceable bound", err)
+	}
+	if _, err := svc.SetCapacity(ctx, local, domain.MasterChiefCapacity{MaxConcurrent: 4, WindowUnits: 20, Window: time.Hour}, capacity.Version+1); apiCode(err) != "INVALID_CAPACITY" {
+		t.Fatalf("limits past the hard bound = %v, want refused", err)
+	}
 }

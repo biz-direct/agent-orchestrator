@@ -2494,6 +2494,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/masterchief/capacity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the limits on optional MasterChief work, the current window, and the work in it */
+        get: operations["getMasterChiefCapacity"];
+        /** Replace the limits on optional MasterChief work at the version last read */
+        put: operations["setMasterChiefCapacity"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/masterchief/inbox": {
         parameters: {
             query?: never;
@@ -2539,6 +2557,24 @@ export interface paths {
         get: operations["getMasterChiefSource"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/masterchief/threads/{threadId}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a page of a MasterChief thread by sequence; a cursor past the head asks the client to reload */
+        get: operations["listMasterChiefMessages"];
+        put?: never;
+        /** Save an operator message; the same clientKey and text return the first receipt, and nothing is sent to a model or project */
+        post: operations["postMasterChiefMessage"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12983,6 +13019,36 @@ export interface components {
         MasterChiefCapability: {
             version: number;
         };
+        MasterChiefCapacityBounds: {
+            maxConcurrent: number;
+            maxWindowMinutes: number;
+            maxWindowUnits: number;
+            minWindowMinutes: number;
+        };
+        MasterChiefCapacityLimits: {
+            maxConcurrent: number;
+            spendCeilingCents?: null | number;
+            /** Format: int64 */
+            version: number;
+            windowMinutes: number;
+            windowUnits: number;
+        };
+        MasterChiefCapacityResponse: {
+            active: number;
+            bounds: components["schemas"]["MasterChiefCapacityBounds"];
+            /** @enum {string} */
+            hold?: "concurrency_full" | "window_exhausted" | "no_enforceable_bound" | "paused";
+            limits: components["schemas"]["MasterChiefCapacityLimits"];
+            /** Format: date-time */
+            resumesAt?: null | string;
+            saved: boolean;
+            /** Format: date-time */
+            windowEnd: string;
+            /** Format: date-time */
+            windowStart: string;
+            windowUsed: number;
+            work: components["schemas"]["MasterChiefWork"][];
+        };
         MasterChiefIdentity: {
             /** Format: date-time */
             activatedAt?: null | string;
@@ -13034,6 +13100,34 @@ export interface components {
             observedAt: string;
             partial: boolean;
         };
+        MasterChiefMessage: {
+            /** @enum {string} */
+            authorKind: "operator" | "chief";
+            authorLabel: string;
+            channel: string;
+            clientKey?: string;
+            /** Format: date-time */
+            createdAt: string;
+            id: string;
+            replyToId?: string;
+            /** Format: int64 */
+            sequence: number;
+            text: string;
+            threadId: string;
+        };
+        MasterChiefMessageReceipt: {
+            created: boolean;
+            message: components["schemas"]["MasterChiefMessage"];
+        };
+        MasterChiefMessagesResponse: {
+            hasNewer: boolean;
+            hasOlder: boolean;
+            /** Format: int64 */
+            head: number;
+            messages: components["schemas"]["MasterChiefMessage"][];
+            resync: boolean;
+            threadId: string;
+        };
         MasterChiefOrchestrator: {
             /** Format: date-time */
             evidenceAt: string;
@@ -13075,6 +13169,25 @@ export interface components {
         MasterChiefSourceResponse: {
             reports: components["schemas"]["MasterChiefSourceReport"][];
             sessionId: string;
+        };
+        MasterChiefWork: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            finishedAt?: null | string;
+            id: string;
+            inputTokens?: null | number;
+            outputTokens?: null | number;
+            purpose: string;
+            reason?: string;
+            /** Format: date-time */
+            startedAt?: null | string;
+            /** @enum {string} */
+            state: "held" | "running" | "settled" | "released" | "uncertain";
+            units: number;
+            usageKnown: boolean;
+            /** Format: date-time */
+            windowStart: string;
         };
         MemoryPressureResponse: {
             /** Format: double */
@@ -13837,6 +13950,11 @@ export interface components {
             unavailableReason?: string;
             valid: boolean;
             workflow?: components["schemas"]["PipelineWorkflow"];
+        };
+        PostMasterChiefMessageRequest: {
+            clientKey: string;
+            replyToId?: string;
+            text: string;
         };
         PostPRCommentRequest: {
             attachments?: components["schemas"]["PRCommentAttachment"][];
@@ -15661,6 +15779,13 @@ export interface components {
         };
         SetConversationTitleResponse: {
             title: string;
+        };
+        SetMasterChiefCapacityRequest: {
+            expectedVersion: null | number;
+            maxConcurrent: number;
+            spendCeilingCents?: null | number;
+            windowMinutes: number;
+            windowUnits: number;
         };
         SetMasterChiefRequest: {
             active: null | boolean;
@@ -26628,6 +26753,122 @@ export interface operations {
             };
         };
     };
+    getMasterChiefCapacity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefCapacityResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setMasterChiefCapacity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetMasterChiefCapacityRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefCapacityResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getMasterChiefInbox: {
         parameters: {
             query?: never;
@@ -26777,6 +27018,169 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listMasterChiefMessages: {
+        parameters: {
+            query?: {
+                /** @description Return messages after this sequence, oldest first. A cursor past the thread's head returns resync. */
+                after?: number;
+                /** @description Return the messages just before this sequence. Without after or before, the newest page. */
+                before?: number;
+                /** @description Page size, 1 to 200; default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefMessagesResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    postMasterChiefMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostMasterChiefMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefMessageReceipt"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefMessageReceipt"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

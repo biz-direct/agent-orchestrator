@@ -178,3 +178,112 @@ type UpdateMasterChiefInboxItemRequest struct {
 	ExpectedVersion *int64     `json:"expectedVersion"`
 	SnoozeUntil     *time.Time `json:"snoozeUntil,omitempty"`
 }
+
+// MasterChiefThreadPath names a MasterChief thread.
+type MasterChiefThreadPath struct {
+	ThreadID string `path:"threadId"`
+}
+
+// MasterChiefMessagesParams selects a page of a thread by sequence.
+type MasterChiefMessagesParams struct {
+	ThreadID string `path:"threadId"`
+	After    int64  `query:"after" description:"Return messages after this sequence, oldest first. A cursor past the thread's head returns resync."`
+	Before   int64  `query:"before" description:"Return the messages just before this sequence. Without after or before, the newest page."`
+	Limit    int    `query:"limit" description:"Page size, 1 to 200; default 50."`
+}
+
+// MasterChiefMessage is one saved turn of a MasterChief thread.
+type MasterChiefMessage struct {
+	ID          string    `json:"id"`
+	ThreadID    string    `json:"threadId"`
+	Sequence    int64     `json:"sequence"`
+	AuthorKind  string    `json:"authorKind" enum:"operator,chief"`
+	AuthorLabel string    `json:"authorLabel"`
+	ClientKey   string    `json:"clientKey,omitempty"`
+	ReplyToID   string    `json:"replyToId,omitempty"`
+	Channel     string    `json:"channel"`
+	Text        string    `json:"text"`
+	CreatedAt   time.Time `json:"createdAt"`
+}
+
+// MasterChiefMessagesResponse is a contiguous page of a thread, oldest first.
+type MasterChiefMessagesResponse struct {
+	ThreadID string               `json:"threadId"`
+	Head     int64                `json:"head"`
+	Messages []MasterChiefMessage `json:"messages"`
+	HasOlder bool                 `json:"hasOlder"`
+	HasNewer bool                 `json:"hasNewer"`
+	Resync   bool                 `json:"resync"`
+}
+
+// PostMasterChiefMessageRequest saves one operator message. clientKey is made
+// once per message and sent again on every retry of it.
+type PostMasterChiefMessageRequest struct {
+	ClientKey string `json:"clientKey"`
+	Text      string `json:"text"`
+	ReplyToID string `json:"replyToId,omitempty"`
+}
+
+// MasterChiefMessageReceipt is the saved message; created is false for a retry
+// of a message already saved.
+type MasterChiefMessageReceipt struct {
+	Message MasterChiefMessage `json:"message"`
+	Created bool               `json:"created"`
+}
+
+// MasterChiefCapacityLimits is the ceiling on optional MasterChief work.
+type MasterChiefCapacityLimits struct {
+	MaxConcurrent     int    `json:"maxConcurrent"`
+	WindowUnits       int    `json:"windowUnits"`
+	WindowMinutes     int    `json:"windowMinutes"`
+	SpendCeilingCents *int64 `json:"spendCeilingCents,omitempty"`
+	Version           int64  `json:"version"`
+}
+
+// MasterChiefCapacityBounds is how far the limits can be moved.
+type MasterChiefCapacityBounds struct {
+	MaxConcurrent    int `json:"maxConcurrent"`
+	MaxWindowUnits   int `json:"maxWindowUnits"`
+	MinWindowMinutes int `json:"minWindowMinutes"`
+	MaxWindowMinutes int `json:"maxWindowMinutes"`
+}
+
+// MasterChiefWork is one reservation of optional work, without its content.
+type MasterChiefWork struct {
+	ID           string     `json:"id"`
+	Purpose      string     `json:"purpose"`
+	Units        int        `json:"units"`
+	State        string     `json:"state" enum:"held,running,settled,released,uncertain"`
+	WindowStart  time.Time  `json:"windowStart"`
+	UsageKnown   bool       `json:"usageKnown"`
+	InputTokens  *int64     `json:"inputTokens,omitempty"`
+	OutputTokens *int64     `json:"outputTokens,omitempty"`
+	Reason       string     `json:"reason,omitempty"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	StartedAt    *time.Time `json:"startedAt,omitempty"`
+	FinishedAt   *time.Time `json:"finishedAt,omitempty"`
+}
+
+// MasterChiefCapacityResponse is the limits, the current window and its work.
+type MasterChiefCapacityResponse struct {
+	Limits      MasterChiefCapacityLimits `json:"limits"`
+	Bounds      MasterChiefCapacityBounds `json:"bounds"`
+	Saved       bool                      `json:"saved"`
+	WindowStart time.Time                 `json:"windowStart"`
+	WindowEnd   time.Time                 `json:"windowEnd"`
+	Active      int                       `json:"active"`
+	WindowUsed  int                       `json:"windowUsed"`
+	Hold        string                    `json:"hold,omitempty" enum:"concurrency_full,window_exhausted,no_enforceable_bound,paused"`
+	ResumesAt   *time.Time                `json:"resumesAt,omitempty"`
+	Work        []MasterChiefWork         `json:"work"`
+}
+
+// SetMasterChiefCapacityRequest replaces the limits at expectedVersion (0
+// before the first save). Leaving out spendCeilingCents removes the ceiling.
+type SetMasterChiefCapacityRequest struct {
+	ExpectedVersion   *int64 `json:"expectedVersion"`
+	MaxConcurrent     int    `json:"maxConcurrent"`
+	WindowUnits       int    `json:"windowUnits"`
+	WindowMinutes     int    `json:"windowMinutes"`
+	SpendCeilingCents *int64 `json:"spendCeilingCents,omitempty"`
+}

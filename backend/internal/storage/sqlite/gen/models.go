@@ -591,6 +591,16 @@ type ManagedHarnessRelease struct {
 	UpdatedAt time.Time
 }
 
+type MasterchiefCapacity struct {
+	ID                int64
+	MaxConcurrent     int64
+	WindowUnits       int64
+	WindowSeconds     int64
+	SpendCeilingCents sql.NullInt64
+	Version           int64
+	UpdatedAt         time.Time
+}
+
 type MasterchiefDecision struct {
 	ID                  string
 	RequestID           string
@@ -632,6 +642,38 @@ type MasterchiefInboxItem struct {
 	FirstSeenAt time.Time
 	UpdatedAt   time.Time
 	ResolvedAt  sql.NullTime
+}
+
+type MasterchiefMessage struct {
+	ID          string
+	ThreadID    string
+	Sequence    int64
+	AuthorKind  string
+	AuthorID    string
+	AuthorLabel string
+	ClientKey   string
+	ReplyToID   sql.NullString
+	Channel     string
+	Text        string
+	CreatedAt   time.Time
+}
+
+type MasterchiefReservation struct {
+	ID           string
+	RequestKey   string
+	Purpose      string
+	Units        int64
+	State        string
+	Epoch        int64
+	WindowStart  time.Time
+	UsageKnown   int64
+	InputTokens  sql.NullInt64
+	OutputTokens sql.NullInt64
+	Reason       string
+	CreatedAt    time.Time
+	StartedAt    sql.NullTime
+	FinishedAt   sql.NullTime
+	UpdatedAt    time.Time
 }
 
 type ModelUsageEvent struct {
