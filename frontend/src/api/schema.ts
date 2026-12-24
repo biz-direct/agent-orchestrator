@@ -2547,6 +2547,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/masterchief/consultations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the newest questions asked of projects, with where each recipient's answer stands */
+        get: operations["listMasterChiefConsultations"];
+        put?: never;
+        /** Freeze one operator question and the named projects to ask; nothing is asked until it is confirmed */
+        post: operations["prepareMasterChiefConsultation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/masterchief/consultations/{consultationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one consultation and each recipient's state */
+        get: operations["getMasterChiefConsultation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/masterchief/consultations/{consultationId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop asking: recipients not yet asked are cancelled; answers already saved stay */
+        post: operations["cancelMasterChiefConsultation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/masterchief/consultations/{consultationId}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open a prepared consultation exactly as shown; each project is asked at most once per attempt */
+        post: operations["confirmMasterChiefConsultation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/masterchief/inbox": {
         parameters: {
             query?: never;
@@ -10813,6 +10882,11 @@ export interface components {
         ComputerUseTimelineResponse: {
             entries: components["schemas"]["ComputerUseTimelineEntry"][];
         };
+        ConfirmMasterChiefConsultationRequest: {
+            expectedVersion: null | number;
+            payloadHash: string;
+            recordedOnly?: boolean;
+        };
         ConfirmMasterChiefIntentRequest: {
             expectedVersion: null | number;
             payloadHash: string;
@@ -13309,6 +13383,61 @@ export interface components {
             kind: "cited" | "inference" | "unknown";
             text: string;
         };
+        MasterChiefConsultTarget: {
+            answerMessageId?: string;
+            attempt: number;
+            /** @enum {string} */
+            availability: "active" | "busy" | "cold" | "stopped" | "absent" | "unsupported" | "uncertain";
+            availabilityReason?: string;
+            /** Format: date-time */
+            finishedAt?: null | string;
+            generation?: string;
+            harness?: string;
+            id: string;
+            late?: boolean;
+            /** Format: date-time */
+            observedAt: string;
+            projectId: string;
+            projectName: string;
+            reason?: string;
+            sessionId?: string;
+            /** @enum {string} */
+            state: "prepared" | "held" | "claimed" | "submitted" | "timed_out" | "answered" | "unanswered" | "unavailable" | "unsupported" | "recorded" | "failed" | "cancelled" | "uncertain";
+        };
+        MasterChiefConsultation: {
+            clientKey: string;
+            /** Format: date-time */
+            closedAt?: null | string;
+            /** Format: date-time */
+            confirmedAt?: null | string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            deadlineAt?: null | string;
+            /** Format: date-time */
+            expiresAt: string;
+            id: string;
+            payloadHash: string;
+            questionMessageId: string;
+            reason?: string;
+            /** @description Recorded facts only: no project is contacted */
+            recorded: boolean;
+            /** @enum {string} */
+            state: "prepared" | "open" | "closed" | "cancelled" | "expired";
+            summaryMessageId?: string;
+            targets: components["schemas"]["MasterChiefConsultTarget"][];
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
+        MasterChiefConsultationReceipt: {
+            consultation: components["schemas"]["MasterChiefConsultation"];
+            created: boolean;
+        };
+        MasterChiefConsultationsResponse: {
+            consultations: components["schemas"]["MasterChiefConsultation"][];
+        };
         MasterChiefCoverage: {
             /** @enum {string} */
             archived: "not_processed";
@@ -13448,7 +13577,7 @@ export interface components {
         };
         MasterChiefMessage: {
             /** @enum {string} */
-            authorKind: "operator" | "chief";
+            authorKind: "operator" | "chief" | "project";
             authorLabel: string;
             channel: string;
             claims?: components["schemas"]["MasterChiefClaim"][];
@@ -13456,6 +13585,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             id: string;
+            provenance?: components["schemas"]["MasterChiefProvenance"];
             replyToId?: string;
             /** Format: int64 */
             sequence: number;
@@ -13496,6 +13626,17 @@ export interface components {
             projectId: string;
             projectName: string;
             reason?: string;
+        };
+        MasterChiefProvenance: {
+            anchorTurnId?: string;
+            consultationId: string;
+            generation: string;
+            /** @description The answer arrived after its deadline and after the round's summary */
+            late?: boolean;
+            projectId: string;
+            sessionId: string;
+            targetId: string;
+            via: string;
         };
         MasterChiefRequest: {
             answerMessageId?: string;
@@ -14385,6 +14526,12 @@ export interface components {
         PrepareArtifactSnapshotRequest: {
             /** @description The file's path in the session's artifact directory, slash-separated. */
             path: string;
+        };
+        PrepareMasterChiefConsultationRequest: {
+            clientKey: string;
+            messageId: string;
+            projectIds?: string[];
+            recorded?: boolean;
         };
         PrepareMasterChiefInstructionRequest: {
             clientKey: string;
@@ -27445,6 +27592,347 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listMasterChiefConsultations: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefConsultationsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    prepareMasterChiefConsultation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrepareMasterChiefConsultationRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefConsultationReceipt"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefConsultationReceipt"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getMasterChiefConsultation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                consultationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefConsultation"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelMasterChiefConsultation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                consultationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefConsultation"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    confirmMasterChiefConsultation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                consultationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmMasterChiefConsultationRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefConsultation"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

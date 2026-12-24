@@ -197,7 +197,7 @@ type MasterChiefMessage struct {
 	ID          string    `json:"id"`
 	ThreadID    string    `json:"threadId"`
 	Sequence    int64     `json:"sequence"`
-	AuthorKind  string    `json:"authorKind" enum:"operator,chief"`
+	AuthorKind  string    `json:"authorKind" enum:"operator,chief,project"`
 	AuthorLabel string    `json:"authorLabel"`
 	ClientKey   string    `json:"clientKey,omitempty"`
 	ReplyToID   string    `json:"replyToId,omitempty"`
@@ -206,6 +206,8 @@ type MasterChiefMessage struct {
 	CreatedAt   time.Time `json:"createdAt"`
 	// Claims is a chief answer's sentences, each with the evidence it cites.
 	Claims []MasterChiefClaim `json:"claims,omitempty"`
+	// Provenance binds a project's answer to the consultation that asked it.
+	Provenance *MasterChiefProvenance `json:"provenance,omitempty"`
 }
 
 // MasterChiefClaim is one validated sentence of a chief answer.
@@ -539,4 +541,97 @@ type MasterChiefWakeOffer struct {
 type ConfirmMasterChiefIntentRequest struct {
 	ExpectedVersion *int64 `json:"expectedVersion"`
 	PayloadHash     string `json:"payloadHash"`
+}
+
+// MasterChiefProvenance binds a project's answer to the consultation, target
+// and orchestrator generation that produced it.
+type MasterChiefProvenance struct {
+	ConsultationID string `json:"consultationId"`
+	TargetID       string `json:"targetId"`
+	ProjectID      string `json:"projectId"`
+	SessionID      string `json:"sessionId"`
+	Generation     string `json:"generation"`
+	AnchorTurnID   string `json:"anchorTurnId,omitempty"`
+	Via            string `json:"via"`
+	Late           bool   `json:"late,omitempty" description:"The answer arrived after its deadline and after the round's summary"`
+}
+
+// MasterChiefConsultation is one operator question to named projects and
+// where each answer stands.
+type MasterChiefConsultation struct {
+	ID                string                     `json:"id"`
+	ClientKey         string                     `json:"clientKey"`
+	QuestionMessageID string                     `json:"questionMessageId"`
+	Recorded          bool                       `json:"recorded" description:"Recorded facts only: no project is contacted"`
+	State             string                     `json:"state" enum:"prepared,open,closed,cancelled,expired"`
+	Reason            string                     `json:"reason,omitempty"`
+	Version           int64                      `json:"version"`
+	PayloadHash       string                     `json:"payloadHash"`
+	ExpiresAt         time.Time                  `json:"expiresAt"`
+	DeadlineAt        *time.Time                 `json:"deadlineAt,omitempty"`
+	SummaryMessageID  string                     `json:"summaryMessageId,omitempty"`
+	CreatedAt         time.Time                  `json:"createdAt"`
+	UpdatedAt         time.Time                  `json:"updatedAt"`
+	ConfirmedAt       *time.Time                 `json:"confirmedAt,omitempty"`
+	ClosedAt          *time.Time                 `json:"closedAt,omitempty"`
+	Targets           []MasterChiefConsultTarget `json:"targets"`
+}
+
+// MasterChiefConsultTarget is one recipient, pinned to the orchestrator
+// generation it was shown with.
+type MasterChiefConsultTarget struct {
+	ID                 string     `json:"id"`
+	ProjectID          string     `json:"projectId"`
+	ProjectName        string     `json:"projectName"`
+	SessionID          string     `json:"sessionId,omitempty"`
+	Generation         string     `json:"generation,omitempty"`
+	Harness            string     `json:"harness,omitempty"`
+	Availability       string     `json:"availability" enum:"active,busy,cold,stopped,absent,unsupported,uncertain"`
+	AvailabilityReason string     `json:"availabilityReason,omitempty"`
+	State              string     `json:"state" enum:"prepared,held,claimed,submitted,timed_out,answered,unanswered,unavailable,unsupported,recorded,failed,cancelled,uncertain"`
+	Reason             string     `json:"reason,omitempty"`
+	Attempt            int        `json:"attempt"`
+	AnswerMessageID    string     `json:"answerMessageId,omitempty"`
+	Late               bool       `json:"late,omitempty"`
+	ObservedAt         time.Time  `json:"observedAt"`
+	FinishedAt         *time.Time `json:"finishedAt,omitempty"`
+}
+
+// MasterChiefConsultationsResponse lists the newest consultations first.
+type MasterChiefConsultationsResponse struct {
+	Consultations []MasterChiefConsultation `json:"consultations"`
+}
+
+// MasterChiefConsultationsParams pages the consultation list.
+type MasterChiefConsultationsParams struct {
+	Limit int `query:"limit" minimum:"1" maximum:"100"`
+}
+
+// MasterChiefConsultationPath names one consultation.
+type MasterChiefConsultationPath struct {
+	ConsultationID string `path:"consultationId"`
+}
+
+// PrepareMasterChiefConsultationRequest names one operator message and the
+// projects to ask; with no projectIds, the projects it @mentions.
+type PrepareMasterChiefConsultationRequest struct {
+	ClientKey  string   `json:"clientKey"`
+	MessageID  string   `json:"messageId"`
+	ProjectIDs []string `json:"projectIds,omitempty"`
+	Recorded   bool     `json:"recorded,omitempty"`
+}
+
+// MasterChiefConsultationReceipt is a prepared consultation; Created is false
+// when the client key already prepared it.
+type MasterChiefConsultationReceipt struct {
+	Consultation MasterChiefConsultation `json:"consultation"`
+	Created      bool                    `json:"created"`
+}
+
+// ConfirmMasterChiefConsultationRequest opens a consultation as it was shown;
+// recordedOnly narrows it so no project is contacted.
+type ConfirmMasterChiefConsultationRequest struct {
+	ExpectedVersion *int64 `json:"expectedVersion"`
+	PayloadHash     string `json:"payloadHash"`
+	RecordedOnly    bool   `json:"recordedOnly,omitempty"`
 }

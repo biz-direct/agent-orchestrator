@@ -42,7 +42,7 @@ func (s *Store) AppendMasterChiefMessage(ctx context.Context, msg domain.MasterC
 	if err := q.InsertMasterChiefMessage(ctx, gen.InsertMasterChiefMessageParams{
 		ID: msg.ID, ThreadID: msg.ThreadID, Sequence: msg.Sequence, AuthorKind: string(msg.AuthorKind), AuthorID: msg.AuthorID,
 		AuthorLabel: msg.AuthorLabel, ClientKey: msg.ClientKey, ReplyToID: nullString(msg.ReplyToID), Channel: msg.Channel,
-		Text: msg.Text, ClaimsJson: nullString(msg.ClaimsJSON), CreatedAt: msg.CreatedAt,
+		Text: msg.Text, ClaimsJson: nullString(msg.ClaimsJSON), ProvenanceJson: nullString(msg.ProvenanceJSON), CreatedAt: msg.CreatedAt,
 	}); err != nil {
 		return domain.MasterChiefMessage{}, false, errors.Errorf("insert masterchief message: %w", err)
 	}
@@ -50,6 +50,20 @@ func (s *Store) AppendMasterChiefMessage(ctx context.Context, msg domain.MasterC
 		return domain.MasterChiefMessage{}, false, errors.Errorf("commit masterchief message: %w", err)
 	}
 	return msg, true, nil
+}
+
+// MasterChiefMessageByClientKey reads the message one author saved under a client key; false when none.
+func (s *Store) MasterChiefMessageByClientKey(ctx context.Context, threadID string, kind domain.MasterChiefAuthorKind, authorID, clientKey string) (domain.MasterChiefMessage, bool, error) {
+	row, err := s.qr.GetMasterChiefMessageByClientKey(ctx, gen.GetMasterChiefMessageByClientKeyParams{
+		ThreadID: threadID, AuthorKind: string(kind), AuthorID: authorID, ClientKey: clientKey,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.MasterChiefMessage{}, false, nil
+	}
+	if err != nil {
+		return domain.MasterChiefMessage{}, false, errors.Errorf("read masterchief message key: %w", err)
+	}
+	return masterChiefMessageFromGen(row), true, nil
 }
 
 // MasterChiefMessage reads one message; false when none.
@@ -103,7 +117,7 @@ func masterChiefMessageFromGen(r gen.MasterchiefMessage) domain.MasterChiefMessa
 	return domain.MasterChiefMessage{
 		ID: r.ID, ThreadID: r.ThreadID, Sequence: r.Sequence, AuthorKind: domain.MasterChiefAuthorKind(r.AuthorKind),
 		AuthorID: r.AuthorID, AuthorLabel: r.AuthorLabel, ClientKey: r.ClientKey, ReplyToID: r.ReplyToID.String,
-		Channel: r.Channel, Text: r.Text, ClaimsJSON: r.ClaimsJson.String, CreatedAt: r.CreatedAt,
+		Channel: r.Channel, Text: r.Text, ClaimsJSON: r.ClaimsJson.String, ProvenanceJSON: r.ProvenanceJson.String, CreatedAt: r.CreatedAt,
 	}
 }
 

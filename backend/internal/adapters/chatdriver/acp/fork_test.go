@@ -18,10 +18,12 @@ import (
 
 func forkTestDriver(agent *fakeAgent) *Driver {
 	driver := New(Config{
-		Harness:                      domain.HarnessClaudeCode,
-		Capabilities:                 ports.ChatCapabilities{ports.ChatCapabilityFork: true},
-		Launch:                       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		SessionMeta:                  func(cfg LaunchConfig) map[string]any { return map[string]any{"systemPrompt": cfg.SystemPrompt} },
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityFork: true},
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionMeta: func(cfg LaunchConfig) map[string]any {
+			return map[string]any{"systemPrompt": cfg.SystemPrompt, "disableTools": cfg.DisableTools, "readOnly": cfg.ReadOnly}
+		},
 		EncodeProviderConversationID: func(id string) string { return "owned:" + id },
 		DecodeProviderConversationID: func(id string) (string, error) {
 			if !strings.HasPrefix(id, "owned:") {
@@ -48,7 +50,7 @@ func TestACPIsolatedForkActivatesChildAndPreservesSettings(t *testing.T) {
 			cfg := ports.ChatStartConfig{
 				SessionID: "side-host", WorkspacePath: t.TempDir(), DataDir: t.TempDir(),
 				Model: "", Permissions: ports.PermissionModeDefault, SystemPrompt: "side boundary",
-				ProviderScopeID: "side", AdditionalDirectories: []string{t.TempDir()},
+				ProviderScopeID: "side", AdditionalDirectories: []string{t.TempDir()}, DisableTools: load, ReadOnly: load,
 				MCPServers: []ports.ChatMCPServerConfig{
 					{Name: "stdio", Type: "stdio", Command: "tool", Env: map[string]string{"AO_SESSION_ID": "side-host"}},
 					{Name: "http", Type: "http", URL: "https://example.invalid/mcp", Headers: map[string]string{"Authorization": "test"}},
@@ -67,7 +69,8 @@ func TestACPIsolatedForkActivatesChildAndPreservesSettings(t *testing.T) {
 			agent.mu.Lock()
 			defer agent.mu.Unlock()
 			if agent.forkCalls != 1 || agent.forkParams.SessionId != "parent" || agent.forkParams.Cwd != cfg.WorkspacePath ||
-				agent.forkParams.Meta["systemPrompt"] != cfg.SystemPrompt || len(agent.forkParams.AdditionalDirectories) != 1 ||
+				agent.forkParams.Meta["systemPrompt"] != cfg.SystemPrompt || agent.forkParams.Meta["disableTools"] != load ||
+				agent.forkParams.Meta["readOnly"] != load || len(agent.forkParams.AdditionalDirectories) != 1 ||
 				len(agent.forkParams.McpServers) != 3 || agent.forkParams.McpServers[0].Stdio.Env[0].Value != "side-host" {
 				t.Fatalf("fork request: %+v", agent.forkParams)
 			}

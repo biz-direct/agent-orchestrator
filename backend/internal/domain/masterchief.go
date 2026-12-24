@@ -275,6 +275,7 @@ type MasterChiefAuthorKind string
 const (
 	MasterChiefAuthorOperator MasterChiefAuthorKind = "operator"
 	MasterChiefAuthorChief    MasterChiefAuthorKind = "chief"
+	MasterChiefAuthorProject  MasterChiefAuthorKind = "project"
 )
 
 // MasterChiefMessage is one durable turn of a MasterChief thread. Sequence is
@@ -293,7 +294,9 @@ type MasterChiefMessage struct {
 	Text        string
 	// ClaimsJSON is a chief answer's validated claims; empty for operator messages.
 	ClaimsJSON string
-	CreatedAt  time.Time
+	// ProvenanceJSON binds a project's answer to the consultation that asked it.
+	ProvenanceJSON string
+	CreatedAt      time.Time
 }
 
 // MasterChiefCapacity is the operator's ceiling on optional MasterChief work.
@@ -550,4 +553,108 @@ type MasterChiefIntent struct {
 	UpdatedAt   time.Time
 	DecidedAt   *time.Time
 	FinishedAt  *time.Time
+}
+
+// MasterChiefProvenance binds a project answer to the exact question, target
+// and orchestrator generation that produced it.
+type MasterChiefProvenance struct {
+	ConsultationID string    `json:"consultationId"`
+	TargetID       string    `json:"targetId"`
+	ProjectID      ProjectID `json:"projectId"`
+	SessionID      SessionID `json:"sessionId"`
+	Generation     string    `json:"generation"`
+	AnchorTurnID   string    `json:"anchorTurnId,omitempty"`
+	Via            string    `json:"via"`
+	Late           bool      `json:"late,omitempty"`
+}
+
+// MasterChiefConsultationState is a consultation's lifecycle.
+type MasterChiefConsultationState string
+
+// Consultation states.
+const (
+	ConsultationPrepared  MasterChiefConsultationState = "prepared"
+	ConsultationOpen      MasterChiefConsultationState = "open"
+	ConsultationClosed    MasterChiefConsultationState = "closed"
+	ConsultationCancelled MasterChiefConsultationState = "cancelled"
+	ConsultationExpired   MasterChiefConsultationState = "expired"
+)
+
+// MasterChiefTargetState is one recipient's progress in a consultation.
+type MasterChiefTargetState string
+
+// Target states.
+const (
+	TargetPrepared    MasterChiefTargetState = "prepared"
+	TargetHeld        MasterChiefTargetState = "held"
+	TargetClaimed     MasterChiefTargetState = "claimed"
+	TargetSubmitted   MasterChiefTargetState = "submitted"
+	TargetTimedOut    MasterChiefTargetState = "timed_out"
+	TargetAnswered    MasterChiefTargetState = "answered"
+	TargetUnanswered  MasterChiefTargetState = "unanswered"
+	TargetUnavailable MasterChiefTargetState = "unavailable"
+	TargetUnsupported MasterChiefTargetState = "unsupported"
+	TargetRecorded    MasterChiefTargetState = "recorded"
+	TargetFailed      MasterChiefTargetState = "failed"
+	TargetCancelled   MasterChiefTargetState = "cancelled"
+	TargetUncertain   MasterChiefTargetState = "uncertain"
+)
+
+// Settled reports a target the round summary can describe as it is.
+func (s MasterChiefTargetState) Settled() bool {
+	switch s {
+	case TargetPrepared, TargetHeld, TargetClaimed, TargetSubmitted:
+		return false
+	}
+	return true
+}
+
+// MasterChiefConsultation is one operator question to named projects.
+type MasterChiefConsultation struct {
+	ID                string
+	ClientKey         string
+	QuestionMessageID string
+	Recorded          bool
+	State             MasterChiefConsultationState
+	Reason            string
+	Epoch             int64
+	Version           int64
+	PayloadHash       string
+	ExpiresAt         time.Time
+	DeadlineAt        *time.Time
+	SummaryMessageID  string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	ConfirmedAt       *time.Time
+	ClosedAt          *time.Time
+	Targets           []MasterChiefConsultTarget
+}
+
+// MasterChiefConsultTarget is one recipient pinned to the orchestrator
+// generation it was shown with.
+type MasterChiefConsultTarget struct {
+	ID                     string
+	ConsultationID         string
+	Position               int
+	ProjectID              ProjectID
+	ProjectName            string
+	SessionID              SessionID
+	Generation             string
+	Harness                AgentHarness
+	ProviderConversationID string
+	AnchorTurnID           string
+	Availability           OrchestratorAvailability
+	AvailabilityReason     string
+	State                  MasterChiefTargetState
+	Reason                 string
+	Attempt                int
+	ReservationID          string
+	AnswerMessageID        string
+	Late                   bool
+	ObservedAt             time.Time
+	ClaimedAt              *time.Time
+	SubmittedAt            *time.Time
+	FinishedAt             *time.Time
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
 }

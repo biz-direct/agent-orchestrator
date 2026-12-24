@@ -80,6 +80,28 @@ type Store interface {
 	FinishMasterChiefIntent(ctx context.Context, id string, state domain.MasterChiefIntentState, reason, receipt string, at time.Time) (bool, error)
 	MasterChiefIntentsInState(ctx context.Context, state domain.MasterChiefIntentState, limit int) ([]domain.MasterChiefIntent, error)
 	MasterChiefIntents(ctx context.Context, limit int) ([]domain.MasterChiefIntent, error)
+	CreateMasterChiefConsultation(ctx context.Context, c domain.MasterChiefConsultation) (domain.MasterChiefConsultation, bool, error)
+	MasterChiefConsultation(ctx context.Context, id string) (domain.MasterChiefConsultation, bool, error)
+	MasterChiefConsultationByClientKey(ctx context.Context, clientKey string) (domain.MasterChiefConsultation, bool, error)
+	MasterChiefConsultations(ctx context.Context, limit int) ([]domain.MasterChiefConsultation, error)
+	MasterChiefConsultationsInState(ctx context.Context, state domain.MasterChiefConsultationState) ([]domain.MasterChiefConsultation, error)
+	UnsummarizedMasterChiefConsultations(ctx context.Context) ([]domain.MasterChiefConsultation, error)
+	ConfirmMasterChiefConsultation(ctx context.Context, id string, expectedVersion int64, payloadHash string, recorded bool, deadline, at time.Time) (bool, error)
+	ClosePreparedMasterChiefConsultation(ctx context.Context, id string, state domain.MasterChiefConsultationState, reason string, at time.Time) (bool, error)
+	CancelMasterChiefConsultation(ctx context.Context, id, reason string, at time.Time) (bool, error)
+	SummarizeMasterChiefConsultation(ctx context.Context, id, messageID string, at time.Time) (bool, error)
+	MasterChiefConsultTarget(ctx context.Context, id string) (domain.MasterChiefConsultTarget, bool, error)
+	MasterChiefConsultTargetsInState(ctx context.Context, state domain.MasterChiefTargetState) ([]domain.MasterChiefConsultTarget, error)
+	HoldMasterChiefConsultTarget(ctx context.Context, id, reason string, at time.Time) (bool, error)
+	ClaimMasterChiefConsultTarget(ctx context.Context, id, anchorTurnID string, maxAttempts int, at time.Time) (bool, error)
+	ReleaseMasterChiefConsultTarget(ctx context.Context, id, reason string, at time.Time) (bool, error)
+	SubmitMasterChiefConsultTarget(ctx context.Context, id, reservationID string, at time.Time) (bool, error)
+	ReopenMasterChiefConsultTarget(ctx context.Context, id, reason string, at time.Time) (bool, error)
+	TimeOutMasterChiefConsultTarget(ctx context.Context, id, reason string, at time.Time) (bool, error)
+	AnswerMasterChiefConsultTarget(ctx context.Context, id, messageID string, at time.Time) (bool, error)
+	EndMasterChiefConsultTarget(ctx context.Context, id string, state domain.MasterChiefTargetState, reason string, at time.Time) (bool, error)
+	RecoverUnsentMasterChiefConsultTargets(ctx context.Context, reason string, maxAttempts int, at time.Time) (int64, int64, error)
+	MasterChiefMessageByClientKey(ctx context.Context, threadID string, kind domain.MasterChiefAuthorKind, authorID, clientKey string) (domain.MasterChiefMessage, bool, error)
 }
 
 // Sessions is the session read model; it never acquires a controller.
@@ -105,6 +127,11 @@ type Deps struct {
 	Delivery Delivery
 	// Wake resumes one hibernated Chat session; nil leaves wake unavailable.
 	Wake func(context.Context, domain.SessionID) error
+	// Consulter asks a live orchestrator through a confined copy; nil leaves consultation unsupported.
+	Consulter Consulter
+	// RoundTimeout and AnswerTimeout bound a consultation; zero takes the defaults.
+	RoundTimeout  time.Duration
+	AnswerTimeout time.Duration
 }
 
 // Service is the MasterChief use-case layer.
@@ -239,12 +266,6 @@ func (s *Service) egressReadiness(ctx context.Context, req EgressRequest) domain
 	return domain.MasterChiefReasonAllowed
 }
 
-// Consult is the Ask path. No consultation adapter exists yet, so it is refused.
-func (s *Service) Consult(ctx context.Context, caller Caller) error {
-	_, _, err := s.authorize(ctx, caller, domain.MasterChiefActionConsult)
-	return err
-}
-
 // Authorize runs the policy for an action other services of this package call.
 func (s *Service) Authorize(ctx context.Context, caller Caller, action domain.MasterChiefAction) (domain.MasterChief, error) {
 	chief, _, err := s.authorize(ctx, caller, action)
@@ -276,8 +297,6 @@ func Evaluate(state domain.MasterChiefState, caller domain.MasterChiefCallerKind
 		return domain.MasterChiefReasonAgentCaller
 	}
 	switch action {
-	case domain.MasterChiefActionConsult:
-		return domain.MasterChiefReasonUnsupportedConsultation
 	case domain.MasterChiefActionRead, domain.MasterChiefActionActivate:
 		return domain.MasterChiefReasonAllowed
 	}

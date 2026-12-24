@@ -7314,6 +7314,261 @@ paths:
         stub; no account or evidence is used
       tags:
       - masterchief
+  /api/v1/masterchief/consultations:
+    get:
+      operationId: listMasterChiefConsultations
+      parameters:
+      - in: query
+        name: limit
+        schema:
+          maximum: 100
+          minimum: 1
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefConsultationsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the newest questions asked of projects, with where each recipient's
+        answer stands
+      tags:
+      - masterchief
+    post:
+      operationId: prepareMasterChiefConsultation
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrepareMasterChiefConsultationRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefConsultationReceipt'
+          description: OK
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefConsultationReceipt'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Freeze one operator question and the named projects to ask; nothing
+        is asked until it is confirmed
+      tags:
+      - masterchief
+  /api/v1/masterchief/consultations/{consultationId}:
+    get:
+      operationId: getMasterChiefConsultation
+      parameters:
+      - in: path
+        name: consultationId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefConsultation'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read one consultation and each recipient's state
+      tags:
+      - masterchief
+  /api/v1/masterchief/consultations/{consultationId}/cancel:
+    post:
+      operationId: cancelMasterChiefConsultation
+      parameters:
+      - in: path
+        name: consultationId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefConsultation'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Stop asking: recipients not yet asked are cancelled; answers already
+        saved stay'
+      tags:
+      - masterchief
+  /api/v1/masterchief/consultations/{consultationId}/confirm:
+    post:
+      operationId: confirmMasterChiefConsultation
+      parameters:
+      - in: path
+        name: consultationId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmMasterChiefConsultationRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefConsultation'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Open a prepared consultation exactly as shown; each project is asked
+        at most once per attempt
+      tags:
+      - masterchief
   /api/v1/masterchief/inbox:
     get:
       operationId: getMasterChiefInbox
@@ -33057,6 +33312,20 @@ components:
       required:
       - entries
       type: object
+    ConfirmMasterChiefConsultationRequest:
+      properties:
+        expectedVersion:
+          type:
+          - "null"
+          - integer
+        payloadHash:
+          type: string
+        recordedOnly:
+          type: boolean
+      required:
+      - expectedVersion
+      - payloadHash
+      type: object
     ConfirmMasterChiefIntentRequest:
       properties:
         expectedVersion:
@@ -39467,6 +39736,161 @@ components:
       - kind
       - evidence
       type: object
+    MasterChiefConsultTarget:
+      properties:
+        answerMessageId:
+          type: string
+        attempt:
+          type: integer
+        availability:
+          enum:
+          - active
+          - busy
+          - cold
+          - stopped
+          - absent
+          - unsupported
+          - uncertain
+          type: string
+        availabilityReason:
+          type: string
+        finishedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        generation:
+          type: string
+        harness:
+          type: string
+        id:
+          type: string
+        late:
+          type: boolean
+        observedAt:
+          format: date-time
+          type: string
+        projectId:
+          type: string
+        projectName:
+          type: string
+        reason:
+          type: string
+        sessionId:
+          type: string
+        state:
+          enum:
+          - prepared
+          - held
+          - claimed
+          - submitted
+          - timed_out
+          - answered
+          - unanswered
+          - unavailable
+          - unsupported
+          - recorded
+          - failed
+          - cancelled
+          - uncertain
+          type: string
+      required:
+      - id
+      - projectId
+      - projectName
+      - availability
+      - state
+      - attempt
+      - observedAt
+      type: object
+    MasterChiefConsultation:
+      properties:
+        clientKey:
+          type: string
+        closedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        confirmedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        createdAt:
+          format: date-time
+          type: string
+        deadlineAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        expiresAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        payloadHash:
+          type: string
+        questionMessageId:
+          type: string
+        reason:
+          type: string
+        recorded:
+          description: 'Recorded facts only: no project is contacted'
+          type: boolean
+        state:
+          enum:
+          - prepared
+          - open
+          - closed
+          - cancelled
+          - expired
+          type: string
+        summaryMessageId:
+          type: string
+        targets:
+          items:
+            $ref: '#/components/schemas/MasterChiefConsultTarget'
+          type: array
+        updatedAt:
+          format: date-time
+          type: string
+        version:
+          format: int64
+          type: integer
+      required:
+      - id
+      - clientKey
+      - questionMessageId
+      - recorded
+      - state
+      - version
+      - payloadHash
+      - expiresAt
+      - createdAt
+      - updatedAt
+      - targets
+      type: object
+    MasterChiefConsultationReceipt:
+      properties:
+        consultation:
+          $ref: '#/components/schemas/MasterChiefConsultation'
+        created:
+          type: boolean
+      required:
+      - consultation
+      - created
+      type: object
+    MasterChiefConsultationsResponse:
+      properties:
+        consultations:
+          items:
+            $ref: '#/components/schemas/MasterChiefConsultation'
+          type: array
+      required:
+      - consultations
+      type: object
     MasterChiefCoverage:
       properties:
         archived:
@@ -39835,6 +40259,7 @@ components:
           enum:
           - operator
           - chief
+          - project
           type: string
         authorLabel:
           type: string
@@ -39851,6 +40276,8 @@ components:
           type: string
         id:
           type: string
+        provenance:
+          $ref: '#/components/schemas/MasterChiefProvenance'
         replyToId:
           type: string
         sequence:
@@ -39963,6 +40390,34 @@ components:
       - availability
       - candidates
       - observedAt
+      type: object
+    MasterChiefProvenance:
+      properties:
+        anchorTurnId:
+          type: string
+        consultationId:
+          type: string
+        generation:
+          type: string
+        late:
+          description: The answer arrived after its deadline and after the round's
+            summary
+          type: boolean
+        projectId:
+          type: string
+        sessionId:
+          type: string
+        targetId:
+          type: string
+        via:
+          type: string
+      required:
+      - consultationId
+      - targetId
+      - projectId
+      - sessionId
+      - generation
+      - via
       type: object
     MasterChiefRequest:
       properties:
@@ -42337,6 +42792,22 @@ components:
           type: string
       required:
       - path
+      type: object
+    PrepareMasterChiefConsultationRequest:
+      properties:
+        clientKey:
+          type: string
+        messageId:
+          type: string
+        projectIds:
+          items:
+            type: string
+          type: array
+        recorded:
+          type: boolean
+      required:
+      - clientKey
+      - messageId
       type: object
     PrepareMasterChiefInstructionRequest:
       properties:

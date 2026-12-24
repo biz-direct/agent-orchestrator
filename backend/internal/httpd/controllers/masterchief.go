@@ -20,7 +20,7 @@ import (
 )
 
 // MasterChiefCapabilityVersion is the version of the /masterchief contract this daemon serves.
-const MasterChiefCapabilityVersion = 5
+const MasterChiefCapabilityVersion = 6
 
 // MasterChiefService is the controller-facing MasterChief contract.
 type MasterChiefService interface {
@@ -49,6 +49,11 @@ type MasterChiefService interface {
 	ConfirmIntent(ctx context.Context, caller masterchief.Caller, id string, decision masterchief.Confirm) (masterchief.IntentView, error)
 	CancelIntent(ctx context.Context, caller masterchief.Caller, id string) (masterchief.IntentView, error)
 	ReconcileIntent(ctx context.Context, caller masterchief.Caller, id string) (masterchief.IntentView, error)
+	Consultations(ctx context.Context, caller masterchief.Caller, limit int) ([]domain.MasterChiefConsultation, error)
+	PrepareConsultation(ctx context.Context, caller masterchief.Caller, req masterchief.PrepareConsultation) (domain.MasterChiefConsultation, bool, error)
+	Consultation(ctx context.Context, caller masterchief.Caller, id string) (domain.MasterChiefConsultation, error)
+	ConfirmConsultation(ctx context.Context, caller masterchief.Caller, id string, req masterchief.ConfirmConsultation) (domain.MasterChiefConsultation, error)
+	CancelConsultation(ctx context.Context, caller masterchief.Caller, id string) (domain.MasterChiefConsultation, error)
 	Intent(ctx context.Context, caller masterchief.Caller, id string) (masterchief.IntentView, error)
 	Intents(ctx context.Context, caller masterchief.Caller, limit int) ([]masterchief.IntentView, error)
 }
@@ -79,6 +84,7 @@ func (c *MasterChiefController) Register(r chi.Router) {
 	r.Post("/masterchief/requests", c.ask)
 	r.Post("/masterchief/requests/{requestId}/cancel", c.cancelRequest)
 	c.registerIntents(r)
+	c.registerConsultations(r)
 }
 
 func (c *MasterChiefController) registerIntents(r chi.Router) {
@@ -89,6 +95,14 @@ func (c *MasterChiefController) registerIntents(r chi.Router) {
 	r.Post("/masterchief/intents/{intentId}/confirm", c.confirmIntent)
 	r.Post("/masterchief/intents/{intentId}/cancel", c.cancelIntent)
 	r.Post("/masterchief/intents/{intentId}/reconcile", c.reconcileIntent)
+}
+
+func (c *MasterChiefController) registerConsultations(r chi.Router) {
+	r.Get("/masterchief/consultations", c.consultations)
+	r.Post("/masterchief/consultations", c.prepareConsultation)
+	r.Get("/masterchief/consultations/{consultationId}", c.consultation)
+	r.Post("/masterchief/consultations/{consultationId}/confirm", c.confirmConsultation)
+	r.Post("/masterchief/consultations/{consultationId}/cancel", c.cancelConsultation)
 }
 
 // masterChiefCaller classifies a request from transport facts alone. A caller
@@ -332,6 +346,13 @@ func masterChiefMessage(m domain.MasterChiefMessage) MasterChiefMessage {
 	if m.AuthorKind == domain.MasterChiefAuthorOperator {
 		out.ClientKey = m.ClientKey
 	}
+	if m.ProvenanceJSON != "" {
+		var p domain.MasterChiefProvenance
+		if json.Unmarshal([]byte(m.ProvenanceJSON), &p) == nil {
+			out.Provenance = &MasterChiefProvenance{ConsultationID: p.ConsultationID, TargetID: p.TargetID, ProjectID: string(p.ProjectID),
+				SessionID: string(p.SessionID), Generation: p.Generation, AnchorTurnID: p.AnchorTurnID, Via: p.Via, Late: p.Late}
+		}
+	}
 	if m.ClaimsJSON != "" {
 		var claims []masterchief.Claim
 		if json.Unmarshal([]byte(m.ClaimsJSON), &claims) == nil {
@@ -457,6 +478,14 @@ func writeMasterChiefError(w http.ResponseWriter, r *http.Request, err error) {
 				"projectId": string(target.ProjectID), "projectName": target.ProjectName})
 		return
 	}
+	var staleConsult *masterchief.ConsultationStaleError
+	if errors.As(err, &staleConsult) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MASTERCHIEF_CONSULTATION_STALE",
+			"This question changed since it was shown; review it again", map[string]any{
+				"state": string(staleConsult.Consultation.State), "reason": staleConsult.Consultation.Reason,
+				"currentVersion": staleConsult.Consultation.Version})
+		return
+	}
 	var stale *masterchief.StaleError
 	if errors.As(err, &stale) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MASTERCHIEF_INTENT_STALE",
@@ -472,7 +501,7 @@ func masterChiefResponse(st masterchief.Status) MasterChiefResponse {
 		Capability: MasterChiefCapability{Version: MasterChiefCapabilityVersion},
 		State:      string(st.State),
 		Adapters: []MasterChiefAdapter{
-			{Kind: "consultation", Available: false, Reason: string(domain.MasterChiefReasonUnsupportedConsultation)},
+			{Kind: "consultation", Available: true},
 			{Kind: "model", Available: false, Reason: string(domain.MasterChiefReasonNoCertifiedModel)},
 		},
 	}
@@ -875,4 +904,120 @@ func masterChiefIntent(v masterchief.IntentView) MasterChiefIntent {
 		PayloadHash: in.PayloadHash, WakeKind: string(in.WakeKind), Version: in.Version, Receipt: in.Receipt, Progress: v.Progress,
 		ExpiresAt: in.ExpiresAt, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt, DecidedAt: in.DecidedAt, FinishedAt: in.FinishedAt,
 	}
+}
+
+func (c *MasterChiefController) consultations(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/masterchief/consultations")
+		return
+	}
+	limit, ok := masterChiefLimit(w, r)
+	if !ok {
+		return
+	}
+	list, err := c.Svc.Consultations(r.Context(), masterChiefCaller(r), limit)
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	out := MasterChiefConsultationsResponse{Consultations: make([]MasterChiefConsultation, 0, len(list))}
+	for _, item := range list {
+		out.Consultations = append(out.Consultations, masterChiefConsultation(item))
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
+}
+
+func (c *MasterChiefController) prepareConsultation(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/masterchief/consultations")
+		return
+	}
+	var req PrepareMasterChiefConsultationRequest
+	if !decodeMasterChiefBody(w, r, 4096, &req) {
+		return
+	}
+	ids := make([]domain.ProjectID, 0, len(req.ProjectIDs))
+	for _, id := range req.ProjectIDs {
+		ids = append(ids, domain.ProjectID(id))
+	}
+	consultation, created, err := c.Svc.PrepareConsultation(r.Context(), masterChiefCaller(r), masterchief.PrepareConsultation{
+		ClientKey: req.ClientKey, MessageID: req.MessageID, ProjectIDs: ids, Recorded: req.Recorded,
+	})
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	envelope.WriteJSON(w, status, MasterChiefConsultationReceipt{Consultation: masterChiefConsultation(consultation), Created: created})
+}
+
+func (c *MasterChiefController) consultation(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/masterchief/consultations/{consultationId}")
+		return
+	}
+	consultation, err := c.Svc.Consultation(r.Context(), masterChiefCaller(r), chi.URLParam(r, "consultationId"))
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefConsultation(consultation))
+}
+
+func (c *MasterChiefController) confirmConsultation(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/masterchief/consultations/{consultationId}/confirm")
+		return
+	}
+	var req ConfirmMasterChiefConsultationRequest
+	if !decodeMasterChiefBody(w, r, 4096, &req) {
+		return
+	}
+	if req.ExpectedVersion == nil || req.PayloadHash == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_MASTERCHIEF_REQUEST",
+			"The body needs expectedVersion and payloadHash as they were shown", nil)
+		return
+	}
+	consultation, err := c.Svc.ConfirmConsultation(r.Context(), masterChiefCaller(r), chi.URLParam(r, "consultationId"), masterchief.ConfirmConsultation{
+		ExpectedVersion: *req.ExpectedVersion, PayloadHash: req.PayloadHash, RecordedOnly: req.RecordedOnly,
+	})
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefConsultation(consultation))
+}
+
+func (c *MasterChiefController) cancelConsultation(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/masterchief/consultations/{consultationId}/cancel")
+		return
+	}
+	consultation, err := c.Svc.CancelConsultation(r.Context(), masterChiefCaller(r), chi.URLParam(r, "consultationId"))
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefConsultation(consultation))
+}
+
+func masterChiefConsultation(c domain.MasterChiefConsultation) MasterChiefConsultation {
+	out := MasterChiefConsultation{
+		ID: c.ID, ClientKey: c.ClientKey, QuestionMessageID: c.QuestionMessageID, Recorded: c.Recorded, State: string(c.State),
+		Reason: c.Reason, Version: c.Version, PayloadHash: c.PayloadHash, ExpiresAt: c.ExpiresAt, DeadlineAt: c.DeadlineAt,
+		SummaryMessageID: c.SummaryMessageID, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, ConfirmedAt: c.ConfirmedAt,
+		ClosedAt: c.ClosedAt, Targets: make([]MasterChiefConsultTarget, 0, len(c.Targets)),
+	}
+	for _, t := range c.Targets {
+		out.Targets = append(out.Targets, MasterChiefConsultTarget{
+			ID: t.ID, ProjectID: string(t.ProjectID), ProjectName: t.ProjectName, SessionID: string(t.SessionID), Generation: t.Generation,
+			Harness: string(t.Harness), Availability: string(t.Availability), AvailabilityReason: t.AvailabilityReason,
+			State: string(t.State), Reason: t.Reason, Attempt: t.Attempt, AnswerMessageID: t.AnswerMessageID, Late: t.Late,
+			ObservedAt: t.ObservedAt, FinishedAt: t.FinishedAt,
+		})
+	}
+	return out
 }
