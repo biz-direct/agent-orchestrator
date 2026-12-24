@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { type MasterChiefInboxAction, type MasterChiefInboxItem, useMasterChiefInbox, useUpdateMasterChiefInbox } from "../../hooks/useMasterChief";
 import { formatRelativeTime } from "../../lib/usage-format";
-import { SourceDrawer } from "./MasterChiefBriefing";
+import { ProjectName, SourceDrawer } from "./MasterChiefBriefing";
 import { CATEGORY_KEYS, FailureNotice, reportStateKey } from "./shared";
 
 const STATE_KEYS = {
@@ -55,6 +55,8 @@ export function MasterChiefInboxView({ paused }: { paused: boolean }) {
 	}
 	if (!page) return null;
 	const now = new Date();
+	const idsByName = new Map<string, Set<string>>();
+	for (const entry of page.items) idsByName.set(entry.projectName, (idsByName.get(entry.projectName) ?? new Set()).add(entry.projectId));
 	return (
 		<div className="flex flex-col gap-4">
 			<div className="flex items-baseline justify-between gap-3">
@@ -73,6 +75,7 @@ export function MasterChiefInboxView({ paused }: { paused: boolean }) {
 							disabled={paused || update.isPending}
 							item={item}
 							key={item.id}
+							showProjectId={(idsByName.get(item.projectName)?.size ?? 0) > 1}
 							onAction={(action) => update.mutate({
 								id: item.id, action, expectedVersion: item.version,
 								...(action === "snooze" ? { snoozeUntil: new Date(Date.now() + DAY_MS).toISOString() } : {}),
@@ -85,7 +88,7 @@ export function MasterChiefInboxView({ paused }: { paused: boolean }) {
 	);
 }
 
-function InboxRow({ item, disabled, onAction }: { item: MasterChiefInboxItem; disabled: boolean; onAction: (action: MasterChiefInboxAction) => void }) {
+function InboxRow({ item, disabled, showProjectId, onAction }: { item: MasterChiefInboxItem; disabled: boolean; showProjectId: boolean; onAction: (action: MasterChiefInboxAction) => void }) {
 	const { t, i18n } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const now = new Date();
@@ -103,7 +106,7 @@ function InboxRow({ item, disabled, onAction }: { item: MasterChiefInboxItem; di
 				</span>
 			</div>
 			<div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs">
-				<span className="text-foreground">{item.projectName}</span>
+				<ProjectName id={item.projectId} name={item.projectName} showId={showProjectId} />
 				<span className="text-muted-foreground">{item.owner ? t("masterchief.owner", { name: item.owner }) : t("masterchief.ownerUnknown")}</span>
 				<span className="text-passive">{t("masterchief.inbox.age", { when: formatRelativeTime(item.firstSeenAt, now, i18n.language) })}</span>
 				<span className="text-passive">{t("masterchief.inbox.updated", { when: formatRelativeTime(item.sourceAt, now, i18n.language) })}</span>

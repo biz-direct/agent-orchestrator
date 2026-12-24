@@ -78,7 +78,7 @@ export function MasterChiefBriefingView() {
 	);
 }
 
-function ProjectName({ name, id, showId }: { name: string; id: string; showId: boolean }) {
+export function ProjectName({ name, id, showId }: { name: string; id: string; showId: boolean }) {
 	const { t } = useTranslation();
 	return (
 		<span className="flex min-w-0 items-baseline gap-2">
