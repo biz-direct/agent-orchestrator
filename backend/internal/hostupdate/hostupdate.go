@@ -96,9 +96,9 @@ type Updater struct {
 	kind    kind
 	root    string
 	// FORK: label is a launchd host's LaunchAgent; empty means launchAgent.
-	label string
-	run   runner
-	getenv  func(string) string
+	label  string
+	run    runner
+	getenv func(string) string
 
 	app         AppControl
 	resultPath  string
