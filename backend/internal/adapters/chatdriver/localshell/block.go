@@ -754,7 +754,22 @@ func (s *scan) ao(args []value) {
 			}
 		}
 	}
+	if refused, ok := aoRefusedArgs[strings.Join(path, " ")]; ok {
+		for _, a := range args {
+			if !a.known || a.text == refused || strings.HasPrefix(a.text, refused+"=") {
+				s.block("ao " + strings.Join(path, " ") + " " + refused + " is not available to an orchestrator")
+				return
+			}
+		}
+	}
 	s.outputFlags(args, "--output", "-o", "--out")
+}
+
+// aoRefusedArgs keeps a fresh chain worker, which copies the last worker's permissions past the caller's limits, and
+// changing worker-host placement out of commands an orchestrator may otherwise run.
+var aoRefusedArgs = map[string]string{
+	"chain start":           "--fresh-worker",
+	"worker-host placement": "set",
 }
 
 // outputFlags checks the file each of flags names: --flag=x, --flag x or -ox.

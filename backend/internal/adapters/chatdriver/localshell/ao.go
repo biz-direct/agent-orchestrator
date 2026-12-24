@@ -20,6 +20,7 @@ var aoCommands = map[string][]string{
 	"automation":   nil,
 	"automations":  nil,
 	"browser":      aoBrowserCommands,
+	"chain":        {"pause", "resume", "start", "status"},
 	"call":         nil,
 	"cloud":        nil,
 	"computer":     nil,
@@ -33,9 +34,11 @@ var aoCommands = map[string][]string{
 	"media":        nil,
 	"orchestrator": nil,
 	"pane":         {"close", "focus", "interrupt", "list", "ls", "read", "remove", "split", "ungroup"},
+	"pipeline":     {"cancel", "default", "list", "ls", "pause", "resume", "start", "status", "validate"},
 	"pr":           nil,
 	"preview":      nil,
 	"project":      nil,
+	"queue":        {"cancel", "list", "ls"},
 	"render":       nil,
 	"report":       nil,
 	"review":       {"cancel", "execute", "list", "ls", "restart", "stop", "submit", "trigger"},
@@ -50,6 +53,7 @@ var aoCommands = map[string][]string{
 	"token":        {"list", "ls"},
 	"version":      nil,
 	"whoami":       nil,
+	"worker-host":  {"ls", "placement", "show"},
 }
 
 // aoBrowserCommands leaves out chrome, which registers a program with Chrome,

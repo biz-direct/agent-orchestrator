@@ -61,6 +61,9 @@ func TestOrchestratorCommandsThatRun(t *testing.T) {
 		"tail -f /REPO/log | head -1", "tar tzf /REPO/a.tgz", "sort -u /REPO/a > /dev/null", "ssh host uptime",
 		"gh pr comment 4 --body hi", "gh issue create -t x -b y", "gh run rerun 5", "gh api -X POST repos/o/r/issues/1/comments -f body=x",
 		"gh api graphql -f query='query { viewer { login } }'", "gh api -iXGET repos/o/r", "gh api search/issues -X GET -f q=x",
+		"ao pipeline ls --json", "ao pipeline status --session w-1", "ao pipeline resume --session w-1", "ao pipeline default get",
+		"ao queue ls", "ao queue cancel q-1", "ao chain start w-1 --next 3", "ao chain status w-1", "ao chain pause w-1",
+		"ao worker-host ls", "ao worker-host show box", "ao worker-host placement --json",
 		"ao pr merge 42", "ao spawn --prompt \"$(cat <<'EOF'\ngit push and rm -rf /REPO\nEOF\n)\"", "ao --json session ls",
 		// Writing outside every repo.
 		"echo hi > /tmp/ao9-a.md", "echo hi > /NOTES/a.md", "cat <<'EOF' > /ART/plan.md\n# git push\nEOF", "mkdir -p /ART/shots && cp /REPO/a.png /ART/shots/",
@@ -177,6 +180,12 @@ func TestOrchestratorCommandsThatAreBlocked(t *testing.T) {
 		// ao commands that run a program, change this machine or grant access.
 		"ao pane run terminal-1 ls": "ao pane run", "ao --json pane send t ls": "ao pane send", "ao pane split t --run ls": "--run", "ao token create --name x": "ao token create",
 		"timeout 5 ao stop": "ao stop",
+		// Fork: pipeline, queue, chain and worker-host listing run; trust, a stage's result, repairs, fresh chain workers and server changes don't.
+		"ao pipeline trust": "ao pipeline trust", "ao pipeline submit --session w-1 --outcome succeeded": "ao pipeline submit", "ao pipeline authorize-repairs --count 2": "ao pipeline authorize-repairs",
+		"ao pipelines trust": "ao pipelines", "ao chain start w-1 --fresh-worker": "--fresh-worker", "ao chain start w-1 --fresh-worker=true": "--fresh-worker", "ao chain start w-1 $FLAG": "--fresh-worker",
+		"ao worker-host placement set local": "placement set", "ao worker-host add box --url x": "ao worker-host add", "ao worker-host rm box": "ao worker-host rm",
+		"ao worker-host update box": "ao worker-host update", "ao worker-host refresh box": "ao worker-host refresh", "ao worker-host set box": "ao worker-host set",
+		"ao worker-host auto-update off": "ao worker-host auto-update", "ao worker-host spawn box": "ao worker-host spawn", "ao crew ls": "ao crew",
 	} {
 		reason := policy.Command(expand(command), "")
 		if !strings.Contains(reason, want) {

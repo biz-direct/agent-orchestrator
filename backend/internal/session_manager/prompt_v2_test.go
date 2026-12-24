@@ -42,7 +42,7 @@ func TestV2OrchestratorKeepsTheForkSections(t *testing.T) {
 	v2 := orchestratorV2SystemPrompt(project)
 	for _, want := range []string{
 		"## Machine Resources", "`ao session park <id> --wake-at",
-		"## Remote Workers", "where your placement puts it", "`--worker-host <name>|pool`",
+		"## Remote Workers", "where your placement puts it", "`--worker-host <name>|pool`", "`ao worker-host placement`",
 		"## Pipelines", "`ao pipeline ls --json`", "never bypass a stage",
 		"## Smart Routing", "Smart Routing is set to on", "`docs`: \"Docs work\"",
 	} {

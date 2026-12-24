@@ -34,7 +34,7 @@ Orchestrator parks finished and idle workers and keeps their work; don't kill on
 
 ## Remote Workers
 
-A code worker runs where your placement puts it: this computer or a paired server. Override it only when the user or the task asks (` + "`--local`, `--worker-host <name>|pool`" + `). A refused server spawn never falls back: retry later or tell the user, and never work around it or kill a worker to free a slot. Details: commands/worker-host.md.
+A code worker runs where your placement puts it: this computer or a paired server. Override it only when the user or the task asks (` + "`--local`, `--worker-host <name>|pool`" + `). A refused server spawn never falls back: retry later or tell the user, and never work around it or kill a worker to free a slot. ` + "`ao worker-host ls`" + ` and ` + "`ao worker-host placement`" + ` show the servers and where workers go; adding, changing or updating servers is the user's. Details: commands/worker-host.md.
 
 ## Pipelines
 
