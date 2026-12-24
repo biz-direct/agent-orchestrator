@@ -5,7 +5,7 @@
 #   scripts/fork-proof.sh            everything
 #   scripts/fork-proof.sh backend    Go build, vet, tests, lint
 #   scripts/fork-proof.sh frontend   typecheck, unit tests
-#   scripts/fork-proof.sh guards     workflow and script guard tests, worker host installer, server setup script
+#   scripts/fork-proof.sh guards     workflow and script guard tests, worker host installer, server setup script, linger
 #
 # The fork's own tests (pipelines, crews, work gates, Prompts and worker rules,
 # telemetry off, archive keeps artifacts) are part of the Go and vitest suites.
@@ -30,6 +30,7 @@ guards() {
   step "worker host installer (install-worker-host.sh)" bash scripts/install-worker-host.test.sh
   step "server setup script (provision-worker-host.sh)" bash scripts/provision-worker-host.test.sh
   step "shellcheck (provision-worker-host.sh)" shellcheck scripts/provision-worker-host.sh scripts/provision-worker-host.test.sh
+  step "server install turns on linger (setup-self-hosted.sh)" bash scripts/setup-self-hosted.test.sh linger
 }
 
 # A few upstream adapter tests use 1-3 second timeouts and fail when the whole

@@ -80,9 +80,12 @@ case "$lock_state" in
 esac
 
 stage="$(mktemp -d "$host_root/.setup.XXXXXX")"
+linger_warning=""
 cleanup() {
 	rm -rf "$stage"
 	exec 9>&-
+	# FORK: the linger warning (see enable_linger) ends the output on every exit.
+	[[ -z "$linger_warning" ]] || printf '\n%s\n' "$linger_warning" >&2
 }
 trap cleanup EXIT
 
@@ -337,9 +340,6 @@ if [[ "$platform" == Linux ]]; then
 		printf '%s\n' 'Orchestrator service restart failed; inspect the service logs.' >&2
 		exit 1
 	fi
-	if command -v loginctl >/dev/null && [[ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || true)" != yes ]]; then
-		printf 'To keep Orchestrator running after logout: sudo loginctl enable-linger %s\n' "$(id -un)" >&2
-	fi
 else
 	plist="$HOME/Library/LaunchAgents/dev.aoagents.self-hosted.plist"
 	mkdir -p "$(dirname "$plist")" "$host_root/logs"
@@ -395,6 +395,43 @@ done
 	printf '%s\n' 'Orchestrator service did not become ready; inspect the service logs.' >&2
 	exit 1
 }
+# FORK: without linger systemd stops the user service when the user's last
+# session ends and does not start it at boot until they log in. Turn it on
+# once the service runs: without sudo (logind lets an active session do this
+# for its own user), then with sudo only when it needs no password or a person
+# at this terminal can type one. An unattended update runs in a transient unit
+# with no terminal, so it never waits on a prompt. Linger is never worth
+# failing or rolling back the install for: when it stays off, the output ends
+# with the command to run.
+enable_linger() {
+	local user
+	user="$(id -un)"
+	linger_on() { [[ "$(loginctl show-user "$user" -p Linger --value 2>/dev/null || true)" == yes ]]; }
+	linger_on && return 0
+	loginctl --no-ask-password enable-linger "$user" >/dev/null 2>&1 || true
+	if ! linger_on && command -v sudo >/dev/null; then
+		sudo -n loginctl enable-linger "$user" >/dev/null 2>&1 || true
+		# A person can answer: errors go to a terminal and sudo can open one.
+		if ! linger_on && [[ -t 2 ]] && (exec </dev/tty) 2>/dev/null; then
+			printf '\nKeeping Orchestrator running after logout needs sudo: loginctl enable-linger %s\n' "$user" >&2
+			printf '%s\n' 'Enter your password, or press Ctrl-C to skip.' >&2
+			# Ctrl-C ends only sudo; the install goes on.
+			trap ':' INT
+			# shellcheck disable=SC2024 # sudo is to read the password from the terminal.
+			sudo loginctl enable-linger "$user" </dev/tty || true
+			trap - INT
+		fi
+	fi
+	if linger_on; then
+		printf 'Linger is on for %s: Orchestrator keeps running after logout and starts at boot.\n' "$user"
+	else
+		linger_warning="Warning: linger is off for $user, so Orchestrator stops when $user logs out and does not start after a reboot until $user logs in.
+To keep it running, run on this server: sudo loginctl enable-linger $user"
+	fi
+}
+if [[ "$platform" == Linux ]] && command -v loginctl >/dev/null; then
+	enable_linger || true
+fi
 # listener_mode prints off, loopback or lan for the authenticated listener,
 # read from the daemon's own loopback status API.
 listener_mode() {

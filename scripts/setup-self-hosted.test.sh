@@ -631,6 +631,98 @@ PY
 			/bin/bash "$script" --bundle "$bundle" --upgrade > "$tmp/out" 2>&1 || { cat "$tmp/out" >&2; exit 1; }
 		[[ ! -e "$unit.d" && "$(<"$tmp/again.log")" != *daemon-reload* ]] || { printf '%s\n' 'upgrade overrode a unit that sets its own UMask' >&2; exit 1; }
 		;;
-	*) printf 'Usage: %s {release-channels|bootstrap-nightly|release-arm64|bootstrap-arch|bootstrap-dnf|bad-tmux|no-systemd|inactive-systemd|prune|symlinked-home|failed-restarts|failed-first-install|failed-readiness|failed-mac-bootstrap|failed-mac-readiness|failed-mac-first|relative-current|concurrent|interrupted|piped|tunnel-pairing|tunnel-pairing-code|tunnel-pairing-legacy|tunnel-unavailable|tunnel-linked|service-umask}\n' "$0" >&2; exit 2 ;;
+	linger)
+		# FORK: the install turns linger on without sudo, then with sudo only when it needs no
+		# password or a person at a terminal can answer; otherwise it still succeeds and its
+		# output ends with the command to run.
+		printf '%s\n' '#!/bin/sh' 'exit 0' > "$tmp/bin/systemctl"
+		# Linger is a flag file. Without sudo, enable-linger works only when TEST_LINGER_SELF=allow.
+		printf '%s\n' '#!/bin/sh' 'echo "$*" >> "$TEST_LINGER_LOG"' \
+			'case "$*" in' \
+			'  "show-user ao -p Linger --value") if [ -e "$TEST_LINGER_FLAG" ]; then echo yes; else echo no; fi ;;' \
+			'  "--no-ask-password enable-linger ao") [ "${TEST_LINGER_SELF:-}" = allow ] || exit 1; : > "$TEST_LINGER_FLAG" ;;' \
+			'  "enable-linger ao") [ -n "${TEST_AS_ROOT:-}" ] || exit 1; : > "$TEST_LINGER_FLAG" ;;' \
+			'  *) exit 1 ;;' 'esac' > "$tmp/bin/loginctl"
+		# TEST_SUDO: nopasswd (sudo -n works) or prompt (only with a terminal to ask on).
+		printf '%s\n' '#!/bin/sh' 'echo "sudo $*" >> "$TEST_LINGER_LOG"' \
+			'if [ "$1" = -n ]; then shift; [ "${TEST_SUDO:-}" = nopasswd ] || exit 1' \
+			'else [ "${TEST_SUDO:-}" = prompt ] && (: < /dev/tty) 2>/dev/null || exit 1; fi' \
+			'TEST_AS_ROOT=1 exec "$@"' > "$tmp/bin/sudo"
+		chmod +x "$tmp/bin/systemctl" "$tmp/bin/loginctl" "$tmp/bin/sudo"
+		COPYFILE_DISABLE=1 tar -czf "$bundle" -C "$tmp/pkg" resources
+		# run_case NAME [ENV...] -- ARGS...: one install into its own home, output in $tmp/NAME.out.
+		run_case() {
+			local name="$1" home="$tmp/home-$1" result=0
+			shift
+			local envs=()
+			while [[ "$1" != -- ]]; do envs+=("$1"); shift; done
+			shift
+			: > "$tmp/$name.log"
+			env HOME="$home" PATH="$tmp/bin" AO_HOST_INSTALL_DIR="$home/host" TEST_AO_HOST_ROOT="$home/host" \
+				TEST_AO_READY_AFTER_INSTALL=1 TEST_LINGER_LOG="$tmp/$name.log" TEST_LINGER_FLAG="$tmp/$name.linger" \
+				${envs[@]+"${envs[@]}"} /bin/bash "$script" --bundle "$bundle" "$@" > "$tmp/$name.out" 2>&1 </dev/null || result=$?
+			[[ "$result" == 0 ]] || { printf '%s: install failed (%s)\n' "$name" "$result" >&2; cat "$tmp/$name.out" >&2; exit 1; }
+		}
+		ends_with_warning() {
+			[[ "$(tail -n 2 "$tmp/$1.out")" == "Warning: linger is off for ao, so Orchestrator stops when ao logs out and does not start after a reboot until ao logs in."$'\n'"To keep it running, run on this server: sudo loginctl enable-linger ao" ]] || {
+				printf '%s: output does not end with the linger warning\n' "$1" >&2; cat "$tmp/$1.out" >&2; exit 1; }
+		}
+		# turned_on NAME: linger was turned on and nothing warns.
+		turned_on() {
+			if grep -q 'linger is off' "$tmp/$1.out" || ! grep -q '^Linger is on for ao' "$tmp/$1.out"; then
+				printf '%s: expected linger on without a warning\n' "$1" >&2; cat "$tmp/$1.out" "$tmp/$1.log" >&2; exit 1
+			fi
+		}
+		# Already on: nothing is changed and nothing asks for sudo.
+		: > "$tmp/already.linger"
+		run_case already -- --lan
+		! grep -q -i 'linger' "$tmp/already.out" || { cat "$tmp/already.out" >&2; exit 1; }
+		! grep -q 'enable-linger' "$tmp/already.log" || { cat "$tmp/already.log" >&2; exit 1; }
+		# logind allows it without sudo: sudo is never run.
+		run_case self TEST_LINGER_SELF=allow TEST_SUDO=nopasswd -- --lan
+		turned_on self
+		! grep -q '^sudo' "$tmp/self.log" || { cat "$tmp/self.log" >&2; exit 1; }
+		# Passwordless sudo: only sudo -n.
+		run_case nopasswd TEST_SUDO=nopasswd -- --lan
+		turned_on nopasswd
+		grep -Fxq 'sudo -n loginctl enable-linger ao' "$tmp/nopasswd.log" || { cat "$tmp/nopasswd.log" >&2; exit 1; }
+		# sudo would ask, but there is no terminal (an agent, ssh without -t, a transient unit):
+		# no prompt, the install succeeds and ends with the command.
+		run_case unattended TEST_SUDO=prompt -- --lan
+		ends_with_warning unattended
+		! grep -Fxq 'sudo loginctl enable-linger ao' "$tmp/unattended.log" || { printf '%s\n' 'sudo prompted without a terminal' >&2; exit 1; }
+		[[ ! -e "$tmp/unattended.linger" ]]
+		# An unattended update keeps the new release and still ends with the command.
+		first="$(readlink "$tmp/home-unattended/host/current")"
+		run_case unattended TEST_SUDO=prompt -- --upgrade
+		ends_with_warning unattended
+		[[ "$(readlink "$tmp/home-unattended/host/current")" != "$first" ]] || { printf '%s\n' 'update without linger was rolled back' >&2; exit 1; }
+		# No sudo at all.
+		rm "$tmp/bin/sudo"
+		run_case nosudo -- --lan
+		ends_with_warning nosudo
+		# A person at a terminal (curl | bash in an SSH login): sudo may ask on the terminal.
+		printf '%s\n' '#!/bin/sh' 'echo "sudo $*" >> "$TEST_LINGER_LOG"' \
+			'if [ "$1" = -n ]; then exit 1; fi' \
+			'(: < /dev/tty) 2>/dev/null || exit 1' 'TEST_AS_ROOT=1 exec "$@"' > "$tmp/bin/sudo"
+		chmod +x "$tmp/bin/sudo"
+		# An agent in a tmux pane has a terminal, but its output goes to a pipe or file: no prompt.
+		: > "$tmp/agent.log"
+		env HOME="$tmp/home-agent" PATH="$tmp/bin" AO_HOST_INSTALL_DIR="$tmp/home-agent/host" TEST_AO_HOST_ROOT="$tmp/home-agent/host" \
+			TEST_AO_READY_AFTER_INSTALL=1 TEST_LINGER_LOG="$tmp/agent.log" TEST_LINGER_FLAG="$tmp/agent.linger" TEST_OUT="$tmp/agent.out" \
+			python3 -c 'import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))' \
+			/bin/bash -c 'exec /bin/bash "$0" "$@" > "$TEST_OUT" 2>&1' "$script" --bundle "$bundle" --lan > /dev/null 2>&1 </dev/null || { cat "$tmp/agent.out" >&2; exit 1; }
+		ends_with_warning agent
+		! grep -Fxq 'sudo loginctl enable-linger ao' "$tmp/agent.log" || { printf '%s\n' 'sudo prompted where no one sees it' >&2; exit 1; }
+		: > "$tmp/tty.log"
+		env HOME="$tmp/home-tty" PATH="$tmp/bin" AO_HOST_INSTALL_DIR="$tmp/home-tty/host" TEST_AO_HOST_ROOT="$tmp/home-tty/host" \
+			TEST_AO_READY_AFTER_INSTALL=1 TEST_LINGER_LOG="$tmp/tty.log" TEST_LINGER_FLAG="$tmp/tty.linger" \
+			python3 -c 'import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))' \
+			/bin/bash "$script" --bundle "$bundle" --lan > "$tmp/tty.out" 2>&1 </dev/null || { cat "$tmp/tty.out" >&2; exit 1; }
+		grep -Fxq 'sudo loginctl enable-linger ao' "$tmp/tty.log" || { printf '%s\n' 'sudo did not ask at a terminal' >&2; cat "$tmp/tty.log" "$tmp/tty.out" >&2; exit 1; }
+		grep -q 'needs sudo' "$tmp/tty.out" || { cat "$tmp/tty.out" >&2; exit 1; }
+		turned_on tty
+		;;
+	*) printf 'Usage: %s {release-channels|bootstrap-nightly|release-arm64|bootstrap-arch|bootstrap-dnf|bad-tmux|no-systemd|inactive-systemd|prune|symlinked-home|failed-restarts|failed-first-install|failed-readiness|failed-mac-bootstrap|failed-mac-readiness|failed-mac-first|relative-current|concurrent|interrupted|piped|tunnel-pairing|tunnel-pairing-code|tunnel-pairing-legacy|tunnel-unavailable|tunnel-linked|service-umask|linger}\n' "$0" >&2; exit 2 ;;
 esac
 printf 'PASS %s\n' "$1"
