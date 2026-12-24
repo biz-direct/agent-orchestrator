@@ -109,4 +109,6 @@ SET state = sqlc.arg(state), snooze_until = sqlc.arg(snooze_until), resolved_at 
 WHERE id = sqlc.arg(id) AND version = sqlc.arg(expected_version);
 
 -- name: ListMasterChiefInboxItems :many
-SELECT * FROM masterchief_inbox_items ORDER BY source_at DESC, id LIMIT sqlc.arg(row_limit);
+SELECT * FROM masterchief_inbox_items
+ORDER BY CASE state WHEN 'resolved' THEN 1 ELSE 0 END, source_at DESC, id
+LIMIT sqlc.arg(row_limit);

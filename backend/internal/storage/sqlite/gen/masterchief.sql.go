@@ -289,7 +289,9 @@ func (q *Queries) ListMasterChiefDecisions(ctx context.Context, limit int64) ([]
 }
 
 const listMasterChiefInboxItems = `-- name: ListMasterChiefInboxItems :many
-SELECT id, project_id, session_id, revision, report_state, category, state, snooze_until, explanation, version, source_at, first_seen_at, updated_at, resolved_at FROM masterchief_inbox_items ORDER BY source_at DESC, id LIMIT ?1
+SELECT id, project_id, session_id, revision, report_state, category, state, snooze_until, explanation, version, source_at, first_seen_at, updated_at, resolved_at FROM masterchief_inbox_items
+ORDER BY CASE state WHEN 'resolved' THEN 1 ELSE 0 END, source_at DESC, id
+LIMIT ?1
 `
 
 func (q *Queries) ListMasterChiefInboxItems(ctx context.Context, rowLimit int64) ([]MasterchiefInboxItem, error) {

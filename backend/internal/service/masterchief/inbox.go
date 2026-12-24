@@ -46,7 +46,7 @@ type InboxPage struct {
 	// Ingested is false while MasterChief is paused: the page shows what was
 	// already taken in, without new evidence.
 	Ingested bool
-	// Partial is true when new evidence could not be read.
+	// Partial is true when new evidence could not be read or more items exist than are shown.
 	Partial bool
 }
 
@@ -76,9 +76,12 @@ func (s *Service) Inbox(ctx context.Context, caller Caller) (InboxPage, error) {
 			}
 		}
 	}
-	items, err := s.d.Store.MasterChiefInboxItems(ctx, maxInboxItems)
+	items, err := s.d.Store.MasterChiefInboxItems(ctx, maxInboxItems+1)
 	if err != nil {
 		return InboxPage{}, errors.Errorf("list inbox: %w", err)
+	}
+	if len(items) > maxInboxItems {
+		items, page.Partial = items[:maxInboxItems], true
 	}
 	names := s.projectNames(ctx)
 	bySession := map[domain.SessionID]domain.WorkerLatestReport{}
@@ -120,12 +123,20 @@ func (s *Service) ingest(ctx context.Context, w domain.WorkerLatestReport, now t
 			return err
 		}
 	}
-	if item.Revision == w.ReportID {
+	if !newerReport(w, item) {
 		return nil
 	}
 	next := withEvidence(item, w, category, now)
 	_, err = s.d.Store.UpdateMasterChiefInboxEvidence(ctx, next, item.Version)
 	return err
+}
+
+// newerReport orders reports as the snapshot query does, so an older snapshot never replaces a newer item.
+func newerReport(w domain.WorkerLatestReport, item domain.InboxItem) bool {
+	if !w.ReportedAt.Equal(item.SourceAt) {
+		return w.ReportedAt.After(item.SourceAt)
+	}
+	return w.ReportID > item.Revision
 }
 
 // withEvidence applies a newer report: a new blocker reopens an item the person

@@ -471,6 +471,10 @@ func TestInboxTakesEachRevisionOnceAndKeepsHandlingAcrossRestart(t *testing.T) {
 	}
 
 	seed.report("r2", worker, "p", domain.ReportNeedsInput, at.Add(5*time.Minute))
+	stale, err := st.LiveWorkerLatestReports(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
 	page, _ = svc.Inbox(ctx, local)
 	reopened := find(page.Items, item.ID)
 	if reopened.Effective != domain.InboxOpen || reopened.Explanation != domain.InboxExplainNewReport || reopened.Revision != "r2" || reopened.Version != 3 {
@@ -484,6 +488,12 @@ func TestInboxTakesEachRevisionOnceAndKeepsHandlingAcrossRestart(t *testing.T) {
 	page, _ = svc.Inbox(ctx, local)
 	if done := find(page.Items, item.ID); done.Effective != domain.InboxResolved || done.Explanation != domain.InboxExplainProgress || done.Category != domain.MasterChiefCategoryInformational {
 		t.Fatalf("progress after resolve = %+v; it must stay resolved and say why it changed", done)
+	}
+	lateReader := masterchief.New(masterchief.Deps{Store: staleSnapshot{Store: st, workers: stale}, Sessions: &fakeSessions{}, Clock: clock})
+	before := find(page.Items, item.ID)
+	page, _ = lateReader.Inbox(ctx, local)
+	if after := find(page.Items, item.ID); after.Revision != "r3" || after.Version != before.Version || after.Explanation != before.Explanation {
+		t.Fatalf("stale snapshot = %+v, was %+v; an older report must not replace a newer one", after, before)
 	}
 
 	for _, id := range []string{"r1", "r2", "r3", "q1"} {
@@ -504,6 +514,15 @@ func TestInboxTakesEachRevisionOnceAndKeepsHandlingAcrossRestart(t *testing.T) {
 	if _, err := svc.UpdateInbox(ctx, local, item.ID, masterchief.InboxReopen, 4, nil); reasonOf(err) != domain.MasterChiefReasonPaused {
 		t.Fatalf("handling while paused = %v, want paused", err)
 	}
+}
+
+type staleSnapshot struct {
+	masterchief.Store
+	workers []domain.WorkerLatestReport
+}
+
+func (s staleSnapshot) LiveWorkerLatestReports(context.Context, int) ([]domain.WorkerLatestReport, error) {
+	return s.workers, nil
 }
 
 func find(items []masterchief.InboxEntry, id string) masterchief.InboxEntry {
