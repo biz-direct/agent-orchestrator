@@ -688,9 +688,13 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 			t.Errorf("V2 prompt has %q", unwanted)
 		}
 	}
-	const maxWords = 3000
-	if words := len(strings.Fields(v2)); words > maxWords {
+	const maxWords, maxForkWords = 3000, 300
+	fork := orchestratorV2ForkSections(project)
+	if words := len(strings.Fields(strings.TrimSuffix(v2, fork))); words > maxWords {
 		t.Errorf("V2 prompt is %d words, over %d: put command details in the using-ao guides", words, maxWords)
+	}
+	if words := len(strings.Fields(fork)); words > maxForkWords {
+		t.Errorf("V2 fork sections are %d words, over %d: put command details in the using-ao guides", words, maxForkWords)
 	}
 	v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleOrchestrator, Project: project})
 	if strings.Contains(v1, "a follow-up you set") || !strings.Contains(v1, "something will bring it back to you: a worker's report, or a monitor") {

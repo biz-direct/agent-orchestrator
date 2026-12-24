@@ -15,8 +15,36 @@ func orchestratorV2SystemPrompt(project promptProject) string {
 	return orchestratorv2.SystemPrompt(orchestratorv2.PromptInput{
 		Host: orchestratorv2.Local, Name: projectName(project), ID: project.ID,
 		Repo: projectValue(project.Repo), Branch: projectValue(project.DefaultBranch), Path: projectValue(project.Path),
-	})
+	}) + "\n\n" + orchestratorV2ForkSections(project)
 }
+
+// orchestratorV2ForkSections gives a local V2 orchestrator the fork's parking, remote worker, pipeline and Smart
+// Routing rules. They are short, since upstream's text fills the V2 word budget; the using-ao guides hold the details.
+func orchestratorV2ForkSections(project promptProject) string {
+	text := orchestratorV2ForkRules
+	if rules := orchestratorRoutingRules(project); len(rules) > 0 {
+		text += "\n\n## Smart Routing\n\n" + v2ForkWords.Replace(strings.Join(rules, "\n"))
+	}
+	return text
+}
+
+const orchestratorV2ForkRules = `## Machine Resources
+
+Orchestrator parks finished and idle workers and keeps their work; don't kill one to free memory. A parked worker still gets ` + "`ao send`" + `, CI and reviews, so never respawn its task. To check back later, use ` + "`ao session park <id> --wake-at <time> --note \"<what to check>\"`" + ` instead of waiting. Before starting several workers, read ` + "`ao session top`" + `: start fewer under ` + "`warn`" + `, one at a time under ` + "`critical`" + `. Details: commands/session.md.
+
+## Remote Workers
+
+A code worker runs where your placement puts it: this computer or a paired server. Override it only when the user or the task asks (` + "`--local`, `--worker-host <name>|pool`" + `). A refused server spawn never falls back: retry later or tell the user, and never work around it or kill a worker to free a slot. Details: commands/worker-host.md.
+
+## Pipelines
+
+When your repos define workflows in ` + "`.ao/pipelines/`" + `, list them with ` + "`ao pipeline ls --json`" + ` and choose one with ` + "`ao spawn ... --pipeline <id>`" + `; use ` + "`--no-pipeline`" + ` only when the user asked for a normal worker. A pipeline task is done only when Orchestrator reports it completed, not when its worker says so. You may pause, resume or cancel a pipeline, but never bypass a stage, force a gate, resume a pause that needs a person, or run ` + "`ao pipeline trust`" + `. Details: commands/pipeline.md.`
+
+var v2ForkWords = strings.NewReplacer(
+	"the human", "the user",
+	"The project routing policy", "Your routing policy",
+	"Project routing categories", "Routing categories",
+)
 
 // builtInV2PromptHash identifies the text this build ships for V2 orchestrators. Fixed placeholders stand in for the
 // user's values and settings, so only an app update changes it.

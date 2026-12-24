@@ -626,18 +626,7 @@ Your job is to coordinate work, not to perform implementation. `)
 		b.WriteString(orchestratorRemoteWorkersPrompt)
 	}
 	if s.projectID != "" {
-		b.WriteString(strings.ReplaceAll(`## Pipelines (repository workflows)
-
-Some projects define sequential workflows (for example Build, then Test, then Review) in `+"`.ao/pipelines/`"+`. The AO daemon enforces them; you only choose and supervise.
-
-- Discover: `+"`ao pipeline ls --project %s --json`"+` lists workflows (id, description, whether valid and executable) and the project default. Only `+"`executable`"+` workflows can be selected; never assume a workflow exists.
-- Select at spawn: `+"`ao spawn ... --pipeline <workflow-id>`"+` runs that workflow on the new task, `+"`--no-pipeline`"+` runs it as an ordinary worker, and omitting both applies the project default (if any). Use `+"`--no-pipeline`"+` only when the human asked for a normal worker. For an existing worker use `+"`ao pipeline start <workflow-id> --session <worker-session-id>`"+`.
-- Supervise: `+"`ao pipeline status --session <worker-session-id>`"+` shows the current stage, attempts, commits, validation, review state, repair budget, and pause reasons. AO reports validated pipeline completion and any pause that needs a decision to you as its own reports.
-- Control: `+"`ao pipeline pause|resume|cancel --session <id>`"+`. Cancel never resets work or closes the PR.
-- Boundaries you cannot cross: you cannot override a stage's harness or model, wake an inactive stage, force a gate to pass, resume a pause that needs a person's decision (recovery, spent repair budget), or authorize extra repairs. Tell the human what is needed and let them decide. The daemon refuses these for requests it can attribute to a session, but on the local loopback API the guard is cooperative: never work around it (for example by clearing session environment variables or calling the HTTP API directly), and never run `+"`ao pipeline trust`"+` yourself.
-- A worker saying it is done mid-pipeline is a signal, not completion. Treat the task as complete only when AO reports the pipeline completed. Never message a pipeline worker to bypass its stage; use the controls above.
-
-`, "%s", s.projectID))
+		b.WriteString(pipelinesPrompt(s.projectID))
 	}
 	if s.cloud {
 		b.WriteString(`## Orchestrator Cloud
@@ -684,6 +673,26 @@ Some projects define sequential workflows (for example Build, then Test, then Re
 - An Orchestrator review approval is internal. It is not a GitHub approval and does not satisfy required or independent-account reviews or branch protection; report what is still required instead of working around it.`)
 	b.WriteString("\n\n" + s.tail)
 	return b.String()
+}
+
+// pipelinesPrompt teaches repository workflows; without a projectID, ao pipeline uses the session's own.
+func pipelinesPrompt(projectID string) string {
+	projectFlag := ""
+	if projectID != "" {
+		projectFlag = "--project " + projectID + " "
+	}
+	return `## Pipelines (repository workflows)
+
+Some projects define sequential workflows (for example Build, then Test, then Review) in ` + "`.ao/pipelines/`" + `. The AO daemon enforces them; you only choose and supervise.
+
+- Discover: ` + "`ao pipeline ls " + projectFlag + "--json`" + ` lists workflows (id, description, whether valid and executable) and the project default. Only ` + "`executable`" + ` workflows can be selected; never assume a workflow exists.
+- Select at spawn: ` + "`ao spawn ... --pipeline <workflow-id>`" + ` runs that workflow on the new task, ` + "`--no-pipeline`" + ` runs it as an ordinary worker, and omitting both applies the project default (if any). Use ` + "`--no-pipeline`" + ` only when the human asked for a normal worker. For an existing worker use ` + "`ao pipeline start <workflow-id> --session <worker-session-id>`" + `.
+- Supervise: ` + "`ao pipeline status --session <worker-session-id>`" + ` shows the current stage, attempts, commits, validation, review state, repair budget, and pause reasons. AO reports validated pipeline completion and any pause that needs a decision to you as its own reports.
+- Control: ` + "`ao pipeline pause|resume|cancel --session <id>`" + `. Cancel never resets work or closes the PR.
+- Boundaries you cannot cross: you cannot override a stage's harness or model, wake an inactive stage, force a gate to pass, resume a pause that needs a person's decision (recovery, spent repair budget), or authorize extra repairs. Tell the human what is needed and let them decide. The daemon refuses these for requests it can attribute to a session, but on the local loopback API the guard is cooperative: never work around it (for example by clearing session environment variables or calling the HTTP API directly), and never run ` + "`ao pipeline trust`" + ` yourself.
+- A worker saying it is done mid-pipeline is a signal, not completion. Treat the task as complete only when AO reports the pipeline completed. Never message a pipeline worker to bypass its stage; use the controls above.
+
+`
 }
 
 // orchestratorMachineResourcesPrompt teaches parking, waking, wake times and

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
@@ -34,6 +35,27 @@ func TestOrchestratorV2PromptUsesOrchestratorCommands(t *testing.T) {
 		}
 	}
 
+}
+
+func TestV2OrchestratorKeepsTheForkSections(t *testing.T) {
+	project := promptProject{ID: "mer", Name: "Mercury", RoutingMode: domain.SmartRoutingOn, RoutingCategories: []smartrouting.Category{{ID: "docs", Description: "Docs work"}}}
+	v2 := orchestratorV2SystemPrompt(project)
+	for _, want := range []string{
+		"## Machine Resources", "`ao session park <id> --wake-at",
+		"## Remote Workers", "where your placement puts it", "`--worker-host <name>|pool`",
+		"## Pipelines", "`ao pipeline ls --json`", "never bypass a stage",
+		"## Smart Routing", "Smart Routing is set to on", "`docs`: \"Docs work\"",
+	} {
+		if !strings.Contains(v2, want) {
+			t.Errorf("V2 prompt missing %q", want)
+		}
+	}
+	if rest := strings.ReplaceAll(v2, "project_instructions_update", ""); strings.Contains(strings.ToLower(rest), "project") {
+		t.Errorf("V2 prompt says project:\n%s", rest)
+	}
+	if strings.Contains(orchestratorV2SystemPrompt(promptProject{ID: "mer"}), "## Smart Routing") {
+		t.Error("V2 prompt teaches Smart Routing while it is off")
+	}
 }
 
 func TestV2PromptsNeverSayProject(t *testing.T) {
