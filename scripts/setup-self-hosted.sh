@@ -48,6 +48,9 @@ host_root="${AO_HOST_INSTALL_DIR:-$HOME/.ao/host}"
 umask 077
 mkdir -p "$host_root/releases"
 command -v python3 >/dev/null || { printf '%s\n' 'python3 is required for host setup.' >&2; exit 1; }
+# FORK: standard library only, without site: a Mac's own Python can put a folder macOS guards
+# (~/Documents) on sys.path through a .pth file, and under launchd reading it waits on a privacy prompt.
+python3() { command python3 -I -S "$@"; }
 
 # Python locks Bash's inherited fd; the lock remains while Bash holds fd 9 and
 # the kernel releases it after SIGKILL. This also works when piped to bash.
