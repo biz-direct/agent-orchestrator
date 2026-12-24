@@ -435,7 +435,7 @@ func (s *Service) ask(ctx context.Context, caller Caller, c domain.MasterChiefCo
 		s.endTarget(store, t, domain.TargetFailed, heldReason(err))
 		return
 	}
-	reservation, _, err := s.Admit(ctx, caller, AdmitRequest{RequestKey: fmt.Sprintf("consult:%s:%d", t.ID, t.Attempt), Purpose: ConsultPurpose, Units: 1})
+	reservation, _, err := s.Admit(ctx, caller, AdmitRequest{RequestKey: "consult:" + t.ID + ":" + uuid.NewString(), Purpose: ConsultPurpose, Units: 1})
 	if err != nil {
 		release(ReasonCapacityHeld)
 		return
@@ -486,7 +486,7 @@ func (s *Service) ask(ctx context.Context, caller Caller, c domain.MasterChiefCo
 }
 
 // reopen returns a target the adapter refused before copying anything; it
-// was never asked.
+// was never asked, so its attempt is given back.
 func (s *Service) reopen(ctx context.Context, t domain.MasterChiefConsultTarget, reason string) {
 	_, _ = s.d.Store.ReopenMasterChiefConsultTarget(ctx, t.ID, reason, s.d.Clock())
 }
@@ -701,13 +701,13 @@ func (s *Service) Consultations(ctx context.Context, caller Caller, limit int) (
 }
 
 // recoverConsultations runs after a restart. A claim that never reached a
-// provider waits for one more attempt. A handoff under way is read back by
+// provider waits again, with no attempt spent. A handoff under way is read back by
 // its answer key: a saved answer is bound once, anything else is uncertain
 // and never asked again on its own. Each open consultation resumes, and an
 // ended one missing its summary gets it.
 func (s *Service) recoverConsultations(ctx context.Context) (int, error) {
 	now := s.d.Clock()
-	if _, _, err := s.d.Store.RecoverUnsentMasterChiefConsultTargets(ctx, ReasonInterrupted, MaxConsultAttempts, now); err != nil {
+	if _, err := s.d.Store.RecoverUnsentMasterChiefConsultTargets(ctx, ReasonInterrupted, now); err != nil {
 		return 0, err
 	}
 	reconciled := 0

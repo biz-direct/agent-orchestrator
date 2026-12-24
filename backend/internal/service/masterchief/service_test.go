@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1927,7 +1928,7 @@ func TestConsultationsRouteEachAnswerToItsOwnQuestionAndNeverWakeOrReplace(t *te
 	deploy := f.ask("consult-deploy", "@alpha when is the deploy?", false)
 	deploy = f.await(deploy.ID, func(c domain.MasterChiefConsultation) bool {
 		got := targetOf(c, "alpha")
-		return got.State == domain.TargetHeld && got.Reason == masterchief.ReasonWakeRequired && got.Attempt == 1
+		return got.State == domain.TargetHeld && got.Reason == masterchief.ReasonWakeRequired && got.Attempt == 0
 	})
 	close(interleave)
 	billing = f.await(billing.ID, func(c domain.MasterChiefConsultation) bool {
@@ -2019,8 +2020,8 @@ func TestConsultationRecoversAtTheReserveDispatchAndReceiptBoundaries(t *testing
 			t.Fatalf("restart %d: %v", restart, err)
 		}
 		done := f.await(prepared.ID, summarized)
-		if got := targetOf(done, "alpha"); got.State != domain.TargetAnswered || got.Attempt != 2 {
-			t.Fatalf("restart %d: claim never handed off = %s attempt %d, want retried once and answered", restart, got.State, got.Attempt)
+		if got := targetOf(done, "alpha"); got.State != domain.TargetAnswered || got.Attempt != 1 {
+			t.Fatalf("restart %d: claim never handed off = %s attempt %d, want retried and answered on its one counted attempt", restart, got.State, got.Attempt)
 		}
 		if got := targetOf(done, "beta"); got.State != domain.TargetUncertain || got.Reason != masterchief.ReasonInterrupted {
 			t.Fatalf("restart %d: handoff under way = %s/%s, want uncertain and not asked again", restart, got.State, got.Reason)
@@ -2130,5 +2131,50 @@ func TestConsultationKeepsALateAnswerOnceAndCancelStopsOnlyWhatIsPending(t *test
 	}
 	if len(f.consulter.calls) != asked || f.delivery.count() != 0 || len(f.waker.calls()) != 0 {
 		t.Fatal("a recorded-only request contacted a project")
+	}
+}
+
+func TestConsultationWaitsForCapacityAndABusySourceWithoutSpendingAttempts(t *testing.T) {
+	projects := []string{"p1", "p2", "p3", "p4", "p5"}
+	f := newConsultFixture(t, time.Minute, projects...)
+	var sessions []domain.Session
+	for _, p := range projects {
+		sessions = append(sessions, f.claude("orch-"+p, p))
+	}
+	f.sessions.set(sessions...)
+	gate := make(chan struct{})
+	var started, busy atomic.Int32
+	f.consulter.answer = func(ctx context.Context, req ports.ConsultRequest) (ports.ChatConsultation, error) {
+		if req.SessionID == "orch-p5" && busy.Add(1) <= 3 {
+			return ports.ChatConsultation{}, ports.ErrChatConsultSourceBusy
+		}
+		if err := req.Pin(ctx); err != nil {
+			return ports.ChatConsultation{}, err
+		}
+		if started.Add(1) <= 3 {
+			<-gate
+		}
+		return ports.ChatConsultation{Text: "fine", Report: ports.ChatConfinementReport{Observed: true}}, nil
+	}
+	c := f.ask("consult-five", "@p1 @p2 @p3 @p4 @p5 status?", false)
+	f.await(c.ID, func(domain.MasterChiefConsultation) bool { return started.Load() == 3 })
+	time.Sleep(time.Second)
+	held := f.await(c.ID, func(domain.MasterChiefConsultation) bool { return true })
+	for _, target := range held.Targets {
+		if target.State.Settled() {
+			t.Fatalf("%s settled as %s (%s) while capacity was full", target.ProjectID, target.State, target.Reason)
+		}
+	}
+	close(gate)
+	done := f.await(c.ID, summarized)
+	for _, target := range done.Targets {
+		if target.State != domain.TargetAnswered || target.Attempt != 1 {
+			t.Errorf("%s = %s (%s) after %d attempts, want answered on its one counted attempt", target.ProjectID, target.State, target.Reason, target.Attempt)
+		}
+	}
+	for _, s := range sessions {
+		if want := map[bool]int{true: 4, false: 1}[s.ID == "orch-p5"]; f.consulter.asked(s.ID) != want {
+			t.Errorf("%s handed to the adapter %d times, want %d", s.ID, f.consulter.asked(s.ID), want)
+		}
 	}
 }

@@ -70,7 +70,7 @@ WHERE id = sqlc.arg(id) AND state IN ('prepared', 'held');
 
 -- name: ClaimMasterChiefConsultTarget :execrows
 UPDATE masterchief_consult_targets
-SET state = 'claimed', reason = '', attempt = attempt + 1, anchor_turn_id = sqlc.arg(anchor_turn_id),
+SET state = 'claimed', reason = '', anchor_turn_id = sqlc.arg(anchor_turn_id),
     claimed_at = sqlc.arg(claimed_at), updated_at = sqlc.arg(at)
 WHERE masterchief_consult_targets.id = sqlc.arg(id) AND state IN ('prepared', 'held') AND attempt < sqlc.arg(max_attempts)
   AND EXISTS (SELECT 1 FROM masterchief_consultations c WHERE c.id = masterchief_consult_targets.consultation_id AND c.state = 'open');
@@ -82,13 +82,13 @@ WHERE id = sqlc.arg(id) AND state = 'claimed';
 
 -- name: SubmitMasterChiefConsultTarget :execrows
 UPDATE masterchief_consult_targets
-SET state = 'submitted', reservation_id = sqlc.arg(reservation_id), submitted_at = sqlc.arg(submitted_at), updated_at = sqlc.arg(at)
+SET state = 'submitted', attempt = attempt + 1, reservation_id = sqlc.arg(reservation_id), submitted_at = sqlc.arg(submitted_at), updated_at = sqlc.arg(at)
 WHERE masterchief_consult_targets.id = sqlc.arg(id) AND state = 'claimed'
   AND EXISTS (SELECT 1 FROM masterchief_consultations c WHERE c.id = masterchief_consult_targets.consultation_id AND c.state = 'open');
 
 -- name: ReopenMasterChiefConsultTarget :execrows
 UPDATE masterchief_consult_targets
-SET state = 'held', reason = sqlc.arg(reason), reservation_id = '', updated_at = sqlc.arg(at)
+SET state = 'held', reason = sqlc.arg(reason), attempt = MAX(attempt - 1, 0), reservation_id = '', updated_at = sqlc.arg(at)
 WHERE id = sqlc.arg(id) AND state = 'submitted';
 
 -- name: TimeOutMasterChiefConsultTarget :execrows
@@ -109,11 +109,6 @@ WHERE id = sqlc.arg(id) AND state IN ('prepared', 'held', 'claimed', 'submitted'
 
 -- name: ListMasterChiefConsultTargetsInState :many
 SELECT * FROM masterchief_consult_targets WHERE state = ? ORDER BY created_at, id;
-
--- name: ExhaustUnsentMasterChiefConsultTargets :execrows
-UPDATE masterchief_consult_targets
-SET state = 'unanswered', reason = sqlc.arg(reason), reservation_id = '', finished_at = sqlc.arg(finished_at), updated_at = sqlc.arg(at)
-WHERE state = 'claimed' AND attempt >= sqlc.arg(max_attempts);
 
 -- name: RetryUnsentMasterChiefConsultTargets :execrows
 UPDATE masterchief_consult_targets

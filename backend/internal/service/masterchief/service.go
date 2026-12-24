@@ -100,7 +100,7 @@ type Store interface {
 	TimeOutMasterChiefConsultTarget(ctx context.Context, id, reason string, at time.Time) (bool, error)
 	AnswerMasterChiefConsultTarget(ctx context.Context, id, messageID string, at time.Time) (bool, error)
 	EndMasterChiefConsultTarget(ctx context.Context, id string, state domain.MasterChiefTargetState, reason string, at time.Time) (bool, error)
-	RecoverUnsentMasterChiefConsultTargets(ctx context.Context, reason string, maxAttempts int, at time.Time) (int64, int64, error)
+	RecoverUnsentMasterChiefConsultTargets(ctx context.Context, reason string, at time.Time) (int64, error)
 	MasterChiefMessageByClientKey(ctx context.Context, threadID string, kind domain.MasterChiefAuthorKind, authorID, clientKey string) (domain.MasterChiefMessage, bool, error)
 }
 

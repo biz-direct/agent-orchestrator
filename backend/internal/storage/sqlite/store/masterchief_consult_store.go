@@ -253,8 +253,8 @@ func (s *Store) HoldMasterChiefConsultTarget(ctx context.Context, id, reason str
 	})
 }
 
-// ClaimMasterChiefConsultTarget takes a waiting target's next attempt while its
-// consultation is open; false when it was taken, ended or out of attempts.
+// ClaimMasterChiefConsultTarget takes a waiting target while its consultation
+// is open and it has attempts left; false when it was taken, ended or spent.
 func (s *Store) ClaimMasterChiefConsultTarget(ctx context.Context, id, anchorTurnID string, maxAttempts int, at time.Time) (bool, error) {
 	return s.targetWrite(ctx, "claim", func(q *gen.Queries) (int64, error) {
 		return q.ClaimMasterChiefConsultTarget(ctx, gen.ClaimMasterChiefConsultTargetParams{
@@ -314,35 +314,18 @@ func (s *Store) EndMasterChiefConsultTarget(ctx context.Context, id string, stat
 	})
 }
 
-// RecoverUnsentMasterChiefConsultTargets runs after a restart: a claim that
-// never reached a provider waits for one more attempt, or ends unanswered when
-// it has none left.
-func (s *Store) RecoverUnsentMasterChiefConsultTargets(ctx context.Context, reason string, maxAttempts int, at time.Time) (retried, exhausted int64, err error) {
+// RecoverUnsentMasterChiefConsultTargets returns claims that never reached a
+// provider to waiting; their attempt was not counted.
+func (s *Store) RecoverUnsentMasterChiefConsultTargets(ctx context.Context, reason string, at time.Time) (int64, error) {
 	if err := s.writeMu.LockContext(ctx); err != nil {
-		return 0, 0, err
+		return 0, err
 	}
 	defer s.writeMu.Unlock()
-	tx, err := s.writeDB.BeginTx(ctx, nil)
+	retried, err := s.qw.RetryUnsentMasterChiefConsultTargets(ctx, gen.RetryUnsentMasterChiefConsultTargetsParams{Reason: reason, At: at.UTC()})
 	if err != nil {
-		return 0, 0, errors.Errorf("recover masterchief consultation targets: %w", err)
+		return 0, errors.Errorf("retry unsent masterchief consultation targets: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
-	q := s.txQueries(tx)
-	at = at.UTC()
-	exhausted, err = q.ExhaustUnsentMasterChiefConsultTargets(ctx, gen.ExhaustUnsentMasterChiefConsultTargetsParams{
-		Reason: reason, FinishedAt: nullTime(at), At: at, MaxAttempts: int64(maxAttempts),
-	})
-	if err != nil {
-		return 0, 0, errors.Errorf("end exhausted masterchief consultation targets: %w", err)
-	}
-	retried, err = q.RetryUnsentMasterChiefConsultTargets(ctx, gen.RetryUnsentMasterChiefConsultTargetsParams{Reason: reason, At: at})
-	if err != nil {
-		return 0, 0, errors.Errorf("retry unsent masterchief consultation targets: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, 0, errors.Errorf("commit masterchief consultation recovery: %w", err)
-	}
-	return retried, exhausted, nil
+	return retried, nil
 }
 
 func (s *Store) targetWrite(ctx context.Context, verb string, write func(*gen.Queries) (int64, error)) (bool, error) {

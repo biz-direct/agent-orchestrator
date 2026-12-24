@@ -63,7 +63,7 @@ func (q *Queries) CancelPendingMasterChiefConsultTargets(ctx context.Context, ar
 
 const claimMasterChiefConsultTarget = `-- name: ClaimMasterChiefConsultTarget :execrows
 UPDATE masterchief_consult_targets
-SET state = 'claimed', reason = '', attempt = attempt + 1, anchor_turn_id = ?1,
+SET state = 'claimed', reason = '', anchor_turn_id = ?1,
     claimed_at = ?2, updated_at = ?3
 WHERE masterchief_consult_targets.id = ?4 AND state IN ('prepared', 'held') AND attempt < ?5
   AND EXISTS (SELECT 1 FROM masterchief_consultations c WHERE c.id = masterchief_consult_targets.consultation_id AND c.state = 'open')
@@ -202,32 +202,6 @@ func (q *Queries) EndOpenMasterChiefConsultation(ctx context.Context, arg EndOpe
 		arg.Reason,
 		arg.At,
 		arg.ID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const exhaustUnsentMasterChiefConsultTargets = `-- name: ExhaustUnsentMasterChiefConsultTargets :execrows
-UPDATE masterchief_consult_targets
-SET state = 'unanswered', reason = ?1, reservation_id = '', finished_at = ?2, updated_at = ?3
-WHERE state = 'claimed' AND attempt >= ?4
-`
-
-type ExhaustUnsentMasterChiefConsultTargetsParams struct {
-	Reason      string
-	FinishedAt  sql.NullTime
-	At          time.Time
-	MaxAttempts int64
-}
-
-func (q *Queries) ExhaustUnsentMasterChiefConsultTargets(ctx context.Context, arg ExhaustUnsentMasterChiefConsultTargetsParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, exhaustUnsentMasterChiefConsultTargets,
-		arg.Reason,
-		arg.FinishedAt,
-		arg.At,
-		arg.MaxAttempts,
 	)
 	if err != nil {
 		return 0, err
@@ -705,7 +679,7 @@ func (q *Queries) ReleaseMasterChiefConsultTarget(ctx context.Context, arg Relea
 
 const reopenMasterChiefConsultTarget = `-- name: ReopenMasterChiefConsultTarget :execrows
 UPDATE masterchief_consult_targets
-SET state = 'held', reason = ?1, reservation_id = '', updated_at = ?2
+SET state = 'held', reason = ?1, attempt = MAX(attempt - 1, 0), reservation_id = '', updated_at = ?2
 WHERE id = ?3 AND state = 'submitted'
 `
 
@@ -744,7 +718,7 @@ func (q *Queries) RetryUnsentMasterChiefConsultTargets(ctx context.Context, arg 
 
 const submitMasterChiefConsultTarget = `-- name: SubmitMasterChiefConsultTarget :execrows
 UPDATE masterchief_consult_targets
-SET state = 'submitted', reservation_id = ?1, submitted_at = ?2, updated_at = ?3
+SET state = 'submitted', attempt = attempt + 1, reservation_id = ?1, submitted_at = ?2, updated_at = ?3
 WHERE masterchief_consult_targets.id = ?4 AND state = 'claimed'
   AND EXISTS (SELECT 1 FROM masterchief_consultations c WHERE c.id = masterchief_consult_targets.consultation_id AND c.state = 'open')
 `
