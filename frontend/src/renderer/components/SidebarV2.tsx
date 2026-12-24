@@ -18,7 +18,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal } from "@/components/app-icons";
+import { Archive, Building2, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Plus, Search, Settings, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal } from "@/components/app-icons";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, memo, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
@@ -37,6 +37,7 @@ import { canResumeAgent, resumeAgentOnOpen } from "../hooks/useCanResumeAgent";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
+import { useMasterChief } from "../hooks/useMasterChief";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import { readChatAhead } from "../lib/bot-navigation";
 import { prefetchSessionCard } from "../lib/prefetch-session-card";
@@ -427,6 +428,7 @@ function useSelection() {
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
+	const goMasterChief = useCallback(() => void navigate({ to: "/masterchief" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
 	// Only shows the page: looking at a paired device turns nothing on.
 	const goMobileDevices = useCallback(() => openGlobalSettings("mobile"), [openGlobalSettings]);
@@ -454,6 +456,7 @@ function useSelection() {
 		isArtifacts: pathname === "/artifacts",
 		isThreads: pathname === "/threads",
 		isUsage: pathname === "/usage",
+		isMasterChief: pathname === "/masterchief",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
 		activeRemoteSessionId: params.hostId ? params.sessionId : undefined,
@@ -464,6 +467,7 @@ function useSelection() {
 		goArtifacts,
 		goThreads,
 		goUsage,
+		goMasterChief,
 		// Settings is a modal — open it in place so the current page (session
 		// terminal, board, etc.) stays underneath.
 		goGlobalSettings,
@@ -471,7 +475,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goUsage, goMasterChief, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -592,6 +596,8 @@ export const SidebarV2 = memo(function SidebarV2({
 	const kept = useKeptArtifacts().data;
 	// The Threads item and its unread count, once the control plane has the threads view.
 	const threads = useUnreadCommentThreads();
+	const masterChief = useMasterChief();
+	const masterChiefShown = masterChief.isError || Boolean(masterChief.data);
 	const artifactTotal = useMemo(
 		() => artifactCount(withKeptArtifacts(groupArtifactsByProject(cloudArtifacts ? workspaces : workspaces.filter((workspace) => workspace.kind !== "cloud")), kept, workspaces, "")),
 		[cloudArtifacts, workspaces, kept],
@@ -918,6 +924,11 @@ export const SidebarV2 = memo(function SidebarV2({
 								<SidebarStripButton active={selection.isUsage} data-telemetry-id="sidebar.usage" label={t("usage.title")} onClick={selection.goUsage}>
 									<Gauge aria-hidden="true" />
 								</SidebarStripButton>
+								{masterChiefShown ? (
+									<SidebarStripButton active={selection.isMasterChief} label={t("masterchief.title")} onClick={selection.goMasterChief}>
+										<Building2 aria-hidden="true" />
+									</SidebarStripButton>
+								) : null}
 							</>
 						) : null}
 						<span className="flex-1" />
@@ -996,6 +1007,17 @@ export const SidebarV2 = memo(function SidebarV2({
 							trailing={artifactTotal > 0 ? String(artifactTotal) : undefined}
 						/>
 					</SidebarMenuItem>
+					{masterChiefShown ? (
+						<SidebarMenuItem>
+							<SidebarTopNavRow
+								active={selection.isMasterChief}
+								icon={<Building2 aria-hidden="true" />}
+								label={t("masterchief.title")}
+								onClick={selection.goMasterChief}
+								tooltip={isCollapsed ? t("masterchief.title") : undefined}
+							/>
+						</SidebarMenuItem>
+					) : null}
 					{/* The comment threads the person is in, once the control plane has the view. */}
 					{threads.supported ? (
 						<SidebarMenuItem>

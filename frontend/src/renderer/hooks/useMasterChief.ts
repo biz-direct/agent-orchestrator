@@ -1,0 +1,58 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { components } from "../../api/schema";
+import { apiClient, apiErrorCode } from "../lib/api-client";
+import { apiErrorException } from "../lib/api-error-exception";
+
+export type MasterChiefStatus = components["schemas"]["MasterChiefResponse"];
+export type MasterChiefAvailability = components["schemas"]["MasterChiefAvailabilityResponse"];
+
+export const masterChiefQueryKey = ["masterchief"] as const;
+export const masterChiefAvailabilityQueryKey = ["masterchief", "availability"] as const;
+
+const MISSING_ROUTE_CODES = new Set(["ROUTE_NOT_FOUND", "NOT_IMPLEMENTED"]);
+
+/** Resolves to null when this daemon has no MasterChief; any other failure stays an error, never "off". */
+export function useMasterChief() {
+	return useQuery({
+		queryKey: masterChiefQueryKey,
+		queryFn: async (): Promise<MasterChiefStatus | null> => {
+			const { data, error } = await apiClient.GET("/api/v1/masterchief");
+			if (error) {
+				if (MISSING_ROUTE_CODES.has(apiErrorCode(error) ?? "")) return null;
+				throw apiErrorException(error);
+			}
+			return data.capability.version >= 1 ? data : null;
+		},
+		retry: false,
+		staleTime: 30_000,
+	});
+}
+
+export function useSetMasterChiefActive() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async ({ active, expectedVersion }: { active: boolean; expectedVersion: number }) => {
+			const { data, error } = await apiClient.PUT("/api/v1/masterchief", { body: { active, expectedVersion } });
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		onSuccess: (data) => {
+			queryClient.setQueryData(masterChiefQueryKey, data);
+			void queryClient.invalidateQueries({ queryKey: masterChiefAvailabilityQueryKey });
+		},
+		onError: () => void queryClient.invalidateQueries({ queryKey: masterChiefQueryKey }),
+	});
+}
+
+export function useMasterChiefAvailability(enabled: boolean) {
+	return useQuery({
+		queryKey: masterChiefAvailabilityQueryKey,
+		queryFn: async (): Promise<MasterChiefAvailability> => {
+			const { data, error } = await apiClient.GET("/api/v1/masterchief/availability", { params: { query: { limit: 100 } } });
+			if (error) throw apiErrorException(error);
+			return data;
+		},
+		enabled,
+		refetchInterval: 30_000,
+	});
+}

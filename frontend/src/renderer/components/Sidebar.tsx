@@ -44,6 +44,7 @@ import {
 	ArrowLeft,
 	Monitor,
 	MessagesSquare,
+	Building2,
 } from "@/components/app-icons";
 import {
 	createContext,
@@ -102,6 +103,7 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useMoveProject, useMoveTargets } from "../hooks/useMoveSession";
 import type { MoveTarget } from "../lib/move-runner";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
+import { useMasterChief } from "../hooks/useMasterChief";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import { prefetchSessionCard } from "../lib/prefetch-session-card";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
@@ -605,6 +607,7 @@ function useSelection() {
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
+	const goMasterChief = useCallback(() => void navigate({ to: "/masterchief" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
 	// Asking to connect a phone is the consent to turn Connect Mobile on, so the code starts preparing at once.
@@ -633,6 +636,7 @@ function useSelection() {
 		isArtifacts: pathname === "/artifacts",
 		isThreads: pathname === "/threads",
 		isUsage: pathname === "/usage",
+		isMasterChief: pathname === "/masterchief",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
 		activeRemoteSessionId: params.hostId ? params.sessionId : undefined,
@@ -643,6 +647,7 @@ function useSelection() {
 		goArtifacts,
 		goThreads,
 		goUsage,
+		goMasterChief,
 		goStandaloneBoard,
 		// Settings is a modal — open it in place so the current page (session
 		// terminal, board, etc.) stays underneath.
@@ -651,7 +656,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goUsage, goMasterChief, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -779,6 +784,8 @@ export const Sidebar = memo(function Sidebar({
 	const kept = useKeptArtifacts().data;
 	// The Threads item and its unread count, once the control plane has the threads view.
 	const threads = useUnreadCommentThreads();
+	const masterChief = useMasterChief();
+	const masterChiefShown = masterChief.isError || Boolean(masterChief.data);
 	const artifactTotal = useMemo(
 		() => artifactCount(withKeptArtifacts(groupArtifactsByProject(cloudArtifacts ? workspaces : workspaces.filter((workspace) => workspace.kind !== "cloud")), kept, workspaces, "")),
 		[cloudArtifacts, workspaces, kept],
@@ -1378,6 +1385,17 @@ export const Sidebar = memo(function Sidebar({
 							trailing={artifactTotal > 0 ? String(artifactTotal) : undefined}
 						/>
 					</SidebarMenuItem>
+					{masterChiefShown ? (
+						<SidebarMenuItem>
+							<SidebarTopNavRow
+								active={selection.isMasterChief}
+								icon={<Building2 aria-hidden="true" />}
+								label={t("masterchief.title")}
+								onClick={selection.goMasterChief}
+								tooltip={t("masterchief.title")}
+							/>
+						</SidebarMenuItem>
+					) : null}
 					{/* The comment threads the person is in, once the control plane has the view. */}
 					{threads.supported ? (
 						<SidebarMenuItem>
