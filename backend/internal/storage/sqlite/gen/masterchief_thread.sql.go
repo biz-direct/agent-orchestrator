@@ -12,7 +12,7 @@ import (
 )
 
 const getMasterChiefMessage = `-- name: GetMasterChiefMessage :one
-SELECT id, thread_id, sequence, author_kind, author_id, author_label, client_key, reply_to_id, channel, text, created_at FROM masterchief_messages WHERE id = ?
+SELECT id, thread_id, sequence, author_kind, author_id, author_label, client_key, reply_to_id, channel, text, created_at, claims_json FROM masterchief_messages WHERE id = ?
 `
 
 func (q *Queries) GetMasterChiefMessage(ctx context.Context, id string) (MasterchiefMessage, error) {
@@ -30,12 +30,13 @@ func (q *Queries) GetMasterChiefMessage(ctx context.Context, id string) (Masterc
 		&i.Channel,
 		&i.Text,
 		&i.CreatedAt,
+		&i.ClaimsJson,
 	)
 	return i, err
 }
 
 const getMasterChiefMessageByClientKey = `-- name: GetMasterChiefMessageByClientKey :one
-SELECT id, thread_id, sequence, author_kind, author_id, author_label, client_key, reply_to_id, channel, text, created_at FROM masterchief_messages
+SELECT id, thread_id, sequence, author_kind, author_id, author_label, client_key, reply_to_id, channel, text, created_at, claims_json FROM masterchief_messages
 WHERE thread_id = ? AND author_kind = ? AND author_id = ? AND client_key = ?
 `
 
@@ -66,13 +67,14 @@ func (q *Queries) GetMasterChiefMessageByClientKey(ctx context.Context, arg GetM
 		&i.Channel,
 		&i.Text,
 		&i.CreatedAt,
+		&i.ClaimsJson,
 	)
 	return i, err
 }
 
 const insertMasterChiefMessage = `-- name: InsertMasterChiefMessage :exec
-INSERT INTO masterchief_messages (id, thread_id, sequence, author_kind, author_id, author_label, client_key, reply_to_id, channel, text, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO masterchief_messages (id, thread_id, sequence, author_kind, author_id, author_label, client_key, reply_to_id, channel, text, claims_json, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertMasterChiefMessageParams struct {
@@ -86,6 +88,7 @@ type InsertMasterChiefMessageParams struct {
 	ReplyToID   sql.NullString
 	Channel     string
 	Text        string
+	ClaimsJson  sql.NullString
 	CreatedAt   time.Time
 }
 
@@ -101,13 +104,14 @@ func (q *Queries) InsertMasterChiefMessage(ctx context.Context, arg InsertMaster
 		arg.ReplyToID,
 		arg.Channel,
 		arg.Text,
+		arg.ClaimsJson,
 		arg.CreatedAt,
 	)
 	return err
 }
 
 const listMasterChiefMessagesAfter = `-- name: ListMasterChiefMessagesAfter :many
-SELECT id, thread_id, sequence, author_kind, author_id, author_label, client_key, reply_to_id, channel, text, created_at FROM masterchief_messages
+SELECT id, thread_id, sequence, author_kind, author_id, author_label, client_key, reply_to_id, channel, text, created_at, claims_json FROM masterchief_messages
 WHERE thread_id = ?1 AND sequence > ?2
 ORDER BY sequence
 LIMIT ?3
@@ -140,6 +144,7 @@ func (q *Queries) ListMasterChiefMessagesAfter(ctx context.Context, arg ListMast
 			&i.Channel,
 			&i.Text,
 			&i.CreatedAt,
+			&i.ClaimsJson,
 		); err != nil {
 			return nil, err
 		}
@@ -155,7 +160,7 @@ func (q *Queries) ListMasterChiefMessagesAfter(ctx context.Context, arg ListMast
 }
 
 const listMasterChiefMessagesBefore = `-- name: ListMasterChiefMessagesBefore :many
-SELECT id, thread_id, sequence, author_kind, author_id, author_label, client_key, reply_to_id, channel, text, created_at FROM masterchief_messages
+SELECT id, thread_id, sequence, author_kind, author_id, author_label, client_key, reply_to_id, channel, text, created_at, claims_json FROM masterchief_messages
 WHERE thread_id = ?1 AND sequence < ?2
 ORDER BY sequence DESC
 LIMIT ?3
@@ -188,6 +193,7 @@ func (q *Queries) ListMasterChiefMessagesBefore(ctx context.Context, arg ListMas
 			&i.Channel,
 			&i.Text,
 			&i.CreatedAt,
+			&i.ClaimsJson,
 		); err != nil {
 			return nil, err
 		}

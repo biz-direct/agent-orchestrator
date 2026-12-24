@@ -35,12 +35,22 @@ func (s *Store) SetMasterChiefSetup(ctx context.Context, setup domain.MasterChie
 		return false, err
 	}
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.UpsertMasterChiefSetup(ctx, gen.UpsertMasterChiefSetupParams{
-		Step: string(setup.Step), Goals: setup.Goals, QuietStart: nullString(setup.QuietStart), QuietEnd: nullString(setup.QuietEnd),
-		Landing: string(setup.Landing), HistoryScope: setup.HistoryScope,
-		SkippedAt: timePtrToNullTime(setup.SkippedAt), CompletedAt: timePtrToNullTime(setup.CompletedAt),
-		UpdatedAt: at.UTC(), ExpectedVersion: expectedVersion,
-	})
+	var rows int64
+	var err error
+	if expectedVersion == 0 {
+		rows, err = s.qw.InsertMasterChiefSetup(ctx, gen.InsertMasterChiefSetupParams{
+			Step: string(setup.Step), Goals: setup.Goals, QuietStart: nullString(setup.QuietStart), QuietEnd: nullString(setup.QuietEnd),
+			Landing: string(setup.Landing), HistoryScope: setup.HistoryScope,
+			SkippedAt: timePtrToNullTime(setup.SkippedAt), CompletedAt: timePtrToNullTime(setup.CompletedAt), UpdatedAt: at.UTC(),
+		})
+	} else {
+		rows, err = s.qw.UpdateMasterChiefSetup(ctx, gen.UpdateMasterChiefSetupParams{
+			Step: string(setup.Step), Goals: setup.Goals, QuietStart: nullString(setup.QuietStart), QuietEnd: nullString(setup.QuietEnd),
+			Landing: string(setup.Landing), HistoryScope: setup.HistoryScope,
+			SkippedAt: timePtrToNullTime(setup.SkippedAt), CompletedAt: timePtrToNullTime(setup.CompletedAt),
+			UpdatedAt: at.UTC(), ExpectedVersion: expectedVersion,
+		})
+	}
 	if err != nil {
 		return false, errors.Errorf("save masterchief setup: %w", err)
 	}
@@ -129,10 +139,19 @@ func (s *Store) SetMasterChiefChair(ctx context.Context, c domain.MasterChiefCha
 		return false, err
 	}
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.UpsertMasterChiefChair(ctx, gen.UpsertMasterChiefChairParams{
-		Harness: string(c.Harness), Model: c.Model, ConsentProvider: nullString(c.ConsentProvider), ConsentAt: timePtrToNullTime(c.ConsentAt),
-		UpdatedAt: at.UTC(), ExpectedVersion: expectedVersion,
-	})
+	var rows int64
+	var err error
+	if expectedVersion == 0 {
+		rows, err = s.qw.InsertMasterChiefChair(ctx, gen.InsertMasterChiefChairParams{
+			Harness: string(c.Harness), Model: c.Model, ConsentProvider: nullString(c.ConsentProvider), ConsentAt: timePtrToNullTime(c.ConsentAt),
+			UpdatedAt: at.UTC(),
+		})
+	} else {
+		rows, err = s.qw.UpdateMasterChiefChair(ctx, gen.UpdateMasterChiefChairParams{
+			Harness: string(c.Harness), Model: c.Model, ConsentProvider: nullString(c.ConsentProvider), ConsentAt: timePtrToNullTime(c.ConsentAt),
+			UpdatedAt: at.UTC(), ExpectedVersion: expectedVersion,
+		})
+	}
 	if err != nil {
 		return false, errors.Errorf("save masterchief chair: %w", err)
 	}

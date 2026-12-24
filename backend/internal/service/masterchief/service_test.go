@@ -1178,9 +1178,10 @@ func TestSetupDiscoversWithoutStartingWorkAndKeepsDecisions(t *testing.T) {
 		t.Fatalf("setup with no projects = %+v, %v", empty, err)
 	}
 
+	current := st
 	add := func(id, origin string, registered time.Time) {
 		t.Helper()
-		if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: id, DisplayName: id, Path: "/tmp/" + id, RepoOriginURL: origin, RegisteredAt: registered}); err != nil {
+		if err := current.UpsertProject(ctx, domain.ProjectRecord{ID: id, DisplayName: id, Path: "/tmp/" + id, RepoOriginURL: origin, RegisteredAt: registered}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1223,6 +1224,7 @@ func TestSetupDiscoversWithoutStartingWorkAndKeepsDecisions(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = restarted.Close() })
+	current = restarted
 	svc = masterchief.New(masterchief.Deps{Store: restarted, Sessions: sessions, Chair: chair, Clock: func() time.Time { return at }})
 	resumed, err := svc.Setup(ctx, local)
 	if err != nil || resumed.Setup.Step != domain.SetupStepQuietHours || resumed.Setup.Goals != "Ship billing" || resumed.Setup.QuietStart != "22:00" ||

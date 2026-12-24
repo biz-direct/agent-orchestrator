@@ -1,22 +1,18 @@
 -- name: GetMasterChiefSetup :one
 SELECT * FROM masterchief_setup WHERE id = 1;
 
--- name: UpsertMasterChiefSetup :execrows
+-- name: InsertMasterChiefSetup :execrows
 INSERT INTO masterchief_setup (id, step, goals, quiet_start, quiet_end, landing, history_scope, skipped_at, completed_at, version, updated_at)
 VALUES (1, sqlc.arg(step), sqlc.arg(goals), sqlc.narg(quiet_start), sqlc.narg(quiet_end), sqlc.arg(landing), sqlc.arg(history_scope),
         sqlc.narg(skipped_at), sqlc.narg(completed_at), 1, sqlc.arg(updated_at))
-ON CONFLICT (id) DO UPDATE SET
-    step = excluded.step,
-    goals = excluded.goals,
-    quiet_start = excluded.quiet_start,
-    quiet_end = excluded.quiet_end,
-    landing = excluded.landing,
-    history_scope = excluded.history_scope,
-    skipped_at = excluded.skipped_at,
-    completed_at = excluded.completed_at,
-    version = masterchief_setup.version + 1,
-    updated_at = excluded.updated_at
-WHERE masterchief_setup.version = sqlc.arg(expected_version);
+ON CONFLICT (id) DO NOTHING;
+
+-- name: UpdateMasterChiefSetup :execrows
+UPDATE masterchief_setup
+SET step = sqlc.arg(step), goals = sqlc.arg(goals), quiet_start = sqlc.narg(quiet_start), quiet_end = sqlc.narg(quiet_end),
+    landing = sqlc.arg(landing), history_scope = sqlc.arg(history_scope), skipped_at = sqlc.narg(skipped_at),
+    completed_at = sqlc.narg(completed_at), version = version + 1, updated_at = sqlc.arg(updated_at)
+WHERE id = 1 AND version = sqlc.arg(expected_version);
 
 -- name: ListMasterChiefGroups :many
 SELECT * FROM masterchief_groups ORDER BY decided_at, id;
@@ -36,17 +32,16 @@ INSERT INTO masterchief_group_projects (group_id, project_id, registered_at) VAL
 -- name: GetMasterChiefChair :one
 SELECT * FROM masterchief_chair WHERE id = 1;
 
--- name: UpsertMasterChiefChair :execrows
+-- name: InsertMasterChiefChair :execrows
 INSERT INTO masterchief_chair (id, harness, model, consent_provider, consent_at, version, updated_at)
 VALUES (1, sqlc.arg(harness), sqlc.arg(model), sqlc.narg(consent_provider), sqlc.narg(consent_at), 1, sqlc.arg(updated_at))
-ON CONFLICT (id) DO UPDATE SET
-    harness = excluded.harness,
-    model = excluded.model,
-    consent_provider = excluded.consent_provider,
-    consent_at = excluded.consent_at,
-    version = masterchief_chair.version + 1,
-    updated_at = excluded.updated_at
-WHERE masterchief_chair.version = sqlc.arg(expected_version);
+ON CONFLICT (id) DO NOTHING;
+
+-- name: UpdateMasterChiefChair :execrows
+UPDATE masterchief_chair
+SET harness = sqlc.arg(harness), model = sqlc.arg(model), consent_provider = sqlc.narg(consent_provider),
+    consent_at = sqlc.narg(consent_at), version = version + 1, updated_at = sqlc.arg(updated_at)
+WHERE id = 1 AND version = sqlc.arg(expected_version);
 
 -- name: GetMasterChiefCertification :one
 SELECT * FROM masterchief_certifications WHERE harness = ? AND harness_version = ? AND ao_version = ?;
