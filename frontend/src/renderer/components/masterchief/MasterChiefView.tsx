@@ -12,6 +12,8 @@ import {
 } from "../../hooks/useMasterChief";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { MasterChiefBriefingView } from "./MasterChiefBriefing";
+import { MasterChiefCapacityView } from "./MasterChiefCapacity";
+import { MasterChiefConversation } from "./MasterChiefConversation";
 import { MasterChiefInboxView } from "./MasterChiefInbox";
 import { AVAILABILITY_KEYS, FailureNotice, reasonKey } from "./shared";
 
@@ -84,7 +86,9 @@ function EnrolledState({ status, availability, triage }: {
 	triage: boolean;
 }) {
 	const { t, i18n } = useTranslation();
-	const [tab, setTab] = useState<"briefing" | "inbox">("briefing");
+	const conversation = (status.capability.version ?? 0) >= 3 && Boolean(status.identity?.homeThreadId);
+	const [tab, setTab] = useState<"conversation" | "briefing" | "inbox" | "capacity">(conversation ? "conversation" : "briefing");
+	const paused = status.state === "paused";
 	const now = new Date();
 	const since = status.state === "active" ? status.identity?.activatedAt : status.identity?.pausedAt;
 	const page: MasterChiefAvailability | undefined = availability.data;
@@ -97,10 +101,15 @@ function EnrolledState({ status, availability, triage }: {
 			{triage ? (
 				<>
 					<div role="group" aria-label={t("masterchief.views")} className="flex items-center gap-1">
+						{conversation ? <Button aria-pressed={tab === "conversation"} onClick={() => setTab("conversation")} size="sm" type="button" variant="ghost">{t("masterchief.tab.conversation")}</Button> : null}
 						<Button aria-pressed={tab === "briefing"} onClick={() => setTab("briefing")} size="sm" type="button" variant="ghost">{t("masterchief.tab.briefing")}</Button>
 						<Button aria-pressed={tab === "inbox"} onClick={() => setTab("inbox")} size="sm" type="button" variant="ghost">{t("masterchief.tab.inbox")}</Button>
+						{conversation ? <Button aria-pressed={tab === "capacity"} onClick={() => setTab("capacity")} size="sm" type="button" variant="ghost">{t("masterchief.tab.capacity")}</Button> : null}
 					</div>
-					{tab === "briefing" ? <MasterChiefBriefingView /> : <MasterChiefInboxView paused={status.state === "paused"} />}
+					{tab === "conversation" && status.identity ? <MasterChiefConversation paused={paused} threadId={status.identity.homeThreadId} />
+						: tab === "inbox" ? <MasterChiefInboxView paused={paused} />
+						: tab === "capacity" ? <MasterChiefCapacityView />
+						: <MasterChiefBriefingView />}
 				</>
 			) : (
 			<section aria-labelledby="masterchief-projects" className="flex flex-col gap-2">

@@ -41,12 +41,18 @@ const (
 	MasterChiefActionInboxUpdate MasterChiefAction = "inbox_update"
 	MasterChiefActionConsult     MasterChiefAction = "consult"
 	MasterChiefActionModelEgress MasterChiefAction = "model_egress"
+	MasterChiefActionThreadRead  MasterChiefAction = "thread_read"
+	MasterChiefActionThreadWrite MasterChiefAction = "thread_write"
+	MasterChiefActionCapacity    MasterChiefAction = "capacity_read"
+	MasterChiefActionSetCapacity MasterChiefAction = "capacity_update"
+	MasterChiefActionAdmit       MasterChiefAction = "admit"
 )
 
 // Mutates reports whether the action changes durable MasterChief state.
 func (a MasterChiefAction) Mutates() bool {
 	switch a {
-	case MasterChiefActionActivate, MasterChiefActionPause, MasterChiefActionInboxUpdate:
+	case MasterChiefActionActivate, MasterChiefActionPause, MasterChiefActionInboxUpdate,
+		MasterChiefActionThreadWrite, MasterChiefActionSetCapacity:
 		return true
 	}
 	return false
@@ -247,4 +253,98 @@ func (i InboxItem) EffectiveState(now time.Time) InboxState {
 		return InboxOpen
 	}
 	return i.State
+}
+
+// MasterChiefAuthorKind says who wrote a MasterChief message.
+type MasterChiefAuthorKind string
+
+// Message authors.
+const (
+	MasterChiefAuthorOperator MasterChiefAuthorKind = "operator"
+	MasterChiefAuthorChief    MasterChiefAuthorKind = "chief"
+)
+
+// MasterChiefMessage is one durable turn of a MasterChief thread. Sequence is
+// its position in the thread; ClientKey makes a retried submission idempotent
+// within its author.
+type MasterChiefMessage struct {
+	ID          string
+	ThreadID    string
+	Sequence    int64
+	AuthorKind  MasterChiefAuthorKind
+	AuthorID    string
+	AuthorLabel string
+	ClientKey   string
+	ReplyToID   string
+	Channel     string
+	Text        string
+	CreatedAt   time.Time
+}
+
+// MasterChiefCapacity is the operator's ceiling on optional MasterChief work.
+// A nil SpendCeilingCents means no monetary ceiling is required.
+type MasterChiefCapacity struct {
+	MaxConcurrent     int
+	WindowUnits       int
+	Window            time.Duration
+	SpendCeilingCents *int64
+	Version           int64
+	UpdatedAt         *time.Time
+}
+
+// ReservationState is where a reservation of optional work stands.
+type ReservationState string
+
+// Reservation states. Uncertain work may have reached a provider; it keeps its
+// units until it is settled.
+const (
+	ReservationHeld      ReservationState = "held"
+	ReservationRunning   ReservationState = "running"
+	ReservationSettled   ReservationState = "settled"
+	ReservationReleased  ReservationState = "released"
+	ReservationUncertain ReservationState = "uncertain"
+)
+
+// MasterChiefReservation is one admitted unit of optional work. Its units
+// count against the window it was admitted in, whenever it settles.
+type MasterChiefReservation struct {
+	ID           string
+	RequestKey   string
+	Purpose      string
+	Units        int
+	State        ReservationState
+	Epoch        int64
+	WindowStart  time.Time
+	UsageKnown   bool
+	InputTokens  *int64
+	OutputTokens *int64
+	Reason       string
+	CreatedAt    time.Time
+	StartedAt    *time.Time
+	FinishedAt   *time.Time
+	UpdatedAt    time.Time
+}
+
+// MasterChiefHoldReason says why optional work was not admitted.
+type MasterChiefHoldReason string
+
+// Hold reasons.
+const (
+	HoldNone              MasterChiefHoldReason = ""
+	HoldConcurrencyFull   MasterChiefHoldReason = "concurrency_full"
+	HoldWindowExhausted   MasterChiefHoldReason = "window_exhausted"
+	HoldNoEnforceableCost MasterChiefHoldReason = "no_enforceable_bound"
+	HoldPaused            MasterChiefHoldReason = "paused"
+)
+
+// MasterChiefAdmission is the result of one admission attempt, decided in one
+// transaction against every cap.
+type MasterChiefAdmission struct {
+	Reservation  MasterChiefReservation
+	Admitted     bool
+	Deduplicated bool
+	Hold         MasterChiefHoldReason
+	Capacity     MasterChiefCapacity
+	Active       int
+	WindowUsed   int
 }

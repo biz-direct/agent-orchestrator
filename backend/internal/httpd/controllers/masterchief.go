@@ -20,7 +20,7 @@ import (
 )
 
 // MasterChiefCapabilityVersion is the version of the /masterchief contract this daemon serves.
-const MasterChiefCapabilityVersion = 2
+const MasterChiefCapabilityVersion = 3
 
 // MasterChiefService is the controller-facing MasterChief contract.
 type MasterChiefService interface {
@@ -31,6 +31,10 @@ type MasterChiefService interface {
 	Source(ctx context.Context, caller masterchief.Caller, session domain.SessionID) ([]domain.SourceReport, error)
 	Inbox(ctx context.Context, caller masterchief.Caller) (masterchief.InboxPage, error)
 	UpdateInbox(ctx context.Context, caller masterchief.Caller, id string, action masterchief.InboxAction, expectedVersion int64, snoozeUntil *time.Time) (masterchief.InboxEntry, error)
+	Messages(ctx context.Context, caller masterchief.Caller, threadID string, cursor masterchief.MessageCursor) (masterchief.MessagePage, error)
+	PostMessage(ctx context.Context, caller masterchief.Caller, threadID string, in masterchief.PostMessage) (masterchief.MessageReceipt, error)
+	Capacity(ctx context.Context, caller masterchief.Caller) (masterchief.CapacityView, error)
+	SetCapacity(ctx context.Context, caller masterchief.Caller, c domain.MasterChiefCapacity, expectedVersion int64) (masterchief.CapacityView, error)
 }
 
 // MasterChiefController owns /masterchief: the optional command center of this daemon.
@@ -45,6 +49,10 @@ func (c *MasterChiefController) Register(r chi.Router) {
 	r.Get("/masterchief/sources/{sessionId}", c.source)
 	r.Get("/masterchief/inbox", c.inbox)
 	r.Put("/masterchief/inbox/{id}", c.updateInbox)
+	r.Get("/masterchief/threads/{threadId}/messages", c.messages)
+	r.Post("/masterchief/threads/{threadId}/messages", c.postMessage)
+	r.Get("/masterchief/capacity", c.capacity)
+	r.Put("/masterchief/capacity", c.setCapacity)
 }
 
 // masterChiefCaller classifies a request from transport facts alone. A caller
@@ -206,6 +214,143 @@ func (c *MasterChiefController) updateInbox(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, masterChiefInboxItem(item))
+}
+
+func (c *MasterChiefController) messages(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/masterchief/threads/{threadId}/messages")
+		return
+	}
+	cursor, ok := masterChiefMessageCursor(w, r)
+	if !ok {
+		return
+	}
+	page, err := c.Svc.Messages(r.Context(), masterChiefCaller(r), chi.URLParam(r, "threadId"), cursor)
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	out := MasterChiefMessagesResponse{ThreadID: page.ThreadID, Head: page.Head, HasOlder: page.HasOlder, HasNewer: page.HasNewer,
+		Resync: page.Resync, Messages: make([]MasterChiefMessage, len(page.Messages))}
+	for i, m := range page.Messages {
+		out.Messages[i] = masterChiefMessage(m)
+	}
+	envelope.WriteJSON(w, http.StatusOK, out)
+}
+
+func masterChiefMessageCursor(w http.ResponseWriter, r *http.Request) (masterchief.MessageCursor, bool) {
+	var cursor masterchief.MessageCursor
+	query := r.URL.Query()
+	for name, dst := range map[string]**int64{"after": &cursor.After, "before": &cursor.Before} {
+		raw := query.Get(name)
+		if raw == "" {
+			continue
+		}
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_MESSAGE_CURSOR", name+" must be a sequence number", nil)
+			return cursor, false
+		}
+		*dst = &v
+	}
+	if raw := query.Get("limit"); raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil || limit < 1 || limit > masterchief.MaxMessagePage {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_LIMIT", "limit must be between 1 and 200", nil)
+			return cursor, false
+		}
+		cursor.Limit = limit
+	}
+	return cursor, true
+}
+
+func (c *MasterChiefController) postMessage(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/masterchief/threads/{threadId}/messages")
+		return
+	}
+	var req PostMasterChiefMessageRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || req.ClientKey == "" || req.Text == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_MASTERCHIEF_REQUEST",
+			"The body needs clientKey and text, and replyToId only to reply", nil)
+		return
+	}
+	receipt, err := c.Svc.PostMessage(r.Context(), masterChiefCaller(r), chi.URLParam(r, "threadId"),
+		masterchief.PostMessage{ClientKey: req.ClientKey, Text: req.Text, ReplyToID: req.ReplyToID})
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	status := http.StatusOK
+	if receipt.Created {
+		status = http.StatusCreated
+	}
+	envelope.WriteJSON(w, status, MasterChiefMessageReceipt{Message: masterChiefMessage(receipt.Message), Created: receipt.Created})
+}
+
+func masterChiefMessage(m domain.MasterChiefMessage) MasterChiefMessage {
+	out := MasterChiefMessage{ID: m.ID, ThreadID: m.ThreadID, Sequence: m.Sequence, AuthorKind: string(m.AuthorKind),
+		AuthorLabel: m.AuthorLabel, ReplyToID: m.ReplyToID, Channel: m.Channel, Text: m.Text, CreatedAt: m.CreatedAt}
+	if m.AuthorKind == domain.MasterChiefAuthorOperator {
+		out.ClientKey = m.ClientKey
+	}
+	return out
+}
+
+func (c *MasterChiefController) capacity(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/masterchief/capacity")
+		return
+	}
+	view, err := c.Svc.Capacity(r.Context(), masterChiefCaller(r))
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefCapacity(view))
+}
+
+func (c *MasterChiefController) setCapacity(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPut, "/api/v1/masterchief/capacity")
+		return
+	}
+	var req SetMasterChiefCapacityRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || req.ExpectedVersion == nil || *req.ExpectedVersion < 0 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_MASTERCHIEF_REQUEST",
+			"The body needs expectedVersion, maxConcurrent, windowUnits and windowMinutes, and spendCeilingCents only to require one", nil)
+		return
+	}
+	view, err := c.Svc.SetCapacity(r.Context(), masterChiefCaller(r), domain.MasterChiefCapacity{
+		MaxConcurrent: req.MaxConcurrent, WindowUnits: req.WindowUnits, Window: time.Duration(req.WindowMinutes) * time.Minute,
+		SpendCeilingCents: req.SpendCeilingCents,
+	}, *req.ExpectedVersion)
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefCapacity(view))
+}
+
+func masterChiefCapacity(v masterchief.CapacityView) MasterChiefCapacityResponse {
+	out := MasterChiefCapacityResponse{
+		Limits: MasterChiefCapacityLimits{MaxConcurrent: v.Capacity.MaxConcurrent, WindowUnits: v.Capacity.WindowUnits,
+			WindowMinutes: int(v.Capacity.Window / time.Minute), SpendCeilingCents: v.Capacity.SpendCeilingCents, Version: v.Capacity.Version},
+		Bounds: MasterChiefCapacityBounds{MaxConcurrent: masterchief.MaxConcurrentBound, MaxWindowUnits: masterchief.MaxWindowUnitsBound,
+			MinWindowMinutes: int(masterchief.MinWindow / time.Minute), MaxWindowMinutes: int(masterchief.MaxWindow / time.Minute)},
+		Saved: v.Saved, WindowStart: v.WindowStart, WindowEnd: v.WindowEnd, Active: v.Active, WindowUsed: v.WindowUsed,
+		Hold: string(v.Hold), ResumesAt: v.ResumesAt, Work: make([]MasterChiefWork, len(v.Work)),
+	}
+	for i, w := range v.Work {
+		out.Work[i] = MasterChiefWork{ID: w.ID, Purpose: w.Purpose, Units: w.Units, State: string(w.State), WindowStart: w.WindowStart,
+			UsageKnown: w.UsageKnown, InputTokens: w.InputTokens, OutputTokens: w.OutputTokens, Reason: w.Reason,
+			CreatedAt: w.CreatedAt, StartedAt: w.StartedAt, FinishedAt: w.FinishedAt}
+	}
+	return out
 }
 
 func masterChiefInboxItem(e masterchief.InboxEntry) MasterChiefInboxItem {

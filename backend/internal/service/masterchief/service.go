@@ -35,6 +35,21 @@ type Store interface {
 	ConversationBranch(ctx context.Context, conversationID, branchID string) (domain.ConversationBranch, error)
 	LatestFinishedProviderTurn(ctx context.Context, conversationID string, session domain.SessionID) (string, *time.Time, bool, error)
 	LiveWorkerLatestReports(ctx context.Context, limit int) ([]domain.WorkerLatestReport, error)
+	AppendMasterChiefMessage(ctx context.Context, msg domain.MasterChiefMessage) (domain.MasterChiefMessage, bool, error)
+	MasterChiefMessage(ctx context.Context, id string) (domain.MasterChiefMessage, bool, error)
+	MasterChiefThreadHead(ctx context.Context, threadID string) (int64, error)
+	MasterChiefMessagesAfter(ctx context.Context, threadID string, after int64, limit int) ([]domain.MasterChiefMessage, error)
+	MasterChiefMessagesBefore(ctx context.Context, threadID string, before int64, limit int) ([]domain.MasterChiefMessage, error)
+	MasterChiefCapacity(ctx context.Context) (domain.MasterChiefCapacity, bool, error)
+	SetMasterChiefCapacity(ctx context.Context, c domain.MasterChiefCapacity, expectedVersion int64, at time.Time) (bool, error)
+	AdmitMasterChiefReservation(ctx context.Context, r domain.MasterChiefReservation, fallback domain.MasterChiefCapacity, at time.Time) (domain.MasterChiefAdmission, error)
+	MasterChiefReservation(ctx context.Context, id string) (domain.MasterChiefReservation, bool, error)
+	StartMasterChiefReservation(ctx context.Context, id string, at time.Time) (bool, error)
+	SettleMasterChiefReservation(ctx context.Context, id string, input, output *int64, reason string, at time.Time) (bool, error)
+	ReleaseMasterChiefReservation(ctx context.Context, id, reason string, at time.Time) (bool, error)
+	RecoverMasterChiefReservations(ctx context.Context, at time.Time) (released, uncertain int64, err error)
+	MasterChiefReservations(ctx context.Context, windowStart time.Time, limit int) ([]domain.MasterChiefReservation, error)
+	MasterChiefWindowUsage(ctx context.Context, windowStart time.Time) (active, used int, err error)
 	SessionStateReports(ctx context.Context, session domain.SessionID, limit int) ([]domain.SourceReport, error)
 	MasterChiefInboxItemBySource(ctx context.Context, project domain.ProjectID, session domain.SessionID) (domain.InboxItem, bool, error)
 	MasterChiefInboxItem(ctx context.Context, id string) (domain.InboxItem, bool, error)
@@ -211,7 +226,8 @@ func Evaluate(state domain.MasterChiefState, caller domain.MasterChiefCallerKind
 		return domain.MasterChiefReasonAllowed
 	case domain.MasterChiefPaused:
 		switch action {
-		case domain.MasterChiefActionPause, domain.MasterChiefActionInspect, domain.MasterChiefActionBriefing, domain.MasterChiefActionInboxRead:
+		case domain.MasterChiefActionPause, domain.MasterChiefActionInspect, domain.MasterChiefActionBriefing, domain.MasterChiefActionInboxRead,
+			domain.MasterChiefActionThreadRead, domain.MasterChiefActionCapacity, domain.MasterChiefActionSetCapacity:
 			return domain.MasterChiefReasonAllowed
 		}
 		return domain.MasterChiefReasonPaused

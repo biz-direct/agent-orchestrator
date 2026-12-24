@@ -1859,6 +1859,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// FORK: a host update that would stop live sessions is refused over them.
 	hostUpdater.SetLiveSessions(liveSessionIDs(sessionSvc))
 	hostParker, _ := wiredSessMgr.(controllers.HostCapacityParker)
+	masterChief := masterchiefsvc.New(masterchiefsvc.Deps{Store: store, Sessions: sessionSvc, LiveChat: chatSvc.HasLiveChatController, Logger: log})
+	if err := masterChief.RecoverWork(ctx); err != nil {
+		log.Warn("masterchief: recover work after restart", "error", err)
+	}
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		OrchestratorMode:     settingsSvc.OrchestratorMode,
 		LoadOrchestratorMode: settingsSvc.LoadOrchestratorMode,
@@ -1915,7 +1919,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Push:               pushRegistry,
 		Webhook:            webhooks,
 		Attention:          desktopAttention,
-		MasterChief:        masterchiefsvc.New(masterchiefsvc.Deps{Store: store, Sessions: sessionSvc, LiveChat: chatSvc.HasLiveChatController, Logger: log}),
+		MasterChief:        masterChief,
 		Presence:           presenceTracker,
 		ClientTimeZone:     clienttz.NewRecorder(ctx, cfg.DataDir),
 		DeviceRoster:       deviceRoster,
