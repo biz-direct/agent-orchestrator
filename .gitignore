@@ -96,6 +96,8 @@ frontend/cloudflared/
 !.agents/skills/bug-triage/**
 !.agents/skills/pr-description/
 !.agents/skills/pr-description/**
+!.agents/skills/upstream-sync/
+!.agents/skills/upstream-sync/**
 skills-lock.json
 
 # e2e pod gate: downloaded pod logs/traces (uploaded as CI artifacts, not committed)
