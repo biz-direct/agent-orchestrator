@@ -310,7 +310,7 @@ func (b briefingSeed) worker(project, name, owner string) domain.SessionID {
 	rec, err := b.st.CreateSession(context.Background(), domain.SessionRecord{
 		ProjectID: domain.ProjectID(project), Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeTUI,
 		DisplayName: name,
-		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: b.at}, CreatedAt: b.at, UpdatedAt: b.at,
+		Activity:    domain.Activity{State: domain.ActivityIdle, LastActivityAt: b.at}, CreatedAt: b.at, UpdatedAt: b.at,
 	})
 	if err != nil {
 		b.t.Fatal(err)

@@ -22,6 +22,7 @@ const (
 // approval of the task behind it.
 type InboxAction string
 
+// Inbox actions a person can take.
 const (
 	InboxAcknowledge InboxAction = "acknowledge"
 	InboxSnooze      InboxAction = "snooze"

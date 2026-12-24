@@ -138,6 +138,7 @@ type OrchestratorTarget struct {
 // MasterChiefCategory ranks evidence in the briefing and the decision inbox.
 type MasterChiefCategory string
 
+// MasterChief categories, most urgent first.
 const (
 	MasterChiefCategoryUrgent        MasterChiefCategory = "urgent"
 	MasterChiefCategoryDecision      MasterChiefCategory = "decision"
@@ -203,6 +204,7 @@ type SourceReport struct {
 // InboxState is the stored handling state of an inbox item.
 type InboxState string
 
+// Inbox handling states.
 const (
 	InboxOpen         InboxState = "open"
 	InboxAcknowledged InboxState = "acknowledged"
@@ -213,6 +215,7 @@ const (
 // InboxExplanation says why MasterChief last changed an item's state.
 type InboxExplanation string
 
+// Inbox explanations for a change the person did not make.
 const (
 	InboxExplainNone      InboxExplanation = ""
 	InboxExplainNewReport InboxExplanation = "new_blocker"
