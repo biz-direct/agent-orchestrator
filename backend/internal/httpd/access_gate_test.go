@@ -79,6 +79,8 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Get("/api/v1/mobile/status", ok)
 	r.Post("/api/v1/sessions/{sessionId}/activity", ok)
 	r.Post("/api/v1/access/check", gate.check)
+	r.Put("/api/v1/masterchief/projects", ok)
+	r.Post("/api/v1/automations", ok)
 	f.router = r
 	f.gate = gate
 	return f
@@ -245,7 +247,15 @@ func TestMasterChiefSessionChangesOnlyItsChosenProjects(t *testing.T) {
 		{"stops another project's session", gateCall{method: http.MethodDelete, path: "/api/v1/sessions/web-1", session: "chief"}, true},
 		{"spawns in a chosen project", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"projectId":"api"}`, session: "chief"}, false},
 		{"spawns in another project", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"projectId":"web"}`, session: "chief"}, true},
-		{"spawns its own subagent", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"kind":"subagent"}`, session: "chief"}, false},
+		{"spawns its own subagent", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"kind":"subagent","parentSessionId":"chief"}`, session: "chief"}, false},
+		{"spawns a subagent under another project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"kind":"subagent","parentSessionId":"web-1"}`, session: "chief"}, true},
+		{"spawns in a chosen project under another project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"projectId":"api","parentSessionId":"web-1"}`, session: "chief"}, true},
+		{"names another project's session in the body", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send", body: `{"message":"hi","targetSessionId":"web-1"}`, session: "chief"}, true},
+		{"names another project in the query", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send?project=web", body: `{"message":"hi"}`, session: "chief"}, true},
+		{"reports activity on its own session", gateCall{method: http.MethodPost, path: "/api/v1/sessions/chief/activity", body: `{}`, session: "chief"}, false},
+		{"reports activity on a chosen project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/activity", body: `{}`, session: "chief"}, true},
+		{"changes its own project list", gateCall{method: http.MethodPut, path: "/api/v1/masterchief/projects", body: `{"projects":["api","web"]}`, session: "chief"}, true},
+		{"creates an automation", gateCall{method: http.MethodPost, path: "/api/v1/automations", body: `{}`, session: "chief"}, true},
 		{"removes another project", gateCall{method: http.MethodDelete, path: "/api/v1/projects/web", session: "chief"}, true},
 		{"its subagent messages another project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions/web-1/send", body: `{"message":"hi"}`, session: "chief-sub"}, true},
 		{"a subagent of its subagent stops another project's session", gateCall{method: http.MethodDelete, path: "/api/v1/sessions/web-1", session: "chief-sub-sub"}, true},
