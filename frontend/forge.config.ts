@@ -63,12 +63,20 @@ const PACKAGED_EXTERNAL_DEPENDENCIES = [
 	"/node_modules/bindings",
 	"/node_modules/file-uri-to-path",
 ];
+// node-gyp leaves Makefiles, config.gypi and .deps holding build-machine paths.
+const SQLITE_BUILD_DIR = "/node_modules/better-sqlite3/build";
+const SQLITE_BUILD_RUNTIME = [
+	`${SQLITE_BUILD_DIR}/Release`,
+	`${SQLITE_BUILD_DIR}/Release/better_sqlite3.node`,
+	`${SQLITE_BUILD_DIR}/Release/.forge-meta`,
+];
 
 function ignoreFromVitePackage(file: string): boolean {
 	if (!file) return false;
 	// Release source maps are uploaded to Sentry, never shipped (vite.sentry.ts).
 	if (file.startsWith("/.vite")) return file.endsWith(".map");
 	if (file === "/node_modules") return false;
+	if (file.startsWith(`${SQLITE_BUILD_DIR}/`)) return !SQLITE_BUILD_RUNTIME.includes(file);
 	return !PACKAGED_EXTERNAL_DEPENDENCIES.some(
 		(dependency) => file === dependency || file.startsWith(`${dependency}/`),
 	);

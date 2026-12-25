@@ -31,12 +31,18 @@ export function buildHostBundle({ source = frontendRoot, output = join(source, "
 		cpSync(tmux, join(resources, "tmux"), { recursive: true });
 		for (const file of ["daemon/ao", "daemon/ao-chat-host", "daemon/ao-mcp", "acp-runtime/node/bin/node", "tmux/bin/tmux"]) chmodSync(join(resources, file), 0o755);
 		const temporary = join(staging, "host.tar.gz");
-		execFileSync("tar", ["-czf", temporary, "-C", staging, "resources"], { stdio: "inherit", env: { ...process.env, COPYFILE_DISABLE: "1" } });
+		execFileSync("tar", ["-czf", temporary, ...neutralOwnershipFlags(), "-C", staging, "resources"], { stdio: "inherit", env: { ...process.env, COPYFILE_DISABLE: "1" } });
 		renameSync(temporary, archive);
 		return archive;
 	} finally {
 		rmSync(staging, { recursive: true, force: true });
 	}
+}
+
+function neutralOwnershipFlags() {
+	const version = execFileSync("tar", ["--version"], { encoding: "utf8" });
+	if (version.includes("bsdtar")) return ["--uid", "0", "--gid", "0", "--uname", "root", "--gname", "root", "--no-xattrs"];
+	return ["--owner=0", "--group=0", "--numeric-owner"];
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

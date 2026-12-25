@@ -487,7 +487,14 @@ describe("packaged native dependencies", () => {
 		expect(ignore("/.vite/renderer/main_window/assets/index-RzpjvxTk.js.map")).toBe(true);
 		expect(ignore("/.vite/renderer/main_window/assets/index-RzpjvxTk.js")).toBe(false);
 		expect(ignore("/node_modules")).toBe(false);
+		expect(ignore("/node_modules/better-sqlite3/build")).toBe(false);
 		expect(ignore("/node_modules/better-sqlite3/build/Release/better_sqlite3.node")).toBe(false);
+		expect(ignore("/node_modules/better-sqlite3/build/Release/.forge-meta")).toBe(false);
+		expect(ignore("/node_modules/better-sqlite3/lib/index.js")).toBe(false);
+		expect(ignore("/node_modules/better-sqlite3/build/Makefile")).toBe(true);
+		expect(ignore("/node_modules/better-sqlite3/build/config.gypi")).toBe(true);
+		expect(ignore("/node_modules/better-sqlite3/build/better_sqlite3.target.mk")).toBe(true);
+		expect(ignore("/node_modules/better-sqlite3/build/Release/.deps")).toBe(true);
 		expect(ignore("/node_modules/bindings/bindings.js")).toBe(false);
 		expect(ignore("/node_modules/file-uri-to-path/index.js")).toBe(false);
 		expect(ignore("/node_modules/react/index.js")).toBe(true);

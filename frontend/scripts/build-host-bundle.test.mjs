@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "vitest";
 import { buildHostBundle } from "./build-host-bundle.mjs";
@@ -28,6 +28,8 @@ test("headless archive contains the daemon, Claude ACP runtime, and tmux in the 
 		const extracted = join(root, "extracted");
 		mkdirSync(extracted);
 		execFileSync("tar", ["-xzf", archive, "-C", extracted]);
+		const username = userInfo().username;
+		if (username !== "root") assert.ok(!execFileSync("tar", ["-tvzf", archive], { encoding: "utf8" }).includes(username));
 		for (const [original, bundled] of [
 			[daemon, "resources/daemon/ao"],
 			[chatHost, "resources/daemon/ao-chat-host"],
