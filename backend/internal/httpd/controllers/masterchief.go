@@ -565,8 +565,8 @@ func masterChiefResponse(st masterchief.Status) MasterChiefResponse {
 	for i, p := range st.Projects {
 		out.Projects[i] = string(p)
 	}
+	out.SessionID = string(st.SessionID)
 	if id := st.Identity; id != nil {
-		out.SessionID = string(id.SessionID)
 		out.Identity = &MasterChiefIdentity{ChiefID: id.ChiefID, HomeThreadID: id.HomeThreadID, Version: id.Version,
 			Epoch: id.Epoch, ActivatedAt: id.ActivatedAt, PausedAt: id.PausedAt, CreatedAt: id.CreatedAt}
 	}

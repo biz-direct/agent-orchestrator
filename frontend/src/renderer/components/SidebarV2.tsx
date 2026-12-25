@@ -37,7 +37,7 @@ import { canResumeAgent, resumeAgentOnOpen } from "../hooks/useCanResumeAgent";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
-import { useMasterChief } from "../hooks/useMasterChief";
+import { liveMasterChiefSession, useMasterChief } from "../hooks/useMasterChief";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import { readChatAhead } from "../lib/bot-navigation";
 import { prefetchSessionCard } from "../lib/prefetch-session-card";
@@ -599,9 +599,10 @@ export const SidebarV2 = memo(function SidebarV2({
 	const masterChief = useMasterChief();
 	const masterChiefShown = masterChief.isError || Boolean(masterChief.data);
 	const masterChiefSessionId = masterChief.data?.sessionId || undefined;
-	const masterChiefActive = selection.isMasterChief || (masterChiefSessionId !== undefined && selection.activeSessionId === masterChiefSessionId);
+	const masterChiefLiveSessionId = liveMasterChiefSession(masterChiefSessionId, workspaces);
+	const masterChiefActive = selection.isMasterChief || (masterChiefLiveSessionId !== undefined && selection.activeSessionId === masterChiefLiveSessionId);
 	const openMasterChief = useLatestCallback(() => {
-		if (masterChiefSessionId) selection.goSession(STANDALONE_WORKSPACE_ID, masterChiefSessionId);
+		if (masterChiefLiveSessionId) selection.goSession(STANDALONE_WORKSPACE_ID, masterChiefLiveSessionId);
 		else selection.goMasterChief();
 	});
 	const artifactTotal = useMemo(

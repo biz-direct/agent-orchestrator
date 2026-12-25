@@ -111,6 +111,8 @@ export type SessionQuickDetailsProps = {
 	hostId?: string;
 	orchestrator: boolean;
 	subagentsAvailable: boolean;
+	/** Leaves out the Changes row while the session has changed no files, as for MasterChief, which has no repository. */
+	hideEmptyChanges?: boolean;
 	previewLive?: boolean;
 	onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
 	onOpenInspectorView: (view: InspectorView) => void;
@@ -214,6 +216,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	hostId: hostIdProp,
 	orchestrator,
 	subagentsAvailable,
+	hideEmptyChanges = false,
 	previewLive = true,
 	onOpenArtifact,
 	onOpenInspectorView,
@@ -287,7 +290,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const artifactCount = artifacts.length;
 	const artifactPreviews = artifacts.slice(0, artifactsExpanded ? BOARD_ARTIFACT_EXPANDED_LIMIT : BOARD_ARTIFACT_LIMIT);
 	const showReviews = !orchestrator && (Boolean(session.cloud) || prs.some((p) => p.state === "open" || p.state === "draft"));
-	const showChanges = !orchestrator && (!session.needsResume || diff.files > 0);
+	const showChanges = !orchestrator && (!session.needsResume || diff.files > 0) && !(hideEmptyChanges && diff.files === 0);
 	const title =
 		session.workspaceId === STANDALONE_WORKSPACE_ID
 			? session.title || session.workspaceName

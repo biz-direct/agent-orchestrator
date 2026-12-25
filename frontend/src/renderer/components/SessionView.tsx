@@ -4494,6 +4494,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, workerSe
 										onOpenArtifact={handleOpenArtifact}
 										onOpenInspectorView={handleOpenQuickDetailsInspectorView}
 										onRequestArchive={!browserOnly && canArchiveWorkerSession(session) ? () => setQuickDetailsArchiveOpen(true) : undefined}
+										hideEmptyChanges={!hostId && session.id === masterChiefSessionId}
 										orchestrator={browserOnly}
 										previewLive
 										session={session}

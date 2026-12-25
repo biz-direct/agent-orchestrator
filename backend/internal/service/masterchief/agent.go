@@ -124,6 +124,10 @@ func (s *Service) StartAgentSession(ctx context.Context, caller Caller, req Star
 	if err != nil {
 		return Status{}, err
 	}
+	before, err := s.Scope(ctx)
+	if err != nil {
+		return Status{}, err
+	}
 	now := s.d.Clock()
 	switch {
 	case !found:
@@ -140,8 +144,11 @@ func (s *Service) StartAgentSession(ctx context.Context, caller Caller, req Star
 	}
 	s.forgetScope()
 	if chief.SessionID != "" {
-		if sess, err := s.d.Agents.Get(ctx, chief.SessionID); err == nil && !sess.IsTerminated {
+		if s.liveSession(ctx, chief.SessionID) {
 			s.record(ctx, caller, domain.MasterChiefActionActivate, domain.MasterChiefReasonAllowed, true, chief.Epoch, "", 0)
+			if !slices.Equal(before.Projects, chosen) {
+				s.noteProjects(ctx, chief.SessionID, chosen)
+			}
 			return s.Status(ctx, caller)
 		}
 	}
@@ -195,9 +202,16 @@ func (s *Service) validProjects(ctx context.Context, requested []domain.ProjectI
 	return chosen, nil
 }
 
-func (s *Service) noteProjects(ctx context.Context, session domain.SessionID, projects []domain.ProjectID) {
+func (s *Service) liveSession(ctx context.Context, session domain.SessionID) bool {
+	if s.d.Agents == nil {
+		return false
+	}
 	sess, err := s.d.Agents.Get(ctx, session)
-	if err != nil || sess.IsTerminated {
+	return err == nil && !sess.IsTerminated
+}
+
+func (s *Service) noteProjects(ctx context.Context, session domain.SessionID, projects []domain.ProjectID) {
+	if !s.liveSession(ctx, session) {
 		return
 	}
 	names := make([]string, len(projects))

@@ -8,7 +8,7 @@ type MasterChiefResponse struct {
 	State      string                `json:"state" enum:"off,active,paused"`
 	Identity   *MasterChiefIdentity  `json:"identity,omitempty"`
 	Adapters   []MasterChiefAdapter  `json:"adapters"`
-	// SessionID is the agent session MasterChief runs in; empty before its first start.
+	// SessionID is the agent session MasterChief runs in, while it exists and is not terminated.
 	SessionID string `json:"sessionId,omitempty"`
 	// Projects are the projects MasterChief works on.
 	Projects []string `json:"projects"`

@@ -176,6 +176,8 @@ type Status struct {
 	Identity *domain.MasterChief
 	// Projects are the projects MasterChief works on.
 	Projects []domain.ProjectID
+	// SessionID is MasterChief's agent session while it exists and is not terminated.
+	SessionID domain.SessionID
 }
 
 // Status reads the installation. A store failure is an error, never "off".
@@ -187,6 +189,9 @@ func (s *Service) Status(ctx context.Context, caller Caller) (Status, error) {
 	st := statusOf(chief, found)
 	if st.Projects, err = s.d.Store.MasterChiefProjects(ctx); err != nil {
 		return Status{}, apierr.InternalCause("MASTERCHIEF_UNREADABLE", "MasterChief state could not be read", err)
+	}
+	if chief.SessionID != "" && s.liveSession(ctx, chief.SessionID) {
+		st.SessionID = chief.SessionID
 	}
 	return st, nil
 }

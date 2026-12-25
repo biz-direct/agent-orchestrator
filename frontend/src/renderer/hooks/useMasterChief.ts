@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
+import { isArchivedSession } from "../lib/standalone-archive";
+import type { WorkspaceSummary } from "../types/workspace";
 
 export type MasterChiefStatus = components["schemas"]["MasterChiefResponse"];
 export type MasterChiefBriefing = components["schemas"]["MasterChiefBriefingResponse"];
@@ -33,6 +35,13 @@ export function useMasterChief(enabled = true) {
 /** The session MasterChief runs in on this computer, once it has been started. */
 export function useMasterChiefSessionId(enabled = true): string | undefined {
 	return useMasterChief(enabled).data?.sessionId || undefined;
+}
+
+/** MasterChief's session while this computer's session list still has it live, so the sidebar never opens a deleted one. */
+export function liveMasterChiefSession(sessionId: string | undefined, workspaces: readonly WorkspaceSummary[]): string | undefined {
+	if (!sessionId) return undefined;
+	const live = workspaces.some((workspace) => !workspace.hostId && workspace.sessions.some((session) => session.id === sessionId && !isArchivedSession(session)));
+	return live ? sessionId : undefined;
 }
 
 export function useMasterChiefBriefing(enabled: boolean) {

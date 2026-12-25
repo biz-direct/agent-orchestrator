@@ -7,7 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { PageTopbar, PageTopbarTitle } from "../PageTopbar";
 import { AgentModelField } from "../settings/ProjectAgentRoleControls";
 import { switchEffort, type PendingAgentSwitch } from "../chat/AgentSwitchPicker";
-import { type MasterChiefStatus, useMasterChief, useSetMasterChiefProjects, useStartMasterChief } from "../../hooks/useMasterChief";
+import { liveMasterChiefSession, type MasterChiefStatus, useMasterChief, useSetMasterChiefProjects, useStartMasterChief } from "../../hooks/useMasterChief";
 import { useAgentReadinessQuery } from "../../hooks/useAgentReadinessQuery";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { buildRankedAgentOptions, DEFAULT_AGENT_PRIORITY_RANK, isReadyAgent } from "../../lib/agent-select-options";
@@ -44,12 +44,13 @@ export function MasterChiefView() {
 function Setup({ status }: { status: MasterChiefStatus }) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
-	const workspaces = useWorkspaceQuery({ includeCloud: false }).data ?? [];
+	const workspaceQuery = useWorkspaceQuery({ includeCloud: false });
+	const workspaces = workspaceQuery.data ?? [];
 	const projects = workspaces.filter((w) => !w.hostId && !w.standaloneAgent && w.kind !== STANDALONE_PROJECT_KIND && w.kind !== CLOUD_PROJECT_KIND);
 	const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(status.projects));
 	const save = useSetMasterChiefProjects();
 	const start = useStartMasterChief();
-	const sessionId = status.sessionId;
+	const sessionId = workspaceQuery.data ? liveMasterChiefSession(status.sessionId, workspaceQuery.data) : status.sessionId;
 	const changed = chosen.size !== status.projects.length || status.projects.some((id) => !chosen.has(id));
 	const toggle = (id: string, on: boolean) => setChosen((current) => {
 		const next = new Set(current);

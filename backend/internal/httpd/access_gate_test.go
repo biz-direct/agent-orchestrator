@@ -227,6 +227,13 @@ func (s fixedMasterChiefScope) Scope(context.Context) (masterchief.Scope, error)
 func TestMasterChiefSessionChangesOnlyItsChosenProjects(t *testing.T) {
 	f := newGateFixture(t)
 	f.gate.masterChief = fixedMasterChiefScope{SessionID: "chief", Projects: []domain.ProjectID{"api"}}
+	f.gate.actingSession = func(_ context.Context, sessionID string) string {
+		for parent, ok := sessionID, true; ok; {
+			sessionID = parent
+			parent, ok = map[string]string{"chief-sub": "chief", "chief-sub-sub": "chief-sub"}[sessionID]
+		}
+		return sessionID
+	}
 	cases := []struct {
 		name    string
 		call    gateCall
@@ -240,6 +247,9 @@ func TestMasterChiefSessionChangesOnlyItsChosenProjects(t *testing.T) {
 		{"spawns in another project", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"projectId":"web"}`, session: "chief"}, true},
 		{"spawns its own subagent", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"kind":"subagent"}`, session: "chief"}, false},
 		{"removes another project", gateCall{method: http.MethodDelete, path: "/api/v1/projects/web", session: "chief"}, true},
+		{"its subagent messages another project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions/web-1/send", body: `{"message":"hi"}`, session: "chief-sub"}, true},
+		{"a subagent of its subagent stops another project's session", gateCall{method: http.MethodDelete, path: "/api/v1/sessions/web-1", session: "chief-sub-sub"}, true},
+		{"its subagent messages a chosen project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send", body: `{"message":"hi"}`, session: "chief-sub"}, false},
 		{"another session is not fenced", gateCall{method: http.MethodPost, path: "/api/v1/sessions/web-1/send", body: `{"message":"hi"}`, session: "api-1"}, false},
 	}
 	for _, tc := range cases {
