@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/masterchief"
 	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
 )
 
@@ -32,6 +33,7 @@ type gateFixture struct {
 	t        *testing.T
 	registry *access.Registry
 	router   chi.Router
+	gate     *accessGate
 	bodies   []string
 }
 
@@ -78,6 +80,7 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Post("/api/v1/sessions/{sessionId}/activity", ok)
 	r.Post("/api/v1/access/check", gate.check)
 	f.router = r
+	f.gate = gate
 	return f
 }
 
@@ -212,6 +215,41 @@ func TestRevokedTokenIsRefusedAndASessionHasNoLimit(t *testing.T) {
 	}
 	if status, _, _ := f.do(gateCall{method: http.MethodDelete, path: "/api/v1/projects/api", session: "api-1"}); status != 200 {
 		t.Errorf("a session is a caller with no grant, whoever started it: status %d", status)
+	}
+}
+
+type fixedMasterChiefScope masterchief.Scope
+
+func (s fixedMasterChiefScope) Scope(context.Context) (masterchief.Scope, error) {
+	return masterchief.Scope(s), nil
+}
+
+func TestMasterChiefSessionChangesOnlyItsChosenProjects(t *testing.T) {
+	f := newGateFixture(t)
+	f.gate.masterChief = fixedMasterChiefScope{SessionID: "chief", Projects: []domain.ProjectID{"api"}}
+	cases := []struct {
+		name    string
+		call    gateCall
+		refused bool
+	}{
+		{"reads any project", gateCall{method: http.MethodGet, path: "/api/v1/sessions/web-1", session: "chief"}, false},
+		{"messages a chosen project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send", body: `{"message":"hi"}`, session: "chief"}, false},
+		{"messages another project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions/web-1/send", body: `{"message":"hi"}`, session: "chief"}, true},
+		{"stops another project's session", gateCall{method: http.MethodDelete, path: "/api/v1/sessions/web-1", session: "chief"}, true},
+		{"spawns in a chosen project", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"projectId":"api"}`, session: "chief"}, false},
+		{"spawns in another project", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"projectId":"web"}`, session: "chief"}, true},
+		{"spawns its own subagent", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"kind":"subagent"}`, session: "chief"}, false},
+		{"removes another project", gateCall{method: http.MethodDelete, path: "/api/v1/projects/web", session: "chief"}, true},
+		{"another session is not fenced", gateCall{method: http.MethodPost, path: "/api/v1/sessions/web-1/send", body: `{"message":"hi"}`, session: "api-1"}, false},
+	}
+	for _, tc := range cases {
+		status, code, reason := f.do(tc.call)
+		if tc.refused && (status != http.StatusForbidden || code != "GRANT_REFUSED" || reason != access.ReasonProject) {
+			t.Errorf("%s: want a project refusal, got %d %q %q", tc.name, status, code, reason)
+		}
+		if !tc.refused && status != http.StatusOK {
+			t.Errorf("%s: want 200, got %d %q %q", tc.name, status, code, reason)
+		}
 	}
 }
 

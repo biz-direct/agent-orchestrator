@@ -786,6 +786,12 @@ export const Sidebar = memo(function Sidebar({
 	const threads = useUnreadCommentThreads();
 	const masterChief = useMasterChief();
 	const masterChiefShown = masterChief.isError || Boolean(masterChief.data);
+	const masterChiefSessionId = masterChief.data?.sessionId || undefined;
+	const masterChiefActive = selection.isMasterChief || (masterChiefSessionId !== undefined && selection.activeSessionId === masterChiefSessionId);
+	const openMasterChief = useLatestCallback(() => {
+		if (masterChiefSessionId) selection.goSession(STANDALONE_WORKSPACE_ID, masterChiefSessionId);
+		else selection.goMasterChief();
+	});
 	const artifactTotal = useMemo(
 		() => artifactCount(withKeptArtifacts(groupArtifactsByProject(cloudArtifacts ? workspaces : workspaces.filter((workspace) => workspace.kind !== "cloud")), kept, workspaces, "")),
 		[cloudArtifacts, workspaces, kept],
@@ -1027,14 +1033,16 @@ export const Sidebar = memo(function Sidebar({
 	const standaloneWorkspace = useMemo((): WorkspaceSummary => {
 		const scratchpads = ownScratchpadWorkspaces(workspaces);
 		const local = scratchpads.find((workspace) => workspace.kind === STANDALONE_PROJECT_KIND);
+		// MasterChief's session has its own row above the projects.
+		const listed = (sessions: WorkspaceSession[]) => masterChiefSessionId ? sessions.filter((session) => session.id !== masterChiefSessionId) : sessions;
 		// Sessions always shows, even with no standalone session yet, so its "+"
 		// is there to start the first one.
-		if (scratchpads.length === 1 && local) return local;
+		if (scratchpads.length === 1 && local) return masterChiefSessionId ? { ...local, sessions: listed(local.sessions) } : local;
 		return {
 			...(local ?? scratchpadSummary(t("standalone.workspaceName"))),
-			sessions: scratchpads.flatMap((workspace) => workspace.sessions),
+			sessions: listed(scratchpads.flatMap((workspace) => workspace.sessions)),
 		};
-	}, [t, workspaces]);
+	}, [masterChiefSessionId, t, workspaces]);
 	const projectAvatars = useProjectAvatars(projectWorkspaces);
 	// A pinned session lives under its project, so a project that holds one
 	// stays listed rather than hiding behind Show more.
@@ -1388,10 +1396,10 @@ export const Sidebar = memo(function Sidebar({
 					{masterChiefShown ? (
 						<SidebarMenuItem>
 							<SidebarTopNavRow
-								active={selection.isMasterChief}
+								active={masterChiefActive}
 								icon={<Building2 aria-hidden="true" />}
 								label={t("masterchief.title")}
-								onClick={selection.goMasterChief}
+								onClick={openMasterChief}
 								tooltip={t("masterchief.title")}
 							/>
 						</SidebarMenuItem>

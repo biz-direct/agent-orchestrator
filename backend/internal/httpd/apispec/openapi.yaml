@@ -49117,8 +49117,14 @@ components:
       type: object
     StartMasterChiefAgentRequest:
       properties:
+        effort:
+          type: string
         harness:
           description: The agent MasterChief runs on, such as claude-code or codex.
+          type: string
+        mode:
+          description: The agent's launch mode, for an agent that lists modes in place
+            of models.
           type: string
         model:
           type: string

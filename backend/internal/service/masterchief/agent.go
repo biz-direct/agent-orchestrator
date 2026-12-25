@@ -29,6 +29,8 @@ type AgentSessions interface {
 type StartAgent struct {
 	Harness     domain.AgentHarness
 	Model       string
+	Effort      string
+	Mode        string
 	Permissions domain.PermissionMode
 	Projects    []domain.ProjectID
 }
@@ -146,7 +148,8 @@ func (s *Service) StartAgentSession(ctx context.Context, caller Caller, req Star
 	sess, _, _, err := s.d.Agents.Spawn(ctx, ports.SpawnConfig{
 		Kind:                domain.KindWorker,
 		Harness:             req.Harness,
-		AgentConfig:         ports.AgentConfig{Model: strings.TrimSpace(req.Model), Permissions: req.Permissions},
+		AgentConfig:         ports.AgentConfig{Model: strings.TrimSpace(req.Model), Effort: strings.TrimSpace(req.Effort), Mode: strings.TrimSpace(req.Mode), Permissions: req.Permissions},
+		EffortOverride:      strings.TrimSpace(req.Effort) != "",
 		RequestedMode:       domain.SessionModeChat,
 		DisplayName:         AgentDisplayName,
 		DisplayNameExplicit: true,

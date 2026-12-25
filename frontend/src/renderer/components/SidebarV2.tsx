@@ -598,6 +598,12 @@ export const SidebarV2 = memo(function SidebarV2({
 	const threads = useUnreadCommentThreads();
 	const masterChief = useMasterChief();
 	const masterChiefShown = masterChief.isError || Boolean(masterChief.data);
+	const masterChiefSessionId = masterChief.data?.sessionId || undefined;
+	const masterChiefActive = selection.isMasterChief || (masterChiefSessionId !== undefined && selection.activeSessionId === masterChiefSessionId);
+	const openMasterChief = useLatestCallback(() => {
+		if (masterChiefSessionId) selection.goSession(STANDALONE_WORKSPACE_ID, masterChiefSessionId);
+		else selection.goMasterChief();
+	});
 	const artifactTotal = useMemo(
 		() => artifactCount(withKeptArtifacts(groupArtifactsByProject(cloudArtifacts ? workspaces : workspaces.filter((workspace) => workspace.kind !== "cloud")), kept, workspaces, "")),
 		[cloudArtifacts, workspaces, kept],
@@ -752,6 +758,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		const add = (workspace: WorkspaceSummary, routeOf: (session: WorkspaceSession) => string) => {
 			for (const session of workerSessions(workspace.sessions)) {
 				if (isArchivedSession(session)) continue;
+				if (masterChiefSessionId && session.id === masterChiefSessionId && !session.hostId && !workspace.hostId) continue;
 				const hostId = session.hostId ?? workspace.hostId;
 				const key = sessionUiKey(session.id, hostId);
 				if (seen.has(key)) continue;
@@ -784,7 +791,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		for (const workspace of remoteWorkspaces) add(workspace, () => workspace.id);
 		for (const workers of workersByProject.values()) workers.sort(compareListEntries);
 		return { listEntries: entries.sort(compareListEntries), nestedOwners, workersByProject };
-	}, [listedBots, remoteHosts, remoteWorkspaces, workerOwners, workspaces]);
+	}, [listedBots, masterChiefSessionId, remoteHosts, remoteWorkspaces, workerOwners, workspaces]);
 	const activeListKey = selection.activeRemoteHostId && selection.activeRemoteSessionId
 		? sessionUiKey(selection.activeRemoteSessionId, selection.activeRemoteHostId)
 		: selection.activeSessionId;
@@ -925,7 +932,7 @@ export const SidebarV2 = memo(function SidebarV2({
 									<Gauge aria-hidden="true" />
 								</SidebarStripButton>
 								{masterChiefShown ? (
-									<SidebarStripButton active={selection.isMasterChief} label={t("masterchief.title")} onClick={selection.goMasterChief}>
+									<SidebarStripButton active={masterChiefActive} label={t("masterchief.title")} onClick={openMasterChief}>
 										<Building2 aria-hidden="true" />
 									</SidebarStripButton>
 								) : null}
@@ -1010,10 +1017,10 @@ export const SidebarV2 = memo(function SidebarV2({
 					{masterChiefShown ? (
 						<SidebarMenuItem>
 							<SidebarTopNavRow
-								active={selection.isMasterChief}
+								active={masterChiefActive}
 								icon={<Building2 aria-hidden="true" />}
 								label={t("masterchief.title")}
-								onClick={selection.goMasterChief}
+								onClick={openMasterChief}
 								tooltip={isCollapsed ? t("masterchief.title") : undefined}
 							/>
 						</SidebarMenuItem>

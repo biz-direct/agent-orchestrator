@@ -193,7 +193,7 @@ func (c *MasterChiefController) startAgent(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	st, err := c.Svc.StartAgentSession(r.Context(), masterChiefCaller(r), masterchief.StartAgent{
-		Harness: domain.AgentHarness(req.Harness), Model: req.Model, Permissions: domain.PermissionMode(req.Permissions),
+		Harness: domain.AgentHarness(req.Harness), Model: req.Model, Effort: req.Effort, Mode: req.Mode, Permissions: domain.PermissionMode(req.Permissions),
 		Projects: projectIDs(req.Projects),
 	})
 	if err != nil {

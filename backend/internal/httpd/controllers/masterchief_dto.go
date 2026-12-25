@@ -23,6 +23,8 @@ type SetMasterChiefProjectsRequest struct {
 type StartMasterChiefAgentRequest struct {
 	Harness     string   `json:"harness" description:"The agent MasterChief runs on, such as claude-code or codex."`
 	Model       string   `json:"model,omitempty"`
+	Effort      string   `json:"effort,omitempty"`
+	Mode        string   `json:"mode,omitempty" description:"The agent's launch mode, for an agent that lists modes in place of models."`
 	Permissions string   `json:"permissions,omitempty" description:"The approval mode; empty uses the agent's default."`
 	Projects    []string `json:"projects"`
 }

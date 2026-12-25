@@ -288,9 +288,11 @@ vi.mock("../hooks/useSessionInterfaceTransition", async (importOriginal) => ({
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: {
-		// The move banner reads the agent's ask to move; the queued answers are for the reviews.
+		// The move banner reads the agent's ask to move, and the view asks which session is MasterChief's; the queued answers are for the reviews.
 		GET: vi.fn((path: string, ...args: unknown[]) =>
-			path.endsWith("/move-request") ? Promise.resolve({ error: { code: "NO_MOVE_REQUEST" } }) : reviewGetMock(path, ...args)),
+			path.endsWith("/move-request") ? Promise.resolve({ error: { code: "NO_MOVE_REQUEST" } })
+				: path === "/api/v1/masterchief" ? Promise.resolve({ error: { code: "ROUTE_NOT_FOUND" } })
+				: reviewGetMock(path, ...args)),
 		DELETE: crewDeleteMock,
 		POST: vi.fn((path: string, ...args: unknown[]) =>
 			path.endsWith("/resume-agent")

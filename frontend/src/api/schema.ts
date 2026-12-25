@@ -17007,8 +17007,11 @@ export interface components {
             transferId?: string;
         };
         StartMasterChiefAgentRequest: {
+            effort?: string;
             /** @description The agent MasterChief runs on, such as claude-code or codex. */
             harness: string;
+            /** @description The agent's launch mode, for an agent that lists modes in place of models. */
+            mode?: string;
             model?: string;
             /** @description The approval mode; empty uses the agent's default. */
             permissions?: string;

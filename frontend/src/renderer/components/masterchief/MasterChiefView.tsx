@@ -1,56 +1,29 @@
+import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Building2 } from "@/components/app-icons";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { PageTopbar, PageTopbarTitle } from "../PageTopbar";
-import {
-	type MasterChiefAvailability,
-	type MasterChiefStatus,
-	useMasterChief,
-	useMasterChiefAvailability,
-	useSetMasterChiefActive,
-} from "../../hooks/useMasterChief";
-import { formatRelativeTime } from "../../lib/usage-format";
-import { MasterChiefBriefingView } from "./MasterChiefBriefing";
-import { MasterChiefCapacityView } from "./MasterChiefCapacity";
-import { MasterChiefConversation } from "./MasterChiefConversation";
-import { MasterChiefInboxView } from "./MasterChiefInbox";
-import { MasterChiefSetupView } from "./MasterChiefSetup";
-import { AVAILABILITY_KEYS, FailureNotice, reasonKey } from "./shared";
+import { AgentModelField } from "../settings/ProjectAgentRoleControls";
+import { switchEffort, type PendingAgentSwitch } from "../chat/AgentSwitchPicker";
+import { type MasterChiefStatus, useMasterChief, useSetMasterChiefProjects, useStartMasterChief } from "../../hooks/useMasterChief";
+import { useAgentReadinessQuery } from "../../hooks/useAgentReadinessQuery";
+import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { buildRankedAgentOptions, DEFAULT_AGENT_PRIORITY_RANK, isReadyAgent } from "../../lib/agent-select-options";
+import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND } from "../../types/workspace";
+import { FailureNotice } from "./shared";
 
+/** MasterChief's setup: the projects it works on, and the agent it starts on. */
 export function MasterChiefView() {
 	const { t } = useTranslation();
 	const status = useMasterChief();
-	const setActive = useSetMasterChiefActive();
 	const data = status.data;
-	const enrolled = data?.state === "active" || data?.state === "paused";
-	const triage = (data?.capability.version ?? 0) >= 2;
-	const availability = useMasterChiefAvailability(enrolled && !triage);
-
-	const toggle = (current: MasterChiefStatus) => {
-		setActive.mutate({ active: current.state !== "active", expectedVersion: current.identity?.version ?? 0 });
-	};
-	const actions = data && enrolled ? (
-		<Button
-			loading={setActive.isPending}
-			loadingLabel={data.state === "active" ? t("masterchief.pausing") : t("masterchief.resuming")}
-			onClick={() => toggle(data)}
-			size="sm"
-			type="button"
-			variant={data.state === "active" ? "secondary" : "primary"}
-		>
-			{data.state === "active" ? t("masterchief.pause") : t("masterchief.resume")}
-		</Button>
-	) : null;
-
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
-			<PageTopbar
-				actions={actions}
-				lead={<PageTopbarTitle as="h1" icon={<Building2 aria-hidden="true" className="size-icon-sm" />}>{t("masterchief.title")}</PageTopbarTitle>}
-			/>
+			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Building2 aria-hidden="true" className="size-icon-sm" />}>{t("masterchief.title")}</PageTopbarTitle>} />
 			<div className="min-h-0 flex-1 overflow-y-auto">
-				<div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-6">
+				<div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-6">
 					{status.isError ? (
 						<section className="flex flex-col items-start gap-3">
 							<h2 className="text-heading-sm font-semibold text-foreground">{t("masterchief.unreadable")}</h2>
@@ -59,96 +32,135 @@ export function MasterChiefView() {
 						</section>
 					) : data === null ? (
 						<p className="text-sm text-muted-foreground">{t("masterchief.unsupported")}</p>
-					) : data?.state === "off" ? (
-						<section className="flex flex-col items-start gap-3">
-							<h2 className="text-heading-sm font-semibold text-foreground">{t("masterchief.setup.heading")}</h2>
-							<p className="text-sm text-muted-foreground">{t("masterchief.setup.body")}</p>
-							<ul className="flex list-disc flex-col gap-1 ps-5 text-sm text-muted-foreground">
-								<li>{t("masterchief.setup.noAgent")}</li>
-								<li>{t("masterchief.setup.noWake")}</li>
-								<li>{t("masterchief.setup.projectsUnchanged")}</li>
-							</ul>
-							<Button loading={setActive.isPending} loadingLabel={t("masterchief.turningOn")} onClick={() => toggle(data)} type="button" variant="primary">
-								{t("masterchief.turnOn")}
-							</Button>
-						</section>
+					) : data ? (
+						<Setup key={data.projects.join(",")} status={data} />
 					) : null}
-					{setActive.isError ? <FailureNotice error={setActive.error} /> : null}
-					{data && enrolled ? <EnrolledState availability={availability} status={data} triage={triage} /> : null}
 				</div>
 			</div>
 		</div>
 	);
 }
 
-function EnrolledState({ status, availability, triage }: {
-	status: MasterChiefStatus;
-	availability: ReturnType<typeof useMasterChiefAvailability>;
-	triage: boolean;
-}) {
-	const { t, i18n } = useTranslation();
-	const conversation = (status.capability.version ?? 0) >= 3 && Boolean(status.identity?.homeThreadId);
-	const chair = (status.capability.version ?? 0) >= 4;
-	const instruct = (status.capability.version ?? 0) >= 5;
-	const consult = (status.capability.version ?? 0) >= 6;
-	const [tab, setTab] = useState<"conversation" | "briefing" | "inbox" | "capacity" | "setup">(conversation ? "conversation" : "briefing");
-	const paused = status.state === "paused";
-	const now = new Date();
-	const since = status.state === "active" ? status.identity?.activatedAt : status.identity?.pausedAt;
-	const page: MasterChiefAvailability | undefined = availability.data;
+function Setup({ status }: { status: MasterChiefStatus }) {
+	const { t } = useTranslation();
+	const navigate = useNavigate();
+	const workspaces = useWorkspaceQuery({ includeCloud: false }).data ?? [];
+	const projects = workspaces.filter((w) => !w.hostId && !w.standaloneAgent && w.kind !== STANDALONE_PROJECT_KIND && w.kind !== CLOUD_PROJECT_KIND);
+	const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(status.projects));
+	const save = useSetMasterChiefProjects();
+	const start = useStartMasterChief();
+	const sessionId = status.sessionId;
+	const changed = chosen.size !== status.projects.length || status.projects.some((id) => !chosen.has(id));
+	const toggle = (id: string, on: boolean) => setChosen((current) => {
+		const next = new Set(current);
+		if (on) next.add(id);
+		else next.delete(id);
+		return next;
+	});
+	const openSession = (id: string) => void navigate({ to: "/sessions/$sessionId", params: { sessionId: id } });
+
 	return (
 		<>
-			<p className="text-sm text-muted-foreground" aria-live="polite">
-				{status.state === "active" ? t("masterchief.onSince", { when: since ? formatRelativeTime(since, now, i18n.language) : "" })
-					: t("masterchief.pausedSince", { when: since ? formatRelativeTime(since, now, i18n.language) : "" })}
-			</p>
-			{triage ? (
-				<>
-					<div role="group" aria-label={t("masterchief.views")} className="flex items-center gap-1">
-						{conversation ? <Button aria-pressed={tab === "conversation"} onClick={() => setTab("conversation")} size="sm" type="button" variant="ghost">{t("masterchief.tab.conversation")}</Button> : null}
-						<Button aria-pressed={tab === "briefing"} onClick={() => setTab("briefing")} size="sm" type="button" variant="ghost">{t("masterchief.tab.briefing")}</Button>
-						<Button aria-pressed={tab === "inbox"} onClick={() => setTab("inbox")} size="sm" type="button" variant="ghost">{t("masterchief.tab.inbox")}</Button>
-						{conversation ? <Button aria-pressed={tab === "capacity"} onClick={() => setTab("capacity")} size="sm" type="button" variant="ghost">{t("masterchief.tab.capacity")}</Button> : null}
-						{chair ? <Button aria-pressed={tab === "setup"} onClick={() => setTab("setup")} size="sm" type="button" variant="ghost">{t("masterchief.tab.setup")}</Button> : null}
-					</div>
-					{tab === "conversation" && status.identity ? <MasterChiefConversation askable={chair} consultable={consult} instructable={instruct} paused={paused} threadId={status.identity.homeThreadId} />
-						: tab === "inbox" ? <MasterChiefInboxView paused={paused} />
-						: tab === "capacity" ? <MasterChiefCapacityView />
-						: tab === "setup" ? <MasterChiefSetupView paused={paused} />
-						: <MasterChiefBriefingView />}
-				</>
-			) : (
-			<section aria-labelledby="masterchief-projects" className="flex flex-col gap-2">
-				<div className="flex items-baseline justify-between gap-3">
-					<h2 id="masterchief-projects" className="text-subtitle font-semibold text-foreground">{t("masterchief.projects")}</h2>
-					{page ? <span className="text-caption text-passive">{t("masterchief.observed", { when: formatRelativeTime(page.observedAt, now, i18n.language) })}</span> : null}
+			<section aria-labelledby="masterchief-projects" className="flex flex-col gap-3">
+				<div className="flex flex-col gap-1">
+					<h2 id="masterchief-projects" className="text-subtitle font-semibold text-foreground">{t("masterchief.setup.projects")}</h2>
+					<p className="text-sm text-muted-foreground">{t("masterchief.setup.about")}</p>
 				</div>
-				<p className="text-xs text-muted-foreground">{t("masterchief.passiveNote")}</p>
-				{availability.isError ? (
-					<div className="flex flex-col items-start gap-2">
-						<FailureNotice error={availability.error} />
-						<Button onClick={() => void availability.refetch()} size="sm" type="button" variant="secondary">{t("masterchief.retry")}</Button>
-					</div>
-				) : page && page.projects.length === 0 ? (
+				{projects.length === 0 ? (
 					<p className="text-sm text-muted-foreground">{t("masterchief.noProjects")}</p>
-				) : page ? (
-					<>
-						<ul className="flex flex-col divide-y divide-border rounded-lg bg-card">
-							{page.projects.map((project) => (
-								<li className="flex items-center justify-between gap-3 px-3 py-2.5" key={project.projectId}>
-									<span className="min-w-0 truncate text-control text-foreground" title={project.projectId}>{project.projectName}</span>
-									<span className="flex shrink-0 items-baseline gap-2 text-xs">
-										<span className="text-foreground">{t(AVAILABILITY_KEYS[project.availability])}</span>
-										{project.reason ? <span className="text-muted-foreground">{t(reasonKey(project.reason))}</span> : null}
-									</span>
+				) : (
+					<ul className="flex flex-col divide-y divide-border rounded-lg bg-card">
+						{projects.map((project) => {
+							const id = `masterchief-project-${project.id}`;
+							return (
+								<li className="flex items-center gap-3 px-3 py-2" key={project.id}>
+									<Checkbox checked={chosen.has(project.id)} id={id} onCheckedChange={(checked) => toggle(project.id, checked === true)} />
+									<label className="min-w-0 flex-1 truncate text-control text-foreground" htmlFor={id} title={project.id}>{project.name}</label>
 								</li>
-							))}
-						</ul>
-						{page.total > page.projects.length ? <p className="text-caption text-passive">{t("masterchief.partial", { shown: page.projects.length, total: page.total })}</p> : null}
-					</>
-				) : null}
+							);
+						})}
+					</ul>
+				)}
+				<p className="text-xs text-muted-foreground">{t("masterchief.setup.limit")}</p>
 			</section>
+			{sessionId ? (
+				<div className="flex flex-col items-start gap-3">
+					{save.isError ? <FailureNotice error={save.error} /> : null}
+					<div className="flex flex-wrap gap-2">
+						<Button disabled={!changed || chosen.size === 0} loading={save.isPending} loadingLabel={t("masterchief.setup.saving")} onClick={() => save.mutate([...chosen])} size="sm" type="button" variant="primary">
+							{t("masterchief.setup.save")}
+						</Button>
+						<Button onClick={() => openSession(sessionId)} size="sm" type="button" variant="secondary">{t("masterchief.setup.open")}</Button>
+					</div>
+				</div>
+			) : (
+				<StartAgent
+					disabled={chosen.size === 0}
+					error={start.isError ? start.error : undefined}
+					pending={start.isPending}
+					onStart={(agent) => start.mutate({ ...agent, projects: [...chosen] }, { onSuccess: (next) => { if (next.sessionId) openSession(next.sessionId); } })}
+				/>
 			)}
 		</>
+	);
+}
+
+function StartAgent({ disabled, pending, error, onStart }: {
+	disabled: boolean;
+	pending: boolean;
+	error?: unknown;
+	onStart: (agent: { harness: string; model?: string; effort?: string; mode?: string }) => void;
+}) {
+	const { t } = useTranslation();
+	const harnesses = useAgentReadinessQuery().data?.agents ?? [];
+	const agents = buildRankedAgentOptions({ agents: harnesses, priorityRank: DEFAULT_AGENT_PRIORITY_RANK, fallbackAgents: [] })
+		.filter(isReadyAgent)
+		.map(({ id, label }) => ({ id, label }));
+	const [harness, setHarness] = useState("");
+	const [model, setModel] = useState("");
+	const [effort, setEffort] = useState("");
+	const [mode, setMode] = useState("");
+	const [valid, setValid] = useState(true);
+	const agent = harness || agents[0]?.id || "";
+	const switchAgent = (next: PendingAgentSwitch | undefined) => {
+		if (!next) return;
+		setHarness(next.harness);
+		setModel(next.model ?? "");
+		setMode("");
+		setEffort(switchEffort(next) ?? "");
+		setValid(true);
+	};
+	return (
+		<section aria-labelledby="masterchief-agent" className="flex flex-col items-start gap-3">
+			<div className="flex flex-col gap-1">
+				<h2 id="masterchief-agent" className="text-subtitle font-semibold text-foreground">{t("masterchief.setup.agent")}</h2>
+				<p className="text-sm text-muted-foreground">{t("masterchief.setup.agentNote")}</p>
+			</div>
+			{agent ? (
+				<div className="-ms-2 flex min-w-0 items-center">
+					<AgentModelField
+						agentId={agent}
+						agentSwitch={{ projectId: "", agents, disabled: pending, onPendingChange: switchAgent }}
+						effort={effort}
+						key={agent}
+						mode={mode}
+						model={model}
+						onEffortChange={setEffort}
+						onModeChange={setMode}
+						onModelChange={setModel}
+						onValidityChange={setValid}
+						projectId=""
+						role="worker"
+						variant="task"
+					/>
+				</div>
+			) : (
+				<p className="text-sm text-muted-foreground">{t("masterchief.setup.noAgent")}</p>
+			)}
+			{error ? <FailureNotice error={error} /> : null}
+			<Button disabled={disabled || !agent || !valid} loading={pending} loadingLabel={t("masterchief.setup.starting")} onClick={() => onStart({ harness: agent, model: model || undefined, effort: effort || undefined, mode: mode || undefined })} type="button" variant="primary">
+				{t("masterchief.setup.start")}
+			</Button>
+		</section>
 	);
 }
