@@ -8,11 +8,13 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/masterchief"
 )
 
@@ -125,20 +127,14 @@ func (g *accessGate) masterChiefFence(r *http.Request, sessionID string) *access
 }
 
 // masterChiefReferencesInScope reports whether every session and project the
-// request names in its path, query or top-level body fields is in scope.
+// request names in its query or top-level body fields is in scope; a body that
+// is not one plain JSON object is refused.
 func (g *accessGate) masterChiefReferencesInScope(r *http.Request, chosenSession func(string) bool, scope masterchief.Scope) bool {
 	chosenProject := func(id string) bool { return scope.Covers(domain.ProjectID(id)) }
-	query := r.URL.Query()
-	for _, key := range []string{"sessionId", "parentSessionId"} {
-		for _, id := range query[key] {
-			if id != "" && !chosenSession(id) {
-				return false
-			}
-		}
-	}
-	for _, key := range []string{"project", "projectId"} {
-		for _, id := range query[key] {
-			if id != "" && !chosenProject(id) {
+	for key, values := range r.URL.Query() {
+		checkSession, checkProject := masterChiefReferenceKey(key)
+		for _, id := range values {
+			if id != "" && (checkSession && !chosenSession(id) || checkProject && !chosenProject(id)) {
 				return false
 			}
 		}
@@ -148,14 +144,7 @@ func (g *accessGate) masterChiefReferencesInScope(r *http.Request, chosenSession
 		return false
 	}
 	for key, raw := range fields {
-		var checkSession, checkProject bool
-		switch {
-		case key == "agentSessionId":
-		case key == "sessionId" || strings.HasSuffix(key, "SessionId") || key == "sessionIds":
-			checkSession = true
-		case key == "project" || key == "projectId" || strings.HasSuffix(key, "ProjectId") || key == "projectIds":
-			checkProject = true
-		}
+		checkSession, checkProject := masterChiefReferenceKey(key)
 		if !checkSession && !checkProject {
 			continue
 		}
@@ -178,8 +167,25 @@ func (g *accessGate) masterChiefReferencesInScope(r *http.Request, chosenSession
 	return true
 }
 
-// masterChiefBodyFields reads a JSON object body and puts it back; an empty or
-// non-JSON body has no fields.
+// masterChiefReferenceKey says whether a field names a session or a project,
+// ignoring case as Go's JSON decoding does.
+func masterChiefReferenceKey(key string) (session, project bool) {
+	k := strings.ToLower(key)
+	switch {
+	case k == "agentsessionid":
+		return false, false
+	case strings.HasSuffix(k, "sessionid") || k == "sessionids":
+		return true, false
+	case k == "project" || strings.HasSuffix(k, "projectid") || k == "projectids":
+		return false, true
+	}
+	return false, false
+}
+
+// masterChiefBodyFields reads a body and puts it back. A body that starts as
+// JSON must be one object whose top-level keys are ASCII and distinct in any
+// case, since Go's JSON decoding folds case and lets a later key win; any other
+// body has no fields.
 func masterChiefBodyFields(r *http.Request) (map[string]json.RawMessage, bool) {
 	if r.Body == nil || r.Body == http.NoBody {
 		return nil, true
@@ -189,12 +195,46 @@ func masterChiefBodyFields(r *http.Request) (map[string]json.RawMessage, bool) {
 		return nil, false
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
-	if !strings.Contains(r.Header.Get("Content-Type"), "json") && !json.Valid(raw) {
+	trimmed := bytes.TrimLeft(raw, " \t\r\n")
+	if len(trimmed) == 0 {
 		return nil, true
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
-		return nil, true
+	if trimmed[0] != '{' {
+		return nil, trimmed[0] != '['
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, false
+	}
+	fields := map[string]json.RawMessage{}
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		key, isKey := tok.(string)
+		if err != nil || !isKey {
+			return nil, false
+		}
+		for i := 0; i < len(key); i++ {
+			if key[i] >= utf8.RuneSelf {
+				return nil, false
+			}
+		}
+		folded := strings.ToLower(key)
+		if seen[folded] {
+			return nil, false
+		}
+		seen[folded] = true
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return nil, false
+		}
+		fields[key] = value
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return nil, false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, false
 	}
 	return fields, true
 }
