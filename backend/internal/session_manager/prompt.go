@@ -43,6 +43,9 @@ type taskPromptConfig struct {
 type systemPromptConfig struct {
 	Role       sessionPromptRole
 	Standalone bool
+	// MasterChief marks the standalone session MasterChief runs in; MasterChiefProjects are the projects it works on.
+	MasterChief         bool
+	MasterChiefProjects []masterChiefProject
 	// Chat says the agent has the ao tools, which only a chat session gets.
 	Chat                  bool
 	Project               promptProject
@@ -268,6 +271,13 @@ func buildSystemPromptSections(cfg systemPromptConfig) []PromptSection {
 			builtin(objectivePrompt(objective, cfg.ObjectiveFile))
 		}
 	case sessionPromptRoleWorker:
+		if cfg.Standalone && cfg.MasterChief {
+			builtin(masterChiefSystemPrompt(cfg.CodexChat))
+			sections = append(sections, newPromptSection(PromptLayerRuntime, masterChiefProjectsPrompt(cfg.MasterChiefProjects)))
+			builtin(subagentsPrompt(cfg.Chat))
+			sections = appendGlobalRules(sections, "## Global Orchestrator Rules", cfg.GlobalOrchestratorRules)
+			break
+		}
 		if cfg.Standalone {
 			builtin(standaloneWorkerSystemPrompt())
 			builtin(subagentsPrompt(cfg.Chat))

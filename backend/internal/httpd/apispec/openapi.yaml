@@ -7012,6 +7012,62 @@ paths:
       summary: Activate, pause or resume MasterChief at the version last read
       tags:
       - masterchief
+  /api/v1/masterchief/agent:
+    post:
+      operationId: startMasterChiefAgent
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartMasterChiefAgentRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Turn MasterChief on with the chosen projects and start its agent session,
+        or return the running one
+      tags:
+      - masterchief
   /api/v1/masterchief/availability:
     get:
       operationId: getMasterChiefAvailability
@@ -7961,6 +8017,49 @@ paths:
           description: Not Implemented
       summary: Read back, by its stable key, whether an uncertain instruction reached
         the project; never sends
+      tags:
+      - masterchief
+  /api/v1/masterchief/projects:
+    put:
+      operationId: setMasterChiefProjects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetMasterChiefProjectsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MasterChiefResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Replace the projects MasterChief works on and tell its running session
       tags:
       - masterchief
   /api/v1/masterchief/requests:
@@ -40500,6 +40599,12 @@ components:
           $ref: '#/components/schemas/MasterChiefCapability'
         identity:
           $ref: '#/components/schemas/MasterChiefIdentity'
+        projects:
+          items:
+            type: string
+          type: array
+        sessionId:
+          type: string
         state:
           enum:
           - "off"
@@ -40510,6 +40615,7 @@ components:
       - capability
       - state
       - adapters
+      - projects
       type: object
     MasterChiefSetupProject:
       properties:
@@ -47442,6 +47548,15 @@ components:
       - expectedVersion
       - consent
       type: object
+    SetMasterChiefProjectsRequest:
+      properties:
+        projects:
+          items:
+            type: string
+          type: array
+      required:
+      - projects
+      type: object
     SetMasterChiefRequest:
       properties:
         active:
@@ -48999,6 +49114,24 @@ components:
       required:
       - destination
       - projectId
+      type: object
+    StartMasterChiefAgentRequest:
+      properties:
+        harness:
+          description: The agent MasterChief runs on, such as claude-code or codex.
+          type: string
+        model:
+          type: string
+        permissions:
+          description: The approval mode; empty uses the agent's default.
+          type: string
+        projects:
+          items:
+            type: string
+          type: array
+      required:
+      - harness
+      - projects
       type: object
     StartPipelineRequest:
       properties:

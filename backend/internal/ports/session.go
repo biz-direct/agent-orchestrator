@@ -126,6 +126,9 @@ type SpawnConfig struct {
 	// task flow; artifact adds an artifact-delivery section to the worker prompt.
 	RequestedOutput domain.RequestedOutput
 
+	// MasterChief starts the standalone session MasterChief runs in, with its role prompt.
+	MasterChief bool
+
 	// DisplayName is the user-facing sidebar label. Empty falls back to the
 	// session id in the read model (e.g. orchestrator sessions).
 	DisplayName string

@@ -25,6 +25,9 @@ const MasterChiefCapabilityVersion = 6
 // MasterChiefService is the controller-facing MasterChief contract.
 type MasterChiefService interface {
 	Status(ctx context.Context, caller masterchief.Caller) (masterchief.Status, error)
+	Scope(ctx context.Context) (masterchief.Scope, error)
+	SetProjects(ctx context.Context, caller masterchief.Caller, projects []domain.ProjectID) (masterchief.Status, error)
+	StartAgentSession(ctx context.Context, caller masterchief.Caller, req masterchief.StartAgent) (masterchief.Status, error)
 	SetActive(ctx context.Context, caller masterchief.Caller, active bool, expectedVersion int64) (masterchief.Status, error)
 	Inspect(ctx context.Context, caller masterchief.Caller, cursor string, limit int) (masterchief.InspectPage, error)
 	Briefing(ctx context.Context, caller masterchief.Caller, cursor string, limit int) (masterchief.BriefingPage, error)
@@ -65,6 +68,8 @@ type MasterChiefController struct{ Svc MasterChiefService }
 func (c *MasterChiefController) Register(r chi.Router) {
 	r.Get("/masterchief", c.status)
 	r.Put("/masterchief", c.setActive)
+	r.Put("/masterchief/projects", c.setProjects)
+	r.Post("/masterchief/agent", c.startAgent)
 	r.Get("/masterchief/availability", c.availability)
 	r.Get("/masterchief/briefing", c.briefing)
 	r.Get("/masterchief/sources/{sessionId}", c.source)
@@ -153,6 +158,57 @@ func (c *MasterChiefController) setActive(w http.ResponseWriter, r *http.Request
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, masterChiefResponse(st))
+}
+
+func (c *MasterChiefController) setProjects(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPut, "/api/v1/masterchief/projects")
+		return
+	}
+	var req SetMasterChiefProjectsRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_MASTERCHIEF_REQUEST", "The body needs projects, a list of project ids", nil)
+		return
+	}
+	st, err := c.Svc.SetProjects(r.Context(), masterChiefCaller(r), projectIDs(req.Projects))
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefResponse(st))
+}
+
+func (c *MasterChiefController) startAgent(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/masterchief/agent")
+		return
+	}
+	var req StartMasterChiefAgentRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_MASTERCHIEF_REQUEST", "The body needs harness and projects", nil)
+		return
+	}
+	st, err := c.Svc.StartAgentSession(r.Context(), masterChiefCaller(r), masterchief.StartAgent{
+		Harness: domain.AgentHarness(req.Harness), Model: req.Model, Permissions: domain.PermissionMode(req.Permissions),
+		Projects: projectIDs(req.Projects),
+	})
+	if err != nil {
+		writeMasterChiefError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, masterChiefResponse(st))
+}
+
+func projectIDs(ids []string) []domain.ProjectID {
+	out := make([]domain.ProjectID, len(ids))
+	for i, id := range ids {
+		out[i] = domain.ProjectID(id)
+	}
+	return out
 }
 
 func (c *MasterChiefController) availability(w http.ResponseWriter, r *http.Request) {
@@ -505,7 +561,12 @@ func masterChiefResponse(st masterchief.Status) MasterChiefResponse {
 			{Kind: "model", Available: false, Reason: string(domain.MasterChiefReasonNoCertifiedModel)},
 		},
 	}
+	out.Projects = make([]string, len(st.Projects))
+	for i, p := range st.Projects {
+		out.Projects[i] = string(p)
+	}
 	if id := st.Identity; id != nil {
+		out.SessionID = string(id.SessionID)
 		out.Identity = &MasterChiefIdentity{ChiefID: id.ChiefID, HomeThreadID: id.HomeThreadID, Version: id.Version,
 			Epoch: id.Epoch, ActivatedAt: id.ActivatedAt, PausedAt: id.PausedAt, CreatedAt: id.CreatedAt}
 	}

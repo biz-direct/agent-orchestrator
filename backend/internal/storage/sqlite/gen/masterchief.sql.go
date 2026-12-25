@@ -13,6 +13,15 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const clearMasterChiefProjects = `-- name: ClearMasterChiefProjects :exec
+DELETE FROM masterchief_projects
+`
+
+func (q *Queries) ClearMasterChiefProjects(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, clearMasterChiefProjects)
+	return err
+}
+
 const createMasterChief = `-- name: CreateMasterChief :execrows
 INSERT INTO masterchief_identity (id, chief_id, home_thread_id, active, epoch, version, activated_at, created_at, updated_at)
 VALUES (1, ?, ?, 1, 1, 1, ?, ?, ?)
@@ -42,7 +51,7 @@ func (q *Queries) CreateMasterChief(ctx context.Context, arg CreateMasterChiefPa
 }
 
 const getMasterChief = `-- name: GetMasterChief :one
-SELECT id, chief_id, home_thread_id, active, epoch, version, activated_at, paused_at, created_at, updated_at FROM masterchief_identity WHERE id = 1
+SELECT id, chief_id, home_thread_id, active, epoch, version, activated_at, paused_at, created_at, updated_at, session_id FROM masterchief_identity WHERE id = 1
 `
 
 func (q *Queries) GetMasterChief(ctx context.Context) (MasterchiefIdentity, error) {
@@ -59,6 +68,7 @@ func (q *Queries) GetMasterChief(ctx context.Context) (MasterchiefIdentity, erro
 		&i.PausedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SessionID,
 	)
 	return i, err
 }
@@ -188,6 +198,20 @@ func (q *Queries) InsertMasterChiefInboxItem(ctx context.Context, arg InsertMast
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const insertMasterChiefProject = `-- name: InsertMasterChiefProject :exec
+INSERT INTO masterchief_projects (project_id, added_at) VALUES (?, ?) ON CONFLICT (project_id) DO NOTHING
+`
+
+type InsertMasterChiefProjectParams struct {
+	ProjectID string
+	AddedAt   time.Time
+}
+
+func (q *Queries) InsertMasterChiefProject(ctx context.Context, arg InsertMasterChiefProjectParams) error {
+	_, err := q.db.ExecContext(ctx, insertMasterChiefProject, arg.ProjectID, arg.AddedAt)
+	return err
 }
 
 const listLiveWorkerLatestReports = `-- name: ListLiveWorkerLatestReports :many
@@ -322,6 +346,33 @@ func (q *Queries) ListMasterChiefInboxItems(ctx context.Context, rowLimit int64)
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMasterChiefProjects = `-- name: ListMasterChiefProjects :many
+SELECT project_id FROM masterchief_projects ORDER BY project_id
+`
+
+func (q *Queries) ListMasterChiefProjects(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listMasterChiefProjects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var project_id string
+		if err := rows.Scan(&project_id); err != nil {
+			return nil, err
+		}
+		items = append(items, project_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -511,6 +562,23 @@ func (q *Queries) SetMasterChiefInboxState(ctx context.Context, arg SetMasterChi
 		arg.ID,
 		arg.ExpectedVersion,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setMasterChiefSession = `-- name: SetMasterChiefSession :execrows
+UPDATE masterchief_identity SET session_id = ?1, updated_at = ?2 WHERE id = 1
+`
+
+type SetMasterChiefSessionParams struct {
+	SessionID sql.NullString
+	At        time.Time
+}
+
+func (q *Queries) SetMasterChiefSession(ctx context.Context, arg SetMasterChiefSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setMasterChiefSession, arg.SessionID, arg.At)
 	if err != nil {
 		return 0, err
 	}

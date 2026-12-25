@@ -118,8 +118,53 @@ func masterChiefFromGen(r gen.MasterchiefIdentity) domain.MasterChief {
 	return domain.MasterChief{
 		ChiefID: r.ChiefID, HomeThreadID: r.HomeThreadID, Active: r.Active == 1, Epoch: r.Epoch, Version: r.Version,
 		ActivatedAt: nullTimeToTimePtr(r.ActivatedAt), PausedAt: nullTimeToTimePtr(r.PausedAt),
-		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, SessionID: domain.SessionID(r.SessionID.String),
 	}
+}
+
+// SetMasterChiefSession records the agent session MasterChief runs in; empty clears it.
+func (s *Store) SetMasterChiefSession(ctx context.Context, session domain.SessionID, at time.Time) (bool, error) {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return false, err
+	}
+	defer s.writeMu.Unlock()
+	n, err := s.qw.SetMasterChiefSession(ctx, gen.SetMasterChiefSessionParams{SessionID: nullString(string(session)), At: at.UTC()})
+	if err != nil {
+		return false, errors.Errorf("set masterchief session: %w", err)
+	}
+	return n == 1, nil
+}
+
+// MasterChiefProjects lists the projects MasterChief works on.
+func (s *Store) MasterChiefProjects(ctx context.Context) ([]domain.ProjectID, error) {
+	rows, err := s.qr.ListMasterChiefProjects(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list masterchief projects: %w", err)
+	}
+	out := make([]domain.ProjectID, len(rows))
+	for i, id := range rows {
+		out[i] = domain.ProjectID(id)
+	}
+	return out, nil
+}
+
+// SetMasterChiefProjects replaces the projects MasterChief works on.
+func (s *Store) SetMasterChiefProjects(ctx context.Context, projects []domain.ProjectID, at time.Time) error {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "set masterchief projects", func(q *gen.Queries) error {
+		if err := q.ClearMasterChiefProjects(ctx); err != nil {
+			return err
+		}
+		for _, id := range projects {
+			if err := q.InsertMasterChiefProject(ctx, gen.InsertMasterChiefProjectParams{ProjectID: string(id), AddedAt: at.UTC()}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // LiveWorkerLatestReports lists live workers, each with its newest state report.

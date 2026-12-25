@@ -2460,6 +2460,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/masterchief/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn MasterChief on with the chosen projects and start its agent session, or return the running one */
+        post: operations["startMasterChiefAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/masterchief/availability": {
         parameters: {
             query?: never;
@@ -2746,6 +2763,23 @@ export interface paths {
         put?: never;
         /** Read back, by its stable key, whether an uncertain instruction reached the project; never sends */
         post: operations["reconcileMasterChiefIntent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/masterchief/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace the projects MasterChief works on and tell its running session */
+        put: operations["setMasterChiefProjects"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -13668,6 +13702,8 @@ export interface components {
             adapters: components["schemas"]["MasterChiefAdapter"][];
             capability: components["schemas"]["MasterChiefCapability"];
             identity?: components["schemas"]["MasterChiefIdentity"];
+            projects: string[];
+            sessionId?: string;
             /** @enum {string} */
             state: "off" | "active" | "paused";
         };
@@ -16363,6 +16399,9 @@ export interface components {
             harness?: string;
             model?: string;
         };
+        SetMasterChiefProjectsRequest: {
+            projects: string[];
+        };
         SetMasterChiefRequest: {
             active: null | boolean;
             /** Format: int64 */
@@ -16966,6 +17005,14 @@ export interface components {
             stopTurn?: boolean;
             /** @description Names the move; empty picks one. Moving again to the same computer finishes an unfinished move. */
             transferId?: string;
+        };
+        StartMasterChiefAgentRequest: {
+            /** @description The agent MasterChief runs on, such as claude-code or codex. */
+            harness: string;
+            model?: string;
+            /** @description The approval mode; empty uses the agent's default. */
+            permissions?: string;
+            projects: string[];
         };
         StartPipelineRequest: {
             overrides?: {
@@ -27218,6 +27265,84 @@ export interface operations {
             };
         };
     };
+    startMasterChiefAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartMasterChiefAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getMasterChiefAvailability: {
         parameters: {
             query?: {
@@ -28469,6 +28594,66 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setMasterChiefProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetMasterChiefProjectsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MasterChiefResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

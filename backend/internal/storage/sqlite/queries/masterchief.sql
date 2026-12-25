@@ -112,3 +112,15 @@ WHERE id = sqlc.arg(id) AND version = sqlc.arg(expected_version);
 SELECT * FROM masterchief_inbox_items
 ORDER BY CASE state WHEN 'resolved' THEN 1 ELSE 0 END, source_at DESC, id
 LIMIT sqlc.arg(row_limit);
+
+-- name: SetMasterChiefSession :execrows
+UPDATE masterchief_identity SET session_id = sqlc.narg(session_id), updated_at = sqlc.arg(at) WHERE id = 1;
+
+-- name: ListMasterChiefProjects :many
+SELECT project_id FROM masterchief_projects ORDER BY project_id;
+
+-- name: ClearMasterChiefProjects :exec
+DELETE FROM masterchief_projects;
+
+-- name: InsertMasterChiefProject :exec
+INSERT INTO masterchief_projects (project_id, added_at) VALUES (?, ?) ON CONFLICT (project_id) DO NOTHING;

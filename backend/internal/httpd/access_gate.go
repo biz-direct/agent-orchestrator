@@ -48,6 +48,7 @@ type accessGate struct {
 	registry       *access.Registry
 	routes         chi.Routes
 	sessionProject func(ctx context.Context, sessionID string) (string, bool)
+	masterChief    masterChiefScopeReader
 	now            func() time.Time
 }
 
@@ -76,6 +77,12 @@ func (g *accessGate) middleware(next http.Handler) http.Handler {
 			return
 		}
 		r = r.WithContext(access.WithCaller(r.Context(), who))
+		if who.Kind == access.CallerSession {
+			if refusal := g.masterChiefFence(r, who.ID); refusal != nil {
+				writeGrantRefused(w, r, refusal)
+				return
+			}
+		}
 		if who.Grant == nil {
 			next.ServeHTTP(w, r)
 			return

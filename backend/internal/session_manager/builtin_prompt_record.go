@@ -34,6 +34,7 @@ type builtinPromptRecord struct {
 type builtinPromptShape struct {
 	Role                  sessionPromptRole       `json:"role"`
 	Standalone            bool                    `json:"standalone,omitempty"`
+	MasterChief           bool                    `json:"masterChief,omitempty"`
 	Chat                  bool                    `json:"chat,omitempty"`
 	HasParent             bool                    `json:"hasParent,omitempty"`
 	Automation            bool                    `json:"automation,omitempty"`
@@ -70,6 +71,7 @@ func builtinShapeOf(cfg systemPromptConfig) builtinPromptShape {
 	return builtinPromptShape{
 		Role:                  cfg.Role,
 		Standalone:            cfg.Standalone,
+		MasterChief:           cfg.MasterChief,
 		Chat:                  cfg.Chat,
 		HasParent:             cfg.HasParent,
 		Automation:            cfg.Automation,
@@ -95,6 +97,7 @@ func (s builtinPromptShape) config() systemPromptConfig {
 	return systemPromptConfig{
 		Role:          s.Role,
 		Standalone:    s.Standalone,
+		MasterChief:   s.MasterChief,
 		Chat:          s.Chat,
 		HasParent:     s.HasParent,
 		Automation:    s.Automation,
