@@ -510,9 +510,11 @@ type Manager struct {
 	defaults     SessionModeDefaults
 	globalRules  GlobalOrchestratorRulesReader
 	globalWorker GlobalWorkerRulesReader
-	chat         ChatLauncher
-	pipelineGate ports.PipelineExecutionGate
-	modelCatalog interface {
+	// masterChiefScope recognises MasterChief's standalone session; nil means none.
+	masterChiefScope MasterChiefScopeFunc
+	chat             ChatLauncher
+	pipelineGate     ports.PipelineExecutionGate
+	modelCatalog     interface {
 		Models(context.Context, string, string, bool) (ports.AgentModelCatalog, error)
 	}
 	lcm lifecycleRecorder
@@ -8652,6 +8654,9 @@ func (m *Manager) spawnTexts(ctx context.Context, cfg ports.SpawnConfig, session
 	}
 	// A prepared task's row gets this only when it is promoted, after the prompt.
 	ctx = context.WithValue(ctx, startedByUserKey{}, startedByUser(ctx, cfg))
+	if cfg.MasterChief && cfg.ProjectID == "" {
+		ctx = context.WithValue(ctx, masterChiefKey{}, true)
+	}
 	// Decide attribution once, before the first prompt asks for the footer.
 	attr = m.recordSpawnAttribution(ctx, cfg.ProjectID, sessionID)
 	launchPrompt, err = m.buildSessionPrompt(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, cfg.Harness, domain.NormalizeSessionMode(cfg.RequestedMode) == domain.SessionModeChat, true)
@@ -8815,6 +8820,23 @@ func (m *Manager) resolveSystemPromptConfig(ctx context.Context, kind domain.Ses
 			return nil, err
 		}
 		cfg.ProjectRules, cfg.ProjectRulesFile = inline, file
+		if projectID == "" {
+			projects, chief, err := m.masterChiefProjects(ctx, sessionID)
+			if err != nil {
+				return nil, errors.Errorf("read masterchief scope: %w", err)
+			}
+			if chief {
+				cfg.MasterChief, cfg.MasterChiefProjects = true, projects
+				if m.globalRules != nil {
+					global, err := m.globalRules.GlobalOrchestratorRules(ctx)
+					if err != nil {
+						return nil, errors.Errorf("read global orchestrator rules: %w", err)
+					}
+					cfg.GlobalOrchestratorRules = global
+				}
+				break
+			}
+		}
 		// Standalone workers have no project, so no skip flag: they always get
 		// the global layer.
 		if !project.Config.SkipGlobalWorkerRules && m.globalWorker != nil {

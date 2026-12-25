@@ -73,7 +73,15 @@ func (s *Service) Briefing(ctx context.Context, caller Caller, cursor string, li
 	if _, err := s.Authorize(ctx, caller, domain.MasterChiefActionBriefing); err != nil {
 		return BriefingPage{}, err
 	}
-	inspect, err := s.InspectProjects(ctx, cursor, limit)
+	scope, err := s.Scope(ctx)
+	if err != nil {
+		return BriefingPage{}, err
+	}
+	var only []domain.ProjectID
+	if len(scope.Projects) > 0 {
+		only = scope.Projects
+	}
+	inspect, err := s.inspectProjects(ctx, cursor, limit, only)
 	if err != nil {
 		return BriefingPage{}, err
 	}

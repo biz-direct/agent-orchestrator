@@ -1869,8 +1869,16 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	masterChief := masterchiefsvc.New(masterchiefsvc.Deps{
 		Store: store, Sessions: sessionSvc, LiveChat: chatSvc.HasLiveChatController, Logger: log,
 		Chair: chair, AOVersion: buildVersion, ScratchDir: filepath.Join(cfg.DataDir, "background-tasks"),
-		Delivery: chatSvc, Wake: masterChiefWake, Consulter: chatSvc,
+		Delivery: chatSvc, Wake: masterChiefWake, Consulter: chatSvc, Agents: sessionSvc,
 	})
+	if scoped, ok := wiredSessMgr.(interface {
+		SetMasterChiefScope(sessionmanager.MasterChiefScopeFunc)
+	}); ok {
+		scoped.SetMasterChiefScope(func(ctx context.Context) (domain.SessionID, []domain.ProjectID, error) {
+			scope, err := masterChief.Scope(ctx)
+			return scope.SessionID, scope.Projects, err
+		})
+	}
 	if err := masterChief.RecoverWork(ctx); err != nil {
 		log.Warn("masterchief: recover work after restart", "error", err)
 	}

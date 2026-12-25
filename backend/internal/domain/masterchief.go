@@ -8,13 +8,15 @@ import "time"
 type MasterChief struct {
 	ChiefID      string
 	HomeThreadID string
-	Active       bool
-	Epoch        int64
-	Version      int64
-	ActivatedAt  *time.Time
-	PausedAt     *time.Time
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// SessionID is the agent session MasterChief runs in; empty before its first start.
+	SessionID   SessionID
+	Active      bool
+	Epoch       int64
+	Version     int64
+	ActivatedAt *time.Time
+	PausedAt    *time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // MasterChiefState is the installation state derived from the identity row.

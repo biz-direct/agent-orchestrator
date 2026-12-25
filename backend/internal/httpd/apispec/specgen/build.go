@@ -1079,6 +1079,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersMasterChiefIdentity":                   "MasterChiefIdentity",
 	"ControllersMasterChiefAdapter":                    "MasterChiefAdapter",
 	"ControllersSetMasterChiefRequest":                 "SetMasterChiefRequest",
+	"ControllersSetMasterChiefProjectsRequest":         "SetMasterChiefProjectsRequest",
+	"ControllersStartMasterChiefAgentRequest":          "StartMasterChiefAgentRequest",
 	"ControllersMasterChiefAvailabilityResponse":       "MasterChiefAvailabilityResponse",
 	"ControllersMasterChiefProjectAvailability":        "MasterChiefProjectAvailability",
 	"ControllersMasterChiefOrchestrator":               "MasterChiefOrchestrator",
@@ -4893,6 +4895,26 @@ func masterChiefOperations() []operation {
 				{http.StatusOK, controllers.MasterChiefResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
+			}, denied...),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/masterchief/projects", id: "setMasterChiefProjects", tag: "masterchief",
+			summary: "Replace the projects MasterChief works on and tell its running session",
+			reqBody: controllers.SetMasterChiefProjectsRequest{},
+			resps: append([]respUnit{
+				{http.StatusOK, controllers.MasterChiefResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+			}, denied...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/masterchief/agent", id: "startMasterChiefAgent", tag: "masterchief",
+			summary: "Turn MasterChief on with the chosen projects and start its agent session, or return the running one",
+			reqBody: controllers.StartMasterChiefAgentRequest{},
+			resps: append([]respUnit{
+				{http.StatusOK, controllers.MasterChiefResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
 			}, denied...),
 		},
 		{

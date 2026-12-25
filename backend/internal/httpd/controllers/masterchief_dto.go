@@ -8,6 +8,25 @@ type MasterChiefResponse struct {
 	State      string                `json:"state" enum:"off,active,paused"`
 	Identity   *MasterChiefIdentity  `json:"identity,omitempty"`
 	Adapters   []MasterChiefAdapter  `json:"adapters"`
+	// SessionID is the agent session MasterChief runs in, while it exists and is not terminated.
+	SessionID string `json:"sessionId,omitempty"`
+	// Projects are the projects MasterChief works on.
+	Projects []string `json:"projects"`
+}
+
+// SetMasterChiefProjectsRequest replaces the projects MasterChief works on.
+type SetMasterChiefProjectsRequest struct {
+	Projects []string `json:"projects"`
+}
+
+// StartMasterChiefAgentRequest starts MasterChief's agent session with the chosen projects.
+type StartMasterChiefAgentRequest struct {
+	Harness     string   `json:"harness" description:"The agent MasterChief runs on, such as claude-code or codex."`
+	Model       string   `json:"model,omitempty"`
+	Effort      string   `json:"effort,omitempty"`
+	Mode        string   `json:"mode,omitempty" description:"The agent's launch mode, for an agent that lists modes in place of models."`
+	Permissions string   `json:"permissions,omitempty" description:"The approval mode; empty uses the agent's default."`
+	Projects    []string `json:"projects"`
 }
 
 // MasterChiefCapability is the contract version a client checks before showing MasterChief.

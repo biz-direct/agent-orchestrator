@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/masterchief"
 	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
 )
 
@@ -32,6 +33,7 @@ type gateFixture struct {
 	t        *testing.T
 	registry *access.Registry
 	router   chi.Router
+	gate     *accessGate
 	bodies   []string
 }
 
@@ -77,7 +79,10 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Get("/api/v1/mobile/status", ok)
 	r.Post("/api/v1/sessions/{sessionId}/activity", ok)
 	r.Post("/api/v1/access/check", gate.check)
+	r.Put("/api/v1/masterchief/projects", ok)
+	r.Post("/api/v1/automations", ok)
 	f.router = r
+	f.gate = gate
 	return f
 }
 
@@ -212,6 +217,70 @@ func TestRevokedTokenIsRefusedAndASessionHasNoLimit(t *testing.T) {
 	}
 	if status, _, _ := f.do(gateCall{method: http.MethodDelete, path: "/api/v1/projects/api", session: "api-1"}); status != 200 {
 		t.Errorf("a session is a caller with no grant, whoever started it: status %d", status)
+	}
+}
+
+type fixedMasterChiefScope masterchief.Scope
+
+func (s fixedMasterChiefScope) Scope(context.Context) (masterchief.Scope, error) {
+	return masterchief.Scope(s), nil
+}
+
+func TestMasterChiefSessionChangesOnlyItsChosenProjects(t *testing.T) {
+	f := newGateFixture(t)
+	f.gate.masterChief = fixedMasterChiefScope{SessionID: "chief", Projects: []domain.ProjectID{"api"}}
+	f.gate.actingSession = func(_ context.Context, sessionID string) string {
+		for parent, ok := sessionID, true; ok; {
+			sessionID = parent
+			parent, ok = map[string]string{"chief-sub": "chief", "chief-sub-sub": "chief-sub"}[sessionID]
+		}
+		return sessionID
+	}
+	cases := []struct {
+		name    string
+		call    gateCall
+		refused bool
+	}{
+		{"reads any project", gateCall{method: http.MethodGet, path: "/api/v1/sessions/web-1", session: "chief"}, false},
+		{"messages a chosen project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send", body: `{"message":"hi"}`, session: "chief"}, false},
+		{"messages another project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions/web-1/send", body: `{"message":"hi"}`, session: "chief"}, true},
+		{"stops another project's session", gateCall{method: http.MethodDelete, path: "/api/v1/sessions/web-1", session: "chief"}, true},
+		{"spawns in a chosen project", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"projectId":"api"}`, session: "chief"}, false},
+		{"spawns in another project", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"projectId":"web"}`, session: "chief"}, true},
+		{"spawns its own subagent", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"kind":"subagent","parentSessionId":"chief"}`, session: "chief"}, false},
+		{"spawns a subagent under another project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"kind":"subagent","parentSessionId":"web-1"}`, session: "chief"}, true},
+		{"spawns in a chosen project under another project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"projectId":"api","parentSessionId":"web-1"}`, session: "chief"}, true},
+		{"hides a parent in a lower-case duplicate key", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"kind":"subagent","parentSessionId":"chief","parentsessionid":"web-1"}`, session: "chief"}, true},
+		{"names a parent in another case", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"projectId":"api","parentsessionid":"web-1"}`, session: "chief"}, true},
+		{"names a target in another case", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send", body: `{"message":"hi","targetsessionid":"web-1"}`, session: "chief"}, true},
+		{"hides a key behind a long s", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: "{\"projectId\":\"api\",\"parentSe\u017f\u017fionId\":\"web-1\"}", session: "chief"}, true},
+		{"hides a key behind an escaped Kelvin sign", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send", body: `{"message":"hi","\u212Aind":"subagent"}`, session: "chief"}, true},
+		{"repeats a key", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"projectId":"api","projectId":"web"}`, session: "chief"}, true},
+		{"sends a JSON array", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send", body: `[{"message":"hi"}]`, session: "chief"}, true},
+		{"sends two JSON objects", gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"projectId":"api"}{"projectId":"web"}`, session: "chief"}, true},
+		{"repeats a query parameter", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send?project=api&project=web", body: `{"message":"hi"}`, session: "chief"}, true},
+		{"names a query parameter in another case", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send?ProjectId=web", body: `{"message":"hi"}`, session: "chief"}, true},
+		{"sends a plain JSON object with a chosen project in the query", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send?project=api", body: `{"message":"hi"}`, session: "chief"}, false},
+		{"names another project's session in the body", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send", body: `{"message":"hi","targetSessionId":"web-1"}`, session: "chief"}, true},
+		{"names another project in the query", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send?project=web", body: `{"message":"hi"}`, session: "chief"}, true},
+		{"reports activity on its own session", gateCall{method: http.MethodPost, path: "/api/v1/sessions/chief/activity", body: `{}`, session: "chief"}, false},
+		{"reports activity on a chosen project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/activity", body: `{}`, session: "chief"}, true},
+		{"changes its own project list", gateCall{method: http.MethodPut, path: "/api/v1/masterchief/projects", body: `{"projects":["api","web"]}`, session: "chief"}, true},
+		{"creates an automation", gateCall{method: http.MethodPost, path: "/api/v1/automations", body: `{}`, session: "chief"}, true},
+		{"removes another project", gateCall{method: http.MethodDelete, path: "/api/v1/projects/web", session: "chief"}, true},
+		{"its subagent messages another project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions/web-1/send", body: `{"message":"hi"}`, session: "chief-sub"}, true},
+		{"a subagent of its subagent stops another project's session", gateCall{method: http.MethodDelete, path: "/api/v1/sessions/web-1", session: "chief-sub-sub"}, true},
+		{"its subagent messages a chosen project's session", gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/send", body: `{"message":"hi"}`, session: "chief-sub"}, false},
+		{"another session is not fenced", gateCall{method: http.MethodPost, path: "/api/v1/sessions/web-1/send", body: `{"message":"hi"}`, session: "api-1"}, false},
+	}
+	for _, tc := range cases {
+		status, code, reason := f.do(tc.call)
+		if tc.refused && (status != http.StatusForbidden || code != "GRANT_REFUSED" || reason != access.ReasonProject) {
+			t.Errorf("%s: want a project refusal, got %d %q %q", tc.name, status, code, reason)
+		}
+		if !tc.refused && status != http.StatusOK {
+			t.Errorf("%s: want 200, got %d %q %q", tc.name, status, code, reason)
+		}
 	}
 }
 

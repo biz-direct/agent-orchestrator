@@ -3588,6 +3588,17 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	opacity: 1;
 }
 
+/* Cards stacked under Quick Details (MasterChief's briefing) share its layer,
+ * fill and radius, and slide with it. */
+[data-slot="quick-details-stack"] {
+	z-index: calc(var(--z-chrome) - 1);
+}
+
+[data-slot="quick-details-stack"] > [data-slot="quick-details-card"] {
+	--quick-details-fill: color-mix(in oklch, var(--background) 45%, var(--card));
+	border-radius: var(--quick-details-radius, calc(var(--radius-md) + 6px));
+}
+
 [data-slot="quick-details-gap"][data-motion="animated"] {
 	transition: width var(--session-inspector-motion-duration, 300ms)
 		var(--session-inspector-motion-easing, ease-out);

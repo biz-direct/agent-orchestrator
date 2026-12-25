@@ -238,6 +238,8 @@ import { queryShown } from "../lib/dom-selectors";
 import { KeepRecentAlive } from "./KeepRecentAlive";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
 import { inspectorIsOpen, isBrowserInspectorView, useResolvedTheme, useUiStore, type InspectorView } from "../stores/ui-store";
+import { useMasterChiefSessionId } from "../hooks/useMasterChief";
+import { MasterChiefBriefingCards } from "./masterchief/MasterChiefBriefingCards";
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
 import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
 import { useReportSessionRead } from "../hooks/useReportSessionRead";
@@ -948,6 +950,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, workerSe
 	const sideChatsAvailable = useSideChatsAvailable(session, hostId);
 	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
 	const [quickDetailsCardVisible, setQuickDetailsCardVisible] = useState(false);
+	const masterChiefSessionId = useMasterChiefSessionId(!hostId);
 	const connectorsOn = useUiStore((state) => state.developerMode);
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
 	// The chat reports this while it lists any subagents; it clears it when it unmounts.
@@ -4478,6 +4481,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, workerSe
 									maxHeight={`calc(100% - var(--size-toolbar) - ${QUICK_DETAILS_INSET_PX * 2}px)`}
 									onDismiss={handleCloseQuickDetails}
 									onVisibleChange={setQuickDetailsCardVisible}
+									below={!hostId && !session.cloud && session.id === masterChiefSessionId ? <MasterChiefBriefingCards /> : undefined}
 									reserveSpace={canDockQuickDetails}
 									sessionKey={uiSessionId}
 									topOffset={`calc(var(--size-toolbar) + ${QUICK_DETAILS_INSET_PX}px)`}
@@ -4490,6 +4494,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, workerSe
 										onOpenArtifact={handleOpenArtifact}
 										onOpenInspectorView={handleOpenQuickDetailsInspectorView}
 										onRequestArchive={!browserOnly && canArchiveWorkerSession(session) ? () => setQuickDetailsArchiveOpen(true) : undefined}
+										hideEmptyChanges={!hostId && session.id === masterChiefSessionId}
 										orchestrator={browserOnly}
 										previewLive
 										session={session}

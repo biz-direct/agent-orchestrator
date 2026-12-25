@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -103,6 +104,9 @@ type Store interface {
 	EndMasterChiefConsultTarget(ctx context.Context, id string, state domain.MasterChiefTargetState, reason string, at time.Time) (bool, error)
 	RecoverUnsentMasterChiefConsultTargets(ctx context.Context, reason string, at time.Time) (int64, error)
 	MasterChiefMessageByClientKey(ctx context.Context, threadID string, kind domain.MasterChiefAuthorKind, authorID, clientKey string) (domain.MasterChiefMessage, bool, error)
+	SetMasterChiefSession(ctx context.Context, session domain.SessionID, at time.Time) (bool, error)
+	MasterChiefProjects(ctx context.Context) ([]domain.ProjectID, error)
+	SetMasterChiefProjects(ctx context.Context, projects []domain.ProjectID, at time.Time) error
 }
 
 // Sessions is the session read model; it never acquires a controller.
@@ -136,6 +140,8 @@ type Deps struct {
 	RoundTimeout  time.Duration
 	AnswerTimeout time.Duration
 	RetryAfter    time.Duration
+	// Agents starts MasterChief's agent session; nil leaves it unavailable.
+	Agents AgentSessions
 }
 
 // Service is the MasterChief use-case layer.
@@ -144,6 +150,7 @@ type Service struct {
 	mu        sync.Mutex
 	running   map[string]context.CancelFunc
 	certifyMu sync.Mutex
+	scope     scopeCache
 }
 
 // New constructs a Service.
@@ -167,6 +174,10 @@ type Caller struct {
 type Status struct {
 	State    domain.MasterChiefState
 	Identity *domain.MasterChief
+	// Projects are the projects MasterChief works on.
+	Projects []domain.ProjectID
+	// SessionID is MasterChief's agent session while it exists and is not terminated.
+	SessionID domain.SessionID
 }
 
 // Status reads the installation. A store failure is an error, never "off".
@@ -175,7 +186,14 @@ func (s *Service) Status(ctx context.Context, caller Caller) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	return statusOf(chief, found), nil
+	st := statusOf(chief, found)
+	if st.Projects, err = s.d.Store.MasterChiefProjects(ctx); err != nil {
+		return Status{}, apierr.InternalCause("MASTERCHIEF_UNREADABLE", "MasterChief state could not be read", err)
+	}
+	if chief.SessionID != "" && s.liveSession(ctx, chief.SessionID) {
+		st.SessionID = chief.SessionID
+	}
+	return st, nil
 }
 
 // SetActive activates, pauses or resumes MasterChief. Asking for the state it is
@@ -387,6 +405,11 @@ func (s *Service) Inspect(ctx context.Context, caller Caller, cursor string, lim
 
 // InspectProjects is Inspect for callers that already ran the policy.
 func (s *Service) InspectProjects(ctx context.Context, cursor string, limit int) (InspectPage, error) {
+	return s.inspectProjects(ctx, cursor, limit, nil)
+}
+
+// inspectProjects reads only the projects in only, or every project when it is nil.
+func (s *Service) inspectProjects(ctx context.Context, cursor string, limit int, only []domain.ProjectID) (InspectPage, error) {
 	if limit <= 0 {
 		limit = DefaultPageLimit
 	}
@@ -397,6 +420,9 @@ func (s *Service) InspectProjects(ctx context.Context, cursor string, limit int)
 	projects, err := s.d.Store.ListProjects(ctx)
 	if err != nil {
 		return InspectPage{}, errors.Errorf("list projects: %w", err)
+	}
+	if only != nil {
+		projects = slices.DeleteFunc(projects, func(p domain.ProjectRecord) bool { return !slices.Contains(only, domain.ProjectID(p.ID)) })
 	}
 	sort.Slice(projects, func(i, j int) bool { return projects[i].ID < projects[j].ID })
 	page := InspectPage{ObservedAt: now, Total: len(projects)}

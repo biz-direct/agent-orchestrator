@@ -704,6 +704,7 @@ type MasterchiefIdentity struct {
 	PausedAt     sql.NullTime
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	SessionID    sql.NullString
 }
 
 type MasterchiefInboxItem struct {
@@ -763,6 +764,11 @@ type MasterchiefMessage struct {
 	CreatedAt      time.Time
 	ClaimsJson     sql.NullString
 	ProvenanceJson sql.NullString
+}
+
+type MasterchiefProject struct {
+	ProjectID string
+	AddedAt   time.Time
 }
 
 type MasterchiefRequest struct {

@@ -48,6 +48,8 @@ type accessGate struct {
 	registry       *access.Registry
 	routes         chi.Routes
 	sessionProject func(ctx context.Context, sessionID string) (string, bool)
+	actingSession  func(ctx context.Context, sessionID string) string
+	masterChief    masterChiefScopeReader
 	now            func() time.Time
 }
 
@@ -66,6 +68,21 @@ func newAccessGate(registry *access.Registry, routes chi.Routes, sessions contro
 			}
 			return string(session.ProjectID), true
 		},
+		actingSession: func(ctx context.Context, sessionID string) string {
+			if sessions == nil {
+				return sessionID
+			}
+			id := domain.SessionID(sessionID)
+			seen := map[domain.SessionID]bool{id: true}
+			for {
+				session, err := sessions.Get(ctx, id)
+				if err != nil || session.Kind != domain.KindSubagent || session.ParentSessionID == "" || seen[session.ParentSessionID] {
+					return string(id)
+				}
+				id = session.ParentSessionID
+				seen[id] = true
+			}
+		},
 	}
 }
 
@@ -76,6 +93,12 @@ func (g *accessGate) middleware(next http.Handler) http.Handler {
 			return
 		}
 		r = r.WithContext(access.WithCaller(r.Context(), who))
+		if who.Kind == access.CallerSession {
+			if refusal := g.masterChiefFence(r, who.ID); refusal != nil {
+				writeGrantRefused(w, r, refusal)
+				return
+			}
+		}
 		if who.Grant == nil {
 			next.ServeHTTP(w, r)
 			return

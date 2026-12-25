@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	CalendarClock,
@@ -111,6 +111,8 @@ export type SessionQuickDetailsProps = {
 	hostId?: string;
 	orchestrator: boolean;
 	subagentsAvailable: boolean;
+	/** Leaves out the Changes row while the session has changed no files, as for MasterChief, which has no repository. */
+	hideEmptyChanges?: boolean;
 	previewLive?: boolean;
 	onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
 	onOpenInspectorView: (view: InspectorView) => void;
@@ -214,6 +216,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	hostId: hostIdProp,
 	orchestrator,
 	subagentsAvailable,
+	hideEmptyChanges = false,
 	previewLive = true,
 	onOpenArtifact,
 	onOpenInspectorView,
@@ -287,7 +290,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const artifactCount = artifacts.length;
 	const artifactPreviews = artifacts.slice(0, artifactsExpanded ? BOARD_ARTIFACT_EXPANDED_LIMIT : BOARD_ARTIFACT_LIMIT);
 	const showReviews = !orchestrator && (Boolean(session.cloud) || prs.some((p) => p.state === "open" || p.state === "draft"));
-	const showChanges = !orchestrator && (!session.needsResume || diff.files > 0);
+	const showChanges = !orchestrator && (!session.needsResume || diff.files > 0) && !(hideEmptyChanges && diff.files === 0);
 	const title =
 		session.workspaceId === STANDALONE_WORKSPACE_ID
 			? session.title || session.workspaceName
@@ -1324,6 +1327,7 @@ export function SessionQuickDetailsFloatingPanel({
 	maxHeight = `calc(100% - ${QUICK_DETAILS_INSET_PX * 2}px)`,
 	onDismiss,
 	onVisibleChange,
+	below,
 	children,
 }: {
 	sessionKey: string;
@@ -1337,10 +1341,14 @@ export function SessionQuickDetailsFloatingPanel({
 	maxHeight?: string;
 	onDismiss?: () => void;
 	onVisibleChange?: (visible: boolean) => void;
+	/** Cards stacked under this one, made with `QuickDetailsCard`: they show, hide and dock with it. */
+	below?: ReactNode;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const cardRef = useRef<HTMLElement>(null);
+	const stackRef = useRef<HTMLDivElement>(null);
+	const [cardHeight, setCardHeight] = useState(0);
 	const { animate, motionMode, transition } = useQuickDetailsMotion(sessionKey, isOpen, inspectorOpen);
 
 	// Mount lazily on first open for a session, then keep mounted so artifact
@@ -1362,7 +1370,7 @@ export function SessionQuickDetailsFloatingPanel({
 		const handlePointerDown = (event: PointerEvent) => {
 			const target = event.target as HTMLElement | null;
 			if (!target) return;
-			if (cardRef.current?.contains(target)) return;
+			if (cardRef.current?.contains(target) || stackRef.current?.contains(target)) return;
 			// Only a click in this session's own area dismisses it. Quick Details is
 			// global, so a click elsewhere in the app (the sidebar switching to
 			// another session) must not turn it off for every session.
@@ -1421,6 +1429,18 @@ export function SessionQuickDetailsFloatingPanel({
 	useLayoutEffect(() => () => {
 		onVisibleChange?.(false);
 	}, [onVisibleChange]);
+	const stacked = below != null;
+	useLayoutEffect(() => {
+		const card = cardRef.current;
+		if (!stacked || !card) return;
+		setCardHeight(card.offsetHeight);
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(() => setCardHeight(card.offsetHeight));
+		observer.observe(card);
+		return () => observer.disconnect();
+	}, [stacked]);
+	const belowOffset = `${cardHeight + QUICK_DETAILS_INSET_PX}px`;
+	const top = typeof topOffset === "number" ? `${topOffset}px` : topOffset;
 
 	return (
 		<>
@@ -1463,7 +1483,60 @@ export function SessionQuickDetailsFloatingPanel({
 			>
 				{mountedSession === sessionKey ? children : null}
 			</aside>
+			{stacked ? (
+				<div
+					aria-hidden={hidden}
+					className={cn("board-scrollbar absolute top-(--quick-details-stack-top) right-2.5 flex max-h-(--quick-details-stack-max-height) w-74 flex-col gap-2.5 overflow-x-hidden overflow-y-auto", hidden && "invisible")}
+					data-slot="quick-details-stack"
+					inert={hidden}
+					ref={stackRef}
+					style={{ "--quick-details-stack-top": `calc(${top} + ${belowOffset})`, "--quick-details-stack-max-height": `calc(${maxHeight} - ${belowOffset})` } as CSSProperties}
+				>
+					<QuickDetailsCardStateContext.Provider
+						value={{ embedded, hidden, mode: reserveSpace ? "docked" : "floating", motionMode, settled: settledClosed, state: isOpen ? "expanded" : "collapsed", transition }}
+					>
+						{mountedSession === sessionKey ? below : null}
+					</QuickDetailsCardStateContext.Provider>
+				</div>
+			) : null}
 		</>
+	);
+}
+
+type QuickDetailsCardState = {
+	embedded: boolean;
+	hidden: boolean;
+	mode: "docked" | "floating";
+	motionMode: "animated" | "instant";
+	settled: boolean;
+	state: "expanded" | "collapsed";
+	transition: string;
+};
+
+const QuickDetailsCardStateContext = createContext<QuickDetailsCardState | null>(null);
+
+/** A card stacked under Quick Details, in its chrome, showing and hiding with it. */
+export function QuickDetailsCard({ label, children, testId }: { label: string; children: ReactNode; testId?: string }) {
+	const card = useContext(QuickDetailsCardStateContext);
+	if (!card) return null;
+	return (
+		<section
+			aria-label={label}
+			className={cn(
+				"relative shrink-0 overflow-hidden border border-border bg-(--quick-details-fill) text-card-foreground shadow-md",
+				card.hidden && "invisible",
+			)}
+			data-embedded={card.embedded ? "true" : undefined}
+			data-mode={card.mode}
+			data-motion={card.motionMode}
+			data-settled={card.settled ? "true" : "false"}
+			data-slot="quick-details-card"
+			data-state={card.state}
+			data-testid={testId}
+			data-transition={card.transition}
+		>
+			{children}
+		</section>
 	);
 }
 
