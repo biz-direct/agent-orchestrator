@@ -47,7 +47,8 @@ type IpcMainLike = {
 export type RemotesIpcDeps = {
 	file: string;
 	registry: RemoteRegistry;
-	requireAccount: () => Promise<void>;
+	requireAccount?: () => Promise<void>;
+	/** The signed-in account, or "" when the hosts belong to this computer. */
 	getAccountId: () => Promise<string>;
 	localIdentity: () => Promise<string | null>;
 	/** An AO Cloud request made with the signed-in session; paths start with /api/cloud/v1. */
@@ -74,7 +75,7 @@ export type LendKind = "browser" | "screen";
 export type RemotesIpc = {
 	setLend: (hostId: string, kind: LendKind, on: boolean) => Promise<void>;
 	lendMoved: (hostId: string, to: { name: string; at: string }) => Promise<void>;
-	/** The signed-in account's hosts with a lend row on or a turn-off not yet delivered; none while signed out. */
+	/** The owner's hosts with a lend row on or a turn-off not yet delivered; signed out, the owner is this computer. */
 	lendHosts: () => Promise<RemoteEntry[]>;
 	/** Forgets a host's undelivered turn-off once the host has it. */
 	lendRevoked: (hostId: string) => Promise<void>;
@@ -101,7 +102,7 @@ type AccountHost = { hostId: string; label: string; url: string; token: string }
 export function registerRemotesIpc(
 	ipcMain: IpcMainLike,
 	{
-		file, registry, requireAccount, getAccountId, localIdentity, cloudRequest, accountDirectoryTimeoutMs = 10_000,
+		file, registry, requireAccount = async () => undefined, getAccountId, localIdentity, cloudRequest, accountDirectoryTimeoutMs = 10_000,
 		probe = probeRemote, identity = readRemoteIdentity, pair = pairDevice, authErrorCode = readAuthErrorCode, deviceName = computerName,
 		onLendChange = () => undefined, lendState, localDaemonBase = () => null, daemonFetch = fetch,
 		hostUpdate = { read: readHostUpdate, start: startHostUpdate, check: checkHostUpdate },
@@ -180,14 +181,17 @@ export function registerRemotesIpc(
 	};
 	const accountID = async () => {
 		await requireAccount();
-		const id = await getAccountId();
-		if (!id) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
-		return id;
+		return getAccountId();
+	};
+	const requireCloudAccount = async () => {
+		const account = await accountID();
+		if (!account) throw new ExpectedIpcError("Remote hosts paired on this computer are not linked to an account.");
+		return account;
 	};
 	const owned = async (includeRevoking = false) => {
 		const account = await accountID();
 		const entries = await readRemotes(file, includeRevoking);
-		if (!account) return entries;
+		if (!account) return entries.filter((item) => !item.accountUserId);
 		// Legacy rows stay local-only: show them without attributing them to the
 		// signed-in account, while keeping other accounts isolated.
 		return entries.filter((item) => !item.accountUserId || item.accountUserId === account);
@@ -340,7 +344,7 @@ export function registerRemotesIpc(
 			return "offline" as RemoteHealth;
 		}
 		refuseSelf(hostId, localHostId);
-		const typed: RemoteEntry = { label: input.label, url: input.url, password: input.password, hostId, accountUserId: account };
+		const typed: RemoteEntry = { label: input.label, url: input.url, password: input.password, hostId, ...(account ? { accountUserId: account } : {}) };
 		await checkConnectionContext(localHostId, account);
 		const paired = await pairOrReuse(account, typed);
 		if (paired.result === "unauthorized") return "unauthorized" as RemoteHealth;
@@ -474,7 +478,7 @@ export function registerRemotesIpc(
 	let startedSyncs = 0;
 	let appliedSync = 0;
 	ipcMain.handle("remotes:syncAccountHosts", async (_event, expectedAccountId: string) => {
-		if (await accountID() !== expectedAccountId) throw new ExpectedIpcError("Account changed during host sync.");
+		if (await requireCloudAccount() !== expectedAccountId) throw new ExpectedIpcError("Account changed during host sync.");
 		const sync = ++startedSyncs;
 		const { hosts = [] } = await accountHosts<{ hosts?: AccountHost[] }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
 		await ordered(async () => {
@@ -495,7 +499,7 @@ export function registerRemotesIpc(
 		});
 	});
 	ipcMain.handle("remotes:linkAccountHost", async (_event, url: string) => {
-		await accountID();
+		await requireCloudAccount();
 		// Read before issuing: issuing the token moves it from any other account.
 		const { hostKeys } = await accountHosts<{ hostKeys?: boolean }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
 		const issued = await ordered(async () => {

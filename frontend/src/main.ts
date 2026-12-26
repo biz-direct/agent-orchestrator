@@ -4526,9 +4526,6 @@ const remotesLocalIdentity = createLocalHostIdentity(() => daemonStatus.state ==
 const remotesIpc = registerRemotesIpc(ipcMain, {
 	file: savedRemotesFile,
 	registry: remoteRegistry,
-	requireAccount: async () => {
-		if (!await getCloudSession(cloudDataDir())) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
-	},
 	getAccountId: async () => (await getCloudSession(cloudDataDir()))?.user.id ?? "",
 	cloudRequest: async (method, path, { body, signal } = {}) => {
 		const baseUrl = await cloudControlPlaneUrl();

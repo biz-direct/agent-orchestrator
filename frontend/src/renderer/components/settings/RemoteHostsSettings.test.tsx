@@ -46,16 +46,17 @@ afterEach(() => {
 	remotes.startHostUpdate.mockClear();
 });
 
-it("does not expose saved hosts or pairing controls before account sign-in", () => {
+it("lists saved hosts and offers Add host with no account", async () => {
 	account.status = "unauthenticated";
 	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }];
 	renderSettings();
-	// The row names the requirement; the action is a short ghost "Sign in".
-	expect(screen.getByText("Orchestrator Cloud")).toBeVisible();
-	expect(screen.getByText("Sign in to connect remote hosts.")).toBeVisible();
-	expect(screen.getByRole("button", { name: "Sign in" })).toBeVisible();
-	expect(screen.queryByRole("button", { name: "Edit Box A" })).toBeNull();
-	expect(remotes.list).not.toHaveBeenCalled();
+	expect(await screen.findByRole("button", { name: "Edit Box A" })).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Mac mini" } });
+	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "http://mini:3011" } });
+	fireEvent.change(screen.getByLabelText("Pairing code or password"), { target: { value: "ABCD2345" } });
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	await waitFor(() => expect(remotes.add).toHaveBeenCalledWith({ label: "Mac mini", url: "http://mini:3011", password: "ABCD2345" }));
 });
 
 it("does not connect a newly paired host after Remote hosts is turned off", async () => {

@@ -1,7 +1,7 @@
 # Self-hosted remote hosts (experimental)
 
 Sessions stay on the machine that started them. Desktop and mobile are clients.
-AO account sign-in is required for desktop remote hosts; Cloud sandbox execution is separate.
+Desktop remote hosts need no account: add one in **Settings → Remote hosts → Add host** with its address and a one-time pairing code from `ao remote pair`. Cloud sandbox execution is separate.
 
 ## Set up a VM
 
@@ -190,7 +190,7 @@ gh auth status
 Pairing does not copy GitHub credentials from your laptop.
 
 1. Link the VM with `ao remote on` as above. To pair by hand instead,
-   sign in to AO on one laptop and in **Settings → Remote hosts → Add host**
+   with no sign-in, in **Settings → Remote hosts → Add host** on a laptop
    enter the VM's name, exact `Address:` and the code from
    `ao remote pair`; or sign in on mobile
    under **Settings → Account** and pair it once under **Settings → Machines**.
