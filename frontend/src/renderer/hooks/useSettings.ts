@@ -12,6 +12,7 @@ import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
 import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
+import { forkPolicy } from "../lib/fork-policy";
 import { captureRendererEvent, type ArchiveOnMergeChangeSource } from "../lib/telemetry";
 import type { SessionMode } from "../types/workspace";
 
@@ -119,8 +120,8 @@ export function settingsQueryOptions(hostId?: string) {
 				// Offering gates fail closed for cloud and open for local, so a daemon
 				// that predates them behaves like a plain local install.
 				localEnabled: data?.localEnabled ?? true,
-				cloudEnabled: data?.cloudEnabled ?? false,
-				cloudControlPlaneUrl: data?.cloudControlPlaneUrl ?? "",
+				cloudEnabled: forkPolicy.cloud && (data?.cloudEnabled ?? false),
+				cloudControlPlaneUrl: forkPolicy.cloud ? data?.cloudControlPlaneUrl ?? "" : "",
 				trackerIntakeEnabled: data?.trackerIntakeEnabled ?? false,
 				globalOrchestratorRules: data?.globalOrchestratorRules ?? "",
 				globalWorkerRules: data?.globalWorkerRules ?? "",

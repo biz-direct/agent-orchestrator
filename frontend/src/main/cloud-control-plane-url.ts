@@ -4,6 +4,8 @@
 // where the renderer reads it too. The main process sends the AO Cloud token
 // only to this URL, never to a base URL the renderer names.
 
+import { forkPolicy } from "../renderer/lib/fork-policy";
+
 /** The daemon the resolver asks: its loopback base URL and a key for this attachment. */
 export type ControlPlaneDaemon = { baseUrl: string; key: string };
 
@@ -21,6 +23,7 @@ export function createControlPlaneUrlResolver(
 ): ControlPlaneUrlResolver {
 	let cached: { key: string; url: Promise<string | null> } | undefined;
 	return () => {
+		if (!forkPolicy.cloud) return Promise.resolve(null);
 		const current = daemon();
 		if (!current) return Promise.resolve(null);
 		if (cached?.key !== current.key) {

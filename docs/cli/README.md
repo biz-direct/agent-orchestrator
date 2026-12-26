@@ -403,6 +403,11 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 
 ### Other machines
 
+This fork's builds ship with Orchestrator Cloud off (`FORK_DECISIONS.md`, `cloud`): no control plane
+is configured unless `AO_CLOUD_CONTROL_PLANE_URL` sets one. The account commands below (`ao login`,
+`ao logout`, `ao hosts`, `--host`, `ao token --host cloud`) and the account step of `ao remote on`
+need Orchestrator Cloud; `ao login` answers that no Orchestrator Cloud connection is configured.
+
 | Command | What it does |
 | --- | --- |
 | `ao login` | Sign this CLI in to your Orchestrator account. It prints a link and a QR code (`--no-qr` for the link only); open it on any device, check that it shows the same code, and sign in. |

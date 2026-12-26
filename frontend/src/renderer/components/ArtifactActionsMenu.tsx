@@ -16,6 +16,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { cloudArtifactFileUrl, useCloudArtifactAccess } from "../hooks/useCloudArtifacts";
 import { aoBridge } from "../lib/bridge";
+import { forkPolicy } from "../lib/fork-policy";
 import type { CloudCpClient } from "../lib/cloud-cp";
 import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink } from "../lib/artifacts";
 import { evictArtifactFramesForArtifact } from "../lib/artifact-frame-cache";
@@ -142,7 +143,7 @@ export function ArtifactActionsMenu({
 	const [issueOpener, setIssueOpener] = useState<HTMLButtonElement | null>(null);
 	const [shareOpen, setShareOpen] = useState(false);
 	const [shareIntent, setShareIntent] = useState<"publish" | "unpublish">("publish");
-	const published = Boolean(artifact.shareUrl);
+	const published = forkPolicy.cloud && Boolean(artifact.shareUrl);
 	const sharing = useRef(false);
 	const shareAvailable = useShareAvailable();
 	const canShare = Boolean(share) && iconOnly && shareAvailable && !isUnplayableShareVideo(artifact.path);
@@ -391,7 +392,7 @@ export function ArtifactActionsMenu({
 									{t("artifacts.share.publish")}
 								</DropdownMenuItem>
 							) : null}
-							{artifact.shareUrl ? (
+							{published ? (
 								<DropdownMenuItem onSelect={() => void copyPublicLink(artifact.shareUrl ?? "")}>
 									<Link aria-hidden="true" />
 									{t("artifacts.share.copyPublicLink")}

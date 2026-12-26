@@ -433,7 +433,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	const ghReady = toolsGate.requirements.find((requirement) => requirement.id === "gh")?.satisfied === true && ghAuth.data?.satisfied === true;
 	const readyAgents = agentReadiness.data?.agents.filter((agent) => agent.effectiveReadiness === "ready").length ?? 0;
 	// Tools always shows: it is where the default agent is set and chats are imported.
-	const skips = (candidate: Step) => candidate === "signin" && cloud.status === "authenticated";
+	const skips = (candidate: Step) => candidate === "signin" && (!cloud.configured || cloud.status === "authenticated");
 	// Past the last page with something to do, setup is over: the app takes
 	// over with Add Project open. `skipped`: the person moved on without doing
 	// the page (Skip on Sign in).
@@ -467,7 +467,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	// The agents' own checks too, not only a cached answer still being checked.
 	const toolsSettled = !toolsGate.checking && !ghAuth.isPending && readinessSettled === true;
 	const settled = (candidate: Step) =>
-		candidate === "signin" ? cloud.status !== "loading" : candidate === "tools" ? toolsSettled : true;
+		candidate === "signin" ? !cloud.configured || cloud.status !== "loading" : candidate === "tools" ? toolsSettled : true;
 	const [opening, setOpening] = useState(true);
 	// A check that never answers doesn't hold the first page back for long,
 	// counted from when the daemon can answer.
@@ -636,7 +636,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 			) : null}
 			{/* Progress floats over the bottom of the drawing; the actions sit under each step's copy. */}
 			<div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex h-14 items-center pl-12">
-				<Progress index={index} />
+				{cloud.configured ? <Progress index={index} /> : null}
 			</div>
 		</div>
 		</FocusScope>

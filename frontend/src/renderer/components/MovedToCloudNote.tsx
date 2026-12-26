@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useCloudSessionsQuery } from "../hooks/useWorkspaceQuery";
 import { useNavigateToSession } from "../lib/navigate-to-session";
+import { forkPolicy } from "../lib/fork-policy";
 import { cn } from "../lib/utils";
 import type { WorkspaceSession } from "../types/workspace";
 import { Button } from "./ui/button";
@@ -14,7 +15,7 @@ export function MovedToCloudNote({ session, className }: { session: Pick<Workspa
 	const navigateToSession = useNavigateToSession();
 	const moved = session.movedTo;
 	const cloudSessions = useCloudSessionsQuery({ enabled: Boolean(moved) });
-	if (!moved) return null;
+	if (!moved || !forkPolicy.cloud) return null;
 	const cloudSession = (cloudSessions.data ?? []).find((candidate) => candidate.id === moved.sessionId && candidate.orgId === moved.orgId);
 	return (
 		<div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1", className)} data-testid="moved-to-cloud">

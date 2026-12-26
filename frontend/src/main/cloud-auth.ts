@@ -16,6 +16,7 @@ import path from "node:path";
 import { resolveDesktopStateDir } from "./desktop-paths";
 import type { CloudSignInFailureReason, CloudSignInLinkResult, CloudSignInLinkSource, CloudSignInState } from "../shared/cloud-sign-in";
 import { isLinuxAppImage } from "./linux-url-handler";
+import { forkPolicy } from "../renderer/lib/fork-policy";
 import { isWebDistinctId, type CloudAccount, type CloudSignInContext } from "../shared/cloud-account";
 // Static import (not dynamic): the dynamic import created a static+dynamic
 // import cycle with cloud-auth-local that made the bundler split chunks
@@ -406,6 +407,7 @@ export function recheckSavedSignIn(dataDir: string): void {
 }
 
 export function readAuthStore(dataDir: string): Promise<AuthStore> {
+  if (!forkPolicy.cloud) return Promise.resolve(emptyStore());
   return serialize(storeOps, dataDir, async () => {
     const memory = memoryStores.get(dataDir);
     if (!protectedStorageAvailable() || undecryptable.has(dataDir)) {
@@ -451,6 +453,7 @@ export function writeAuthStore(
   dataDir: string,
   store: AuthStore,
 ): Promise<void> {
+  if (!forkPolicy.cloud) return Promise.resolve();
   return serialize(storeOps, dataDir, async () => {
     if (!protectedStorageAvailable()) {
       // A rotating refresh token must never fall back to plaintext persistence.
@@ -506,6 +509,7 @@ export function writeAuthStore(
 }
 
 export function removeAuthStore(dataDir: string): Promise<void> {
+  if (!forkPolicy.cloud) return Promise.resolve();
   return serialize(storeOps, dataDir, async () => {
     memoryStores.delete(dataDir);
     unreadFiles.delete(dataDir);
@@ -767,6 +771,7 @@ async function refreshCloudSession(
 }
 
 export async function beginCloudSignIn(dataDir: string): Promise<void> {
+  if (!forkPolicy.cloud) return;
   if (!workos) {
     throw new Error("WorkOS is not configured.");
   }
@@ -874,6 +879,7 @@ export async function handleCloudDeepLink(
   dataDir: string,
   source: CloudSignInLinkSource = "browser",
 ): Promise<CloudDeepLinkSignIn | null> {
+  if (!forkPolicy.cloud) return null;
   if (!workos) throw new Error("WorkOS is not configured.");
   const url = new URL(rawURL);
   if (url.protocol !== "ao-app:" || url.hostname !== "callback") return null;
@@ -1227,6 +1233,7 @@ export function installCloudIPC(
     if (claim?.owner === sender.id) claim.finish(opened);
   });
   ipcMain.handle("cloud:signIn", async () => {
+    if (!forkPolicy.cloud) return;
     if (!workos) {
       await dialog.showMessageBox({
         type: "info",
