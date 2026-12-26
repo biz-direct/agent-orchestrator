@@ -45,6 +45,9 @@ type linkFixture struct {
 	refresh   string
 	refreshes int
 	cloudURL  string
+	// cloudOff: the daemon has no control plane; outside counts calls to WorkOS and AO Cloud.
+	cloudOff bool
+	outside  int
 }
 
 func (f *linkFixture) start(t *testing.T) {
@@ -111,6 +114,9 @@ func (f *linkFixture) daemon(w http.ResponseWriter, r *http.Request, cloudURL st
 	w.Header().Set("Content-Type", "application/json")
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/v1/settings":
+		if f.cloudOff {
+			cloudURL = ""
+		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"cloudControlPlaneUrl": cloudURL})
 		return
 	case "GET /api/v1/mobile/status":
@@ -162,6 +168,7 @@ func (f *linkFixture) daemon(w http.ResponseWriter, r *http.Request, cloudURL st
 func (f *linkFixture) cloud(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.outside++
 	if r.Header.Get("Authorization") != "Bearer access-1" {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -190,6 +197,7 @@ func (f *linkFixture) cloud(w http.ResponseWriter, r *http.Request) {
 func (f *linkFixture) workos(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.outside++
 	w.Header().Set("Content-Type", "application/json")
 	switch r.URL.Path {
 	case "/user_management/authorize/device":
@@ -241,6 +249,50 @@ func wantOutput(t *testing.T, out string, parts ...string) {
 		if !strings.Contains(out, part) {
 			t.Fatalf("output %q missing %q", out, part)
 		}
+	}
+}
+
+func TestCloudOffCLIPointsAtRemoteHostsAndOpensNoPublicAddress(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		fail   bool
+		want   []string
+		tunnel bool
+	}{
+		{"login", []string{"login", "--no-qr"}, true, nil, false},
+		{"login json", []string{"login", "--json"}, true, nil, false},
+		{"hosts", []string{"hosts"}, true, nil, false},
+		{"host flag", []string{"session", "ls", "--host", "build-box"}, true, nil, false},
+		{"host cloud", []string{"project", "ls", "--host", "cloud", "--json"}, true, nil, false},
+		{"remote on label", []string{"remote", "on", "--label", "office"}, true, nil, false},
+		{"remote on", []string{"remote", "on"}, false, []string{"Host ID: h_vm", "Code1234"}, false},
+		{"remote on tunnel", []string{"remote", "on", "--tunnel"}, false, []string{"Cloudflare terminates TLS and can see", "address changes on restart"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &linkFixture{cloudOff: true}
+			f.start(t)
+			f.signIn(t)
+			deps := (&fakeClock{}).deps()
+			deps.ProcessAlive = func(int) bool { return true }
+			out, stderr, err := executeCLI(t, deps, tc.args...)
+			if tc.fail {
+				if err == nil || !strings.Contains(err.Error(), "Orchestrator Cloud is off in this build") || !strings.Contains(hintFor(err), "Settings → Remote hosts") || ExitCode(err) == 0 {
+					t.Fatalf("err = %v, hint %q", err, hintFor(err))
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			wantOutput(t, out, tc.want...)
+			for _, refused := range []string{"ao login", "sign in", "Sign in", "your Orchestrator account", "add this machine"} {
+				if strings.Contains(out+stderr+hintFor(err), refused) {
+					t.Fatalf("output suggests the account (%q): %q %q", refused, out, stderr)
+				}
+			}
+			if f.outside != 0 || f.tunnel != tc.tunnel || f.linked {
+				t.Fatalf("calls to WorkOS or AO Cloud = %d, tunnel = %v, linked = %v", f.outside, f.tunnel, f.linked)
+			}
+		})
 	}
 }
 

@@ -31,6 +31,9 @@ func newHostsCommand(ctx *commandContext) *cobra.Command {
 }
 
 func (c *commandContext) listAccountHosts(cmd *cobra.Command) error {
+	if _, err := c.requireCloud(cmd.Context()); err != nil {
+		return err
+	}
 	login, err := c.refreshAccountHosts(cmd.Context())
 	if err != nil {
 		return err

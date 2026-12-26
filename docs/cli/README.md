@@ -403,10 +403,22 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 
 ### Other machines
 
+To operate another computer, pair it in the desktop app: on that computer run `ao remote on` (or
+turn on access in its settings), then on this one enter its address and the one-time pairing code in
+**Settings → Remote hosts → Add host**. See [remote access](#remote-access). No account is involved.
+
 This fork's builds ship with Orchestrator Cloud off (`FORK_DECISIONS.md`, `cloud`): no control plane
-is configured unless `AO_CLOUD_CONTROL_PLANE_URL` sets one. The account commands below (`ao login`,
-`ao logout`, `ao hosts`, `--host`, `ao token --host cloud`) and the account step of `ao remote on`
-need Orchestrator Cloud; `ao login` answers that no Orchestrator Cloud connection is configured.
+is configured unless `AO_CLOUD_CONTROL_PLANE_URL` sets one, on the daemon or, when it is not
+running, in the shell. Then `ao login`, `ao hosts` and any command with `--host` (including `ao token
+--host cloud`) exit `1` with the same message, in text and in `--json`, and make no request:
+
+```console
+$ ao hosts
+Orchestrator Cloud is off in this build
+hint: to operate another computer, pair it in the desktop app under Settings → Remote hosts
+```
+
+With a control plane configured, the account commands work as follows:
 
 | Command | What it does |
 | --- | --- |
@@ -414,12 +426,7 @@ need Orchestrator Cloud; `ao login` answers that no Orchestrator Cloud connectio
 | `ao logout` | Forget the sign-in. A machine on your account stays there. |
 | `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. |
 | `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
-| `ao remote` | Show whether other devices can reach this machine. `ao remote on` turns remote access on and adds this machine to your account, signing in first when needed. `ao remote off` turns it off. See [remote access](#remote-access). |
-
-```console
-$ ao hosts
-not signed in; run `ao login`
-```
+| `ao remote on` | Also adds this machine to your account, signing in first when needed; `--lan-only` skips the account. |
 
 `ao login` keeps the sign-in in `cli-login.json` in the data directory, readable
 only by you. It does not add this machine to the account; `ao remote on` does.
@@ -614,9 +621,9 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao completion <shell>`       | Generate completions for `bash`, `zsh`, `fish`, or `powershell`.                                                                  |
 | `ao version` / `ao --version` | Print build metadata.                                                                                                             |
 | `ao daemon`                   | Run the daemon in the foreground (normally supervised by the desktop app or an OS service manager).                               |
-| `ao login` / `ao logout` | Sign in to your Orchestrator account from this machine, or forget that sign-in. |
-| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` or `artifact` on one of them. `--host cloud` runs some of them on Orchestrator Cloud (see below). |
-| `ao remote`, `ao remote on\|off` | Show, turn on, or turn off this machine's authenticated remote access through the local daemon. |
+| `ao login` / `ao logout` | Sign in to your Orchestrator account from this machine, or forget that sign-in. With Orchestrator Cloud off, as in this build, `ao login` says so and points at Settings → Remote hosts. |
+| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` or `artifact` on one of them. `--host cloud` runs some of them on Orchestrator Cloud (see below). With Orchestrator Cloud off, both say so. |
+| `ao remote`, `ao remote on\|off` | Show, turn on, or turn off this machine's authenticated remote access through the local daemon, with no account. |
 | `ao mcp` | Serve Orchestrator's tools over stdio MCP to an agent you start outside the app. The agent's MCP client starts it. |
 | `ao skills install` | Install the `using-ao` skill, the guide to these commands, for an agent you start outside the app. |
 
@@ -625,29 +632,38 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 For a self-hosted machine, use the [host setup command](../self-hosted-remote.md)
 to install the daemon with its Claude Chat runtime and start the OS user
 service. With `cloudflared` installed, setup `--tunnel` turns on tunnel-only
-access: its authenticated listener binds only to loopback. At a terminal it
-then runs `ao remote on`; otherwise, or when the sign-in does not finish, it
-prints the host ID, address, and a one-time pairing code for
-**Settings → Remote hosts** on another desktop. Until the machine is linked to
-an account, it uses a quick tunnel whose address changes on restart.
+access: its authenticated listener binds only to loopback. It prints the host
+ID, address, and a one-time pairing code for **Settings → Remote hosts** on
+another desktop; the address is a quick tunnel's, which changes on restart.
+Only with Orchestrator Cloud configured does it first run `ao remote on` at a
+terminal to sign in and link the machine to an account.
 
-`ao remote on` serves this machine through a Cloudflare tunnel and adds it to
-your account, signing in first when needed. Once linked, it moves to a fixed
-address, and every device signed in to the account lists it within about 30
-seconds. `--lan` keeps the LAN listener too; `--lan-only` serves only the LAN
-and needs no account. `--label` sets the name devices show (default: the name
-the account already has for the machine, else the hostname). Running it again
-prints the current details and a new pairing code without rotating the
-password. `ao remote pair` prints another code, and `ao remote devices` lists
-and revokes paired devices. The LAN listener uses plain HTTP; do not publish
-its port directly to the internet. Cloudflare terminates tunnel TLS and can see
-its traffic.
+`ao remote on` turns on the LAN listener with no account and prints the host
+ID, the addresses it opened and a one-time pairing code. It starts no public
+tunnel: it stops one that runs beside the LAN listener, and on a tunnel-only
+host it refuses until `ao remote off`. `--tunnel` also starts a Cloudflare
+quick tunnel, with no account: Cloudflare terminates its TLS and can read the
+connection password and traffic, and the address changes on restart. Running
+it again prints the current details and a new pairing code without rotating
+the password. `ao remote pair` prints another code, and `ao remote devices`
+lists and revokes paired devices. The LAN listener uses plain HTTP; use it on
+a trusted network or over a private network such as Tailscale, and do not
+publish its port directly to the internet. `ao remote --json` reports
+`"cloudOff": true` when no Orchestrator Cloud connection is configured.
+
+With Orchestrator Cloud configured, `ao remote on` with no flags instead
+serves this machine through a Cloudflare tunnel and adds it to your account,
+signing in first when needed. Once linked, it moves to a fixed address, and
+every device signed in to the account lists it within about 30 seconds.
+`--lan` keeps the LAN listener too; `--lan-only` serves only the LAN and needs
+no account. `--label` sets the name devices show (default: the name the
+account already has for the machine, else the hostname).
 
 `ao login`, `ao logout`, `ao hosts` and `--host` are described in
 [Other machines](#other-machines).
 
-`--host cloud` runs a command on Orchestrator Cloud with the account `ao
-login` signed in to, in the organization the desktop app opens, or with the
+With Orchestrator Cloud configured, `--host cloud` runs a command on
+Orchestrator Cloud with the account `ao login` signed in to, in the organization the desktop app opens, or with the
 API key in `AO_API_KEY` (see [Orchestrator Cloud API keys](#orchestrator-cloud-api-keys)). It covers
 `ao session ls|get|history|wait|interrupt|answer|kill` (and `get --transcript`), `ao send` (not
 `--steer`), `ao subagent start|ls|wait` (`start` needs `--session`), `ao task
@@ -665,8 +681,8 @@ named `cloud` is reached by its ID.
 
 Releases before these commands name them `ao remote-host status`, `enable`,
 `disable`, `link`, `pair`, `devices` and `require-device-credentials`, and have
-no `ao login` or `ao hosts`. Newer releases still accept `ao remote-host` for
-now and print the new name.
+no `ao login`, `ao hosts` or `ao remote on --tunnel`. Newer releases still
+accept `ao remote-host` for now and print the new name.
 
 ### Report a problem
 

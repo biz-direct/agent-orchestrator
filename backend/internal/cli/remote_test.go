@@ -167,6 +167,10 @@ func TestRemoteCLITunnelRefusesLoopbackOnlyListener(t *testing.T) {
 			requests = append(requests, r.Method+" "+r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/settings" {
+			_, _ = io.WriteString(w, `{"cloudControlPlaneUrl":"https://cloud.example"}`)
+			return
+		}
 		_, _ = io.WriteString(w, `{"enabled":true,"loopbackOnly":true,"hostId":"host-a"}`)
 	}))
 	t.Cleanup(srv.Close)
