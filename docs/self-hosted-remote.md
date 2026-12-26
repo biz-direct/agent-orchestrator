@@ -3,6 +3,11 @@
 Sessions stay on the machine that started them. Desktop and mobile are clients.
 AO account sign-in is required for desktop remote hosts; Cloud sandbox execution is separate.
 
+This fork's builds ship with Orchestrator Cloud off (`FORK_DECISIONS.md`, `cloud`), so the account
+steps on this page (signing in, `ao login`, the account's machine list) do not work, and the desktop
+hides Settings → Remote hosts until hosts pair without an account. Phones pair with no account
+([Pair and revoke devices](#pair-and-revoke-devices)), and worker hosts ([Servers](#run-workers-on-a-host-from-this-computer-experimental-fork-only)) do not use it.
+
 ## Set up a VM
 
 You need a fresh Linux x64 machine with glibc as new as Ubuntu 22.04 (this
