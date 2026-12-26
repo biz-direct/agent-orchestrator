@@ -1,8 +1,16 @@
-# ao login, ao hosts, ao remote
+# ao remote, ao login, ao hosts
 
-Sign this machine in to the user's Orchestrator account, list the account's
-machines, run commands on one of them, and let the user's other devices reach
-this machine.
+Let the user's other devices reach this machine with no account, and pair them
+with a one-time code.
+
+This build ships with Orchestrator Cloud off. `login`, `hosts`, `--host` and
+`session move --to` / `project move --to` then exit `1` with "Orchestrator Cloud
+is off in this build" and point at **Settings → Remote hosts**. Do not suggest
+signing in or adding a machine to an account; to operate another computer, the
+user adds it in the desktop app under **Settings → Remote hosts → Add host**
+with its address and a pairing code. The account rows below apply only when an
+Orchestrator Cloud connection is configured (`ao remote --json` then has no
+`"cloudOff": true`).
 
 ## Syntax
 
@@ -13,7 +21,8 @@ ao hosts
 ao <task|session|project|send|orchestrator|pr|review|automation|search|artifact> ... --host NAME
 ao <session|send|task|project|artifact> ... --host cloud [--org ORG]
 ao remote [--show-password]
-ao remote on [--lan | --lan-only] [--label NAME] [--no-qr]
+ao remote on [--tunnel]
+ao remote on [--lan | --lan-only] [--label NAME] [--no-qr]   (Orchestrator Cloud configured)
 ao remote off
 ao remote pair
 ao remote devices
@@ -24,17 +33,17 @@ ao remote devices revoke <ID> | --all
 
 | Command | What it does |
 |---|---|
-| `login` | Print a sign-in link and a QR code, and wait up to 5 minutes for the user to sign in from any device. Then `hosts` and `--host` work. It does not add this machine to the account; `remote on` does. |
+| `login` | With Orchestrator Cloud configured: print a sign-in link and a QR code, and wait up to 5 minutes for the user to sign in from any device. Then `hosts` and `--host` work. It does not add this machine to the account; `remote on` does. |
 | `logout` | Forget this machine's sign-in. The machine stays on the account. |
 | `hosts` | List the account's machines with `online` or `offline`. Needs `login` first. |
 | `--host NAME` | Run the command on one of the account's machines, by name or ID from `hosts`. |
 | `--host cloud` | Run the command on Orchestrator Cloud with the `login` sign-in: session `ls`, `get` (with `--transcript`), `history`, `wait`, `interrupt`, `answer` and `kill`; subagent `start` (with `--session`), `ls` and `wait`; `send` without `--steer`; task `start` (`--project` required, no `--base`), `status` and `wait`; project `ls` and `get`; artifact `ls` and `get`. Other actions fail with "not available on Orchestrator Cloud yet". `artifact add` runs only on this machine, with any `--host` it fails with "AO_SESSION_ID is required". `--org` picks the organization by ID, slug or name; the default is the one the desktop uses. |
-| `remote` | Show whether remote access is on, this machine's host ID and addresses, and whether the address is fixed. `--show-password` also prints the pairing password. |
-| `remote on` | Serve this machine through a Cloudflare tunnel and add it to the account with a fixed `https://h-….useao.dev` address. Signs in first when needed, like `login`. `--lan` also opens it on the local network; `--lan-only` opens only the local network and needs no account. `--label` names the machine on the user's devices. Prints a one-time pairing code. Safe to run again. |
-| `remote off` | Turn off remote access. Sessions keep running, and the sign-in stays. |
+| `remote` | Show whether remote access is on, this machine's host ID and addresses, and whether the address is fixed. `--show-password` also prints the pairing password. `--json` has `"cloudOff": true` when Orchestrator Cloud is off. |
+| `remote on` | Open this machine's LAN listener with no account and print the host ID, the addresses it opened and a one-time pairing code. Starts no public tunnel: it stops one that runs beside the LAN listener, and refuses on a tunnel-only host until `remote off`. `--tunnel` instead serves it through a Cloudflare quick tunnel, with the listener bound only to loopback unless a LAN listener is already on (`--lan` opens one): Cloudflare can read its traffic, and the address changes on restart. Never run plain `remote on` on a VM with a public address: its LAN listener is plain HTTP on every interface. Safe to run again. With Orchestrator Cloud configured, it instead serves the machine through a tunnel and adds it to the account, signing in first when needed; `--lan-only` then skips the account and `--label` names the machine. |
+| `remote off` | Turn off remote access. Sessions keep running. |
 | `remote pair` | Print the address and a one-time pairing code. One device can use the code, within 10 minutes; it gets its own token. |
 | `remote devices` | List what can reach this machine: devices with their own token, phones still on the pairing password, and the linked account's devices as one shared row. |
-| `remote devices revoke` | Revoke one device by its ID, or with `--all` every device and the pairing password. After `--all`, a signed-in machine is added back to the account. |
+| `remote devices revoke` | Revoke one device by its ID, or with `--all` every device and the pairing password. With Orchestrator Cloud configured, a signed-in machine is added back to the account after `--all`. |
 
 Releases before these commands name them `ao remote-host status`, `enable`,
 `disable`, `link`, `pair` and `devices`, and have no `ao login` or `ao hosts`.
@@ -48,10 +57,14 @@ On a machine where `ao remote --help` fails, use those names; there
   installer, or a `Password:` line from an older release. Give a pairing code
   only to the user who asked to pair a device. `status` does not print the
   password; do not pass `--show-password`.
-- The user must open the sign-in link themselves. Give them the link and the
-  code it shows; never sign in for them.
-- `login` and `remote on` block until the sign-in finishes. Without a terminal,
-  run them in the background and read the log.
+- With Orchestrator Cloud configured, the user must open the sign-in link
+  themselves. Give them the link and the code it shows; never sign in for them.
+  `login` and `remote on` then block until the sign-in finishes; without a
+  terminal, run them in the background and read the log.
+- Do not run `ao remote on` to read a host's address: with Orchestrator Cloud
+  off it opens only the LAN listener, stops a tunnel that runs beside it, and
+  refuses on a tunnel-only host. Use `ao remote` for the address and
+  `ao remote pair` for a code.
 
 ## Set up a fresh VM over SSH
 
@@ -70,9 +83,9 @@ user with `sudo`. No inbound ports.
    step 2 command without `ssh USER@HOST` to run in their own SSH session, then
    continue at step 3.
 
-2. Install Orchestrator and its service. With no terminal the installer skips sign-in and
-   prints pairing details; do not repeat its `Pairing code:` line. `pipefail` makes
-   a failed download exit non-zero:
+2. Install Orchestrator and its service. The installer prints pairing details;
+   do not repeat its `Pairing code:` line. `pipefail` makes a failed download
+   exit non-zero:
 
    ```bash
    ssh USER@HOST 'set -o pipefail; sudo loginctl enable-linger "$(id -un)" && curl -fsSL https://raw.githubusercontent.com/biz-direct/agent-orchestrator/main/scripts/install-worker-host.sh | bash -s -- -- --tunnel'
@@ -82,29 +95,26 @@ user with `sudo`. No inbound ports.
    installs the latest release of this fork after checking its SHA-256.
    Never use upstream's `bootstrap-self-hosted.sh`: it installs upstream's build.
 
-   If the user's network does not allow a Cloudflare tunnel, end it with
-   `bash -s -- -- --lan` instead and skip steps 3 to 6. The user then reaches the VM
-   over a VPN or trusted LAN and adds it in **Settings → Remote hosts → Add
-   host** with the `Address:` and code from `~/.local/bin/ao remote pair`.
+   `--tunnel` serves the VM through a Cloudflare quick tunnel: Cloudflare can
+   read its traffic, and the address changes when the VM restarts. If the
+   user's network does not allow it, or the user reaches the VM over a VPN,
+   Tailscale or a trusted LAN, end it with `bash -s -- -- --lan` instead.
 
-3. Start the sign-in in the background, then read the link:
+3. Give the user the VM's `Address:` line from the installer's output, or from
+   `ssh USER@HOST '~/.local/bin/ao remote'`. Ask them to add the VM in the
+   desktop app under **Settings → Remote hosts → Add host** with that address
+   and a code. When they are ready for one, the user runs
+   `ssh USER@HOST '~/.local/bin/ao remote pair'` themselves; a code works once,
+   within 10 minutes.
 
-   ```bash
-   ssh USER@HOST 'nohup ~/.local/bin/ao remote on --no-qr > ~/.ao/link.log 2>&1 < /dev/null & sleep 5; cat ~/.ao/link.log'
-   ```
+4. With Orchestrator Cloud configured only: the installer at a terminal instead
+   offers a sign-in that adds the VM to the user's account. Without a terminal,
+   run `ssh USER@HOST 'nohup ~/.local/bin/ao remote on --no-qr > ~/.ao/link.log 2>&1 < /dev/null & sleep 5; cat ~/.ao/link.log'`,
+   give the user the `https://…/device?user_code=…` link and its code, read the
+   log again once they signed in (success is `Linked "<name>" to <email>.`),
+   then remove it with `ssh USER@HOST 'rm -f ~/.ao/link.log'`.
 
-4. Give the user the `https://…/device?user_code=…` link and its code. Ask them
-   to open it, check that the page shows the same code, and sign in within 5
-   minutes.
-
-5. When they confirm, read the log again. Success is
-   `Linked "<name>" to <email>.` or `already linked`, then
-   `Address: https://h-….useao.dev`. Do not repeat its `Pairing code:` line. If
-   it says the link expired, repeat step 3.
-
-6. Remove the log: `ssh USER@HOST 'rm -f ~/.ao/link.log'`.
-
-7. Make the VM ready for work. Run each check over SSH and fix what it reports:
+5. Make the VM ready for work. Run each check over SSH and fix what it reports:
    - `~/.local/bin/ao agent ls --refresh` must show the user's coding agent
      `installed` and `authorized`. You cannot install or sign in to an agent for
      them: ask them to open **Settings → Agents** in the desktop app, select
@@ -116,17 +126,16 @@ user with `sudo`. No inbound ports.
      run `git clone` on the VM and each `ao` command as
      `ssh USER@HOST '~/.local/bin/ao …'`.
 
-Tell the user that the machine appears within about 30 seconds on devices
-signed in to that account, and that the desktop app looks for new machines only
-while its window is open.
+Tell the user that the VM's projects appear in the desktop app's sidebar once
+they add it under **Settings → Remote hosts**.
 
 ## If it does not show up
 
 | Symptom | Fix |
 |---|---|
-| Not listed on the user's desktop | The Orchestrator window must be open and signed in to the same account. On the host, `ao remote` shows `Fixed address`. |
-| `login` says to run `remote on` | `login` only signs in. Run `ao remote on` to add this machine to the account. |
-| Listed but does not connect, on a desktop that paired by hand earlier | The host's password changed since. The user removes the host in **Settings → Remote hosts**; it comes back with the account's credential within 30 seconds. |
-| Link expired | Run `ao remote on` again. |
+| The code is refused | It was used, or more than 10 minutes passed. Run `ao remote pair` on the host for a new one. |
+| Added but does not connect | The address changed: a quick tunnel gets a new one when the host restarts. Read it with `ao remote` on the host, then remove the host in **Settings → Remote hosts** and add it again. |
+| `Orchestrator Cloud is off in this build` | Expected for `login`, `hosts` and `--host`. Pair the machine in **Settings → Remote hosts** instead. |
+| With Orchestrator Cloud configured: not listed on the user's desktop | The Orchestrator window must be open and signed in to the same account. On the host, `ao remote` shows `Fixed address`. |
 
 Full guide: [docs/self-hosted-remote.md](https://github.com/biz-direct/agent-orchestrator/blob/main/docs/self-hosted-remote.md).

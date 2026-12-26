@@ -42,6 +42,8 @@ func (d *moveDaemons) start(t *testing.T) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/settings":
+			_, _ = io.WriteString(w, `{"cloudControlPlaneUrl":"https://cloud.example"}`)
 		case "GET /api/v1/sessions/web-1":
 			_, _ = io.WriteString(w, `{"session":{"id":"web-1","projectId":"web"}}`)
 		case "GET /api/v1/projects":

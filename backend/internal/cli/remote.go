@@ -43,19 +43,20 @@ type remoteHostStatus struct {
 }
 
 type remoteOnOptions struct {
-	lan, lanOnly, tunnelOnly, noLink, noQR bool
-	label                                  string
+	lan, lanOnly, tunnel, tunnelOnly, noLink, noQR bool
+	label                                          string
 }
 
 type remoteStatusView struct {
-	on, tunnel, linked, showPassword bool
-	name                             string
+	on, tunnel, linked, showPassword, cloudOff bool
+	name                                       string
 }
 
 type remoteStatusJSON struct {
 	remoteHostStatus
 	Name        string                 `json:"name,omitempty"`
 	PairingCode *remoteHostPairingCode `json:"pairingCode,omitempty"`
+	CloudOff    bool                   `json:"cloudOff,omitempty"`
 }
 
 func newRemoteCommand(ctx *commandContext) *cobra.Command {
@@ -64,7 +65,8 @@ func newRemoteCommand(ctx *commandContext) *cobra.Command {
 		Use:   "remote",
 		Short: "Let your other devices reach this machine",
 		Long: "Show how your other devices reach this machine.\n\n" +
-			"`ao remote on` turns remote access on and adds this machine to your Orchestrator account, signing you in first when needed. `ao remote off` turns it off.",
+			"`ao remote on` opens this machine on the local network with no account and prints a one-time pairing code; `ao remote pair` makes another code, `ao remote devices` lists the paired devices, and `ao remote off` turns remote access off. " +
+			"To operate this machine from another computer, add it there in the desktop app under Settings → Remote hosts.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return ctx.runRemoteStatus(cmd, showPassword) },
 	}
@@ -73,15 +75,29 @@ func newRemoteCommand(ctx *commandContext) *cobra.Command {
 	var opts remoteOnOptions
 	on := &cobra.Command{
 		Use: "on", Args: noArgs,
-		Short: "Turn remote access on and add this machine to your Orchestrator account",
-		RunE:  func(cmd *cobra.Command, _ []string) error { return ctx.runRemoteOn(cmd, opts) },
+		Short: "Turn remote access on and print a one-time pairing code",
+		Long: "Turn remote access on.\n\n" +
+			"It opens this machine's LAN listener with no account, prints the host ID, the addresses it opened and a one-time pairing code, and starts no public tunnel. " +
+			"Enter the address and the code on another computer in the desktop app under Settings → Remote hosts → Add host.\n\n" +
+			"--tunnel serves this machine through a public Cloudflare quick tunnel instead, with no account: Cloudflare terminates TLS and can read the traffic, and the address changes on restart. " +
+			"With remote access off, the listener then binds only to loopback; a LAN listener that is already on stays on, and --lan opens one.\n\n" +
+			"With an Orchestrator Cloud connection configured (this build ships without one), `ao remote on` instead starts the tunnel and adds this machine to your Orchestrator account; --lan-only then skips the account.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if opts.tunnel {
+				opts.noLink = true
+			}
+			return ctx.runRemoteOn(cmd, opts)
+		},
 	}
-	on.Flags().BoolVar(&opts.lan, "lan", false, "Also open this machine on the local network")
+	on.Flags().BoolVar(&opts.tunnel, "tunnel", false, "Serve this machine through a public quick tunnel, with no account; a third party can read its traffic")
+	on.Flags().BoolVar(&opts.lan, "lan", false, "With --tunnel or Orchestrator Cloud configured, also open this machine on the local network")
 	on.Flags().BoolVar(&opts.lanOnly, "lan-only", false, "Open this machine on the local network only; needs no account")
-	on.Flags().StringVar(&opts.label, "label", "", "Name your devices show for this machine (default: the name your account has for it, else the hostname)")
-	on.Flags().BoolVar(&opts.noQR, "no-qr", false, "Do not print a QR code for the sign-in link")
+	on.Flags().StringVar(&opts.label, "label", "", "With Orchestrator Cloud configured, the name your devices show for this machine")
+	on.Flags().BoolVar(&opts.noQR, "no-qr", false, "With Orchestrator Cloud configured, do not print a QR code for the sign-in link")
 	on.MarkFlagsMutuallyExclusive("lan", "lan-only")
 	on.MarkFlagsMutuallyExclusive("lan-only", "label")
+	on.MarkFlagsMutuallyExclusive("tunnel", "lan-only")
+	on.MarkFlagsMutuallyExclusive("tunnel", "label")
 	off := &cobra.Command{
 		Use: "off", Args: noArgs,
 		Short: "Turn remote access off",
@@ -169,17 +185,30 @@ func (c *commandContext) runRemoteStatus(cmd *cobra.Command, showPassword bool) 
 	if err := c.doJSON(cmd.Context(), http.MethodGet, "mobile/status", nil, &status); err != nil {
 		return remoteHostDaemonError(err)
 	}
-	return c.printRemoteStatus(cmd, status, remoteStatusView{showPassword: showPassword})
+	cloudBase, err := c.cloudControlPlaneURL(cmd.Context())
+	return c.printRemoteStatus(cmd, status, remoteStatusView{showPassword: showPassword, cloudOff: err == nil && cloudBase == ""})
 }
 
 func (c *commandContext) runRemoteOn(cmd *cobra.Command, opts remoteOnOptions) error {
 	ctx, out := cmd.Context(), c.humanOut(cmd)
+	cloudBase, cloudErr := c.cloudControlPlaneURL(ctx)
+	cloudOff := cloudErr == nil && cloudBase == ""
+	if !opts.lanOnly && !opts.noLink {
+		switch {
+		case cloudErr != nil:
+			return cloudErr
+		case cloudOff && opts.label != "":
+			return errCloudOff
+		case cloudOff:
+			opts.lanOnly = true
+		}
+	}
 	var status remoteHostStatus
 	if opts.lanOnly {
 		if err := c.doJSON(ctx, http.MethodPost, "mobile/enable-lan-only", nil, &status); err != nil {
 			return remoteHostDaemonError(err)
 		}
-		return c.printRemoteStatus(cmd, status, remoteStatusView{on: true})
+		return c.printRemoteStatus(cmd, status, remoteStatusView{on: true, cloudOff: cloudOff})
 	}
 	if err := c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status); err != nil {
 		return remoteHostDaemonError(err)
@@ -217,7 +246,7 @@ func (c *commandContext) runRemoteOn(cmd *cobra.Command, opts remoteOnOptions) e
 	if err := c.doJSON(ctx, http.MethodPost, path, nil, &status); err != nil {
 		return remoteHostDaemonError(err)
 	}
-	view := remoteStatusView{on: true, tunnel: true}
+	view := remoteStatusView{on: true, tunnel: true, cloudOff: cloudOff}
 	if link {
 		name, err := c.linkThisMachine(ctx, out, account, opts.label)
 		if err != nil {
@@ -292,7 +321,7 @@ func (c *commandContext) printRemoteStatus(cmd *cobra.Command, status remoteHost
 		message := "Fixed address: it stays the same after restarts."
 		if !status.Tunnel.Fixed {
 			message = "Quick tunnel: the address changes on restart and has no uptime guarantee."
-			if (!status.AccountLinked || status.AccountLinkRefused) && !view.linked {
+			if (!status.AccountLinked || status.AccountLinkRefused) && !view.linked && !view.cloudOff {
 				message += " Run `ao remote on` to add this machine to your Orchestrator account, which gives it a fixed address when the account has one free."
 			}
 		}
@@ -301,7 +330,11 @@ func (c *commandContext) printRemoteStatus(cmd *cobra.Command, status remoteHost
 		}
 	}
 	if view.tunnel {
-		if _, err := fmt.Fprintln(out, "Cloudflare terminates TLS and can see the connection password and traffic."); err != nil {
+		message := "Cloudflare terminates TLS and can see the connection password and traffic."
+		if !publicAddress && !status.Tunnel.Fixed {
+			message += " A quick tunnel's address changes on restart."
+		}
+		if _, err := fmt.Fprintln(out, message); err != nil {
 			return err
 		}
 	}
@@ -367,7 +400,7 @@ func (c *commandContext) newPairingCode(cmd *cobra.Command) (*remoteHostPairingC
 }
 
 func (c *commandContext) printRemoteStatusJSON(cmd *cobra.Command, status remoteHostStatus, view remoteStatusView) error {
-	result := remoteStatusJSON{remoteHostStatus: status, Name: view.name}
+	result := remoteStatusJSON{remoteHostStatus: status, Name: view.name, CloudOff: view.cloudOff}
 	if !view.showPassword {
 		result.Password = ""
 	}
