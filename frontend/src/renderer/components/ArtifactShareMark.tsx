@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { Globe, Link } from "@/components/app-icons";
 import type { CloudShareAccess } from "../../shared/cloud-share";
 import { artifactSharing, type ArtifactRow } from "../lib/artifacts";
+import { forkPolicy } from "../lib/fork-policy";
 import { cn } from "../lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
@@ -26,7 +27,7 @@ export function ArtifactShareMark({ row, className, iconClassName }: {
 	iconClassName?: string;
 }) {
 	const { t } = useTranslation();
-	if (!row.shareUrl) return null;
+	if (!row.shareUrl || !forkPolicy.cloud) return null;
 	const sharing = artifactSharing(row) ?? "published";
 	const shared = sharing === "shared";
 	const label = shared ? t("artifacts.sharedPrivately") : t("artifacts.published");

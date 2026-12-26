@@ -45,6 +45,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...actual, readFile, default: { ...actual, readFile } };
 });
 
+// Suites here re-import cloud-auth after vi.resetModules(); every copy reads this one switch.
+const forkPolicy = vi.hoisted(() => ({ cloud: true, cloudPromotion: true }));
+vi.mock("../renderer/lib/fork-policy", () => ({ forkPolicy, FORK_POLICY_DEFAULTS: { cloud: false, cloudPromotion: false } }));
+
 // The browser login itself is exercised in provider-auth-flow tests; here it
 // just returns a captured credential.
 vi.mock("./provider-auth-flow", () => ({
@@ -109,6 +113,7 @@ describe("native WorkOS authentication", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    forkPolicy.cloud = true;
     mocks.storeReadFailures = [];
     mocks.storeReads = 0;
     mocks.encryptionAvailable = true;
@@ -172,6 +177,28 @@ describe("native WorkOS authentication", () => {
     await expect(getCloudSession(dataDir)).resolves.toMatchObject({
       user: { email: "person@example.com" },
     });
+  });
+
+  it("with Orchestrator Cloud off, neither reads nor removes a saved sign-in and ignores a return link", async () => {
+    await beginCloudSignIn(dataDir);
+    await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir);
+    const file = path.join(dataDir, "cloud-auth.bin");
+    const saved = await readFile(file);
+    const reads = mocks.storeReads;
+    forkPolicy.cloud = false;
+
+    await expect(getCloudSession(dataDir)).resolves.toBeNull();
+    await expect(getCloudAccessToken(dataDir)).resolves.toBeNull();
+    await expect(signOutCloud(dataDir)).resolves.toBe(true);
+    await beginCloudSignIn(dataDir);
+    await expect(handleCloudDeepLink("ao-app://callback?code=code_456&state=state_123", dataDir)).resolves.toBeNull();
+
+    expect(mocks.storeReads).toBe(reads);
+    expect(mocks.getAuthorizationUrlWithPKCE).toHaveBeenCalledTimes(1);
+    expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
+    expect(mocks.showMessageBox).not.toHaveBeenCalled();
+    forkPolicy.cloud = true;
+    await expect(readFile(file)).resolves.toEqual(saved);
   });
 
   it("silently accepts the same completed callback without exchanging its code again", async () => {

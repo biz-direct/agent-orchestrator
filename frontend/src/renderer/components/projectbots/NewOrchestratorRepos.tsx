@@ -12,6 +12,7 @@ import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/use
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { botRepoCandidates } from "../../lib/bot-setup";
 import { aoBridge } from "../../lib/bridge";
+import { forkPolicy } from "../../lib/fork-policy";
 import { gitHubFullNameFromRemote } from "../../lib/cloud-folder-upload";
 import { ORCHESTRATORS_FEATURE, cloudMeQueryKey } from "../../lib/cloud-offering";
 import { LOCAL_HOST } from "../../lib/hosts";
@@ -664,7 +665,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				</>
 			)}
 		>
-			{cloudEnabled || cloudLoading ? <PlaceCards cloud={cloud} machines={hosts.length > 0} disabled={busy || Boolean(made) || Boolean(toSetUp)} onCloud={(value) => update({ cloud: value })} /> : null}
+			{forkPolicy.cloud && (cloudEnabled || cloudLoading) ? <PlaceCards cloud={cloud} machines={hosts.length > 0} disabled={busy || Boolean(made) || Boolean(toSetUp)} onCloud={(value) => update({ cloud: value })} /> : null}
 			{!cloud && (hosts.length > 0 || hostId) ? (
 				<div className="mt-3 flex items-center justify-between gap-3">
 					<Label htmlFor="new-orchestrator-machine">{t("createProject.machine")}</Label>

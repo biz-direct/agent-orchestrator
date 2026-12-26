@@ -218,6 +218,8 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "remoteHosts",
 		icon: Server,
 		label: (t) => t("settings.remoteHosts"),
+		// Fork: it needs an Orchestrator Cloud account until hosts pair without one (fork#352).
+		visible: () => forkPolicy.cloud,
 		render: (_t, titleHidden) => <RemoteHostsSettings titleHidden={titleHidden} />,
 	},
 	{

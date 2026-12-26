@@ -14,9 +14,9 @@ beforeEach(() => resetAgentLoginLifecycle());
 // tests see the control copy unless one pins another bucket.
 beforeEach(() => resetTileCopyBucketForTest(99));
 
-// The fork hides Cloud promotion (lib/fork-policy.ts). Upstream's suites for
-// those surfaces run with it shown; fork-policy.test.ts covers the shipped default.
-beforeEach(() => { forkPolicy.cloudPromotion = true; });
+// The fork hides Cloud promotion and turns Cloud off (lib/fork-policy.ts). Upstream's
+// suites for those surfaces run with both on; fork-policy.test.ts covers the shipped defaults.
+beforeEach(() => { forkPolicy.cloudPromotion = true; forkPolicy.cloud = true; });
 beforeEach(() => setLoadingDelayForTest(0));
 
 // A question's unfinished answers are kept module-wide by request id, which tests reuse.

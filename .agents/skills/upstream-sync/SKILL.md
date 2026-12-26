@@ -42,7 +42,12 @@ Apply these without asking unless the human says otherwise:
 - CI stays trimmed: every workflow is `workflow_dispatch` only (except `fork-release.yml`), and
   upstream-only workflows are gated with
   `if: github.repository == 'OrchestratorInc/agent-orchestrator'`.
-- Cloud promotion stays hidden (`forkPolicy.cloudPromotion`); Cloud sign-in stays available.
+- Orchestrator Cloud stays off and hidden, its code kept (`FORK_DECISIONS.md`, `cloud` flag-off): the
+  daemon's default control-plane address stays empty, `forkPolicy.cloud` stays `false`, and the app shows
+  no sign-in and no Cloud screens and makes no request to upstream's control plane or its sign-in
+  provider. Cloud promotion stays hidden too (`forkPolicy.cloudPromotion`).
+- Direct pairing keeps working with no account: Settings → Mobile, one-time pairing codes and per-device
+  tokens on the LAN Listener.
 
 ### Machine safety
 
@@ -110,6 +115,13 @@ Nothing is merged in this step.
      **rebuilt** on both sides. A rebuild that copies rows into a table with a `CHECK (type IN (...))`
      list fails, or drops values, when the other side widened that list. Also check
      `migrate_burned_versions_test.go` and anything that deletes data.
+   - **Cloud stays off:** look for new Cloud surfaces upstream adds or reopens: a new sign-in entry point
+     (button, menu item, onboarding step, deep link, `aoBridge.cloud.signIn` caller), a new Cloud
+     settings page or catalog entry, a new screen that reads the cloud session, a new default for the
+     control-plane address or the WorkOS client, and any new call to the control plane or WorkOS from
+     the daemon, the main process or the renderer (grep added `aoagents.dev`, `orchestrator.inc` and
+     `workos`). For each, say whether an existing gate (`forkPolicy.cloud`, `isCloudSignInConfigured()`,
+     `cloudEnabled`, the empty address) already hides it or it needs a new one.
    - **Rows in `FORK_DECISIONS.md`:** every upstream change that touches a file or area named in a
      row's `Re-check` cell is called out, even when it looks harmless.
    - **Standing-default surfaces:** telemetry events and new network hosts (grep added `https://` hosts),
@@ -126,7 +138,8 @@ Nothing is merged in this step.
    1. A short summary: snapshot branch, heads, merge base, counts, the biggest themes and risks.
    2. Features grouped by area, in plain language: what the human gains, a recommendation
       (take / override / revert / flag-off) and the risk flags. Mark items already settled by
-      `FORK_DECISIONS.md` or a standing default as `decided:`.
+      `FORK_DECISIONS.md` or a standing default as `decided:`. Always include a **Cloud surfaces** group
+      listing every new Cloud surface found above and how it stays off and hidden, or "none found".
    3. Expected conflict areas from the trial merge, especially with fork features, and upstream
       features that duplicate ours.
    4. New migrations and their ordering risk against the fork's.
@@ -178,6 +191,9 @@ once before the final push. Tests do not run on GitHub.
 - Launch the merged branch with `.agents/skills/ao-desktop-dev/SKILL.md` against a **copy** of the
   human's data (`AO_DATA_DIR` pointing at the copy), never the real `~/.ao`. This also exercises every
   new migration on a real fork database.
+- Before handing it over, check in that copy that Cloud is still off and hidden: no Sign in in the
+  sidebar, onboarding or Settings, no Cloud settings pages, `GET /api/v1/settings` reports
+  `cloudEnabled: false` and no `cloudControlPlaneUrl`, and direct pairing (Settings → Mobile) still works.
 - Hand it over with what to check: each opt-out, the fork features named in the report, and the
   migrations.
 - The human approves the merge personally. Merge with a merge commit, never a squash. Do not bump
