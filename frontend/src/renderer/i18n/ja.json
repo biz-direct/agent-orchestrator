@@ -5304,7 +5304,7 @@
 	"remote.emptyHosts": "ホストがありません。下から追加してください。",
 	"remote.editHost": "{{label}} を編集",
 	"remote.removeHost": "{{label}} を削除",
-	"remote.setupHint": "別のマシンで ao remote pair を実行し、アドレスと 1 回限りのペアリングコードを取得してください。リモートアクセスがオフの場合は、先にそのマシンで ao remote on を実行してください。",
+	"remote.setupHint": "別のコンピュータで 設定 → モバイル を開いて 生成 を選ぶか、そのマシンで ao remote pair を実行し、アドレスと 1 回限りのペアリングコードを取得してください。接続パスワードではなくコードを使ってください。コードは 1 回だけ、このコンピュータでのみ使えます。",
 	"remote.keepPassword": "空欄なら現在のパスワードを維持",
 	"remote.saving": "保存中…",
 	"remote.saveHost": "ホストを保存",

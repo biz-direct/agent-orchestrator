@@ -5449,7 +5449,7 @@
 	"remote.emptyHosts": "Ainda não há hosts. Adicione um abaixo.",
 	"remote.editHost": "Editar {{label}}",
 	"remote.removeHost": "Remover {{label}}",
-	"remote.setupHint": "Execute ao remote pair na outra máquina para obter o endereço e um código de pareamento de uso único. Se o acesso remoto estiver desativado, execute antes ao remote on nela.",
+	"remote.setupHint": "No outro computador, abra Configurações → Mobile e escolha Gerar, ou execute ao remote pair nele, para obter o endereço e um código de pareamento de uso único. Use o código em vez da senha de conexão: ele funciona uma única vez e só para este computador.",
 	"remote.keepPassword": "Deixe em branco para manter a senha atual",
 	"remote.saving": "Salvando…",
 	"remote.saveHost": "Salvar host",
