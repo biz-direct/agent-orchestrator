@@ -150,6 +150,7 @@ import {
 	type KeybindingOverrides,
 } from "./shared/shortcuts";
 import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeProjectDeepLink, normalizeSessionDeepLink } from "./shared/deep-links";
+import { forkPolicy } from "./renderer/lib/fork-policy";
 import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
@@ -5497,6 +5498,7 @@ async function handleSessionSchemeLink(raw: string): Promise<void> {
 }
 
 async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
+	if (!forkPolicy.cloud && !normalizeSessionDeepLink(url) && !normalizeProjectDeepLink(url)) return;
 	// A published artifact's "Open on orchestrator": the Artifacts page opens it,
 	// or hands it back to openSharedArtifact's isolated window when it cannot.
 	// Only a page on a known viewer: any other site is not an Orchestrator artifact.

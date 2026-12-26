@@ -311,8 +311,8 @@ func TestLoadOfferingDefaults(t *testing.T) {
 	if !cfg.LocalOffering {
 		t.Error("LocalOffering = false, want true by default")
 	}
-	if cfg.CloudControlPlaneURL != "https://api.aoagents.dev" {
-		t.Errorf("CloudControlPlaneURL = %q, want the baked default", cfg.CloudControlPlaneURL)
+	if cfg.CloudControlPlaneURL != "" {
+		t.Errorf("CloudControlPlaneURL = %q, want empty: the fork ships with Orchestrator Cloud off", cfg.CloudControlPlaneURL)
 	}
 }
 

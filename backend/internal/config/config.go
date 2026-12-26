@@ -79,10 +79,9 @@ const (
 	// remote telemetry is enabled and AO_TELEMETRY_POSTHOG_HOST is unset.
 	DefaultTelemetryPostHogHost = "https://us.i.posthog.com"
 
-	// defaultCloudControlPlaneURL is the control plane a build talks to when no
-	// override is set. Production, now that the hosted offering is live;
-	// AO_CLOUD_CONTROL_PLANE_URL still overrides it (e.g. staging-api for dev).
-	defaultCloudControlPlaneURL = "https://api.aoagents.dev"
+	// defaultCloudControlPlaneURL is empty on this fork: Orchestrator Cloud is off
+	// (FORK_DECISIONS.md, cloud flag-off). AO_CLOUD_CONTROL_PLANE_URL still sets it.
+	defaultCloudControlPlaneURL = ""
 )
 
 // TelemetryRemote selects the remote telemetry exporter.

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { GITHUB_MARK_PATH } from "../GitHubIcon";
 import { OrchestratorIcon } from "../icons";
+import { isCloudSignInConfigured } from "../../lib/cloud-session";
 import { AgentOutline } from "./AgentOutline";
 import type { PhoneWorker } from "./OnboardingPhone";
 import { APP_HEIGHT, APP_WIDTH, type PreviewCard, type ScenePage } from "./OnboardingPreviews";
@@ -627,7 +628,7 @@ function Sidebar({ page, project, sessions }: { page: ScenePage; project: string
 			</div>
 			<SectionRow>{t("standalone.workspaceName")}</SectionRow>
 			<div className="mt-auto flex flex-col">
-				<NavRow icon={<LogIn className="size-3.5" {...ICON} />}>{t("shell.signInToAOCloud")}</NavRow>
+				{isCloudSignInConfigured() ? <NavRow icon={<LogIn className="size-3.5" {...ICON} />}>{t("shell.signInToAOCloud")}</NavRow> : null}
 				<NavRow icon={<Smartphone className="size-3.5" {...ICON} />}>{t("settings.connectMobile")}</NavRow>
 				<NavRow icon={<Settings className="size-3.5" {...ICON} />} trailing={<Coffee className="size-3.5" {...ICON} />}>
 					{t("shell.settings")}
