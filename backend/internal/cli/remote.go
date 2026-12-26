@@ -79,17 +79,18 @@ func newRemoteCommand(ctx *commandContext) *cobra.Command {
 		Long: "Turn remote access on.\n\n" +
 			"It opens this machine's LAN listener with no account, prints the host ID, the addresses it opened and a one-time pairing code, and starts no public tunnel. " +
 			"Enter the address and the code on another computer in the desktop app under Settings → Remote hosts → Add host.\n\n" +
-			"--tunnel also starts a public Cloudflare quick tunnel, with no account: Cloudflare terminates TLS and can read the traffic, and the address changes on restart.\n\n" +
+			"--tunnel serves this machine through a public Cloudflare quick tunnel instead, with no account: Cloudflare terminates TLS and can read the traffic, and the address changes on restart. " +
+			"With remote access off, the listener then binds only to loopback; a LAN listener that is already on stays on, and --lan opens one.\n\n" +
 			"With an Orchestrator Cloud connection configured (this build ships without one), `ao remote on` instead starts the tunnel and adds this machine to your Orchestrator account; --lan-only then skips the account.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if opts.tunnel {
-				opts.lan, opts.noLink = true, true
+				opts.noLink = true
 			}
 			return ctx.runRemoteOn(cmd, opts)
 		},
 	}
-	on.Flags().BoolVar(&opts.tunnel, "tunnel", false, "Also start a public quick tunnel, with no account; a third party can read its traffic")
-	on.Flags().BoolVar(&opts.lan, "lan", false, "With Orchestrator Cloud configured, also open this machine on the local network")
+	on.Flags().BoolVar(&opts.tunnel, "tunnel", false, "Serve this machine through a public quick tunnel, with no account; a third party can read its traffic")
+	on.Flags().BoolVar(&opts.lan, "lan", false, "With --tunnel or Orchestrator Cloud configured, also open this machine on the local network")
 	on.Flags().BoolVar(&opts.lanOnly, "lan-only", false, "Open this machine on the local network only; needs no account")
 	on.Flags().StringVar(&opts.label, "label", "", "With Orchestrator Cloud configured, the name your devices show for this machine")
 	on.Flags().BoolVar(&opts.noQR, "no-qr", false, "With Orchestrator Cloud configured, do not print a QR code for the sign-in link")

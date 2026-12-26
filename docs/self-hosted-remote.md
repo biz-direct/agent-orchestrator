@@ -8,9 +8,10 @@ steps on this page (signing in, `ao login`, the account's machine list) do not w
 hides Settings → Remote hosts until hosts pair without an account. `ao login`, `ao hosts` and
 `--host` say that Orchestrator Cloud is off; the installer prints the address and a pairing code
 instead of a sign-in link; and `ao remote on` opens only the LAN listener with no account (it stops
-a tunnel beside it, and refuses on a tunnel-only host), with `--tunnel` for a quick tunnel. Where a
-step below runs `ao remote on` to sign in or add a tunnel, use `ao remote pair` for a code, or
-`ao remote on --tunnel` for the tunnel ([CLI guide](cli/README.md#remote-access)). Phones pair with no account
+a tunnel beside it, and refuses on a tunnel-only host), with `--tunnel` for a tunnel-only quick
+tunnel bound to loopback. Plain `ao remote on` serves plain HTTP on every interface, so do not run
+it on a VM with a public address. Where a step below runs `ao remote on` to sign in or add a
+tunnel, use `ao remote pair` for a code, or `ao remote on --tunnel` for the tunnel ([CLI guide](cli/README.md#remote-access)). Phones pair with no account
 ([Pair and revoke devices](#pair-and-revoke-devices)), and worker hosts ([Servers](#run-workers-on-a-host-from-this-computer-experimental-fork-only)) do not use it.
 
 ## Set up a VM

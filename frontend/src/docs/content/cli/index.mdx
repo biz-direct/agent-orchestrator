@@ -473,7 +473,7 @@ Let your other devices use this machine through its authenticated remote listene
 | Command | Purpose |
 | --- | --- |
 | `ao remote` | Show the host ID and addresses. Add `--show-password` to also print the pairing password; treat that output as a credential. |
-| `ao remote on\|off` | Turn remote access on or off. `on` opens the LAN listener, prints the host ID, the addresses it opened and a one-time pairing code, and starts no public tunnel (it stops one that runs beside the LAN listener). `--tunnel` also starts a Cloudflare quick tunnel: Cloudflare terminates TLS and can read the traffic, and the address changes on restart. Turning it off keeps sessions running. |
+| `ao remote on\|off` | Turn remote access on or off. `on` opens the LAN listener, prints the host ID, the addresses it opened and a one-time pairing code, and starts no public tunnel (it stops one that runs beside the LAN listener). `--tunnel` instead serves it through a Cloudflare quick tunnel, with the listener bound only to loopback unless a LAN listener is already on (`--lan` opens one): Cloudflare terminates TLS and can read the traffic, and the address changes on restart. The LAN listener uses plain HTTP; open it only on a trusted network. Turning it off keeps sessions running. |
 | `ao remote pair` | Print the address and a one-time pairing code. One device can use it, within 10 minutes, and gets its own token. |
 | `ao remote devices` | List the devices that can reach this machine. `devices revoke <ID>` revokes one; `devices revoke --all` revokes every device and rotates the pairing password. |
 

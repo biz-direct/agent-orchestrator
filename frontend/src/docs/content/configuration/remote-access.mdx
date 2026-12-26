@@ -46,7 +46,7 @@ This installs the latest release of this fork after checking its SHA-256. This f
 
 The first command keeps your services running after you log out. The installer sets AO up as a user service, then prints the VM's address, served through a Cloudflare quick tunnel, and a one-time pairing code. Add the VM on your desktop under **Settings → Remote hosts → Add host** with that address and code. Cloudflare can read the tunnel's traffic, and the address changes when the VM restarts. This build has Orchestrator Cloud off, so the installer offers no sign-in, and `ao login`, `ao hosts` and `--host` say so.
 
-If AO was already installed on the machine with remote access off, run `ao remote on --tunnel` there for the same tunnel, or `ao remote on` to open only its LAN listener; `ao remote pair` prints another code. See [Self-hosted remote hosts](https://github.com/biz-direct/agent-orchestrator/blob/main/docs/self-hosted-remote.md) for other install options, agent setup over SSH, and troubleshooting.
+If AO was already installed on the machine with remote access off, run `ao remote on --tunnel` there for the same tunnel, with the listener bound only to loopback; `ao remote pair` prints another code. Plain `ao remote on` opens a plain-HTTP LAN listener on every network interface instead: use it only on a trusted network, never on a VM with a public address. See [Self-hosted remote hosts](https://github.com/biz-direct/agent-orchestrator/blob/main/docs/self-hosted-remote.md) for other install options, agent setup over SSH, and troubleshooting.
 
 ## Pair without an account
 

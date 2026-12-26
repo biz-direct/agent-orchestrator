@@ -292,6 +292,9 @@ func TestCloudOffCLIPointsAtRemoteHostsAndOpensNoPublicAddress(t *testing.T) {
 			if f.outside != 0 || f.tunnel != tc.tunnel || f.linked {
 				t.Fatalf("calls to WorkOS or AO Cloud = %d, tunnel = %v, linked = %v", f.outside, f.tunnel, f.linked)
 			}
+			if tc.tunnel && !f.loopbackOnly {
+				t.Fatal("--tunnel opened the LAN listener on a machine with remote access off")
+			}
 		})
 	}
 }

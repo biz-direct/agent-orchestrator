@@ -641,9 +641,12 @@ terminal to sign in and link the machine to an account.
 `ao remote on` turns on the LAN listener with no account and prints the host
 ID, the addresses it opened and a one-time pairing code. It starts no public
 tunnel: it stops one that runs beside the LAN listener, and on a tunnel-only
-host it refuses until `ao remote off`. `--tunnel` also starts a Cloudflare
-quick tunnel, with no account: Cloudflare terminates its TLS and can read the
-connection password and traffic, and the address changes on restart. Running
+host it refuses until `ao remote off`. `--tunnel` instead serves this machine
+through a Cloudflare quick tunnel, with no account: Cloudflare terminates its
+TLS and can read the connection password and traffic, and the address changes
+on restart. With remote access off, `--tunnel` binds the listener only to
+loopback, as setup `--tunnel` does; a LAN listener that is already on stays on,
+and `--tunnel --lan` opens one. Running
 it again prints the current details and a new pairing code without rotating
 the password. `ao remote pair` prints another code, and `ao remote devices`
 lists and revokes paired devices. The LAN listener uses plain HTTP; use it on
