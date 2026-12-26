@@ -4,10 +4,12 @@ import { afterEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	cloudBaseUrl: "https://cloud.example.test",
+	status: "authenticated" as "authenticated" | "unauthenticated",
 	removeRemoteHost: vi.fn(async (_host: { hostId: string; url: string }, _cloudBaseUrl: string) => undefined),
 	openGlobalSettings: vi.fn(),
 }));
 vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: mocks.cloudBaseUrl } }) }));
+vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => ({ status: mocks.status }) }));
 vi.mock("../lib/remote-host-removal", () => ({ removeRemoteHost: mocks.removeRemoteHost }));
 
 import { RemoteHostsSection } from "./RemoteHostsSection";
@@ -74,6 +76,7 @@ afterEach(() => {
 	vi.useRealTimers();
 	vi.clearAllMocks();
 	mocks.cloudBaseUrl = "https://cloud.example.test";
+	mocks.status = "authenticated";
 });
 
 it("shows Connecting… for a Retry that fails at once, then says why it failed", async () => {
@@ -223,6 +226,18 @@ it("says a removal only forgets the host here when this desktop does not sync wi
 	await user.click(screen.getByRole("button", { name: "Actions for Orchestrator" }));
 	await user.click(await screen.findByRole("menuitem", { name: "Remove Orchestrator" }));
 	expect(await screen.findByRole("dialog")).toHaveTextContent("This forgets the connection on this computer.");
+});
+
+it("removes a host only from this computer while signed out, even with a control plane configured", async () => {
+	mocks.status = "unauthenticated";
+	const user = userEvent.setup();
+	renderHosts([dead]);
+	await user.click(screen.getByRole("button", { name: "Actions for Orchestrator" }));
+	await user.click(await screen.findByRole("menuitem", { name: "Remove Orchestrator" }));
+	const dialog = await screen.findByRole("dialog");
+	expect(dialog).toHaveTextContent("This forgets the connection on this computer.");
+	await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+	await waitFor(() => expect(mocks.removeRemoteHost).toHaveBeenCalledWith(dead, ""));
 });
 
 it("opens Remote hosts settings from the row menu", async () => {
