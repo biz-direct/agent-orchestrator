@@ -76,6 +76,16 @@ If `ao` is missing from your Mac's PATH or points to an old install, use the cur
 
 On macOS, **Quit / Cmd+Q** closes the desktop window and removes Orchestrator from the Dock while its tray, daemon, and enabled remote access keep running. Use the tray's **Quit Orchestrator Completely** to stop the app-owned server. The host must stay awake and reachable; closing the window does not enable remote access by itself.
 
+## Start at login
+
+To have this computer come back after a restart, turn on **Start at login** under **Settings → Remote hosts → This computer**. It installs the same per-user service as `ao service install`: a launchd agent in `~/Library/LaunchAgents` on macOS, a systemd user unit on Linux. When you log in, the service starts Orchestrator's daemon without opening the window, and the daemon turns access from your devices back on with the same Connection Password and paired devices, so a paired computer or phone connects without pairing again. Turning the switch off removes the service, and `ao service status` always agrees with it. The switch shows what the service manager reports: if installing fails, it stays off and shows the reason.
+
+A restart still needs a person: someone has to log in to the computer, since a user service does not run before login (on Linux, `loginctl enable-linger $USER` keeps it running from boot), and a disk encrypted with FileVault has to be unlocked with its password first. Orchestrator does not set up automatic login.
+
+The service and the desktop app share one daemon. Opening the app while the service's daemon runs replaces it once with the app's own keep-alive daemon, which the service then watches, so remote access stays on after you close or quit the app; paired devices reconnect by themselves after that short restart. If you turn the switch on while the app's own daemon runs and then quit the app completely, the service starts a daemon within about half a minute. The service starts the daemon with the app's bundled tools (tmux and its socket, cloudflared, the wake helper) and your login shell's `PATH`, so sessions and agents are found as in the app. After moving the app to another folder, turn the switch off and on again.
+
+The switch appears on macOS and on Linux deb and rpm installs. It is hidden on Windows and for an AppImage, which cannot run once it quits.
+
 ## Tailscale
 
 By default phones and other computers reach this computer through Orchestrator's tunnel. To keep them on your tailnet instead, turn on **Use Tailscale** under **Settings → Mobile → Advanced** or **Settings → Remote hosts → This computer**; both show the same switch. Orchestrator checks that Tailscale is installed and signed in on this computer, that MagicDNS and HTTPS certificates are on for your tailnet, and that no other app serves Tailscale's HTTPS port. It then points `tailscale serve` at the authenticated mobile listener, confirms `https://<computer>.<tailnet>.ts.net` reaches it, and only then stops the tunnel. The pairing code carries that HTTPS address, which iPhones accept. Install Tailscale on the phone and sign in to the same tailnet. On the same Wi-Fi, devices still connect directly over the LAN address. Turning the switch off brings the tunnel back.
