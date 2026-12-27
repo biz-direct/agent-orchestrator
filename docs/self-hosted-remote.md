@@ -793,7 +793,9 @@ machines signed in to the same OpenAI account.
 - AO's unauthenticated listener stays on `127.0.0.1`. The opt-in remote
   endpoint requires a credential: a device's own token, the linked account's
   token, or the pairing password, which `ao remote devices revoke --all`
-  rotates.
+  rotates. **Only allow paired devices** under Settings → Remote hosts → This
+  computer refuses the pairing password; a host then can no longer be added
+  under Settings → Servers, but one added before keeps working.
   `--lan` is plain HTTP, so use only a trusted LAN/VPN and never expose its
   port publicly.
 - AO sign-in gates desktop discovery, not the VM's direct pairing endpoint.
@@ -812,6 +814,9 @@ machines signed in to the same OpenAI account.
   in `~/.ao/remotes.json` (or `AO_DATA_DIR/remotes.json`) with owner-only
   access, encrypted with the OS keychain where one is available.
 - Cloudflare terminates tunnel TLS and can see traffic. Quick tunnels have no
-  uptime guarantee and change hostname on restart.
+  uptime guarantee and change hostname on restart. The desktop's Settings →
+  Remote hosts shows this as a warning on a host saved at a quick tunnel's
+  address, and asks before it saves an `http://` address that is not on a
+  private network or Tailscale.
 - AO can edit host files; opening them in a client-side external editor needs
   a separate remote workspace connection.

@@ -99,8 +99,19 @@ func newRemoteDevicesCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			var status remoteHostStatus
+			if err := ctx.doJSON(cmd.Context(), http.MethodGet, "mobile/status", nil, &status); err != nil {
+				return remoteHostDaemonError(err)
+			}
 			if ctx.json {
-				return writeJSON(cmd.OutOrStdout(), map[string][]remoteHostDevice{"devices": append([]remoteHostDevice{}, devices...)})
+				return writeJSON(cmd.OutOrStdout(), map[string]any{"devices": append([]remoteHostDevice{}, devices...), "requireDeviceCredentials": status.RequireDeviceCredentials})
+			}
+			onlyPaired := "Only paired devices: off. The pairing password also works."
+			if status.RequireDeviceCredentials {
+				onlyPaired = "Only paired devices: on. The pairing password is refused."
+			}
+			if _, err := fmt.Fprintln(cmd.OutOrStdout(), onlyPaired); err != nil {
+				return err
 			}
 			if len(devices) == 0 {
 				_, err := fmt.Fprintln(cmd.OutOrStdout(), "No devices paired.")

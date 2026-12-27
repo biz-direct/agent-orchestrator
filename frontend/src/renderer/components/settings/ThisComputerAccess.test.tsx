@@ -33,6 +33,7 @@ const fake = vi.hoisted(() => {
 		downloadReads: 0,
 		devices: [] as Array<{ id: string; kind: string; deviceName: string; platform: string; live: boolean; lastSeenAt: string }>,
 		codesIssued: 0,
+		requireDeviceCredentials: false,
 	};
 	const cloud = {
 		hosts: new Map<string, { label: string; url: string; token: string; cloudAccess?: string }>(),
@@ -77,6 +78,7 @@ const fake = vi.hoisted(() => {
 			warning: "Traffic on this connection is not encrypted. Only use it on a network you trust.",
 			securePairing: { enabled: daemon.useTailscale, available: daemon.useTailscale, active: daemon.enabled && daemon.useTailscale, host: daemon.useTailscale ? TAILNET : "", port: daemon.enabled && daemon.useTailscale ? 443 : 0, reason: "" },
 			keepAwake: { supported: true, enabled: false, active: false, hasBattery: false },
+			requireDeviceCredentials: daemon.requireDeviceCredentials,
 		};
 	};
 	const readStatus = () => {
@@ -120,6 +122,9 @@ const fake = vi.hoisted(() => {
 				daemon.enabled = true;
 				daemon.password = `pw-${++daemon.passwordsIssued}`;
 				daemon.devices = [];
+				return { data: snapshot() };
+			case "/api/v1/mobile/require-device-credentials":
+				daemon.requireDeviceCredentials = init?.body?.enabled === true;
 				return { data: snapshot() };
 			case "/api/v1/mobile/disable":
 				daemon.enabled = false;
@@ -256,7 +261,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.useRealTimers();
 	cloudBridge().request = originalCloudRequest;
-	Object.assign(fake.daemon, { enabled: false, password: "", noPublicTunnel: false, useTailscale: false, connector: true, tunnelHost: "", tunnelError: "", readsUntilTunnel: 0, passwordsIssued: 0, linked: false, owner: "", downloadReads: 0, devices: [], codesIssued: 0 });
+	Object.assign(fake.daemon, { enabled: false, password: "", noPublicTunnel: false, useTailscale: false, connector: true, tunnelHost: "", tunnelError: "", readsUntilTunnel: 0, passwordsIssued: 0, linked: false, owner: "", downloadReads: 0, devices: [], codesIssued: 0, requireDeviceCredentials: false });
 	fake.account = "user_01JAO";
 	fake.cloud.hosts.clear();
 	fake.cloud.failPut = false;
@@ -690,6 +695,46 @@ it("signed out, lists a paired computer with when it was last seen, removes it a
 	await waitFor(() => expect(screen.queryByText("iPhone")).toBeNull());
 	expect(fake.log).toContain("/api/v1/mobile/regenerate");
 	expect(screen.getByText("No devices paired yet.")).toBeVisible();
+});
+
+it("with Orchestrator Cloud off, names the devices on the connection password before allowing only paired devices", async () => {
+	forkPolicy.cloud = false;
+	const lastSeenAt = new Date(Date.now() - 5 * 60_000).toISOString();
+	Object.assign(fake.daemon, {
+		enabled: true,
+		password: "pw-1",
+		noPublicTunnel: true,
+		devices: [
+			{ id: "d_laptop", kind: "device", deviceName: "MacBook Pro", platform: "darwin", live: true, lastSeenAt },
+			{ id: "install-old", kind: "password", deviceName: "Old iPhone", platform: "ios", live: false, lastSeenAt },
+		],
+	});
+	renderAccess();
+	const onlyPaired = await screen.findByRole("switch", { name: "Only allow paired devices" });
+	await waitFor(() => expect(onlyPaired).toBeEnabled());
+	expect(onlyPaired).toHaveAttribute("aria-checked", "false");
+
+	fireEvent.click(onlyPaired);
+	const dialog = await screen.findByRole("dialog", { name: "Only allow paired devices?" });
+	expect(within(dialog).getByTestId("only-paired-cut-off")).toHaveTextContent("lose access at once: Old iPhone.");
+	expect(within(dialog).getByTestId("only-paired-cut-off")).not.toHaveTextContent("MacBook Pro");
+	expect(fake.log).toEqual([]);
+
+	fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(fake.log).toEqual([]);
+	expect(onlyPaired).toHaveAttribute("aria-checked", "false");
+
+	fireEvent.click(onlyPaired);
+	fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Turn on" }));
+	await waitFor(() => expect(onlyPaired).toHaveAttribute("aria-checked", "true"));
+	expect(fake.log).toEqual(["/api/v1/mobile/require-device-credentials"]);
+	expect(fake.daemon.requireDeviceCredentials).toBe(true);
+
+	fireEvent.click(onlyPaired);
+	await waitFor(() => expect(onlyPaired).toHaveAttribute("aria-checked", "false"));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(fake.daemon.requireDeviceCredentials).toBe(false);
 });
 
 it("with Orchestrator Cloud off, turns Start at login on and off and says what a restart still needs", async () => {

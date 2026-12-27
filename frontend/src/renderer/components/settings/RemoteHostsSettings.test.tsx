@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
@@ -29,6 +29,7 @@ vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cl
 const localUpdate = vi.hoisted(() => ({ status: { state: "idle" } as { state: string; version?: string } }));
 vi.mock("../../hooks/useUpdateStatus", () => ({ useUpdateStatus: () => localUpdate.status }));
 
+import { forkPolicy } from "../../lib/fork-policy";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
 
 const renderSettings = () => render(<QueryClientProvider client={new QueryClient()}><RemoteHostsSettings /></QueryClientProvider>);
@@ -57,6 +58,34 @@ it("lists saved hosts and offers Add host with no account", async () => {
 	fireEvent.change(screen.getByLabelText("Pairing code or password"), { target: { value: "ABCD2345" } });
 	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
 	await waitFor(() => expect(remotes.add).toHaveBeenCalledWith({ label: "Mac mini", url: "http://mini:3011", password: "ABCD2345" }));
+});
+
+it("with Orchestrator Cloud off, asks before saving a plain-HTTP public address, saves nothing on cancel, and saves https and private addresses at once", async () => {
+	forkPolicy.cloud = false;
+	account.status = "unauthenticated";
+	renderSettings();
+	const fill = (url: string) => {
+		fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Mac mini" } });
+		fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: url } });
+		fireEvent.change(screen.getByLabelText("Pairing code or password"), { target: { value: "ABCD2345" } });
+		fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	};
+	fill("http://203.0.113.7:3011");
+	fireEvent.click(within(await screen.findByRole("dialog", { name: "Connect without encryption?" })).getByRole("button", { name: "Cancel" }));
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(remotes.add).not.toHaveBeenCalled();
+
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save anyway" }));
+	await waitFor(() => expect(remotes.add).toHaveBeenCalledWith({ label: "Mac mini", url: "http://203.0.113.7:3011", password: "ABCD2345" }));
+
+	for (const url of ["http://192.168.1.20:3011", "http://100.101.102.103:3011", "http://[fe80::1]:3011", "https://quiet-river.trycloudflare.com"]) {
+		remotes.add.mockClear();
+		fill(url);
+		await waitFor(() => expect(remotes.add).toHaveBeenCalledWith({ label: "Mac mini", url, password: "ABCD2345" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
+	}
+	expect(await screen.findByText(/^Temporary public tunnel: Cloudflare decrypts this connection/)).toBeVisible();
 });
 
 it("does not connect a newly paired host after Remote hosts is turned off", async () => {

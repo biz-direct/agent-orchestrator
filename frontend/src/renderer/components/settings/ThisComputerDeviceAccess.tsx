@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyRound, Laptop, Network, Smartphone, Trash2, Users } from "@/components/app-icons";
+import { KeyRound, Laptop, Network, ShieldCheck, Smartphone, Trash2, Users } from "@/components/app-icons";
 import { useStayAwake } from "../../hooks/useStayAwake";
 import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
@@ -44,6 +44,7 @@ export function ThisComputerDeviceAccess() {
 	const [code, setCode] = useState<(PairingCode & { pairedBefore: string[]; used: boolean }) | null>(null);
 	const [now, setNow] = useState(() => Date.now());
 	const [confirming, setConfirming] = useState<MobileDevice | "all" | null>(null);
+	const [confirmingOnlyPaired, setConfirmingOnlyPaired] = useState(false);
 
 	const current = status.data;
 	const on = current?.enabled === true;
@@ -103,6 +104,15 @@ export function ThisComputerDeviceAccess() {
 		onSettled: refresh,
 	});
 
+	const onlyPaired = useMutation({
+		mutationFn: async (enabled: boolean) => {
+			const { error } = await apiClient.POST("/api/v1/mobile/require-device-credentials", { body: { enabled } });
+			if (error) throw apiErrorException(error);
+		},
+		onSuccess: () => setConfirmingOnlyPaired(false),
+		onSettled: refresh,
+	});
+
 	const deviceName = (device: MobileDevice) => (device.kind === "account" ? t("mobile.devices.account") : device.deviceName || t("mobile.devices.unnamed"));
 	const deviceKind = (device: MobileDevice) => (device.kind === "account" ? t("mobile.devices.accountDescription") : isPhone(device) ? t("remote.deviceAccess.kindPhone") : t("remote.deviceAccess.kindComputer"));
 	const deviceSeen = (device: MobileDevice) => {
@@ -118,6 +128,10 @@ export function ThisComputerDeviceAccess() {
 	const accessError = access.error instanceof Error ? access.error.message || t("remote.deviceAccess.failed") : "";
 	const loadError = status.error instanceof Error ? status.error.message : "";
 	const confirmingName = confirming && confirming !== "all" ? deviceName(confirming) : "";
+	const onPassword = listed.filter((device) => device.kind === "password");
+	const passwordLastUsed = lastSeenTime(current?.passwordLastUsedAt ?? "");
+	const onlyPairedOn = current?.requireDeviceCredentials === true;
+	const onlyPairedError = onlyPaired.error instanceof Error ? onlyPaired.error.message || t("remote.onlyPaired.failed") : null;
 	const kindLabel = (kind: string) =>
 		kind === "tailscale" ? t("remote.deviceAccess.viaTailscale") : kind === "tunnel" ? t("remote.deviceAccess.viaTunnel") : t("remote.deviceAccess.viaNetwork");
 
@@ -197,6 +211,27 @@ export function ThisComputerDeviceAccess() {
 						</Button>
 					</SettingsRow>
 				) : null}
+				<SettingsRow
+					icon={ShieldCheck}
+					label={t("remote.onlyPaired.label")}
+					description={
+						<>
+							<span className="block">{onlyPairedOn ? t("remote.onlyPaired.on") : t("remote.onlyPaired.off")}</span>
+							{onlyPairedError && !confirmingOnlyPaired ? <span className="mt-1 block text-error" role="alert">{onlyPairedError}</span> : null}
+						</>
+					}
+				>
+					<Switch
+						aria-label={t("remote.onlyPaired.label")}
+						checked={onlyPaired.isPending ? onlyPaired.variables : onlyPairedOn}
+						disabled={current === undefined || devices.data === undefined || onlyPaired.isPending}
+						onCheckedChange={(next) => {
+							onlyPaired.reset();
+							if (next) setConfirmingOnlyPaired(true);
+							else onlyPaired.mutate(false);
+						}}
+					/>
+				</SettingsRow>
 				<UseTailscaleRow />
 				{current?.keepAwake?.supported ? (
 					<KeepAwakeRow
@@ -288,6 +323,28 @@ export function ThisComputerDeviceAccess() {
 				}}
 				open={confirming !== null}
 				title={confirming === "all" ? t("remote.deviceAccess.revokeAllTitle") : t("remote.deviceAccess.removeTitle", { name: confirmingName })}
+			/>
+			<ConfirmDialog
+				busy={onlyPaired.isPending}
+				confirmLabel={t("remote.onlyPaired.confirm")}
+				description={
+					<>
+						<span className="block" data-testid="only-paired-cut-off">
+							{onPassword.length > 0
+								? t("remote.onlyPaired.confirmCutOff", { names: onPassword.map(deviceName).join(", ") })
+								: t("remote.onlyPaired.confirmNone")}
+						</span>
+						{passwordLastUsed !== null ? <span className="mt-2 block">{t("remote.onlyPaired.passwordLastUsed", { time: timeAgo(passwordLastUsed, t) })}</span> : null}
+						<span className="mt-2 block">{t("remote.onlyPaired.servers")}</span>
+					</>
+				}
+				error={onlyPairedError}
+				onConfirm={() => onlyPaired.mutate(true)}
+				onOpenChange={(open) => {
+					if (!open && !onlyPaired.isPending) setConfirmingOnlyPaired(false);
+				}}
+				open={confirmingOnlyPaired}
+				title={t("remote.onlyPaired.confirmTitle")}
 			/>
 		</>
 	);
