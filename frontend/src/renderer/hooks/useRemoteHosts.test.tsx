@@ -47,19 +47,16 @@ it("does not connect to saved boxes until Remote hosts is enabled", async () => 
 	expect(remotes.connect).not.toHaveBeenCalled();
 });
 
-it("requires AO sign-in and disconnects remote hosts on sign-out", async () => {
+it("connects this computer's hosts with no account, and lists them again when the account changes", async () => {
 	useUiStore.setState({ remoteHosts: true });
 	account.status = "unauthenticated";
 	const { result, rerender } = renderHook(() => useRemoteHosts());
-	expect(result.current.hosts).toEqual([]);
-	expect(remotes.list).not.toHaveBeenCalled();
+	await waitFor(() => expect(result.current.hosts.map((host) => host.status)).toEqual(["connected", "connected"]));
+	expect(result.current.settled).toBe(true);
 	account.status = "authenticated";
 	rerender();
+	await waitFor(() => expect(remotes.list).toHaveBeenCalledTimes(2));
 	await waitFor(() => expect(result.current.hosts).toHaveLength(2));
-	account.status = "unauthenticated";
-	rerender();
-	await waitFor(() => expect(result.current.hosts).toEqual([]));
-	expect(connectedHosts()).toEqual([]);
 });
 
 it("connects both saved boxes and exposes their stable IDs", async () => {

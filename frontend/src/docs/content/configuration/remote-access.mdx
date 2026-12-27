@@ -58,7 +58,7 @@ ao remote pair
 
 If it reports that remote access is off, turn it on under **Connect mobile** in Orchestrator's settings on that machine, then run `ao remote pair` again. On a trusted network you can instead run `ao remote on --lan-only`, which needs no account and serves plain HTTP on the LAN.
 
-The tunnel starts asynchronously; run `ao remote` until an HTTPS address appears. On the other desktop, sign in to Orchestrator and open **Settings → Remote hosts → Add host**, then enter that address and the pairing code. A code pairs one device, within 10 minutes; run `ao remote pair` again for another. Cloudflare terminates TLS and can read tunneled traffic. Until a signed-in desktop adds the machine, it uses a quick tunnel whose address changes on restart; once added, it moves to a fixed address that your devices follow.
+The tunnel starts asynchronously; run `ao remote` until an HTTPS address appears. On the other desktop, open **Settings → Remote hosts → Add host**, then enter that address and the pairing code; no sign-in is needed. That desktop checks the machine's identity, swaps the code for its own device token and lists the machine's projects and sessions in its sidebar. A wrong, expired or used code is refused and nothing is saved. A code pairs one device, within 10 minutes; run `ao remote pair` again for another. Cloudflare terminates TLS and can read tunneled traffic. Until a signed-in desktop adds the machine, it uses a quick tunnel whose address changes on restart; once added, it moves to a fixed address that your devices follow.
 
 If the host already has LAN access enabled, its displayed HTTP address works only on a trusted reachable network. `ao remote on --tunnel` adds a quick tunnel's HTTPS address while keeping that LAN listener.
 

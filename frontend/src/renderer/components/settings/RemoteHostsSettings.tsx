@@ -6,12 +6,10 @@ import { aoBridge } from "../../lib/bridge";
 import { disconnectHost } from "../../lib/host-clients";
 import { requestRemoteHostsRefresh } from "../../hooks/useRemoteHosts";
 import { compareVersions, hostUpdateAction, hostUpdateError, startHostUpdate, useHostUpdateStore } from "../../hooks/useHostUpdates";
-import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
 import { useUpdateStatus } from "../../hooks/useUpdateStatus";
 import { useCloudSession } from "../../lib/cloud-session";
 import { removeRemoteHost } from "../../lib/remote-host-removal";
 import { useSettings } from "../../hooks/useSettings";
-import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
 import { useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
@@ -31,11 +29,9 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const setAutoUpdate = useUiStore((state) => state.setAutoUpdateRemoteHosts);
 	const syncHarnessUpdates = useUiStore((state) => state.syncHarnessUpdates);
 	const setSyncHarnessUpdates = useUiStore((state) => state.setSyncHarnessUpdates);
-	const { status, signIn } = useCloudSession();
+	const { status } = useCloudSession();
 	const { settings } = useSettings();
-	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const { available: localAuthAvailable } = useCloudLocalAuth();
-	const openLocalSignIn = useLocalSignInDialogStore((state) => state.openDialog);
+	const cloudBaseUrl = status === "authenticated" ? settings?.cloudControlPlaneUrl ?? "" : "";
 	const [saved, setSaved] = useState<SavedHost[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState("");
@@ -69,7 +65,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	};
 
 	useEffect(() => {
-		if (status === "authenticated") void load();
+		if (status !== "loading") void load();
 		else setSaved([]);
 		// The bridge is fixed for the lifetime of this Settings page.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -146,16 +142,6 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			setRemoveBusy(false);
 		}
 	};
-
-	if (status !== "authenticated") return (
-		<SettingsSection title={t("settings.remoteHosts")} sectionId="remoteHosts" titleHidden={titleHidden} grouped>
-			<SettingsRow label={t("remote.aoCloud")} description={t("remote.signInDescription")}>{status === "unauthenticated" ? (
-				<Button onClick={() => localAuthAvailable ? openLocalSignIn() : signIn()} size="sm" type="button" variant="quiet">
-					{t("shell.signIn")}
-				</Button>
-			) : null}</SettingsRow>
-		</SettingsSection>
-	);
 
 	return <>
 		<SettingsSection title={t("settings.remoteHosts")} sectionId="remoteHosts" titleHidden={titleHidden} grouped>

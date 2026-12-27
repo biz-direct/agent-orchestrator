@@ -112,8 +112,8 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 	const { status, session } = useCloudSession();
 	const accountId = session?.user.id ?? "";
 	const { settings } = useSettings();
-	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const enabled = remoteHostsEnabled && status === "authenticated" && Boolean(accountId);
+	const cloudBaseUrl = accountId ? settings?.cloudControlPlaneUrl ?? "" : "";
+	const enabled = remoteHostsEnabled && status !== "loading";
 	const enabledRef = useRef(enabled);
 	enabledRef.current = enabled;
 	const accountRef = useRef(accountId);
@@ -279,7 +279,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		listed: enabled && listed,
 		// Concluded, per the doc comment above. Deliberately mirrors the
 		// `enabled` computation's inputs so the two cannot drift.
-		settled: !remoteHostsEnabled || status === "unauthenticated" || listed,
+		settled: !remoteHostsEnabled || listed,
 		refresh,
 		retryNow,
 	};

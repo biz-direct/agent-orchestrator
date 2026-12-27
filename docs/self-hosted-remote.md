@@ -1,11 +1,11 @@
 # Self-hosted remote hosts (experimental)
 
 Sessions stay on the machine that started them. Desktop and mobile are clients.
-AO account sign-in is required for desktop remote hosts; Cloud sandbox execution is separate.
+Desktop remote hosts need no account: add one in **Settings → Remote hosts → Add host** with its address and a one-time pairing code from `ao remote pair`. Cloud sandbox execution is separate.
 
 This fork's builds ship with Orchestrator Cloud off (`FORK_DECISIONS.md`, `cloud`), so the account
-steps on this page (signing in, `ao login`, the account's machine list) do not work, and the desktop
-hides Settings → Remote hosts until hosts pair without an account. `ao login`, `ao hosts` and
+steps on this page (signing in, `ao login`, the account's machine list) do not work. Desktop remote
+hosts pair with no account. `ao login`, `ao hosts` and
 `--host` say that Orchestrator Cloud is off; the installer prints the address and a pairing code
 instead of a sign-in link; and `ao remote on` opens only the LAN listener with no account (it stops
 a tunnel beside it, and refuses on a tunnel-only host), with `--tunnel` for a tunnel-only quick
@@ -201,7 +201,7 @@ gh auth status
 Pairing does not copy GitHub credentials from your laptop.
 
 1. Link the VM with `ao remote on` as above. To pair by hand instead,
-   sign in to AO on one laptop and in **Settings → Remote hosts → Add host**
+   with no sign-in, in **Settings → Remote hosts → Add host** on a laptop
    enter the VM's name, exact `Address:` and the code from
    `ao remote pair`; or sign in on mobile
    under **Settings → Account** and pair it once under **Settings → Machines**.

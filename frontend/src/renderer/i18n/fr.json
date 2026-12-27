@@ -5449,7 +5449,7 @@
 	"remote.emptyHosts": "Aucun hôte pour le moment. Ajoutez-en un ci-dessous.",
 	"remote.editHost": "Modifier {{label}}",
 	"remote.removeHost": "Supprimer {{label}}",
-	"remote.setupHint": "Exécutez ao remote pair sur l’autre machine pour obtenir son adresse et un code d’appairage à usage unique. Si l’accès à distance est désactivé, exécutez d’abord ao remote on sur cette machine.",
+	"remote.setupHint": "Sur l’autre ordinateur, ouvrez Paramètres → Mobile et choisissez Générer, ou exécutez ao remote pair sur cette machine, pour obtenir son adresse et un code d’appairage à usage unique. Utilisez le code plutôt que le mot de passe de connexion : il ne sert qu’une fois, pour cet ordinateur seulement.",
 	"remote.keepPassword": "Laissez vide pour conserver le mot de passe actuel",
 	"remote.saving": "Enregistrement…",
 	"remote.saveHost": "Enregistrer l’hôte",

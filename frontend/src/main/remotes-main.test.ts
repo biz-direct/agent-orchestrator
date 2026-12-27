@@ -102,7 +102,7 @@ describe("registerRemotesIpc", () => {
 				await expect(result).rejects.toBe(unexpected);
 				expect(capture).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ category: "ipc", reason: "handler", error: unexpected }));
 			} else {
-				await expect(result).rejects.toThrow(state === "signed-out" || state === "account-gate" ? "Sign in to Orchestrator Cloud" : `is ${state}`);
+				await expect(result).rejects.toThrow(state === "account-gate" ? "Sign in to Orchestrator Cloud" : state === "signed-out" ? "does not belong to this account" : `is ${state}`);
 				expect(capture).not.toHaveBeenCalled();
 			}
 		} finally { resetMainErrorCaptureForTests(); }
@@ -751,6 +751,27 @@ describe("registerRemotesIpc", () => {
 			await expect(ipc.invoke("remotes:add", { label: "Other", url: "https://other.example", password: "wrong" })).resolves.toBe("unauthorized");
 			expect(probe).not.toHaveBeenCalled();
 			expect(await saved(file)).toHaveLength(2);
+		});
+
+		it("with no account, lists and adds this computer's hosts and makes no control-plane request", async () => {
+			const file = await tempFile();
+			await writeFile(file, JSON.stringify({ remotes: [
+				{ hostId: "h_mini", label: "Mac mini", url: "http://192.0.2.2:3011", password: "aod_" + "d".repeat(64) },
+				{ hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:1", password: "old", accountUserId: TEST_ACCOUNT },
+			] }), "utf8");
+			const cloudRequest = vi.fn<RemotesIpcDeps["cloudRequest"]>(async () => ({ status: 200, body: '{"hosts":[]}' }));
+			const pair = vi.fn<Pair>(async (_entry, secret) => secret === "ABCD2345" ? { kind: "paired", token, credential: "pairing-code" } : { kind: "unauthorized" });
+			const ipc = fakeIpc();
+			registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(proxy()), getAccountId: async () => "", cloudRequest, identity: async () => "h_new", probe: async () => "online", pair });
+			const listed = await ipc.invoke("remotes:list") as Array<{ hostId: string }>;
+			expect(listed.map((host) => host.hostId)).toEqual(["h_mini"]);
+			await expect(ipc.invoke("remotes:add", { label: "Office", url: "http://192.0.2.3:3011", password: "WRONG123" })).resolves.toBe("unauthorized");
+			expect(await saved(file)).toHaveLength(2);
+			await expect(ipc.invoke("remotes:add", { label: "Office", url: "http://192.0.2.3:3011", password: "ABCD2345" })).resolves.toBe("online");
+			expect((await saved(file)).find((entry) => entry.hostId === "h_new")).toEqual({ hostId: "h_new", label: "Office", url: "http://192.0.2.3:3011", password: token });
+			await expect(ipc.invoke("remotes:linkAccountHost", "http://192.0.2.3:3011")).rejects.toThrow(/not linked to an account/);
+			await expect(ipc.invoke("remotes:syncAccountHosts", "")).rejects.toThrow(/not linked to an account/);
+			expect(cloudRequest).not.toHaveBeenCalled();
 		});
 
 		it("swaps a saved pairing password for this device's own token on connect, keeping the password", async () => {
