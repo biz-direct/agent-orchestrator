@@ -12,6 +12,7 @@ const remotes = vi.hoisted(() => ({
 		saved.entries = [{ hostId: "box-a", label, url }];
 		return "online" as "online" | "incompatible";
 	}),
+	findPairingAddress: vi.fn(async (urls: string[], _hostId: string): Promise<{ url: string } | { problem: "wrong-host" | "offline" | "incompatible" }> => ({ url: urls[0] })),
 	connect: vi.fn(async (url: string) => ({ hostId: "box-a", label: "Box A", url, base: "http://127.0.0.1:4000" })),
 	disconnect: vi.fn(async () => undefined),
 	remove: vi.fn(async () => undefined),
@@ -30,6 +31,7 @@ const localUpdate = vi.hoisted(() => ({ status: { state: "idle" } as { state: st
 vi.mock("../../hooks/useUpdateStatus", () => ({ useUpdateStatus: () => localUpdate.status }));
 
 import { forkPolicy } from "../../lib/fork-policy";
+import { buildPairingOffer, PAIRING_LINK_BASE, pairingCodeUrl } from "../../lib/pairing-payload";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
 
 const renderSettings = () => render(<QueryClientProvider client={new QueryClient()}><RemoteHostsSettings /></QueryClientProvider>);
@@ -41,6 +43,7 @@ afterEach(() => {
 	remotes.connect.mockClear();
 	remotes.list.mockClear();
 	remotes.add.mockClear();
+	remotes.findPairingAddress.mockClear();
 	remotes.update.mockClear();
 	remotes.remove.mockClear();
 	remotes.checkHostUpdate.mockClear();
@@ -262,4 +265,62 @@ it("names the newer release this computer has downloaded as a self-hosted host's
 	expect(remotes.checkHostUpdate).not.toHaveBeenCalled();
 	localUpdate.status = { state: "idle" };
 	useHostUpdateStore.setState({ byUrl: {} });
+});
+
+it("with Orchestrator Cloud off, fills the form from a pasted pairing link, asks before its plain-HTTP public address, and pairs only with the computer it names", async () => {
+	forkPolicy.cloud = false;
+	account.status = "unauthenticated";
+	renderSettings();
+	const linkField = screen.getByRole("textbox", { name: "Pairing link" });
+	const name = screen.getByRole("textbox", { name: "Name" });
+	const address = screen.getByRole("textbox", { name: "Address" });
+
+	fireEvent.change(linkField, { target: { value: "https://example.com/pair#abc" } });
+	expect(await screen.findByText("This is not a pairing link. Copy it again on the other computer.")).toBeVisible();
+	expect(name).toHaveValue("");
+	expect(address).toHaveValue("");
+	expect(remotes.findPairingAddress).not.toHaveBeenCalled();
+
+	const link = pairingCodeUrl(buildPairingOffer({
+		hostId: "h_mini", name: "Dhruv’s Mac mini", platform: "", password: "ABCD2345",
+		endpoints: [
+			{ kind: "tailscale", host: "mini.tail1234.ts.net", port: 443, secure: true },
+			{ kind: "lan", host: "203.0.113.7", port: 3011, secure: false },
+		],
+	}), PAIRING_LINK_BASE);
+	fireEvent.change(linkField, { target: { value: link } });
+	expect(await screen.findByText("Filled in from the pairing link. Choose Add host to pair.")).toBeVisible();
+	expect(remotes.findPairingAddress).toHaveBeenCalledExactlyOnceWith(["http://203.0.113.7:3011", "https://mini.tail1234.ts.net"], "h_mini");
+	expect(name).toHaveValue("Dhruv’s Mac mini");
+	expect(address).toHaveValue("http://203.0.113.7:3011");
+	expect(linkField).toHaveValue("");
+
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	fireEvent.click(within(await screen.findByRole("dialog", { name: "Connect without encryption?" })).getByRole("button", { name: "Save anyway" }));
+	await waitFor(() => expect(remotes.add).toHaveBeenCalledExactlyOnceWith({ label: "Dhruv’s Mac mini", url: "http://203.0.113.7:3011", password: "ABCD2345", hostId: "h_mini" }));
+
+	remotes.add.mockResolvedValueOnce("wrong-host" as "online");
+	remotes.findPairingAddress.mockResolvedValueOnce({ problem: "wrong-host" });
+	fireEvent.change(linkField, { target: { value: link } });
+	expect(await screen.findByText("A different computer answers at this link's address. Nothing was sent to it.")).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save anyway" }));
+	await waitFor(() => expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toContain("A different computer answers at this link's address. Nothing was sent to it."));
+	expect(saved.entries).toHaveLength(1);
+
+	fireEvent.change(name, { target: { value: "Build box" } });
+	fireEvent.change(address, { target: { value: "http://192.168.1.20:3011" } });
+	fireEvent.change(screen.getByLabelText("Pairing code or password"), { target: { value: "WXYZ6789" } });
+	expect(screen.queryByText("A different computer answers at this link's address. Nothing was sent to it.")).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	await waitFor(() => expect(remotes.add).toHaveBeenLastCalledWith({ label: "Build box", url: "http://192.168.1.20:3011", password: "WXYZ6789" }));
+
+	let answer: (value: { url: string }) => void = () => {};
+	remotes.findPairingAddress.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+	fireEvent.change(linkField, { target: { value: link } });
+	expect(await screen.findByText("Checking which address reaches that computer…")).toBeVisible();
+	fireEvent.change(address, { target: { value: "http://192.168.1.30:3011" } });
+	answer({ url: "https://mini.tail1234.ts.net" });
+	await waitFor(() => expect(screen.queryByText("Checking which address reaches that computer…")).toBeNull());
+	expect(address).toHaveValue("http://192.168.1.30:3011");
 });

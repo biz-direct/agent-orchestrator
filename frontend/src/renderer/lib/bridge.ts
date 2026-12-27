@@ -551,6 +551,7 @@ export const aoBridge: AoBridge =
 			syncAccountHosts: async () => undefined,
 			linkAccountHost: async () => { throw new Error("remote hosts need the desktop app"); },
 			add: async () => "offline" as const,
+			findPairingAddress: async () => ({ problem: "offline" as const }),
 			update: async () => "offline" as const,
 			remove: async () => undefined,
 			connect: async () => { throw new Error("remote hosts need the desktop app"); },

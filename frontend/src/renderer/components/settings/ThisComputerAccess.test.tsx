@@ -215,8 +215,10 @@ vi.mock("../../lib/api-client", () => ({
 	},
 	apiErrorMessage: (error: unknown) => (error as { error?: { message?: string } } | undefined)?.error?.message ?? "Request failed",
 }));
+const clipboard = vi.hoisted(() => ({ text: "" }));
 vi.mock("../../lib/bridge", () => ({
 	aoBridge: {
+		clipboard: { writeText: async (text: string) => { clipboard.text = text; } },
 		remotes: { computerName: async () => fake.computerName },
 		awake: { onState: () => () => undefined },
 		startAtLogin: { get: async () => fake.login.view, set: fake.login.set },
@@ -228,6 +230,7 @@ vi.mock("../../lib/cloud-session", () => ({
 vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "https://cp.example.test" } }) }));
 
 import { forkPolicy } from "../../lib/fork-policy";
+import { parsePairingLink } from "../../lib/pairing-payload";
 import { TooltipProvider } from "../ui/tooltip";
 import { ThisComputerAccess } from "./ThisComputerAccess";
 
@@ -663,6 +666,30 @@ it("signed out, shows the Tailscale address beside the LAN one and makes one-tim
 	await waitFor(() => expect(screen.getByTestId("this-computer-pairing-code")).toHaveTextContent("CODE2"));
 	expect(fake.log).not.toContain("/api/v1/mobile/enable");
 	expect(fake.log).not.toContain("/api/v1/mobile/remote-access");
+});
+
+it("with Orchestrator Cloud off, copies a pairing link that carries the one-time code and never the connection password", async () => {
+	forkPolicy.cloud = false;
+	clipboard.text = "";
+	Object.assign(fake.daemon, { enabled: true, password: "pw-1", noPublicTunnel: true, useTailscale: true });
+	renderAccess();
+	await waitFor(() => expect(screen.getByRole("switch", SWITCH)).toHaveAttribute("aria-checked", "true"));
+	expect(screen.queryByRole("button", { name: "Copy pairing link" })).toBeNull();
+
+	fireEvent.click(screen.getByRole("button", { name: "New code" }));
+	expect(await screen.findByTestId("this-computer-pairing-code")).toHaveTextContent("CODE1");
+	fireEvent.click(screen.getByRole("button", { name: "Copy pairing link" }));
+	await waitFor(() => expect(clipboard.text).toMatch(/^aomobile:\/\/pair#/));
+	expect(await screen.findByRole("button", { name: "Link copied" })).toBeVisible();
+	expect(atob(clipboard.text.split("#")[1].replace(/-/g, "+").replace(/_/g, "/"))).not.toContain("pw-1");
+	expect(parsePairingLink(clipboard.text)).toEqual({
+		ok: true,
+		offer: {
+			v: 2, hostId: fake.HOST_ID, name: "Dhruv’s Mac mini", platform: "", token: "CODE1",
+			endpoints: [{ kind: "lan", host: "192.168.1.20", port: 3011, secure: false }, { kind: "tailscale", host: fake.TAILNET, port: 443, secure: true }],
+		},
+		addresses: ["http://192.168.1.20:3011", `https://${fake.TAILNET}`],
+	});
 });
 
 it("signed out, lists a paired computer with when it was last seen, removes it alone, and revokes every device", async () => {

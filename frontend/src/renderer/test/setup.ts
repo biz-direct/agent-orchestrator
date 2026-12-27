@@ -673,6 +673,7 @@ if (typeof window !== "undefined") {
 			syncAccountHosts: async () => undefined,
 			linkAccountHost: async () => undefined,
 			add: async () => "offline" as const,
+			findPairingAddress: async () => ({ problem: "offline" as const }),
 			update: async () => "offline" as const,
 			remove: async () => undefined,
 			connect: async () => { throw new Error("no remote hosts in test bridge"); },

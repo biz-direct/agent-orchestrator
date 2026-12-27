@@ -2911,6 +2911,7 @@ func TestTaskWaitUntilDoneRefusals(t *testing.T) {
 		}
 	})
 	t.Run("cloud", func(t *testing.T) {
+		t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", "https://cloud.example")
 		_, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orch:t1", "--until", "done", "--host", "cloud")
 		if ExitCode(err) != 2 || !strings.Contains(err.Error(), "Cloud") {
 			t.Fatalf("err = %v", err)
