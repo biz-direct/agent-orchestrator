@@ -104,13 +104,21 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		linkRead.current += 1;
 	};
 
+	const forgetPairingLink = () => {
+		linkRead.current += 1;
+		setPairingLink("");
+		setLinkHostId("");
+		setLinkNote(null);
+		setFormError("");
+	};
+
 	const readPairingLink = async (text: string) => {
 		setPairingLink(text);
-		const read = ++linkRead.current;
 		if (!text.trim()) {
-			setLinkNote(null);
+			forgetPairingLink();
 			return;
 		}
+		const read = ++linkRead.current;
 		const parsed = parsePairingLink(text);
 		if (!parsed.ok) {
 			setLinkNote({ text: t(parsed.reason === "unsupported" ? "remote.pairingLink.unsupported" : parsed.reason === "no-address" ? "remote.pairingLink.noAddress" : "remote.pairingLink.malformed"), error: true });
@@ -251,6 +259,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 							</Button>
 						) : null}
 						<Button aria-label={t("remote.editHost", { label: host.label })} disabled={busy || removeBusy} onClick={() => {
+							forgetPairingLink();
 							setEditing(host);
 							setLabel(host.label);
 							setUrl(host.url);
@@ -290,8 +299,8 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 					</SettingsRow>
 				)}
 				<SettingsRow label={t("remote.name")}><Input aria-label={t("remote.name")} className="w-80 max-w-full" disabled={busy} maxLength={64} onChange={(event) => setLabel(event.target.value)} required value={label} /></SettingsRow>
-				<SettingsRow label={t("mobile.address")}><Input aria-label={t("mobile.address")} className="w-80 max-w-full" disabled={busy} inputMode="url" onChange={(event) => setUrl(event.target.value)} placeholder={t("remote.addressPlaceholder")} required value={url} /></SettingsRow>
-				<SettingsRow label={t("remote.connectionPassword")}><Input aria-label={t("remote.connectionPassword")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setPassword(event.target.value)} placeholder={editing?.hostId ? t("remote.keepPassword") : undefined} required={!editing?.hostId} type="password" value={password} /></SettingsRow>
+				<SettingsRow label={t("mobile.address")}><Input aria-label={t("mobile.address")} className="w-80 max-w-full" disabled={busy} inputMode="url" onChange={(event) => { setUrl(event.target.value); if (linkNote) { linkRead.current += 1; setLinkNote(null); } }} placeholder={t("remote.addressPlaceholder")} required value={url} /></SettingsRow>
+				<SettingsRow label={t("remote.connectionPassword")}><Input aria-label={t("remote.connectionPassword")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => { setPassword(event.target.value); if (linkHostId) forgetPairingLink(); }} placeholder={editing?.hostId ? t("remote.keepPassword") : undefined} required={!editing?.hostId} type="password" value={password} /></SettingsRow>
 				<div className="settings-content-row flex items-center justify-end gap-2">
 					{formError ? <p className="mr-auto min-w-0 text-xs text-error" role="alert">{formError}</p> : null}
 					{editing ? <Button disabled={busy} onClick={resetForm} size="sm" type="button" variant="quiet">{t("confirm.cancel")}</Button> : null}

@@ -307,4 +307,20 @@ it("with Orchestrator Cloud off, fills the form from a pasted pairing link, asks
 	fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save anyway" }));
 	await waitFor(() => expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toContain("A different computer answers at this link's address. Nothing was sent to it."));
 	expect(saved.entries).toHaveLength(1);
+
+	fireEvent.change(name, { target: { value: "Build box" } });
+	fireEvent.change(address, { target: { value: "http://192.168.1.20:3011" } });
+	fireEvent.change(screen.getByLabelText("Pairing code or password"), { target: { value: "WXYZ6789" } });
+	expect(screen.queryByText("A different computer answers at this link's address. Nothing was sent to it.")).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	await waitFor(() => expect(remotes.add).toHaveBeenLastCalledWith({ label: "Build box", url: "http://192.168.1.20:3011", password: "WXYZ6789" }));
+
+	let answer: (value: { url: string }) => void = () => {};
+	remotes.findPairingAddress.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+	fireEvent.change(linkField, { target: { value: link } });
+	expect(await screen.findByText("Checking which address reaches that computer…")).toBeVisible();
+	fireEvent.change(address, { target: { value: "http://192.168.1.30:3011" } });
+	answer({ url: "https://mini.tail1234.ts.net" });
+	await waitFor(() => expect(screen.queryByText("Checking which address reaches that computer…")).toBeNull());
+	expect(address).toHaveValue("http://192.168.1.30:3011");
 });
