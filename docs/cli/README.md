@@ -649,7 +649,9 @@ loopback, as setup `--tunnel` does; a LAN listener that is already on stays on,
 and `--tunnel --lan` opens one. Running
 it again prints the current details and a new pairing code without rotating
 the password. `ao remote pair` prints another code, and `ao remote devices`
-lists and revokes paired devices. The LAN listener uses plain HTTP; use it on
+lists and revokes paired devices and says whether **Only allow paired
+devices** (Settings → Remote hosts → This computer) refuses the pairing
+password. The LAN listener uses plain HTTP; use it on
 a trusted network or over a private network such as Tailscale, and do not
 publish its port directly to the internet. `ao remote --json` reports
 `"cloudOff": true` when no Orchestrator Cloud connection is configured.

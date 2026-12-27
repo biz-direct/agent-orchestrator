@@ -272,6 +272,7 @@ interface MobileStatus {
 	port: number;
 	password: string;
 	requireDeviceCredentials?: boolean;
+	passwordLastUsedAt?: string | null;
 	warning: string;
 	securePairing: {
 		enabled: boolean;

@@ -117,7 +117,7 @@ func TestRemoteDevicesListsAndRevokes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"dev_1", "Dhruv's iPhone", "own token", "connected", "Account devices", "account token (shared)", "Old phone", "pairing password", "never"} {
+	for _, want := range []string{"Only paired devices: off.", "dev_1", "Dhruv's iPhone", "own token", "connected", "Account devices", "account token (shared)", "Old phone", "pairing password", "never"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("devices output %q missing %q", out, want)
 		}

@@ -9,6 +9,7 @@ import { compareVersions, hostUpdateAction, hostUpdateError, startHostUpdate, us
 import { useUpdateStatus } from "../../hooks/useUpdateStatus";
 import { useCloudSession } from "../../lib/cloud-session";
 import { removeRemoteHost } from "../../lib/remote-host-removal";
+import { remoteAddressRisk } from "../../lib/remote-address-safety";
 import { useSettings } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -41,6 +42,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const [editing, setEditing] = useState<SavedHost | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [formError, setFormError] = useState("");
+	const [confirmingAddress, setConfirmingAddress] = useState(false);
 	const [confirmingRemoval, setConfirmingRemoval] = useState<SavedHost | null>(null);
 	const [confirmingUpdate, setConfirmingUpdate] = useState<(SavedHost & { version: string }) | null>(null);
 	const [askingUpdate, setAskingUpdate] = useState("");
@@ -93,11 +95,14 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		setFormError("");
 	};
 
-	const save = async (event: FormEvent<HTMLFormElement>) => {
-		event.preventDefault();
+	const save = async (addressConfirmed = false) => {
 		const nextLabel = label.trim();
 		const nextUrl = url.trim();
 		if (!nextLabel || !nextUrl || (!editing?.hostId && !password)) return;
+		if (!addressConfirmed && nextUrl !== editing?.url && remoteAddressRisk(nextUrl).plainPublic) {
+			setConfirmingAddress(true);
+			return;
+		}
 		setBusy(true);
 		setFormError("");
 		try {
@@ -166,6 +171,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 				</SettingsRow>
 			) : null}
 			{saved.map((host) => {
+				const tunnelWarning = remoteAddressRisk(host.url).publicTunnel ? <span className="mt-0.5 block text-warning">{t("remote.publicTunnelWarning")}</span> : null;
 				const version = hostUpdates[host.url]?.view?.version;
 				const update = hostUpdateAction(hostUpdates[host.url], localVersion);
 				const appHost = hostUpdates[host.url]?.view?.method === "app";
@@ -181,11 +187,13 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 							{version ? <span className="tabular-nums">{` · v${version.replace(/^v/i, "")}`}{target && appHost ? ` · ${t("remote.thisComputerVersion", { version: localVersion?.replace(/^v/i, "") })}` : null}{target && !appHost ? <>{" → "}<span className="text-foreground">{`v${target}`}</span></> : null}</span> : null}
 							{update?.kind === "manual" ? <span className="mt-0.5 block text-warning">{t("shell.updateOnThatComputer")}</span> : null}
 							{update?.kind === "failed" ? <span className="mt-0.5 block text-error" role="alert">{update.error || (update.unconfirmed ? t("remote.updateUnconfirmed") : t("shell.updateFailed"))}</span> : null}
+							{tunnelWarning}
 						</>
 					) : (
 						<>
 							{host.url}
 							<span className="mt-0.5 block text-warning">{t("remote.repairRequired")}</span>
+							{tunnelWarning}
 						</>
 					)}
 				>
@@ -222,7 +230,10 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 
 		{/* The form wraps the whole section so its rows stay direct children of
 		    the grouped card and pick up the card's dividers. */}
-		<form className="flex w-full flex-col" onSubmit={(event) => void save(event)} ref={formRef}>
+		<form className="flex w-full flex-col" onSubmit={(event: FormEvent<HTMLFormElement>) => {
+			event.preventDefault();
+			void save();
+		}} ref={formRef}>
 			<SettingsSection title={editing ? t("remote.editHost", { label: editing.label }) : t("remote.addHost")} grouped>
 				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t("remote.setupHint")}</p>
 				<SettingsRow label={t("remote.name")}><Input aria-label={t("remote.name")} className="w-80 max-w-full" disabled={busy} maxLength={64} onChange={(event) => setLabel(event.target.value)} required value={label} /></SettingsRow>
@@ -236,6 +247,19 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			</SettingsSection>
 		</form>
 
+		<ConfirmDialog
+			confirmLabel={t("remote.plainHttp.confirm")}
+			description={t("remote.plainHttp.description")}
+			destructive
+			initialFocus="cancel"
+			onConfirm={() => {
+				setConfirmingAddress(false);
+				void save(true);
+			}}
+			onOpenChange={(open) => { if (!open) setConfirmingAddress(false); }}
+			open={confirmingAddress}
+			title={t("remote.plainHttp.title")}
+		/>
 		<ConfirmDialog
 			confirmLabel={t("shell.update")}
 			description={t("remote.updateAppDescription")}
