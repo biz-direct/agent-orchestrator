@@ -199,11 +199,6 @@ func TestServiceLaunchdInstallStatusUninstall(t *testing.T) {
 	if st := serviceStatusJSON(t, deps); st.OtherProgram {
 		t.Fatalf("status of the ao that installed it = %#v, want otherProgram false", st)
 	}
-	moved := deps
-	moved.Executable = func() (string, error) { return "/Applications/Orchestrator.app/Contents/Resources/daemon/ao", nil }
-	if st := serviceStatusJSON(t, moved); !st.Installed || !st.OtherProgram {
-		t.Fatalf("status from another copy of ao = %#v, want installed with otherProgram", st)
-	}
 
 	calls = nil
 	if _, _, err := executeCLI(t, deps, "service", "uninstall"); err != nil {
@@ -218,6 +213,59 @@ func TestServiceLaunchdInstallStatusUninstall(t *testing.T) {
 	// A second uninstall is a no-op.
 	if _, _, err := executeCLI(t, deps, "service", "uninstall"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestServiceStatusComparesTheProgramNotItsSpelling(t *testing.T) {
+	for _, manager := range []string{serviceManagerLaunchd, serviceManagerSystemd} {
+		for _, path := range []string{"/opt/ao/bin/ao", "/Users/a b/O&rchestrator <1>.app/Contents/Resources/daemon/ao", `/home/u/100% "real"\\x/ao`} {
+			spec := serviceSpec{Manager: manager, Name: "n", Args: []string{path, "serve", "--foreground"}}
+			data := renderLaunchdPlist(spec)
+			if manager == serviceManagerSystemd {
+				data = renderSystemdUnit(spec)
+			}
+			if got, ok := installedServiceProgram(manager, []byte(data)); !ok || got != path {
+				t.Errorf("%s: read %q (ok %t) back from a file written for %q", manager, got, ok, path)
+			}
+		}
+	}
+
+	setConfigEnv(t)
+	setServiceHome(t)
+	old := serviceGOOS
+	serviceGOOS = "darwin"
+	t.Cleanup(func() { serviceGOOS = old })
+	dir := t.TempDir()
+	bundled := filepath.Join(dir, "Orchestrator.app", "ao")
+	linked := filepath.Join(dir, "bin", "ao")
+	for _, d := range []string{filepath.Dir(bundled), filepath.Dir(linked)} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(bundled, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(bundled, linked); err != nil {
+		t.Fatal(err)
+	}
+	var calls []serviceCall
+	runs := func(exe string) Deps {
+		deps := serviceTestDeps(&calls, nil)
+		deps.Executable = func() (string, error) { return exe, nil }
+		return deps
+	}
+	if _, _, err := executeCLI(t, runs(linked), "service", "install", "--no-wait"); err != nil {
+		t.Fatal(err)
+	}
+	for exe, want := range map[string]bool{linked: false, bundled: false, filepath.Join(dir, "Moved.app", "ao"): true} {
+		if st := serviceStatusJSON(t, runs(exe)); !st.Installed || st.OtherProgram != want {
+			t.Errorf("status from %s after install through the link: installed %t otherProgram %t, want otherProgram %t", exe, st.Installed, st.OtherProgram, want)
+		}
+	}
+	out, _, err := executeCLI(t, runs(filepath.Join(dir, "Moved.app", "ao")), "service", "status")
+	if err != nil || !strings.Contains(out, "runs another ao, "+linked) {
+		t.Fatalf("text status from another ao (err %v):\n%s", err, out)
 	}
 }
 

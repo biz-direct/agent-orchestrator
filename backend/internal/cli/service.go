@@ -96,8 +96,10 @@ type serviceStatus struct {
 	// unit of this name from another file; Loaded and Enabled then describe
 	// no unit, since that one is not ours.
 	ConflictingUnit string `json:"conflictingUnit,omitempty"`
-	// OtherProgram is set when the installed service runs another ao than
-	// this one, such as a copy of the app that was moved or run from a disk image.
+	// Program is the ao the installed service runs. OtherProgram is set
+	// when that is another ao than this one (symlinks resolved), such as a
+	// copy of the app that was moved or run from a disk image.
+	Program      string        `json:"program,omitempty"`
 	OtherProgram bool          `json:"otherProgram,omitempty"`
 	Linger       *bool         `json:"linger,omitempty"`
 	LingerFix    string        `json:"lingerFix,omitempty"`
@@ -206,6 +208,9 @@ func writeServiceStatus(w io.Writer, st serviceStatus, asJSON bool, action strin
 	}
 	if st.ConflictingUnit != "" {
 		fmt.Fprintf(&b, "  conflict: the systemd user manager loads %s.service from %s, not from this file; its state is not shown here\n", st.Name, st.ConflictingUnit)
+	}
+	if st.OtherProgram {
+		fmt.Fprintf(&b, "  note: the service runs another ao, %s; run `ao service install` with this one to point it here\n", st.Program)
 	}
 	if st.SelfHostedService != "" {
 		fmt.Fprintf(&b, "  self-hosted host service: %s\n", st.SelfHostedService)
@@ -395,13 +400,47 @@ func renderSystemdUnit(spec serviceSpec) string {
 	return b.String()
 }
 
-// serviceProgramLine is how the service file names the program, as install renders it.
-func serviceProgramLine(spec serviceSpec) string {
-	if spec.Manager == serviceManagerSystemd {
-		return "\nExecStart=" + systemdQuote(strings.ReplaceAll(spec.Args[0], "$", "$$")) + " "
+// installedServiceProgram reads the program a service file runs, undoing
+// the escaping renderLaunchdPlist and renderSystemdUnit apply.
+func installedServiceProgram(manager string, data []byte) (string, bool) {
+	if manager == serviceManagerSystemd {
+		m := systemdExecStartRE.FindSubmatch(data)
+		if m == nil {
+			return "", false
+		}
+		var b strings.Builder
+		escaped := false
+		for _, r := range string(m[1]) {
+			switch {
+			case escaped:
+				switch r {
+				case 'n':
+					b.WriteByte('\n')
+				case 'r':
+					b.WriteByte('\r')
+				default:
+					b.WriteRune(r)
+				}
+				escaped = false
+			case r == '\\':
+				escaped = true
+			default:
+				b.WriteRune(r)
+			}
+		}
+		return strings.ReplaceAll(strings.ReplaceAll(b.String(), "%%", "%"), "$$", "$"), true
 	}
-	return "<key>ProgramArguments</key>\n\t<array>\n\t\t<string>" + xmlEscape(spec.Args[0]) + "</string>\n"
+	m := launchdProgramRE.FindSubmatch(data)
+	if m == nil {
+		return "", false
+	}
+	return html.UnescapeString(string(m[1])), true
 }
+
+var (
+	systemdExecStartRE = regexp.MustCompile(`(?m)^ExecStart="((?:[^"\\]|\\.)*)"`)
+	launchdProgramRE   = regexp.MustCompile(`<key>ProgramArguments</key>\s*<array>\s*<string>([^<]*)</string>`)
+)
 
 func systemdQuote(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
@@ -1178,7 +1217,10 @@ func (c *commandContext) serviceStatus(ctx context.Context) (serviceStatus, erro
 		if err != nil {
 			return serviceStatus{}, err
 		}
-		st.OtherProgram = !bytes.Contains(data, []byte(serviceProgramLine(spec)))
+		if program, ok := installedServiceProgram(spec.Manager, data); ok {
+			st.Program = program
+			st.OtherProgram = canonicalPath(program) != canonicalPath(spec.Args[0])
+		}
 	}
 	if st.Installed && spec.Manager == serviceManagerSystemd {
 		// The state is queried by name: first make sure that name is our
