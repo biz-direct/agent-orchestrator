@@ -40,7 +40,7 @@ export function ThisComputerDeviceAccess() {
 	});
 	const devices = useQuery({ queryKey: mobileDevicesQueryKey, queryFn: fetchDevices, refetchInterval: 5000 });
 	const stayAwake = useStayAwake(true);
-	const [code, setCode] = useState<(PairingCode & { pairedBefore: string[] }) | null>(null);
+	const [code, setCode] = useState<(PairingCode & { pairedBefore: string[]; used: boolean }) | null>(null);
 	const [now, setNow] = useState(() => Date.now());
 	const [confirming, setConfirming] = useState<MobileDevice | "all" | null>(null);
 
@@ -52,6 +52,10 @@ export function ThisComputerDeviceAccess() {
 		const timer = setInterval(() => setNow(Date.now()), 30_000);
 		return () => clearInterval(timer);
 	}, [code]);
+
+	useEffect(() => {
+		if (code && !code.used && devices.data?.some((device) => !code.pairedBefore.includes(device.id))) setCode({ ...code, used: true });
+	}, [code, devices.data]);
 
 	const refresh = () =>
 		Promise.all([
@@ -77,7 +81,7 @@ export function ThisComputerDeviceAccess() {
 	const newCode = useMutation({
 		mutationFn: async () => {
 			const [next, paired] = await Promise.all([fetchPairingCode(), fetchDevices()]);
-			return { ...next, pairedBefore: paired.map((device) => device.id) };
+			return { ...next, pairedBefore: paired.map((device) => device.id), used: false };
 		},
 		onSuccess: (next) => {
 			setNow(Date.now());
@@ -108,7 +112,7 @@ export function ThisComputerDeviceAccess() {
 
 	const endpoints = (current?.endpoints ?? []) as Endpoint[];
 	const listed = devices.data ?? [];
-	const codeUsed = code !== null && listed.some((device) => !code.pairedBefore.includes(device.id));
+	const codeUsed = code?.used === true;
 	const codeLive = code !== null && !codeUsed && now < code.expiresAt;
 	const accessError = access.error instanceof Error ? access.error.message || t("remote.deviceAccess.failed") : "";
 	const loadError = status.error instanceof Error ? status.error.message : "";
