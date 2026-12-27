@@ -63,9 +63,12 @@ export function buildPairingOffer(input: PairingOfferInput): PairingOffer {
 	};
 }
 
-/** base64url, unpadded: shorter QR, and safe inside a URL fragment. */
+/** base64url, unpadded: shorter QR, and safe inside a URL fragment. Non-ASCII
+ * is escaped in the JSON, so a name like "Dhruv’s Mac mini" encodes and every
+ * parser reads it back unchanged. */
 function toBase64Url(json: string): string {
-	return btoa(json).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+	const ascii = json.replace(/[\u0080-\uffff]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+	return btoa(ascii).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 /**
@@ -77,4 +80,70 @@ function toBase64Url(json: string): string {
  */
 export function pairingCodeUrl(offer: PairingOffer, base: string): string {
 	return `${base}#${toBase64Url(JSON.stringify(offer))}`;
+}
+
+/** The scheme the phone app registers. The desktop registers no handler for it:
+ * a computer accepts the same link only when it is pasted. */
+export const PAIRING_LINK_BASE = "aomobile://pair";
+
+export function endpointUrl({ host, port, secure }: PairingEndpoint): string {
+	const name = host.includes(":") ? `[${host}]` : host;
+	const defaultPort = secure ? 443 : 80;
+	return `${secure ? "https" : "http"}://${name}${port && port !== defaultPort ? `:${port}` : ""}`;
+}
+
+/** The order the phone tries endpoints in. A relay needs Orchestrator Cloud, so a computer never uses one. */
+const COMPUTER_ENDPOINT_ORDER = ["lan", "tailscale", "tunnel"];
+
+export type PairingLinkResult =
+	| { ok: true; offer: PairingOffer; addresses: string[] }
+	| { ok: false; reason: "malformed" | "unsupported" | "no-address" };
+
+function usableEndpoint(value: unknown): value is PairingEndpoint {
+	if (typeof value !== "object" || value === null) return false;
+	const e = value as Record<string, unknown>;
+	return (
+		typeof e.kind === "string" &&
+		COMPUTER_ENDPOINT_ORDER.includes(e.kind) &&
+		typeof e.host === "string" &&
+		/^[A-Za-z0-9.:%-]+$/.test(e.host) &&
+		typeof e.port === "number" &&
+		Number.isInteger(e.port) &&
+		e.port > 0 &&
+		e.port < 65536 &&
+		typeof e.secure === "boolean"
+	);
+}
+
+/** Reads a pasted pairing link, and lists its addresses in the order to try them. */
+export function parsePairingLink(text: string): PairingLinkResult {
+	const trimmed = text.trim();
+	const payload = trimmed.toLowerCase().startsWith(`${PAIRING_LINK_BASE}#`) ? trimmed.slice(PAIRING_LINK_BASE.length + 1) : trimmed;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(/^[A-Za-z0-9_-]+$/.test(payload) ? atob(payload.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(payload.length / 4) * 4, "=")) : payload);
+	} catch {
+		return { ok: false, reason: "malformed" };
+	}
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false, reason: "malformed" };
+	const o = parsed as Record<string, unknown>;
+	if (typeof o.v === "number" && o.v !== 2) return { ok: false, reason: "unsupported" };
+	if (o.v !== 2 || typeof o.hostId !== "string" || !o.hostId || typeof o.token !== "string" || !o.token || !Array.isArray(o.endpoints)) {
+		return { ok: false, reason: "malformed" };
+	}
+	const endpoints = o.endpoints.filter(usableEndpoint);
+	if (endpoints.length === 0) return { ok: false, reason: "no-address" };
+	const ordered = COMPUTER_ENDPOINT_ORDER.flatMap((kind) => endpoints.filter((endpoint) => endpoint.kind === kind));
+	return {
+		ok: true,
+		offer: {
+			v: 2,
+			hostId: o.hostId,
+			name: typeof o.name === "string" ? o.name : "",
+			platform: typeof o.platform === "string" ? o.platform : "",
+			endpoints,
+			token: o.token,
+		},
+		addresses: [...new Set(ordered.map(endpointUrl))],
+	};
 }

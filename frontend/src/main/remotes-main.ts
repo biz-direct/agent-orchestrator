@@ -92,6 +92,8 @@ export class LocalIdentityUnavailableError extends ExpectedIpcError {
 	constructor() { super("Local Orchestrator identity is unavailable; remote connection is offline"); }
 }
 
+export type PairingAddress = { url: string } | { problem: "wrong-host" | "offline" | "incompatible" };
+
 type AccountHost = { hostId: string; label: string; url: string; token: string };
 
 /**
@@ -344,6 +346,7 @@ export function registerRemotesIpc(
 			return "offline" as RemoteHealth;
 		}
 		refuseSelf(hostId, localHostId);
+		if (input.hostId && hostId !== input.hostId) return "wrong-host" as const;
 		const typed: RemoteEntry = { label: input.label, url: input.url, password: input.password, hostId, ...(account ? { accountUserId: account } : {}) };
 		await checkConnectionContext(localHostId, account);
 		const paired = await pairOrReuse(account, typed);
@@ -360,6 +363,25 @@ export function registerRemotesIpc(
 		}
 		return health;
 	}));
+	ipcMain.handle("remotes:findPairingAddress", async (_event, urls: unknown, hostId: unknown): Promise<PairingAddress> => {
+		if (!Array.isArray(urls) || urls.length === 0 || urls.length > 16 || !urls.every((url) => typeof url === "string") || typeof hostId !== "string" || !hostId) {
+			throw new ExpectedIpcError("Invalid pairing link.");
+		}
+		refuseSelf(hostId, await requireLocalIdentity());
+		const candidates = urls as string[];
+		const probes = candidates.map((url) => identity({ url }).then(
+			(answered) => ({ answered, compatible: true }),
+			(error: unknown) => ({ answered: error instanceof IncompatibleRemoteVersionError ? error.hostId : undefined, compatible: false }),
+		));
+		for (const [index, probe] of probes.entries()) {
+			const answer = await probe;
+			if (answer.compatible && answer.answered === hostId) return { url: candidates[index] };
+		}
+		const answers = await Promise.all(probes);
+		if (answers.some((answer) => answer.answered === hostId)) return { problem: "incompatible" };
+		if (answers.some((answer) => answer.answered)) return { problem: "wrong-host" };
+		return { problem: "offline" };
+	});
 	ipcMain.handle("remotes:update", async (_event, url: string, changes: RemoteChanges) => ordered(async () => {
 		const account = await accountID();
 		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host does not belong to this account.");

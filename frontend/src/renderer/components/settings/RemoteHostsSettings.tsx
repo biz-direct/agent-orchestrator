@@ -10,6 +10,7 @@ import { useUpdateStatus } from "../../hooks/useUpdateStatus";
 import { useCloudSession } from "../../lib/cloud-session";
 import { removeRemoteHost } from "../../lib/remote-host-removal";
 import { remoteAddressRisk } from "../../lib/remote-address-safety";
+import { parsePairingLink } from "../../lib/pairing-payload";
 import { useSettings } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -39,6 +40,10 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const [label, setLabel] = useState("");
 	const [url, setUrl] = useState("");
 	const [password, setPassword] = useState("");
+	const [pairingLink, setPairingLink] = useState("");
+	const [linkHostId, setLinkHostId] = useState("");
+	const [linkNote, setLinkNote] = useState<{ text: string; error?: boolean } | null>(null);
+	const linkRead = useRef(0);
 	const [editing, setEditing] = useState<SavedHost | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [formError, setFormError] = useState("");
@@ -93,6 +98,45 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		setUrl("");
 		setPassword("");
 		setFormError("");
+		setPairingLink("");
+		setLinkHostId("");
+		setLinkNote(null);
+		linkRead.current += 1;
+	};
+
+	const readPairingLink = async (text: string) => {
+		setPairingLink(text);
+		const read = ++linkRead.current;
+		if (!text.trim()) {
+			setLinkNote(null);
+			return;
+		}
+		const parsed = parsePairingLink(text);
+		if (!parsed.ok) {
+			setLinkNote({ text: t(parsed.reason === "unsupported" ? "remote.pairingLink.unsupported" : parsed.reason === "no-address" ? "remote.pairingLink.noAddress" : "remote.pairingLink.malformed"), error: true });
+			return;
+		}
+		const { offer, addresses } = parsed;
+		const name = offer.name.trim().slice(0, 64);
+		if (name) setLabel(name);
+		setUrl(addresses[0]);
+		setPassword(offer.token);
+		setLinkHostId(offer.hostId);
+		setPairingLink("");
+		setFormError("");
+		setLinkNote({ text: t("remote.pairingLink.checking") });
+		try {
+			const found = await aoBridge.remotes.findPairingAddress(addresses, offer.hostId);
+			if (read !== linkRead.current) return;
+			if ("url" in found) {
+				setUrl(found.url);
+				setLinkNote({ text: t("remote.pairingLink.ready") });
+			} else {
+				setLinkNote({ text: t(found.problem === "wrong-host" ? "remote.pairingLink.wrongHost" : found.problem === "incompatible" ? "remote.hostIncompatible" : "remote.pairingLink.unreachable"), error: true });
+			}
+		} catch (cause) {
+			if (read === linkRead.current) setLinkNote({ text: cause instanceof Error ? cause.message : t("remote.addHostFailed"), error: true });
+		}
 	};
 
 	const save = async (addressConfirmed = false) => {
@@ -113,7 +157,8 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 					url: nextUrl,
 					...(password ? { password } : {}),
 				})
-				: await aoBridge.remotes.add({ label: nextLabel, url: nextUrl, password });
+				: await aoBridge.remotes.add({ label: nextLabel, url: nextUrl, password, ...(linkHostId ? { hostId: linkHostId } : {}) });
+			if (health === "wrong-host") throw new Error(t("remote.pairingLink.wrongHost"));
 			if (health === "offline") throw new Error(t("remote.hostOffline"));
 			if (health === "unauthorized") throw new Error(t("remote.hostUnauthorized"));
 			if (health === "not-a-daemon") throw new Error(t("remote.hostNotDaemon"));
@@ -236,6 +281,14 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		}} ref={formRef}>
 			<SettingsSection title={editing ? t("remote.editHost", { label: editing.label }) : t("remote.addHost")} grouped>
 				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t("remote.setupHint")}</p>
+				{editing ? null : (
+					<SettingsRow
+						label={t("remote.pairingLink.label")}
+						description={linkNote ? <span className={linkNote.error ? "text-error" : undefined} role={linkNote.error ? "alert" : "status"}>{linkNote.text}</span> : t("remote.pairingLink.help")}
+					>
+						<Input aria-label={t("remote.pairingLink.label")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => void readPairingLink(event.target.value)} placeholder={t("remote.pairingLink.placeholder")} spellCheck={false} value={pairingLink} />
+					</SettingsRow>
+				)}
 				<SettingsRow label={t("remote.name")}><Input aria-label={t("remote.name")} className="w-80 max-w-full" disabled={busy} maxLength={64} onChange={(event) => setLabel(event.target.value)} required value={label} /></SettingsRow>
 				<SettingsRow label={t("mobile.address")}><Input aria-label={t("mobile.address")} className="w-80 max-w-full" disabled={busy} inputMode="url" onChange={(event) => setUrl(event.target.value)} placeholder={t("remote.addressPlaceholder")} required value={url} /></SettingsRow>
 				<SettingsRow label={t("remote.connectionPassword")}><Input aria-label={t("remote.connectionPassword")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setPassword(event.target.value)} placeholder={editing?.hostId ? t("remote.keepPassword") : undefined} required={!editing?.hostId} type="password" value={password} /></SettingsRow>

@@ -774,6 +774,34 @@ describe("registerRemotesIpc", () => {
 			expect(cloudRequest).not.toHaveBeenCalled();
 		});
 
+		it("with no account, sends a pairing link's code only to the computer it names, at its first address that answers as it", async () => {
+			const file = await tempFile();
+			const answers: Record<string, () => Promise<string>> = {
+				"http://192.168.1.42:3011": async () => "h_other",
+				"http://192.168.1.43:3011": async () => { throw new Error("offline"); },
+				"https://mini.tail1234.ts.net": async () => "h_mini",
+				"https://abc.trycloudflare.com": async () => "h_mini",
+				"http://192.168.1.44:3011": async () => { throw new IncompatibleRemoteVersionError("h_mini"); },
+			};
+			const cloudRequest = vi.fn<RemotesIpcDeps["cloudRequest"]>(async () => ({ status: 200, body: '{"hosts":[]}' }));
+			const pair = vi.fn<Pair>(async () => ({ kind: "paired", token, credential: "pairing-code" }));
+			const ipc = fakeIpc();
+			registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(proxy()), getAccountId: async () => "", cloudRequest, identity: ({ url }) => answers[url](), probe: async () => "online", pair });
+			const find = (...urls: string[]) => ipc.invoke("remotes:findPairingAddress", urls, "h_mini");
+			await expect(find("http://192.168.1.42:3011", "http://192.168.1.43:3011", "https://mini.tail1234.ts.net", "https://abc.trycloudflare.com")).resolves.toEqual({ url: "https://mini.tail1234.ts.net" });
+			await expect(find("http://192.168.1.42:3011", "http://192.168.1.43:3011")).resolves.toEqual({ problem: "wrong-host" });
+			await expect(find("http://192.168.1.43:3011")).resolves.toEqual({ problem: "offline" });
+			await expect(find("http://192.168.1.44:3011")).resolves.toEqual({ problem: "incompatible" });
+			await expect(ipc.invoke("remotes:findPairingAddress", ["https://mini.tail1234.ts.net"], "h_this_mac")).rejects.toThrow(/already available locally/);
+			await expect(ipc.invoke("remotes:add", { label: "Mac mini", url: "http://192.168.1.42:3011", password: "ABCD2345", hostId: "h_mini" })).resolves.toBe("wrong-host");
+			expect(pair).not.toHaveBeenCalled();
+			expect(await saved(file)).toHaveLength(1);
+			await expect(ipc.invoke("remotes:add", { label: "Mac mini", url: "https://mini.tail1234.ts.net", password: "ABCD2345", hostId: "h_mini" })).resolves.toBe("online");
+			expect(pair).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ url: "https://mini.tail1234.ts.net", hostId: "h_mini" }), "ABCD2345", expect.anything());
+			expect((await saved(file)).find((entry) => entry.hostId === "h_mini")).toEqual({ hostId: "h_mini", label: "Mac mini", url: "https://mini.tail1234.ts.net", password: token });
+			expect(cloudRequest).not.toHaveBeenCalled();
+		});
+
 		it("swaps a saved pairing password for this device's own token on connect, keeping the password", async () => {
 			const file = await tempFile();
 			const pair = vi.fn<Pair>(async () => ({ kind: "paired", token, credential: "password" }));

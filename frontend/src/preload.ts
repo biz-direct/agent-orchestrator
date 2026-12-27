@@ -42,6 +42,7 @@ import { OPEN_SESSION_DEEP_LINK_CHANNEL } from "./shared/deep-links";
 import type { RemoteHostView } from "./main/remotes-ipc";
 import type { ConnectedHostView } from "./main/remote-registry";
 import type { HostUpdateView, RemoteHealth } from "./main/remote-request";
+import type { PairingAddress } from "./main/remotes-main";
 import type {
 	EditorHandoffState,
 	EditorHandoffStateOptions,
@@ -1204,8 +1205,11 @@ const api = {
 		syncAccountHosts: (accountId: string) => ipcRenderer.invoke("remotes:syncAccountHosts", accountId) as Promise<void>,
 		// Lists a paired host under the signed-in account.
 		linkAccountHost: (url: string) => ipcRenderer.invoke("remotes:linkAccountHost", url) as Promise<void>,
-		add: (input: { label: string; url: string; password: string }) =>
-			ipcRenderer.invoke("remotes:add", input) as Promise<RemoteHealth>,
+		// hostId, from a pasted pairing link: the code is sent only to that computer.
+		add: (input: { label: string; url: string; password: string; hostId?: string }) =>
+			ipcRenderer.invoke("remotes:add", input) as Promise<RemoteHealth | "wrong-host">,
+		// The first of a pairing link's addresses whose computer is the one it names. Sends no credential.
+		findPairingAddress: (urls: string[], hostId: string) => ipcRenderer.invoke("remotes:findPairingAddress", urls, hostId) as Promise<PairingAddress>,
 		// An edit carries only what changed: an omitted password keeps the saved
 		// one, so a rotated credential is fixed without the renderer ever holding
 		// the old one.

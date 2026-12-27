@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyRound, Laptop, Network, ShieldCheck, Smartphone, Trash2, Users } from "@/components/app-icons";
+import { Check, KeyRound, Laptop, Link, Network, ShieldCheck, Smartphone, Trash2, Users } from "@/components/app-icons";
 import { useStayAwake } from "../../hooks/useStayAwake";
 import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
+import { aoBridge } from "../../lib/bridge";
 import { fetchPairingCode, type PairingCode } from "../../lib/mobile-pairing-code";
+import { buildPairingOffer, endpointUrl, PAIRING_LINK_BASE, pairingCodeUrl, type PairingEndpoint } from "../../lib/pairing-payload";
 import { CopyButton } from "../chat/CopyButton";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { lastSeenTime, timeAgo } from "../FooterDevicesMenu";
@@ -17,14 +19,6 @@ import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { StartAtLoginRow } from "./StartAtLoginRow";
 import { UseTailscaleRow } from "./UseTailscaleSection";
-
-type Endpoint = { kind: string; host: string; port: number; secure: boolean };
-
-function endpointUrl({ host, port, secure }: Endpoint): string {
-	const name = host.includes(":") ? `[${host}]` : host;
-	const defaultPort = secure ? 443 : 80;
-	return `${secure ? "https" : "http"}://${name}${port && port !== defaultPort ? `:${port}` : ""}`;
-}
 
 /**
  * This computer's access controls with no account: the LAN Listener, its
@@ -45,6 +39,9 @@ export function ThisComputerDeviceAccess() {
 	const [now, setNow] = useState(() => Date.now());
 	const [confirming, setConfirming] = useState<MobileDevice | "all" | null>(null);
 	const [confirmingOnlyPaired, setConfirmingOnlyPaired] = useState(false);
+	const [linkCopied, setLinkCopied] = useState(false);
+	const linkCopiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const name = useQuery({ queryKey: ["remotes-computer-name"], queryFn: () => aoBridge.remotes.computerName().catch(() => ""), staleTime: Infinity });
 
 	const current = status.data;
 	const on = current?.enabled === true;
@@ -54,6 +51,8 @@ export function ThisComputerDeviceAccess() {
 		const timer = setInterval(() => setNow(Date.now()), 30_000);
 		return () => clearInterval(timer);
 	}, [code]);
+
+	useEffect(() => () => clearTimeout(linkCopiedTimer.current), []);
 
 	useEffect(() => {
 		if (code && !code.used && devices.data?.some((device) => !code.pairedBefore.includes(device.id))) setCode({ ...code, used: true });
@@ -121,10 +120,23 @@ export function ThisComputerDeviceAccess() {
 		return seen === null ? t("devices.notConnected") : t("devices.lastSeen", { time: timeAgo(seen, t) });
 	};
 
-	const endpoints = (current?.endpoints ?? []) as Endpoint[];
+	const endpoints = (current?.endpoints ?? []) as PairingEndpoint[];
 	const listed = devices.data ?? [];
 	const codeUsed = code?.used === true;
 	const codeLive = code !== null && !codeUsed && now < code.expiresAt;
+	const canCopyLink = codeLive && Boolean(current?.hostId) && endpoints.length > 0;
+	const copyLink = () => {
+		if (!code || !current?.hostId) return;
+		const link = pairingCodeUrl(
+			buildPairingOffer({ endpoints, password: code.code, hostId: current.hostId, name: name.data ?? "", platform: "" }),
+			PAIRING_LINK_BASE,
+		);
+		void aoBridge.clipboard.writeText(link).then(() => {
+			setLinkCopied(true);
+			clearTimeout(linkCopiedTimer.current);
+			linkCopiedTimer.current = setTimeout(() => setLinkCopied(false), 1400);
+		}, () => undefined);
+	};
 	const accessError = access.error instanceof Error ? access.error.message || t("remote.deviceAccess.failed") : "";
 	const loadError = status.error instanceof Error ? status.error.message : "";
 	const confirmingName = confirming && confirming !== "all" ? deviceName(confirming) : "";
@@ -206,9 +218,17 @@ export function ThisComputerDeviceAccess() {
 							</>
 						}
 					>
-						<Button loading={newCode.isPending} onClick={() => newCode.mutate()} size="sm" type="button" variant="quiet">
-							{t("remote.deviceAccess.newCode")}
-						</Button>
+						<div className="flex items-center gap-1">
+							{canCopyLink ? (
+								<Button onClick={copyLink} size="sm" type="button" variant="quiet">
+									{linkCopied ? <Check aria-hidden="true" className="size-icon-xs text-success" /> : <Link aria-hidden="true" className="size-icon-xs" />}
+									{linkCopied ? t("remote.pairingLink.copied") : t("remote.pairingLink.copy")}
+								</Button>
+							) : null}
+							<Button loading={newCode.isPending} onClick={() => newCode.mutate()} size="sm" type="button" variant="quiet">
+								{t("remote.deviceAccess.newCode")}
+							</Button>
+						</div>
 					</SettingsRow>
 				) : null}
 				<SettingsRow
