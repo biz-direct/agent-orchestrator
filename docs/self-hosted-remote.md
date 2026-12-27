@@ -173,7 +173,6 @@ Pairing does not copy GitHub credentials from your laptop.
    name, its exact `Address:` and the code from `ao remote pair`. No account
    is needed. Each laptop pairs on its own.
 2. Use **Projects +** to clone or import a project on the VM. In desktop
-3. Use **Projects +** to clone or import a project on the VM. In desktop
    **Settings → Agents**, select the VM to install/sign in to an agent there.
 
 A quick tunnel's address changes when the VM restarts, so pair again after a
