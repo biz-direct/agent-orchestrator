@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -157,7 +158,7 @@ func TestRemoteDevicesListsAndRevokes(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Revoked every device") || strings.Contains(out, "pairing-secret") {
 		t.Fatalf("revoke --all: %q %v", out, err)
 	}
-	if len(requests) != 1 || requests[0] != "POST /api/v1/mobile/regenerate" {
+	if len(requests) == 0 || requests[0] != "POST /api/v1/mobile/regenerate" || slices.ContainsFunc(requests[1:], func(r string) bool { return r != "GET /api/v1/settings" }) {
 		t.Fatalf("revoke --all requests = %v", requests)
 	}
 }

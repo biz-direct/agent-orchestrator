@@ -31,6 +31,7 @@ guards() {
   step "server setup script (provision-worker-host.sh)" bash scripts/provision-worker-host.test.sh
   step "shellcheck (provision-worker-host.sh)" shellcheck scripts/provision-worker-host.sh scripts/provision-worker-host.test.sh
   step "server install turns on linger (setup-self-hosted.sh)" bash scripts/setup-self-hosted.test.sh linger
+  step "server install with Orchestrator Cloud off skips sign-in (setup-self-hosted.sh)" bash scripts/setup-self-hosted.test.sh tunnel-cloud-off
 }
 
 # A few upstream adapter tests use 1-3 second timeouts and fail when the whole

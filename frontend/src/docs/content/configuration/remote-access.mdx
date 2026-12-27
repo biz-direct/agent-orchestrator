@@ -44,9 +44,9 @@ sudo loginctl enable-linger "$(id -un)" && curl -fsSL https://raw.githubusercont
 
 This installs the latest release of this fork after checking its SHA-256. This fork publishes no nightly and no Linux arm64 host package (an Apple Silicon Mac can be a server too; see the guide linked below); upstream's `bootstrap-self-hosted.sh` installs upstream's build, not this fork's.
 
-The first command keeps your services running after you log out. The installer sets AO up as a user service, then prints a sign-in link and a QR code. Open the link on any device, or scan the code with your phone, check that the page shows the same code as the terminal, and sign in to your AO account. The VM joins your account the same way as a desktop, at a fixed address, and keeps your sign-in so `ao hosts` and `--host` work there; `ao logout` removes it. Your desktops and phones signed in to that account list it within about 30 seconds; the desktop looks for new machines only while its window is open.
+The first command keeps your services running after you log out. The installer sets AO up as a user service, then prints the VM's address, served through a Cloudflare quick tunnel, and a one-time pairing code. Add the VM on your desktop under **Settings → Remote hosts → Add host** with that address and code. Cloudflare can read the tunnel's traffic, and the address changes when the VM restarts. This build has Orchestrator Cloud off, so the installer offers no sign-in, and `ao login`, `ao hosts` and `--host` say so.
 
-If the link expired, or AO was already installed on the machine with remote access off, run `ao remote on` there: it prints a new link and turns on remote access, so your other devices can reach the VM. See [Self-hosted remote hosts](https://github.com/biz-direct/agent-orchestrator/blob/main/docs/self-hosted-remote.md) for other install options, agent setup over SSH, and troubleshooting.
+If AO was already installed on the machine with remote access off, run `ao remote on --tunnel` there for the same tunnel, with the listener bound only to loopback; `ao remote pair` prints another code. Plain `ao remote on` opens a plain-HTTP LAN listener on every network interface instead: use it only on a trusted network, never on a VM with a public address. See [Self-hosted remote hosts](https://github.com/biz-direct/agent-orchestrator/blob/main/docs/self-hosted-remote.md) for other install options, agent setup over SSH, and troubleshooting.
 
 ## Pair without an account
 
@@ -60,7 +60,7 @@ If it reports that remote access is off, turn it on under **Connect mobile** in 
 
 The tunnel starts asynchronously; run `ao remote` until an HTTPS address appears. On the other desktop, open **Settings → Remote hosts → Add host**, then enter that address and the pairing code; no sign-in is needed. That desktop checks the machine's identity, swaps the code for its own device token and lists the machine's projects and sessions in its sidebar. A wrong, expired or used code is refused and nothing is saved. A code pairs one device, within 10 minutes; run `ao remote pair` again for another. Cloudflare terminates TLS and can read tunneled traffic. Until a signed-in desktop adds the machine, it uses a quick tunnel whose address changes on restart; once added, it moves to a fixed address that your devices follow.
 
-If the host already has LAN access enabled, its displayed HTTP address works only on a trusted reachable network. `ao remote on` adds HTTPS access while keeping that LAN listener, and adds the machine to your account.
+If the host already has LAN access enabled, its displayed HTTP address works only on a trusted reachable network. `ao remote on --tunnel` adds a quick tunnel's HTTPS address while keeping that LAN listener.
 
 If `ao` is missing from your Mac's PATH or points to an old install, use the current desktop app's bundled CLI instead: `"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao" remote pair`. Adjust the app path if you installed or named it differently. Releases before `ao remote` name these commands `ao remote-host pair`, `enable` and `status`.
 

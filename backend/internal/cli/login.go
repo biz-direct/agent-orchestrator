@@ -69,6 +69,7 @@ type cliLogin struct {
 var (
 	errNotSignedIn   = hintedError{errors.New("not signed in"), "run `ao login`"}
 	errSignInExpired = hintedError{errors.New("your sign-in expired"), "run `ao login`"}
+	errCloudOff      = hintedError{errors.New("Orchestrator Cloud is off in this build"), "to operate another computer, pair it in the desktop app under Settings → Remote hosts"} //nolint:staticcheck // ST1005: the product name starts the message.
 )
 
 // errTunnelNotReady means the wait ran out before the daemon reported an
@@ -161,25 +162,39 @@ func (c *commandContext) runLogin(cmd *cobra.Command, showQR bool) error {
 	return c.printResult(cmd.OutOrStdout(), map[string]any{"signedIn": true, "email": account.session.User.Email, "hosts": len(account.directory.Hosts)}, hint)
 }
 
-func (c *commandContext) signIn(ctx context.Context, out io.Writer, showQR bool) (accountLink, error) {
-	// The daemon's AO Cloud, not this shell's: its connector asks that one for
-	// the machine's address.
+// cloudControlPlaneURL is the local daemon's Orchestrator Cloud address, not
+// this shell's or a --host machine's: its connector asks that one for the
+// machine's address. Empty means the cloud is off.
+func (c *commandContext) cloudControlPlaneURL(ctx context.Context) (string, error) {
 	var settings struct {
 		CloudControlPlaneURL string `json:"cloudControlPlaneUrl"`
 	}
-	switch err := c.doJSON(ctx, http.MethodGet, "settings", nil, &settings); {
+	local := &commandContext{deps: c.deps}
+	switch err := local.doJSON(ctx, http.MethodGet, "settings", nil, &settings); {
 	case errors.Is(err, errDaemonNotRunning):
 		cfg, err := config.Load()
 		if err != nil {
-			return accountLink{}, err
+			return "", err
 		}
 		settings.CloudControlPlaneURL = cfg.CloudControlPlaneURL
 	case err != nil:
-		return accountLink{}, remoteHostDaemonError(err)
+		return "", remoteHostDaemonError(err)
 	}
-	cloudBase := strings.TrimRight(settings.CloudControlPlaneURL, "/")
-	if cloudBase == "" {
-		return accountLink{}, errors.New("no Orchestrator Cloud connection is configured on this machine")
+	return strings.TrimRight(settings.CloudControlPlaneURL, "/"), nil
+}
+
+func (c *commandContext) requireCloud(ctx context.Context) (string, error) {
+	cloudBase, err := c.cloudControlPlaneURL(ctx)
+	if err == nil && cloudBase == "" {
+		err = errCloudOff
+	}
+	return cloudBase, err
+}
+
+func (c *commandContext) signIn(ctx context.Context, out io.Writer, showQR bool) (accountLink, error) {
+	cloudBase, err := c.requireCloud(ctx)
+	if err != nil {
+		return accountLink{}, err
 	}
 	clientID := strings.TrimSpace(os.Getenv("AO_WORKOS_CLIENT_ID"))
 	if clientID == "" {

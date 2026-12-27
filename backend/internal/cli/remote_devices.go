@@ -145,6 +145,10 @@ func newRemoteDevicesCommand(ctx *commandContext) *cobra.Command {
 					return remoteHostDaemonError(err)
 				}
 				out := ctx.humanOut(cmd)
+				cloudBase, err := ctx.cloudControlPlaneURL(cmd.Context())
+				if err == nil && cloudBase == "" {
+					return ctx.printResult(cmd.OutOrStdout(), map[string]any{"revoked": "all", "accountLinked": false}, "Revoked every device. Pair again with `ao remote pair`.")
+				}
 				if status.Enabled && !status.NoPublicTunnel {
 					account, err := ctx.savedAccount(cmd.Context())
 					if err == nil && slices.ContainsFunc(account.directory.Hosts, func(h accountHost) bool { return h.HostID == status.HostID }) {

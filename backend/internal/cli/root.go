@@ -349,6 +349,11 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 			if cmd.Flags().Changed("host") && strings.TrimSpace(ctx.host) == "" {
 				return usageError{errors.New("--host is empty; pass a machine name or ID from `ao hosts`, or cloud")}
 			}
+			if ctx.host != "" {
+				if _, err := ctx.requireCloud(cmd.Context()); err != nil {
+					return err
+				}
+			}
 			if ctx.host != "" && os.Getenv(agentTokenEnv) != "" {
 				return exitError{code: exitRefused, err: errors.New("--host is refused while " + agentTokenEnv + " is set: it would run as your signed-in account, not as the token")}
 			}

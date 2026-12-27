@@ -71,6 +71,7 @@ func newCloudFake(t *testing.T) *cloudFake {
 	cloud := httptest.NewServer(http.HandlerFunc(f.cloud))
 	t.Cleanup(cloud.Close)
 	f.url = cloud.URL
+	t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", cloud.URL)
 	workos := httptest.NewServer(http.HandlerFunc(f.workos))
 	t.Cleanup(workos.Close)
 	previous := workOSAPIBase

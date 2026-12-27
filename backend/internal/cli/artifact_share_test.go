@@ -57,6 +57,8 @@ func (d *shareDaemonFake) serve(w http.ResponseWriter, r *http.Request) {
 		}}
 	}
 	switch {
+	case req.path == "settings":
+		write(map[string]any{"cloudControlPlaneUrl": "https://cloud.example"})
 	case req.path == "access/check":
 		write(map[string]any{"action": "session.get", "level": "read", "allowed": true})
 	case r.Method == http.MethodGet && req.path == "sessions/w1":
