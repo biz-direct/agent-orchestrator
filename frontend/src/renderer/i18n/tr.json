@@ -5250,6 +5250,8 @@
 	"remote.startAtLogin.commandFailed": "Oturum açılınca başlat bir sorun bildirdi: {{detail}}",
 	"remote.startAtLogin.notVerified": "Hizmet yöneticisi değişikliği onaylamadı; anahtar onun bildirdiği durumu gösteriyor.",
 	"remote.startAtLogin.notEnabled": "Hizmet kurulu ama etkin değil, bu yüzden oturum açılınca başlamayacak. Kapatıp yeniden açın.",
+	"remote.startAtLogin.moveApp": "Orchestrator bir disk görüntüsünden ya da yeniden başlatmadan sonra kaybolan geçici bir konumdan çalışıyor. Uygulamalar klasörüne taşıyın, oradan açın ve ardından bunu açın.",
+	"remote.startAtLogin.otherCopy": "Oturum açılınca başlat, taşınmış ya da bir disk görüntüsünde bulunan başka bir Orchestrator kopyası için ayarlı, bu yüzden başlamayabilir. Bu kopyayı kullanmak için kapatıp yeniden açın.",
 	"remote.startAtLogin.conflict": "Aynı ada sahip başka bir hizmet {{path}} konumundan yükleniyor, bu yüzden bu hizmet başlayamıyor.",
 	"remote.shareThisComputer": "Cihazlarınızdan erişime izin ver",
 	"remote.shareThisComputerDescription": "Hesabınızda oturum açmış cihazlar bu bilgisayarı her yerden açabilir.",

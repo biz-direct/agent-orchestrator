@@ -123,7 +123,7 @@ export function cliLinkSupport(input: {
 				"AppImage is not supported. The bundled CLI is on a temporary mount that changes every launch, so a global link would go stale. Use a deb or rpm install, or run the AppImage directly.",
 		};
 	}
-	if (input.platform === "darwin" && (input.appCliPath?.includes("/AppTranslocation/") || input.appCliPath?.startsWith("/Volumes/"))) {
+	if (input.appCliPath && isTransientMacAppPath(input.platform, input.appCliPath)) {
 		return { ok: false, message: "Move Orchestrator to Applications before installing the ao command." };
 	}
 	if (!input.isPackaged) {
@@ -484,4 +484,8 @@ export async function unlinkCli(io: CliLinkIo, request: CliLinkRequest): Promise
 		targetPath: status.proposedTarget ?? "",
 		version: status.proposedVersion ?? "",
 	};
+}
+
+export function isTransientMacAppPath(platform: NodeJS.Platform, path: string): boolean {
+	return platform === "darwin" && (path.includes("/AppTranslocation/") || path.startsWith("/Volumes/"));
 }

@@ -1,4 +1,4 @@
-export type StartAtLoginProblem = "command" | "notVerified" | "notEnabled" | "conflict";
+export type StartAtLoginProblem = "command" | "notVerified" | "notEnabled" | "conflict" | "moveApp" | "otherCopy";
 
 export type StartAtLoginView =
 	| { state: "unsupported" }

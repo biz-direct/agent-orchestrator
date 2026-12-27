@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { isTransientMacAppPath } from "../shared/cli-link";
 import type { DaemonLaunchSpec } from "../shared/daemon-launch";
 import type { StartAtLoginView } from "../shared/start-at-login";
 
@@ -12,7 +13,7 @@ export type StartAtLoginDeps = {
 	run: (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<ServiceCommandResult>;
 };
 
-type ServiceStatus = { installed?: boolean; enabled?: boolean; conflictingUnit?: string };
+type ServiceStatus = { installed?: boolean; enabled?: boolean; conflictingUnit?: string; otherProgram?: boolean };
 
 const LAUNCH_ONLY_ENV = ["AO_OWNER", "AO_APP_RUN_ID", "AO_BROWSER_RUNTIME_TOKEN", "AO_BROWSER_RUNTIME_TOKEN_STDIN", "AO_APPIMAGE"];
 const SERVICE_COMMAND_TIMEOUT_MS = 180_000;
@@ -46,6 +47,7 @@ function commandDetail(result: ServiceCommandResult): string {
 function viewOf(status: ServiceStatus): StartAtLoginView {
 	if (!status.installed) return { state: "notInstalled" };
 	if (status.conflictingUnit) return { state: "failed", installed: true, problem: "conflict", detail: status.conflictingUnit };
+	if (status.otherProgram) return { state: "failed", installed: true, problem: "otherCopy" };
 	if (status.enabled === false) return { state: "failed", installed: true, problem: "notEnabled" };
 	return { state: "installed" };
 }
@@ -65,6 +67,7 @@ export async function readStartAtLogin(deps: StartAtLoginDeps): Promise<StartAtL
 	if (!binary) return { state: "unsupported" };
 	const read = await readStatus(deps, binary);
 	if ("error" in read) return { state: "failed", installed: false, problem: "command", detail: read.error };
+	if (!read.status.installed && isTransientMacAppPath(deps.platform, binary)) return { state: "failed", installed: false, problem: "moveApp" };
 	return viewOf(read.status);
 }
 
@@ -72,6 +75,10 @@ export async function readStartAtLogin(deps: StartAtLoginDeps): Promise<StartAtL
 export async function setStartAtLogin(deps: StartAtLoginDeps, on: boolean): Promise<StartAtLoginView> {
 	const binary = serviceBinary(deps);
 	if (!binary) return { state: "unsupported" };
+	if (on && isTransientMacAppPath(deps.platform, binary)) {
+		const read = await readStatus(deps, binary);
+		return { state: "failed", installed: !("error" in read) && read.status.installed === true, problem: "moveApp" };
+	}
 	const changed = await deps.run(binary, ["service", on ? "install" : "uninstall", "--json"], serviceEnv(deps));
 	const read = await readStatus(deps, binary);
 	if ("error" in read) {

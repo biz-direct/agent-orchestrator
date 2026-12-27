@@ -5307,6 +5307,8 @@
 	"remote.startAtLogin.commandFailed": "ログイン時に起動で問題が発生しました: {{detail}}",
 	"remote.startAtLogin.notVerified": "サービスマネージャが変更を確認しなかったため、スイッチにはその報告どおりの状態を表示しています。",
 	"remote.startAtLogin.notEnabled": "サービスはインストールされていますが有効になっていないため、ログイン時に起動しません。オフにしてから再度オンにしてください。",
+	"remote.startAtLogin.moveApp": "Orchestrator はディスクイメージ、または再起動後に消える一時的な場所から実行されています。アプリケーションフォルダに移動し、そこから開いてからオンにしてください。",
+	"remote.startAtLogin.otherCopy": "ログイン時に起動は、移動されたかディスクイメージ上にあった別の Orchestrator 用に設定されているため、起動しない可能性があります。このコピーを使うには、一度オフにしてからオンにしてください。",
 	"remote.startAtLogin.conflict": "同じ名前の別のサービスが {{path}} から読み込まれているため、このサービスは起動できません。",
 	"remote.shareThisComputer": "自分のデバイスからのアクセスを許可",
 	"remote.shareThisComputerDescription": "アカウントにサインインしているデバイスから、どこからでもこのコンピューターを開けます。",

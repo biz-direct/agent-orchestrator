@@ -5452,6 +5452,8 @@
 	"remote.startAtLogin.commandFailed": "Iniciar ao fazer login relatou um problema: {{detail}}",
 	"remote.startAtLogin.notVerified": "O gerenciador de serviços não confirmou a alteração, então a chave mostra o que ele informa.",
 	"remote.startAtLogin.notEnabled": "O serviço está instalado, mas não habilitado, então não vai iniciar ao fazer login. Desative e ative de novo.",
+	"remote.startAtLogin.moveApp": "O Orchestrator está sendo executado de uma imagem de disco ou de um local temporário que some após reiniciar. Mova-o para Aplicativos, abra-o de lá e depois ative esta opção.",
+	"remote.startAtLogin.otherCopy": "Iniciar ao fazer login está configurado para outra cópia do Orchestrator, que pode ter sido movida ou estar em uma imagem de disco, então talvez não inicie. Desative e ative de novo para usar esta cópia.",
 	"remote.startAtLogin.conflict": "Outro serviço com o mesmo nome é carregado de {{path}}, então este não pode iniciar.",
 	"remote.shareThisComputer": "Permitir acesso dos seus dispositivos",
 	"remote.shareThisComputerDescription": "Dispositivos conectados à sua conta podem abrir este computador de qualquer lugar.",

@@ -41,6 +41,18 @@ describe("start at login", () => {
 		}
 	});
 
+	it("will not install from a disk image or a translocated app, whose path is gone after a restart, but still turns an earlier install off", async () => {
+		for (const command of ["/private/var/folders/x/T/AppTranslocation/id/d/Orchestrator.app/Contents/Resources/daemon/ao", "/Volumes/Orchestrator/Orchestrator.app/Contents/Resources/daemon/ao"]) {
+			const { deps, calls } = fakeService();
+			const moved = { ...deps, launch: () => ({ command, args: ["daemon"], cwd: "/", shell: false, source: "bundled" as const }) };
+			expect(await readStartAtLogin(moved)).toEqual({ state: "failed", installed: false, problem: "moveApp" });
+			expect(await setStartAtLogin(moved, true)).toEqual({ state: "failed", installed: false, problem: "moveApp" });
+			expect(calls.map((call) => call.args[1])).toEqual(["status", "status"]);
+			expect(await setStartAtLogin(moved, false)).toEqual({ state: "notInstalled" });
+			expect(calls.map((call) => call.args[1])).toContain("uninstall");
+		}
+	});
+
 	it("installs with the daemon's tools but not its launch identity, and reports what status then finds", async () => {
 		const { deps, calls } = fakeService();
 		expect(await readStartAtLogin(deps)).toEqual({ state: "notInstalled" });
@@ -81,6 +93,14 @@ describe("start at login", () => {
 		expect(await readStartAtLogin({ ...disabled.deps, platform: "linux" })).toEqual({ state: "failed", installed: true, problem: "notEnabled" });
 		const shadowed = fakeService({ status: () => ({ code: 0, stderr: "", stdout: JSON.stringify({ installed: true, conflictingUnit: "/etc/systemd/user/agent-orchestrator-serve.service" }) }) });
 		expect(await readStartAtLogin({ ...shadowed.deps, platform: "linux" })).toEqual({ state: "failed", installed: true, problem: "conflict", detail: "/etc/systemd/user/agent-orchestrator-serve.service" });
+	});
+
+	it("says when the service runs another copy of Orchestrator, and turning it on again points it at this one", async () => {
+		let other = true;
+		const { deps } = fakeService({ status: () => ({ code: 0, stdout: JSON.stringify({ installed: true, loaded: true, otherProgram: other }), stderr: "" }) });
+		expect(await readStartAtLogin(deps)).toEqual({ state: "failed", installed: true, problem: "otherCopy" });
+		other = false;
+		expect(await setStartAtLogin(deps, true)).toEqual({ state: "installed" });
 	});
 
 	it("reports a status that cannot be read instead of guessing", async () => {

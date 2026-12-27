@@ -5307,6 +5307,8 @@
 	"remote.startAtLogin.commandFailed": "Bei der Anmeldung starten meldet ein Problem: {{detail}}",
 	"remote.startAtLogin.notVerified": "Die Dienstverwaltung hat die Änderung nicht bestätigt; der Schalter zeigt ihren gemeldeten Stand.",
 	"remote.startAtLogin.notEnabled": "Der Dienst ist installiert, aber nicht aktiviert, und startet deshalb nicht bei der Anmeldung. Schalte ihn aus und wieder ein.",
+	"remote.startAtLogin.moveApp": "Orchestrator läuft von einem Disk-Image oder einem temporären Ort, der nach einem Neustart weg ist. Verschiebe es in den Ordner „Programme“, öffne es von dort und schalte dies dann ein.",
+	"remote.startAtLogin.otherCopy": "„Bei der Anmeldung starten“ ist für eine andere Kopie von Orchestrator eingerichtet, die verschoben wurde oder auf einem Disk-Image lag, und startet deshalb womöglich nicht. Schalte es aus und wieder ein, um diese Kopie zu verwenden.",
 	"remote.startAtLogin.conflict": "Ein anderer Dienst mit demselben Namen wird aus {{path}} geladen, daher kann dieser nicht starten.",
 	"remote.shareThisComputer": "Zugriff von Ihren Geräten erlauben",
 	"remote.shareThisComputerDescription": "Mit Ihrem Konto angemeldete Geräte können diesen Computer von überall öffnen.",

@@ -92,6 +92,19 @@ type serviceCall struct {
 	args []string
 }
 
+func serviceStatusJSON(t *testing.T, deps Deps) serviceStatus {
+	t.Helper()
+	out, _, err := executeCLI(t, deps, "service", "status", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st serviceStatus
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatalf("decode: %v\n%s", err, out)
+	}
+	return st
+}
+
 func serviceTestDeps(calls *[]serviceCall, fail map[string]bool) Deps {
 	now := time.Unix(1000, 0)
 	bootedOut := map[string]bool{}
@@ -182,6 +195,14 @@ func TestServiceLaunchdInstallStatusUninstall(t *testing.T) {
 	}
 	if !strings.Contains(out, "installed: true") || !strings.Contains(out, "loaded: true") || !strings.Contains(out, "daemon: stopped") {
 		t.Fatalf("status output:\n%s", out)
+	}
+	if st := serviceStatusJSON(t, deps); st.OtherProgram {
+		t.Fatalf("status of the ao that installed it = %#v, want otherProgram false", st)
+	}
+	moved := deps
+	moved.Executable = func() (string, error) { return "/Applications/Orchestrator.app/Contents/Resources/daemon/ao", nil }
+	if st := serviceStatusJSON(t, moved); !st.Installed || !st.OtherProgram {
+		t.Fatalf("status from another copy of ao = %#v, want installed with otherProgram", st)
 	}
 
 	calls = nil
@@ -648,6 +669,9 @@ func TestServiceSystemdStatusSeparatesActiveFromEnabled(t *testing.T) {
 	}
 	if st.Loaded || st.Enabled == nil || !*st.Enabled {
 		t.Fatalf("loaded=%t enabled=%v; want loaded false (not active), enabled true", st.Loaded, st.Enabled)
+	}
+	if st.OtherProgram {
+		t.Fatal("status of the ao that installed the unit reports otherProgram")
 	}
 }
 

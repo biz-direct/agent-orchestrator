@@ -5373,6 +5373,8 @@
 	"remote.startAtLogin.commandFailed": "Start at login reported a problem: {{detail}}",
 	"remote.startAtLogin.notVerified": "The service manager did not confirm the change, so the switch shows what it reports.",
 	"remote.startAtLogin.notEnabled": "The service is installed but not enabled, so it will not start at login. Turn it off and on again.",
+	"remote.startAtLogin.moveApp": "Orchestrator is running from a disk image or a temporary location that is gone after a restart. Move it to Applications, open it from there, then turn this on.",
+	"remote.startAtLogin.otherCopy": "Start at login is set up for another copy of Orchestrator, which may have moved or been on a disk image, so it may not start. Turn it off and on again to use this copy.",
 	"remote.startAtLogin.conflict": "Another service with the same name is loaded from {{path}}, so this one cannot start.",
 	"remote.shareThisComputer": "Allow access from your devices",
 	"remote.shareThisComputerDescription": "Devices signed in to your account can open this computer from anywhere.",

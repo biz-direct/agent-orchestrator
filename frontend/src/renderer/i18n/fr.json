@@ -5452,6 +5452,8 @@
 	"remote.startAtLogin.commandFailed": "Démarrer à l’ouverture de session signale un problème : {{detail}}",
 	"remote.startAtLogin.notVerified": "Le gestionnaire de services n’a pas confirmé la modification ; l’interrupteur affiche ce qu’il indique.",
 	"remote.startAtLogin.notEnabled": "Le service est installé mais pas activé, il ne démarrera donc pas à l’ouverture de session. Désactivez-le puis réactivez-le.",
+	"remote.startAtLogin.moveApp": "Orchestrator s’exécute depuis une image disque ou un emplacement temporaire qui disparaît après un redémarrage. Déplacez-le dans Applications, ouvrez-le depuis là, puis activez cette option.",
+	"remote.startAtLogin.otherCopy": "Le démarrage à l’ouverture de session est configuré pour une autre copie d’Orchestrator, qui a pu être déplacée ou se trouver sur une image disque, et risque donc de ne pas démarrer. Désactivez-le puis réactivez-le pour utiliser cette copie.",
 	"remote.startAtLogin.conflict": "Un autre service du même nom est chargé depuis {{path}}, celui-ci ne peut donc pas démarrer.",
 	"remote.shareThisComputer": "Autoriser l’accès depuis vos appareils",
 	"remote.shareThisComputerDescription": "Les appareils connectés à votre compte peuvent ouvrir cet ordinateur depuis n'importe où.",

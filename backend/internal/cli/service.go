@@ -95,10 +95,13 @@ type serviceStatus struct {
 	// ConflictingUnit is set (systemd only) when the user manager loads a
 	// unit of this name from another file; Loaded and Enabled then describe
 	// no unit, since that one is not ours.
-	ConflictingUnit string        `json:"conflictingUnit,omitempty"`
-	Linger          *bool         `json:"linger,omitempty"`
-	LingerFix       string        `json:"lingerFix,omitempty"`
-	Daemon          *daemonStatus `json:"daemon,omitempty"`
+	ConflictingUnit string `json:"conflictingUnit,omitempty"`
+	// OtherProgram is set when the installed service runs another ao than
+	// this one, such as a copy of the app that was moved or run from a disk image.
+	OtherProgram bool          `json:"otherProgram,omitempty"`
+	Linger       *bool         `json:"linger,omitempty"`
+	LingerFix    string        `json:"lingerFix,omitempty"`
+	Daemon       *daemonStatus `json:"daemon,omitempty"`
 }
 
 func newServiceCommand(ctx *commandContext) *cobra.Command {
@@ -390,6 +393,14 @@ func renderSystemdUnit(spec serviceSpec) string {
 	// would stop sessions the next daemon must adopt.
 	b.WriteString("KillMode=process\nRestart=on-failure\nRestartSec=10\n\n[Install]\nWantedBy=default.target\n")
 	return b.String()
+}
+
+// serviceProgramLine is how the service file names the program, as install renders it.
+func serviceProgramLine(spec serviceSpec) string {
+	if spec.Manager == serviceManagerSystemd {
+		return "\nExecStart=" + systemdQuote(strings.ReplaceAll(spec.Args[0], "$", "$$")) + " "
+	}
+	return "<key>ProgramArguments</key>\n\t<array>\n\t\t<string>" + xmlEscape(spec.Args[0]) + "</string>\n"
 }
 
 func systemdQuote(s string) string {
@@ -1162,6 +1173,13 @@ func (c *commandContext) serviceStatus(ctx context.Context) (serviceStatus, erro
 		return serviceStatus{}, err
 	}
 	st := serviceStatus{Manager: spec.Manager, Name: spec.Name, File: spec.File, Installed: exists && owned}
+	if st.Installed {
+		data, err := os.ReadFile(spec.File)
+		if err != nil {
+			return serviceStatus{}, err
+		}
+		st.OtherProgram = !bytes.Contains(data, []byte(serviceProgramLine(spec)))
+	}
 	if st.Installed && spec.Manager == serviceManagerSystemd {
 		// The state is queried by name: first make sure that name is our
 		// file, or the flags would describe another unit.

@@ -5289,6 +5289,8 @@
 	"remote.startAtLogin.commandFailed": "登录时启动报告了问题：{{detail}}",
 	"remote.startAtLogin.notVerified": "服务管理器没有确认此更改，因此开关显示的是它报告的状态。",
 	"remote.startAtLogin.notEnabled": "服务已安装但未启用，因此不会在登录时启动。请关闭后再重新开启。",
+	"remote.startAtLogin.moveApp": "Orchestrator 正从磁盘映像或重启后会消失的临时位置运行。请将它移到“应用程序”，从那里打开后再开启此项。",
+	"remote.startAtLogin.otherCopy": "登录时启动是为另一份 Orchestrator 设置的，它可能已被移动或位于磁盘映像上，因此可能无法启动。关闭后再打开即可改用这一份。",
 	"remote.startAtLogin.conflict": "同名的另一个服务从 {{path}} 加载，因此此服务无法启动。",
 	"remote.shareThisComputer": "允许从你的设备访问",
 	"remote.shareThisComputerDescription": "已登录你账户的设备可以从任何地方打开这台电脑。",
