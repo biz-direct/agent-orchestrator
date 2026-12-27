@@ -1,0 +1,115 @@
+---
+title: Operate another computer
+description: Open another computer's projects and sessions from this desktop app with a one-time code. No account needed.
+---
+
+A **remote host** is another computer running Orchestrator that this desktop operates. Its projects and sessions appear in your sidebar beside the local ones. You open its chat, terminal, files, diffs and preview the same way. Sessions, terminals, files and agents stay on that computer; your desktop is a window onto them.
+
+This is not **Servers**. A server runs workers for an orchestrator that stays on your computer ([Worker hosts](/guides/worker-hosts)). A remote host is a whole other Orchestrator that you operate.
+
+No account is needed on either computer. Orchestrator Cloud is off in this build; see [What Cloud off removed](#what-cloud-off-removed).
+
+## Set up the two computers
+
+Call the computer you want to operate the **host**, and the one you sit at the **laptop**. Both need Orchestrator running, and both must run the same version or a close one: **Add host** reports a version mismatch and asks you to update.
+
+### On the host
+
+1. Open **Settings → Remote hosts**. Under **This computer**, turn on **Allow access from your devices**. This opens a listener on your network only. It opens no public address.
+2. Copy an address from **Address**. **Same network** works from devices on this network. **Tailscale** appears when **Use Tailscale** is on and works from your devices wherever they are. See [Choose a route](#choose-a-route).
+3. Choose **New code**. The code pairs one computer or phone, works once and expires after 10 minutes. The card shows when. Choose **New code** again for the next device.
+
+### On the laptop
+
+1. Open **Settings → Remote hosts → Add host**.
+2. Enter a name, the host's address and the code.
+3. Choose **Add host**.
+
+The laptop checks that the host answers as the computer it expects before it sends the code, then swaps the code for its own access token. It stores only that token, encrypted with the system keychain. A wrong, expired or already used code is refused and nothing is saved. Adding the computer you are sitting at is refused.
+
+Saved hosts survive a restart. A host that cannot be reached stays in the sidebar with a retry row, and the app reconnects by itself when the network returns. Use the pencil in **Saved hosts** to rename a host or change its address, and the bin to forget it. Forgetting a host only removes the connection on the laptop; its sessions keep running.
+
+### Pair by link
+
+Instead of typing an address and a code, choose **Copy pairing link** beside the code on the host. On the laptop, paste it into **Pairing link** under **Add host**; the form fills itself in.
+
+The link holds the host's identity, name, addresses and the one-time code. It never holds the connection password. Treat it like the code: it works once and expires with the code. The laptop tries the link's addresses in order (same network, then Tailscale, then a tunnel) and keeps the first where the host answers. If a different computer answers there, nothing is sent to it. A link works only by pasting; no desktop opens it. The Orchestrator phone app can pair from the same link.
+
+## Choose a route
+
+| Route | Who can reach it | Who can read the traffic | Address after a restart | What it needs |
+| --- | --- | --- | --- | --- |
+| **Same network** | Devices on the same network | Anyone on that network, because it is plain HTTP | Can change when the router hands out a new one | Nothing. Use it only on a network you trust |
+| **Tailscale** | Only your devices on your tailnet | No one in between: the address is HTTPS | Stays the same | A Tailscale account, a third party's, on **both** computers. MagicDNS and HTTPS certificates must be on for the tailnet |
+| **Temporary public tunnel** | Anyone who has the address, though they still need a code or token | **A third party: Cloudflare decrypts the connection and can read it** | Changes when the host restarts | Nothing from you; the app can download `cloudflared` |
+
+**Tailscale is the recommended route for away from the office:** it is private to your own devices and its address is stable. It is your choice, since it needs an account on both computers. To use it, turn on **Use Tailscale** on the host, under **Settings → Remote hosts → This computer** or **Settings → Mobile → Advanced**. Orchestrator checks that Tailscale is installed and signed in, that MagicDNS and HTTPS certificates are on, and that no other app uses Tailscale's HTTPS port. If a check fails, the switch stays off and says what to fix. Install Tailscale on the laptop and sign in to the same tailnet. See [Tailscale](/configuration/remote-access#tailscale) for details.
+
+A temporary public tunnel works with no account anywhere, so it suits a quick trial, not daily use. **Allow access from your devices** never starts one. Connect mobile or `ao remote on --tunnel` does, and the card then lists it as **Public tunnel**. Do not point a proxy, `tailscale serve` or port forwarding at the primary daemon on port `3001`: it is unauthenticated. Orchestrator's own setup targets only the separate, authenticated listener.
+
+### Unsafe-address warnings
+
+**Add host** asks before it saves a plain `http://` address that is not loopback, a private range, link-local or Tailscale. The pairing code and the access token would cross the internet unencrypted. **Cancel** saves nothing. An `https://` address, a private address and a local name (`.local`, `.lan`, `.home.arpa`, `.internal`, or a name with no dot) save with no extra step.
+
+A host saved at a `*.trycloudflare.com` address shows a standing warning under **Saved hosts**: Cloudflare can read the traffic, and the address changes when that computer restarts. Pair again after it does.
+
+## What a paired computer can do
+
+**A paired computer has full access, equivalent to a shell on the host.** It can start and resume orchestrators and workers, read and change files, and run terminals. Pair only computers you own and trust. There is no read-only access.
+
+It cannot reach the host's **Servers**, MasterChief, or the controls for remote access, keep awake and computer use. Those stay on the host's own desktop. It also cannot manage the host's own devices.
+
+A computer can be a remote host for your laptop and a controller of Worker Hosts at once. The two use separate access.
+
+## Remove a device
+
+On the host, under **Settings → Remote hosts → This computer**, **Connected devices** lists every computer and phone that paired, with its kind and when it was last seen.
+
+- **Remove** cuts off that device alone, at once. It pairs again with a new code. Other devices are not affected.
+- **Revoke all** cuts off every device and changes the connection password. Each device pairs again with a new code. Use it after a leak or a lost computer.
+
+`ao remote devices` and `ao remote devices revoke` do the same from a terminal.
+
+### Only allow paired devices
+
+By default the connection password also works as a login. Turn on **Only allow paired devices** so each device needs its own access from a code. Before it turns on, the card names the listed devices that still use the password and would be cut off, says when the password was last used, and waits for you to confirm. Devices that paired with a code keep working. It stays off until you turn it on.
+
+While it is on, an older phone app or a script that presents the password is refused. So is adding this computer under **Settings → Servers** on another computer, which needs the password. Turn it off while you do that. Servers added before keep working.
+
+## Keep the host reachable
+
+The host must be awake, logged in and running Orchestrator for you to reach it.
+
+- **Sleep.** An idle computer sleeps and the connection drops. On a Mac, turn on **Keep this Mac awake** on the same card. With the lid closed, this works only on eligible Apple Silicon MacBooks; read the notes in [Keeping a MacBook reachable](/configuration/remote-access#keeping-a-macbook-reachable-with-its-lid-closed) first.
+- **Logging out.** On a Mac, logging out stops the user's service and everything it runs, workers included. A locked screen or switching to another user is fine. On Linux, `loginctl enable-linger $USER` keeps the service running after logout.
+- **Restart.** Turn on **Start at login** on the card. It installs the same per-user service as `ao service install`: a launchd agent on macOS, a systemd user unit on Linux. At login the service starts Orchestrator in the background without opening a window, and turns access from your devices back on with the same password and paired devices, so nothing needs pairing again. The switch reports what the service manager says: if installing fails, it stays off and shows why. Turning it off removes the service.
+- **Locked disk.** A restart still needs a person. Someone must log in, since a user service does not run before login, and a disk encrypted with FileVault must be unlocked with its password first. Orchestrator does not set up automatic login.
+
+**Start at login** is shown on macOS and on Linux deb and rpm installs. It is hidden on Windows and for an AppImage, which cannot run once it quits. On a Mac, move the app to Applications first: the switch will not turn on while the app runs from a disk image or a temporary location. If the service was set up by another copy of the app, the switch says so; turn it off and on again to use this copy.
+
+Quitting the window with **Cmd+Q** leaves the daemon and remote access running. Use the tray's **Quit Orchestrator Completely** to stop them.
+
+## What Cloud off removed
+
+This build runs with Orchestrator Cloud off. The app shows no sign-in and no Cloud screens, and makes no request to Orchestrator Cloud's servers. These went away with it:
+
+- Signing in, and anything that needs an account.
+- Cloud sessions and Cloud projects.
+- The automatic list of your machines across your devices. You add each host yourself.
+- The fixed public address Cloud gave a computer. Use Tailscale for an address that stays the same.
+- Artifact share links.
+- The CLI's account commands. `ao login`, `ao hosts` and `--host` exit with "Orchestrator Cloud is off in this build" and point to **Settings → Remote hosts**.
+
+Remote hosts work without any of it. Your phone pairs the same way, with a code, from [Connect mobile](/configuration/remote-access).
+
+## If it does not connect
+
+| Symptom | Check |
+| --- | --- |
+| **Add host** says the code is wrong, expired or used | A code works once and lasts 10 minutes. Choose **New code** on the host. Several wrong attempts lock the source out for a while. |
+| Not an Orchestrator host, or the host is offline | Check the address and port. Use the address shown on the host, not `127.0.0.1`, which means the laptop itself. Check that **Allow access from your devices** is on. |
+| The pairing link says none of its addresses answered | Put both computers on the same network or on Tailscale and try again. |
+| A different computer answers at the address | Nothing was sent to it. Copy a fresh link from the right computer. |
+| The host is saved but shows access rejected | The host removed this device or revoked all devices. Remove the host on the laptop and pair again with a new code. |
+| Versions are incompatible | Update Orchestrator on both computers. |
+| Works at the office, not away | The same-network address works only on that network. Turn on **Use Tailscale** on both computers. |

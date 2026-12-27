@@ -405,7 +405,7 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 
 To operate another computer, pair it in the desktop app: on that computer run `ao remote on` (or
 turn on access in its settings), then on this one enter its address and the one-time pairing code in
-**Settings → Remote hosts → Add host**. See [remote access](#remote-access). No account is involved.
+**Settings → Remote hosts → Add host**. See [remote access](#remote-access). No account is involved. The manual page [Operate another computer](https://docs.orchestrator.inc/configuration/remote-hosts) covers the whole flow.
 
 This fork's builds ship with Orchestrator Cloud off (`FORK_DECISIONS.md`, `cloud`): no control plane
 is configured unless `AO_CLOUD_CONTROL_PLANE_URL` sets one, on the daemon or, when it is not

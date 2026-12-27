@@ -3,16 +3,7 @@
 Sessions stay on the machine that started them. Desktop and mobile are clients.
 Desktop remote hosts need no account: add one in **Settings → Remote hosts → Add host** with its address and a one-time pairing code from `ao remote pair`. Cloud sandbox execution is separate.
 
-This fork's builds ship with Orchestrator Cloud off (`FORK_DECISIONS.md`, `cloud`), so the account
-steps on this page (signing in, `ao login`, the account's machine list) do not work. Desktop remote
-hosts pair with no account. `ao login`, `ao hosts` and
-`--host` say that Orchestrator Cloud is off; the installer prints the address and a pairing code
-instead of a sign-in link; and `ao remote on` opens only the LAN listener with no account (it stops
-a tunnel beside it, and refuses on a tunnel-only host), with `--tunnel` for a tunnel-only quick
-tunnel bound to loopback. Plain `ao remote on` serves plain HTTP on every interface, so do not run
-it on a VM with a public address. Where a step below runs `ao remote on` to sign in or add a
-tunnel, use `ao remote pair` for a code, or `ao remote on --tunnel` for the tunnel ([CLI guide](cli/README.md#remote-access)). Phones pair with no account
-([Pair and revoke devices](#pair-and-revoke-devices)), and worker hosts ([Servers](#run-workers-on-a-host-from-this-computer-experimental-fork-only)) do not use it.
+This fork's builds ship with Orchestrator Cloud off (`FORK_DECISIONS.md`, `cloud`), so nothing on this page needs an account. `ao login`, `ao hosts` and `--host` say that Orchestrator Cloud is off. The installer prints the address and a pairing code. `ao remote on` opens only the LAN listener (plain HTTP on every interface, so do not run it on a VM with a public address); `ao remote on --tunnel` serves a quick tunnel bound to loopback instead ([CLI guide](cli/README.md#remote-access)). Phones pair the same way ([Pair and revoke devices](#pair-and-revoke-devices)). Worker hosts ([Servers](#run-workers-on-a-host-from-this-computer-experimental-fork-only)) use separate access. For the desktop flow end to end, see [Operate another computer](https://docs.orchestrator.inc/configuration/remote-hosts).
 
 ## Set up a VM
 
@@ -42,11 +33,9 @@ Cloudflare tunnel.
    desktop runs. Upstream's `bootstrap-self-hosted.sh` installs upstream's
    build, not this fork's: do not use it on a fork host.
 
-3. Sign in. The installer ends with a sign-in link and a QR code. Open the link
-   on any device, or scan the QR code with your phone, check that the page
-   shows the same code as the terminal, and sign in to your AO account. The
-   link expires after 5 minutes; run `~/.local/bin/ao remote on` for a new one. Press Ctrl-C to skip signing in; the installer then prints the
-   address and a one-time pairing code for pairing by hand.
+3. Note the pairing details. The installer ends with the VM's address (a
+   Cloudflare quick tunnel, which changes when the VM restarts) and a one-time
+   pairing code. The code works once and expires after 10 minutes.
 
 4. Check on the VM:
 
@@ -54,18 +43,16 @@ Cloudflare tunnel.
    ~/.local/bin/ao remote
    ```
 
-   It shows `Fixed address: it stays the same after restarts.` and an
-   `https://h-….useao.dev` address. To pair a device by hand, run
-   `~/.local/bin/ao remote pair` for a one-time code.
+   The tunnel starts asynchronously; run it until an `https://` address
+   appears. For another code, run `~/.local/bin/ao remote pair`.
 
-5. On your laptop or phone, sign in to the same AO account. The VM appears
-   within about 30 seconds, under the VM's hostname. The desktop app looks for
-   new machines only while its window is open.
+5. On your laptop, open **Settings → Remote hosts → Add host** and enter a
+   name, that address and the code. No account is needed. The VM's projects
+   and sessions appear in the sidebar. See
+   [Operate another computer](https://docs.orchestrator.inc/configuration/remote-hosts).
 
-The VM keeps your sign-in, so `ao hosts` and `--host` work there;
-`~/.local/bin/ao logout` removes it and the VM stays on your account. To upgrade without deleting sessions, re-run the install command without
-`-- --tunnel` (an installed host keeps its access); a linked VM stays linked
-and skips the sign-in. The
+To upgrade without deleting sessions, re-run the install command without
+`-- --tunnel` (an installed host keeps its access). The
 installer uses `~/.ao/host`; it does not copy agent or GitHub credentials from
 your laptop.
 
@@ -112,9 +99,7 @@ by hand; never expose the port publicly. The VM must stay powered on.
 ## Set up a VM as an agent
 
 An agent that runs commands over SSH has no terminal, so the installer skips
-the sign-in step and prints pairing details instead. The sign-in link needs
-the user, and `ao remote on` waits up to 5 minutes for them, so run it
-in the background and read its output.
+the sign-in step and prints pairing details instead.
 
 Check the machine first:
 
@@ -137,24 +122,10 @@ session.
    `Pairing code:` line (`Password:` from an older release). Do not write it
    anywhere.
 
-2. Start the sign-in and read the link:
-
-   ```bash
-   ssh USER@HOST 'nohup ~/.local/bin/ao remote on --no-qr > ~/.ao/link.log 2>&1 < /dev/null & sleep 5; cat ~/.ao/link.log'
-   ```
-
-   Add `--label "Name"` to choose the name devices show; the default is the
-   name the account already has for the VM, else its hostname.
-
-3. Give the user the `https://…/device?user_code=…` link and its code. Ask them
-   to open it, check the code, and sign in within 5 minutes.
-
-4. When they confirm, run `ssh USER@HOST 'cat ~/.ao/link.log'` again. Success
-   reads `Linked "<name>" to <email>.` (or `already linked`) followed by
-   `Address: https://h-….useao.dev`. Do not repeat its `Pairing code:` line.
-   If it says the link expired, repeat step 2.
-
-5. Remove the log: `ssh USER@HOST 'rm -f ~/.ao/link.log'`.
+2. Give the user the `https://…` address and the pairing code from the end of
+   the output. They enter both under **Settings → Remote hosts → Add host**
+   within 10 minutes. For another code, run
+   `ssh USER@HOST '~/.local/bin/ao remote pair'`.
 
 Then make the VM ready for work, as in [Use the VM](#use-the-vm). Over SSH,
 `~/.local/bin/ao agent ls --refresh` must show the user's coding agent installed
@@ -174,9 +145,9 @@ without touching the others.
 | Command | What it does |
 | --- | --- |
 | `ao remote pair` | Prints the address and a pairing code. One device can use the code, within 10 minutes. |
-| `ao remote devices` | Lists the devices that can reach the host. Devices signed in to the linked account share one token and show as one row. |
+| `ao remote devices` | Lists the devices that can reach the host. |
 | `ao remote devices revoke <ID>` | Revokes one device and closes its connections. |
-| `ao remote devices revoke --all` | Revokes every device and rotates the pairing password. A host signed in with `ao login` stays on the account; otherwise the account is unlinked too. |
+| `ao remote devices revoke --all` | Revokes every device and rotates the pairing password. |
 
 A device paired before pairing codes holds the pairing password. A current
 desktop or phone swaps it for its own token the next time it connects, and
@@ -186,9 +157,7 @@ device that still holds the password can pair again until you run
 
 ## Use the VM
 
-To link a VM that is already installed, run `~/.local/bin/ao remote on` on the
-VM and sign in as above. To move it to another account, first run
-`~/.local/bin/ao login` and sign in to that account.
+To pair a VM that is already installed, run `~/.local/bin/ao remote pair` on it for an address and a code.
 
 For private Git clones, pushes, or PRs, authenticate on the VM as the AO user:
 
@@ -200,30 +169,23 @@ gh auth status
 
 Pairing does not copy GitHub credentials from your laptop.
 
-1. Link the VM with `ao remote on` as above. To pair by hand instead,
-   with no sign-in, in **Settings → Remote hosts → Add host** on a laptop
-   enter the VM's name, exact `Address:` and the code from
-   `ao remote pair`; or sign in on mobile
-   under **Settings → Account** and pair it once under **Settings → Machines**.
-2. Sign in to the same AO account on your other laptops and phones. Hosts,
-   projects, and sessions load automatically. A running client may take up to
-   30 seconds to find a newly linked host.
-3. Use **Projects +** to clone or import a project on the VM. In desktop
+1. In **Settings → Remote hosts → Add host** on a laptop, enter the VM's
+   name, its exact `Address:` and the code from `ao remote pair`. No account
+   is needed. Each laptop pairs on its own.
+2. Use **Projects +** to clone or import a project on the VM. In desktop
    **Settings → Agents**, select the VM to install/sign in to an agent there.
 
-The host publishes a changed quick-tunnel address to AO Cloud automatically.
-Desktop connections saved before account linking keep their own credential
-and are not attributed to whichever account signs in next. Re-pair
-only if you want to replace that local credential with an account-scoped one.
+A quick tunnel's address changes when the VM restarts, so pair again after a
+restart. For an address that stays the same, put the VM on Tailscale.
 
 ## If the VM does not show up
 
 | Symptom | Check |
 | --- | --- |
-| Not listed on the laptop | Open the AO window: the desktop looks for new machines only while it is visible. Sign in to the same AO account as the VM. On the VM, `ao remote` shows `Fixed address`. |
-| Listed but does not connect, after you paired it by hand | That desktop keeps the credential it paired with. If the VM revoked it or its password changed since, remove the host in **Settings → Remote hosts**; it comes back with the account's credential within 30 seconds. |
-| The sign-in link expired | Run `~/.local/bin/ao remote on` again. |
-| No sign-in link at the end of the install | You ran it without a terminal, pressed Ctrl-C, or used `--lan`. Run `~/.local/bin/ao remote on`; on a `--lan` machine it adds a Cloudflare tunnel next to the LAN listener. A release without `ao remote` or `ao remote-host link` needs an update, or nightly. |
+| Add host says the code is wrong, expired or used | A code works once and lasts 10 minutes. Run `~/.local/bin/ao remote pair` on the VM. |
+| Add host says it is not an Orchestrator host or is offline | Use the exact address `ao remote` prints. A quick tunnel's address changes on restart. |
+| Saved, but access is rejected | The VM removed this device or revoked every device. Remove the host on the laptop and pair again with a new code. |
+| No pairing code at the end of the install | You pressed Ctrl-C or used `--lan`. Run `~/.local/bin/ao remote pair`; `ao remote on --tunnel` adds a quick tunnel. A release without `ao remote` needs an update. |
 
 ## Status and other hosts
 
