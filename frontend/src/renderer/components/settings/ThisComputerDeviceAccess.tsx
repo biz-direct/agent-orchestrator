@@ -40,7 +40,7 @@ export function ThisComputerDeviceAccess() {
 	});
 	const devices = useQuery({ queryKey: mobileDevicesQueryKey, queryFn: fetchDevices, refetchInterval: 5000 });
 	const stayAwake = useStayAwake(true);
-	const [code, setCode] = useState<PairingCode | null>(null);
+	const [code, setCode] = useState<(PairingCode & { pairedBefore: string[] }) | null>(null);
 	const [now, setNow] = useState(() => Date.now());
 	const [confirming, setConfirming] = useState<MobileDevice | "all" | null>(null);
 
@@ -75,7 +75,10 @@ export function ThisComputerDeviceAccess() {
 	});
 
 	const newCode = useMutation({
-		mutationFn: () => fetchPairingCode(),
+		mutationFn: async () => {
+			const [next, paired] = await Promise.all([fetchPairingCode(), fetchDevices()]);
+			return { ...next, pairedBefore: paired.map((device) => device.id) };
+		},
 		onSuccess: (next) => {
 			setNow(Date.now());
 			setCode(next);
@@ -104,11 +107,12 @@ export function ThisComputerDeviceAccess() {
 	};
 
 	const endpoints = (current?.endpoints ?? []) as Endpoint[];
-	const codeLive = code !== null && now < code.expiresAt;
+	const listed = devices.data ?? [];
+	const codeUsed = code !== null && listed.some((device) => !code.pairedBefore.includes(device.id));
+	const codeLive = code !== null && !codeUsed && now < code.expiresAt;
 	const accessError = access.error instanceof Error ? access.error.message || t("remote.deviceAccess.failed") : "";
 	const loadError = status.error instanceof Error ? status.error.message : "";
 	const confirmingName = confirming && confirming !== "all" ? deviceName(confirming) : "";
-	const listed = devices.data ?? [];
 	const kindLabel = (kind: string) =>
 		kind === "tailscale" ? t("remote.deviceAccess.viaTailscale") : kind === "tunnel" ? t("remote.deviceAccess.viaTunnel") : t("remote.deviceAccess.viaNetwork");
 
@@ -173,9 +177,11 @@ export function ThisComputerDeviceAccess() {
 								<span className="block" role="status">
 									{codeLive
 										? t("remote.deviceAccess.codeExpires", { time: new Date(code.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) })
-										: code
-											? t("remote.deviceAccess.codeExpired")
-											: t("remote.deviceAccess.codeHelp")}
+										: codeUsed
+											? t("remote.deviceAccess.codeUsed")
+											: code
+												? t("remote.deviceAccess.codeExpired")
+												: t("remote.deviceAccess.codeHelp")}
 								</span>
 								{newCode.error ? <span className="mt-1 block text-error" role="alert">{t("remote.deviceAccess.codeFailed")}</span> : null}
 							</>
