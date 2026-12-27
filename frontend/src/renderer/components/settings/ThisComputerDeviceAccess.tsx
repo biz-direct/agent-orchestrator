@@ -15,6 +15,7 @@ import { fetchMobileStatus, KeepAwakeRow, mobileStatusQueryKey, mobileStatusRefe
 import { fetchDevices, isPhone, mobileDevicesQueryKey, type MobileDevice } from "./MobileDevicesSection";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { StartAtLoginRow } from "./StartAtLoginRow";
 import { UseTailscaleRow } from "./UseTailscaleSection";
 
 type Endpoint = { kind: string; host: string; port: number; secure: boolean };
@@ -208,6 +209,7 @@ export function ThisComputerDeviceAccess() {
 						}}
 					/>
 				) : null}
+				<StartAtLoginRow />
 			</SettingsSection>
 
 			<SettingsSection title={t("mobile.devices.title")} grouped>

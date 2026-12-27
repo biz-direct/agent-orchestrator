@@ -47,9 +47,11 @@ const (
 var serviceGOOS = runtime.GOOS
 
 // serviceEnvKeys are carried from the installing shell into the service, so
-// the daemon finds the same agents, state and analytics choice it would when
-// started by hand. launchd and systemd start services with a minimal PATH.
-var serviceEnvKeys = []string{"HOME", "PATH", "AO_DATA_DIR", "AO_RUN_FILE", "AO_PORT", "DO_NOT_TRACK"}
+// the daemon finds the same agents, state, analytics choice and bundled tools
+// (tmux and its socket, cloudflared, the wake helper, the ACP runtime) it would
+// when started by hand or by the desktop app. launchd and systemd start
+// services with a minimal PATH.
+var serviceEnvKeys = []string{"HOME", "PATH", "AO_DATA_DIR", "AO_RUN_FILE", "AO_PORT", "DO_NOT_TRACK", "AO_TMUX_BINARY", "AO_TMUX_SOCKET_NAME", "AO_CLOUDFLARED_PATH", "AO_WAKE_HELPER", "AO_ACP_RUNTIME_DIR"}
 
 var errServiceUnsupported = errors.New("`ao service` is not supported on this platform yet; run `ao serve` from a startup task instead")
 

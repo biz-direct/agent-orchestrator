@@ -1121,6 +1121,10 @@ const api = {
 			ipcRenderer.invoke("cliLink:unlink", confirmReplacement, expectedTarget) as Promise<import("./shared/cli-link").CliLinkResult>,
 		addToPath: () => ipcRenderer.invoke("cliLink:addToPath") as Promise<import("./shared/cli-link").CliLinkView>,
 	},
+	startAtLogin: {
+		get: () => ipcRenderer.invoke("startAtLogin:get") as Promise<import("./shared/start-at-login").StartAtLoginView>,
+		set: (on: boolean) => ipcRenderer.invoke("startAtLogin:set", on) as Promise<import("./shared/start-at-login").StartAtLoginView>,
+	},
 	cliShadow: {
 		inspect: (identity?: string) => ipcRenderer.invoke("cliShadow:inspect", identity) as Promise<import("./shared/cli-shadow").CliShadowStatus>,
 		replace: (path: string, target: string, identity: string) => ipcRenderer.invoke("cliShadow:replace", path, target, identity) as Promise<import("./shared/cli-shadow").CliShadowReplaceResult>,

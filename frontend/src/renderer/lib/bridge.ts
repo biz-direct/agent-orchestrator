@@ -498,6 +498,10 @@ export const aoBridge: AoBridge =
 			unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to install the ao command." }),
 			addToPath: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to install the ao command." }),
 		},
+		startAtLogin: {
+			get: async () => ({ state: "unsupported" as const }),
+			set: async () => ({ state: "unsupported" as const }),
+		},
 		cliShadow: {
 			inspect: async () => ({ kind: "unknown" as const }),
 			replace: async () => ({ ok: false as const, code: "io" as const, message: "Not available in this environment." }),

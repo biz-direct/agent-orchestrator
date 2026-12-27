@@ -180,7 +180,17 @@ const fake = vi.hoisted(() => {
 		}
 		return reply(405);
 	};
-	return { HOST_ID, TOKEN, TUNNEL, FIXED, TAILNET, daemon, cloud, log, tokenRequests, readStatus, post, cloudRequest, computerName: "Dhruv’s Mac mini", account: "user_01JAO" };
+	// Start at login reports what `ao service status` finds after each change, as main/start-at-login.ts does.
+	const login = {
+		view: { state: "notInstalled" } as Record<string, unknown>,
+		afterSet: null as null | ((on: boolean) => Record<string, unknown>),
+		set: async (on: boolean) => {
+			log.push(`startAtLogin ${on}`);
+			login.view = login.afterSet?.(on) ?? { state: on ? "installed" : "notInstalled" };
+			return login.view;
+		},
+	};
+	return { HOST_ID, TOKEN, TUNNEL, FIXED, TAILNET, daemon, cloud, log, tokenRequests, readStatus, post, cloudRequest, login, computerName: "Dhruv’s Mac mini", account: "user_01JAO" };
 });
 
 vi.mock("../../lib/api-client", () => ({
@@ -200,7 +210,13 @@ vi.mock("../../lib/api-client", () => ({
 	},
 	apiErrorMessage: (error: unknown) => (error as { error?: { message?: string } } | undefined)?.error?.message ?? "Request failed",
 }));
-vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes: { computerName: async () => fake.computerName }, awake: { onState: () => () => undefined } } }));
+vi.mock("../../lib/bridge", () => ({
+	aoBridge: {
+		remotes: { computerName: async () => fake.computerName },
+		awake: { onState: () => () => undefined },
+		startAtLogin: { get: async () => fake.login.view, set: fake.login.set },
+	},
+}));
 vi.mock("../../lib/cloud-session", () => ({
 	useCloudSession: () => (fake.account ? { status: "authenticated", session: { user: { id: fake.account } }, signIn: vi.fn() } : { status: "unauthenticated", session: null, signIn: vi.fn() }),
 }));
@@ -251,6 +267,8 @@ afterEach(() => {
 	fake.log.length = 0;
 	fake.tokenRequests.length = 0;
 	fake.computerName = "Dhruv’s Mac mini";
+	fake.login.view = { state: "notInstalled" };
+	fake.login.afterSet = null;
 });
 
 it("is off while another account holds this computer, and turning it on moves it back to this account", async () => {
@@ -672,4 +690,41 @@ it("signed out, lists a paired computer with when it was last seen, removes it a
 	await waitFor(() => expect(screen.queryByText("iPhone")).toBeNull());
 	expect(fake.log).toContain("/api/v1/mobile/regenerate");
 	expect(screen.getByText("No devices paired yet.")).toBeVisible();
+});
+
+it("with Orchestrator Cloud off, turns Start at login on and off and says what a restart still needs", async () => {
+	forkPolicy.cloud = false;
+	renderAccess();
+	const login = await screen.findByRole("switch", { name: "Start at login" });
+	expect(login).toHaveAttribute("aria-checked", "false");
+	expect(screen.getByText(/someone still has to log in to this computer, and an encrypted disk has to be unlocked/)).toBeVisible();
+
+	fireEvent.click(login);
+	await waitFor(() => expect(login).toHaveAttribute("aria-checked", "true"));
+	expect(login).toBeEnabled();
+
+	fireEvent.click(login);
+	await waitFor(() => expect(login).toHaveAttribute("aria-checked", "false"));
+	expect(fake.log).toEqual(["startAtLogin true", "startAtLogin false"]);
+	expect(fake.daemon.enabled).toBe(false);
+});
+
+it("shows why Start at login failed and keeps the switch where the service manager left it", async () => {
+	forkPolicy.cloud = false;
+	fake.login.afterSet = () => ({ state: "failed", installed: false, problem: "command", detail: "a launchd job named dev.agent-orchestrator.serve is already loaded" });
+	renderAccess();
+	const login = await screen.findByRole("switch", { name: "Start at login" });
+
+	fireEvent.click(login);
+
+	expect(await screen.findByText("Start at login reported a problem: a launchd job named dev.agent-orchestrator.serve is already loaded")).toBeVisible();
+	expect(login).toHaveAttribute("aria-checked", "false");
+});
+
+it("hides Start at login where the service definition is not supported", async () => {
+	forkPolicy.cloud = false;
+	fake.login.view = { state: "unsupported" };
+	renderAccess();
+	await readySwitch();
+	expect(screen.queryByRole("switch", { name: "Start at login" })).toBeNull();
 });

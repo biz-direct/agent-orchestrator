@@ -74,6 +74,7 @@ import { readEditorSettings, writeEditorPreference } from "./main/editor-setting
 import { createEditorHandoff } from "./main/editor-handoff";
 import { discoverMacTerminalApps } from "./main/mac-terminal-apps";
 import { registerCliLinkIpc } from "./main/cli-link-ipc";
+import { registerStartAtLoginIpc, runServiceCommand } from "./main/start-at-login";
 import { registerCliShadowIpc } from "./main/cli-shadow-ipc";
 import { registerSystemLoadIpc } from "./main/system-load";
 import { createCliShadowShellPath } from "./main/cli-shadow-shell-path";
@@ -3717,6 +3718,14 @@ const linkCliOnFirstLaunch = registerCliLinkIpc({
 			if (runFile) await spendCliLinkFirstLaunch(path.dirname(runFile));
 		},
 	},
+});
+
+registerStartAtLoginIpc(ipcMain, {
+	platform: process.platform,
+	appImage: process.env.APPIMAGE,
+	launch: () => resolveDaemonLaunch(process.env, app.isPackaged, process.resourcesPath, app.getAppPath(), os.homedir(), process.platform),
+	env: () => daemonEnv(),
+	run: runServiceCommand,
 });
 
 const CLI_SHADOW_SHELL_TIMEOUT_MS = 60_000;
