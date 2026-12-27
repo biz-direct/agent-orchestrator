@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -31,6 +31,8 @@ const fake = vi.hoisted(() => {
 		owner: "",
 		// Status reads left while the daemon downloads its own cloudflared.
 		downloadReads: 0,
+		devices: [] as Array<{ id: string; kind: string; deviceName: string; platform: string; live: boolean; lastSeenAt: string }>,
+		codesIssued: 0,
 	};
 	const cloud = {
 		hosts: new Map<string, { label: string; url: string; token: string; cloudAccess?: string }>(),
@@ -55,6 +57,7 @@ const fake = vi.hoisted(() => {
 				? [
 					{ kind: "lan", host: "192.168.1.20", port: 3011, secure: false },
 					...(ready ? [{ kind: "tunnel", host: daemon.tunnelHost, port: 443, secure: true }] : []),
+					...(daemon.useTailscale ? [{ kind: "tailscale", host: TAILNET, port: 443, secure: true }] : []),
 				]
 				: [],
 			hostId: HOST_ID,
@@ -109,6 +112,14 @@ const fake = vi.hoisted(() => {
 				daemon.useTailscale = init?.body?.enabled === true;
 				daemon.noPublicTunnel = daemon.useTailscale;
 				if (daemon.useTailscale) daemon.tunnelHost = "";
+				return { data: snapshot() };
+			case "/api/v1/mobile/pairing-code":
+				if (!daemon.enabled) return { error: { error: { code: "conflict", message: "remote access is off" } } };
+				return { data: { code: `CODE${++daemon.codesIssued}`, expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() } };
+			case "/api/v1/mobile/regenerate":
+				daemon.enabled = true;
+				daemon.password = `pw-${++daemon.passwordsIssued}`;
+				daemon.devices = [];
 				return { data: snapshot() };
 			case "/api/v1/mobile/disable":
 				daemon.enabled = false;
@@ -169,26 +180,33 @@ const fake = vi.hoisted(() => {
 		}
 		return reply(405);
 	};
-	return { HOST_ID, TOKEN, TUNNEL, FIXED, TAILNET, daemon, cloud, log, tokenRequests, readStatus, post, cloudRequest, computerName: "Dhruv’s Mac mini" };
+	return { HOST_ID, TOKEN, TUNNEL, FIXED, TAILNET, daemon, cloud, log, tokenRequests, readStatus, post, cloudRequest, computerName: "Dhruv’s Mac mini", account: "user_01JAO" };
 });
 
 vi.mock("../../lib/api-client", () => ({
 	apiClient: {
 		GET: vi.fn(async (path: string) => {
 			if (path === "/api/v1/mobile/status") return { data: fake.readStatus() };
+			if (path === "/api/v1/mobile/devices") return { data: { devices: fake.daemon.devices } };
 			if (path === "/api/v1/system/install/{target}") return { data: { target: "cloudflared", status: fake.daemon.downloadReads > 0 ? "running" : "idle" } };
 			return { error: { error: { message: `unexpected GET ${path}` } } };
 		}),
 		POST: vi.fn(async (path: string, init?: { headers?: Record<string, string>; body?: { enabled?: boolean } }) => fake.post(path, init)),
+		DELETE: vi.fn(async (path: string, init: { params: { path: { id: string } } }) => {
+			fake.log.push(`DELETE ${path.replace("{id}", init.params.path.id)}`);
+			fake.daemon.devices = fake.daemon.devices.filter((device) => device.id !== init.params.path.id);
+			return { data: undefined };
+		}),
 	},
 	apiErrorMessage: (error: unknown) => (error as { error?: { message?: string } } | undefined)?.error?.message ?? "Request failed",
 }));
-vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes: { computerName: async () => fake.computerName } } }));
+vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes: { computerName: async () => fake.computerName }, awake: { onState: () => () => undefined } } }));
 vi.mock("../../lib/cloud-session", () => ({
-	useCloudSession: () => ({ status: "authenticated", session: { user: { id: "user_01JAO" } }, signIn: vi.fn() }),
+	useCloudSession: () => (fake.account ? { status: "authenticated", session: { user: { id: fake.account } }, signIn: vi.fn() } : { status: "unauthenticated", session: null, signIn: vi.fn() }),
 }));
 vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "https://cp.example.test" } }) }));
 
+import { forkPolicy } from "../../lib/fork-policy";
 import { TooltipProvider } from "../ui/tooltip";
 import { ThisComputerAccess } from "./ThisComputerAccess";
 
@@ -222,7 +240,8 @@ beforeEach(() => {
 afterEach(() => {
 	vi.useRealTimers();
 	cloudBridge().request = originalCloudRequest;
-	Object.assign(fake.daemon, { enabled: false, password: "", noPublicTunnel: false, useTailscale: false, connector: true, tunnelHost: "", tunnelError: "", readsUntilTunnel: 0, passwordsIssued: 0, linked: false, owner: "", downloadReads: 0 });
+	Object.assign(fake.daemon, { enabled: false, password: "", noPublicTunnel: false, useTailscale: false, connector: true, tunnelHost: "", tunnelError: "", readsUntilTunnel: 0, passwordsIssued: 0, linked: false, owner: "", downloadReads: 0, devices: [], codesIssued: 0 });
+	fake.account = "user_01JAO";
 	fake.cloud.hosts.clear();
 	fake.cloud.failPut = false;
 	fake.cloud.failCloudSessions = false;
@@ -579,4 +598,78 @@ it("says so and keeps the level when the Cloud agents choice cannot be saved", a
 	expect(await screen.findByText("Could not change what Cloud agents can do on this computer.")).toBeVisible();
 	await waitFor(() => expect(screen.getByRole("radio", OFF)).toHaveAttribute("aria-checked", "true"));
 	expect(fake.cloud.hosts.get(fake.HOST_ID)?.cloudAccess).toBe("off");
+});
+
+it("with Orchestrator Cloud off, even with a saved sign-in, turns access on for the LAN only and shows the address to use", async () => {
+	forkPolicy.cloud = false;
+	renderAccess();
+	const access = await readySwitch();
+	expect(access).toHaveAttribute("aria-checked", "false");
+	expect(screen.getByText(/No public address is opened\./)).toBeVisible();
+
+	fireEvent.click(access);
+
+	await waitFor(() => expect(access).toHaveAttribute("aria-checked", "true"));
+	expect(await screen.findByText("http://192.168.1.20:3011")).toBeVisible();
+	expect(fake.log).toEqual(["/api/v1/mobile/enable-lan-only"]);
+	expect(fake.daemon.tunnelHost).toBe("");
+	expect(fake.tokenRequests).toEqual([]);
+
+	fireEvent.click(access);
+
+	await waitFor(() => expect(access).toHaveAttribute("aria-checked", "false"));
+	expect(fake.log).toEqual(["/api/v1/mobile/enable-lan-only", "/api/v1/mobile/disable"]);
+	expect(fake.daemon.enabled).toBe(false);
+});
+
+it("signed out, shows the Tailscale address beside the LAN one and makes one-time codes on request", async () => {
+	fake.account = "";
+	Object.assign(fake.daemon, { enabled: true, password: "pw-1", noPublicTunnel: true, useTailscale: true });
+	renderAccess();
+	await waitFor(() => expect(screen.getByRole("switch", SWITCH)).toHaveAttribute("aria-checked", "true"));
+	expect(await screen.findByText(`https://${fake.TAILNET}`)).toBeVisible();
+	expect(screen.getByText("http://192.168.1.20:3011")).toBeVisible();
+	expect(screen.getByRole("switch", { name: "Use Tailscale" })).toHaveAttribute("aria-checked", "true");
+	expect(screen.queryByTestId("this-computer-pairing-code")).toBeNull();
+
+	fireEvent.click(screen.getByRole("button", { name: "New code" }));
+	expect(await screen.findByTestId("this-computer-pairing-code")).toHaveTextContent("CODE1");
+	expect(screen.getByText(/^One use\. Expires at /)).toBeVisible();
+
+	fireEvent.click(screen.getByRole("button", { name: "New code" }));
+	await waitFor(() => expect(screen.getByTestId("this-computer-pairing-code")).toHaveTextContent("CODE2"));
+	expect(fake.log).not.toContain("/api/v1/mobile/enable");
+	expect(fake.log).not.toContain("/api/v1/mobile/remote-access");
+});
+
+it("signed out, lists a paired computer with when it was last seen, removes it alone, and revokes every device", async () => {
+	fake.account = "";
+	const lastSeenAt = new Date(Date.now() - 5 * 60_000).toISOString();
+	Object.assign(fake.daemon, {
+		enabled: true,
+		password: "pw-1",
+		noPublicTunnel: true,
+		devices: [
+			{ id: "d_laptop", kind: "device", deviceName: "MacBook Pro", platform: "darwin", live: false, lastSeenAt },
+			{ id: "d_phone", kind: "device", deviceName: "iPhone", platform: "ios", live: true, lastSeenAt },
+		],
+	});
+	renderAccess();
+	expect(await screen.findByText("MacBook Pro")).toBeVisible();
+	expect(screen.getByText("Computer · Last seen 5m ago")).toBeVisible();
+	expect(screen.getByText("Phone · Connected")).toBeVisible();
+
+	fireEvent.click(screen.getByRole("button", { name: "Remove MacBook Pro" }));
+	fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
+
+	await waitFor(() => expect(screen.queryByText("MacBook Pro")).toBeNull());
+	expect(fake.log).toEqual(["DELETE /api/v1/mobile/devices/d_laptop"]);
+	expect(screen.getByText("iPhone")).toBeVisible();
+
+	fireEvent.click(screen.getByRole("button", { name: "Revoke all" }));
+	fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Revoke all" }));
+
+	await waitFor(() => expect(screen.queryByText("iPhone")).toBeNull());
+	expect(fake.log).toContain("/api/v1/mobile/regenerate");
+	expect(screen.getByText("No devices paired yet.")).toBeVisible();
 });

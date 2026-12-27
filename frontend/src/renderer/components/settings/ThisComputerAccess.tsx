@@ -7,6 +7,7 @@ import { useSettings } from "../../hooks/useSettings";
 import { deleteAccountRemoteHost, listAccountRemoteHosts, setAccountHostCloudAccess, type CloudAccessLevel } from "../../lib/account-remote-hosts";
 import { apiClient } from "../../lib/api-client";
 import { useCloudSession } from "../../lib/cloud-session";
+import { forkPolicy } from "../../lib/fork-policy";
 import { linkThisComputer } from "../../lib/link-this-computer";
 import { Badge } from "../ui/badge";
 import { RadioGroup, RadioGroupItem } from "../ui/radio-group";
@@ -15,6 +16,7 @@ import { fetchMobileStatus, heldByAnotherAccount, mobileStatusQueryKey, mobileSt
 import { InstallCloudflared } from "./InstallCloudflared";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { ThisComputerDeviceAccess } from "./ThisComputerDeviceAccess";
 import { UseTailscaleRow } from "./UseTailscaleSection";
 
 type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
@@ -39,13 +41,22 @@ async function restoreRemoteAccess(before: MobileStatus) {
 	if (restored.error) throw apiErrorException(restored.error);
 }
 
+/** Fork: signed in to Orchestrator Cloud, upstream's account card; otherwise the no-account card. */
+export function ThisComputerAccess() {
+	const { session, status } = useCloudSession();
+	const { settings } = useSettings();
+	if (!forkPolicy.cloud) return <ThisComputerDeviceAccess />;
+	if (status === "loading" || settings === undefined) return null;
+	return settings.cloudControlPlaneUrl && session?.user.id ? <AccountComputerAccess /> : <ThisComputerDeviceAccess />;
+}
+
 /**
  * Lets the account's other devices open this computer: turns on the
  * authenticated remote listener with its tunnel and links this machine to the
  * signed-in AO account, so it appears on every device without a password.
  * On means both facts hold; neither is stored here.
  */
-export function ThisComputerAccess() {
+function AccountComputerAccess() {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const { session } = useCloudSession();

@@ -952,12 +952,12 @@ function deviceIcon(device: MobileDevice) {
 }
 
 /** When the device was last seen, or null when that is not known (no time, or Go's zero time). */
-function lastSeenTime(iso: string): number | null {
+export function lastSeenTime(iso: string): number | null {
 	const time = Date.parse(iso);
 	return Number.isFinite(time) && new Date(time).getUTCFullYear() > 1 ? time : null;
 }
 
-function timeAgo(time: number, t: TFunction, now = Date.now()): string {
+export function timeAgo(time: number, t: TFunction, now = Date.now()): string {
 	const minutes = Math.floor((now - time) / 60_000);
 	if (!Number.isFinite(minutes) || minutes < 1) return t("time.justNow");
 	if (minutes < 60) return t("time.minutesAgo", { n: minutes });

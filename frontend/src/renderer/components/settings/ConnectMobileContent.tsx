@@ -1088,7 +1088,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 
 /** One mobile wake switch includes closed-lid mode on supported Macs.
  * Remembered status stays disabled until the daemon confirms it. */
-function KeepAwakeRow({
+export function KeepAwakeRow({
 	keepAwake,
 	disabled = false,
 	confirming = false,
