@@ -145,7 +145,7 @@ without touching the others.
 | Command | What it does |
 | --- | --- |
 | `ao remote pair` | Prints the address and a pairing code. One device can use the code, within 10 minutes. |
-| `ao remote devices` | Lists the devices that can reach the host.  |
+| `ao remote devices` | Lists the devices that can reach the host. |
 | `ao remote devices revoke <ID>` | Revokes one device and closes its connections. |
 | `ao remote devices revoke --all` | Revokes every device and rotates the pairing password. |
 
