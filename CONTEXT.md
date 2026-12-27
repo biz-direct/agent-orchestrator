@@ -57,6 +57,18 @@ details, no decisions (those live in `docs/adr/`).
   A parked worker is not **exited**: an agent that crashed or was stopped with
   `exit-agent` stays stopped until someone resumes it.
 
+## Remote hosts
+
+- **Remote Host** — another computer running Orchestrator that this desktop
+  operates as a whole: its projects, orchestrators and sessions appear in the
+  sidebar beside the local ones, and sessions, files and agents stay on that
+  computer. Paired with no account, by a one-time pairing code or link, which
+  the desktop exchanges for its own per-device token. A paired device has full
+  access, equivalent to a shell. Not a **Worker Host**: a remote host is
+  operated, whereas a worker host only runs workers for an orchestrator that
+  stays on the **Controller**. A computer can be both at once, with separate
+  access for each.
+
 ## Worker hosts
 
 - **Worker Host** — another machine's AO daemon paired with this one to run

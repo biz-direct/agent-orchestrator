@@ -477,7 +477,7 @@ Let your other devices use this machine through its authenticated remote listene
 | `ao remote pair` | Print the address and a one-time pairing code. One device can use it, within 10 minutes, and gets its own token. |
 | `ao remote devices` | List the devices that can reach this machine, and whether **Only allow paired devices** refuses the pairing password. `devices revoke <ID>` revokes one; `devices revoke --all` revokes every device and rotates the pairing password. |
 
-To operate this machine from another computer, enter its address and a pairing code there in **Settings → Remote hosts → Add host**. The LAN listener uses plain HTTP: use it on a trusted network or over a private network such as Tailscale, and do not publish its port to the internet.
+To operate this machine from another computer, enter its address and a pairing code there in **Settings → Remote hosts → Add host**. The LAN listener uses plain HTTP: use it on a trusted network or over a private network such as Tailscale, and do not publish its port to the internet. See [Operate another computer](/configuration/remote-hosts) for the whole flow.
 
 ### `ao login`, `ao hosts` and `--host`
 
