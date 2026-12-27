@@ -626,6 +626,10 @@ if (typeof window !== "undefined") {
 			unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 			addToPath: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 		},
+		startAtLogin: {
+			get: async () => ({ state: "unsupported" as const }),
+			set: async () => ({ state: "unsupported" as const }),
+		},
 		cliShadow: {
 			inspect: async () => ({ kind: "unknown" as const }),
 			replace: async () => ({ ok: false as const, code: "io" as const, message: "Not available in this environment." }),

@@ -47,9 +47,11 @@ const (
 var serviceGOOS = runtime.GOOS
 
 // serviceEnvKeys are carried from the installing shell into the service, so
-// the daemon finds the same agents, state and analytics choice it would when
-// started by hand. launchd and systemd start services with a minimal PATH.
-var serviceEnvKeys = []string{"HOME", "PATH", "AO_DATA_DIR", "AO_RUN_FILE", "AO_PORT", "DO_NOT_TRACK"}
+// the daemon finds the same agents, state, analytics choice and bundled tools
+// (tmux and its socket, cloudflared, the wake helper, the ACP runtime) it would
+// when started by hand or by the desktop app. launchd and systemd start
+// services with a minimal PATH.
+var serviceEnvKeys = []string{"HOME", "PATH", "AO_DATA_DIR", "AO_RUN_FILE", "AO_PORT", "DO_NOT_TRACK", "AO_TMUX_BINARY", "AO_TMUX_SOCKET_NAME", "AO_CLOUDFLARED_PATH", "AO_WAKE_HELPER", "AO_ACP_RUNTIME_DIR"}
 
 var errServiceUnsupported = errors.New("`ao service` is not supported on this platform yet; run `ao serve` from a startup task instead")
 
@@ -93,10 +95,15 @@ type serviceStatus struct {
 	// ConflictingUnit is set (systemd only) when the user manager loads a
 	// unit of this name from another file; Loaded and Enabled then describe
 	// no unit, since that one is not ours.
-	ConflictingUnit string        `json:"conflictingUnit,omitempty"`
-	Linger          *bool         `json:"linger,omitempty"`
-	LingerFix       string        `json:"lingerFix,omitempty"`
-	Daemon          *daemonStatus `json:"daemon,omitempty"`
+	ConflictingUnit string `json:"conflictingUnit,omitempty"`
+	// Program is the ao the installed service runs. OtherProgram is set
+	// when that is another ao than this one (symlinks resolved), such as a
+	// copy of the app that was moved or run from a disk image.
+	Program      string        `json:"program,omitempty"`
+	OtherProgram bool          `json:"otherProgram,omitempty"`
+	Linger       *bool         `json:"linger,omitempty"`
+	LingerFix    string        `json:"lingerFix,omitempty"`
+	Daemon       *daemonStatus `json:"daemon,omitempty"`
 }
 
 func newServiceCommand(ctx *commandContext) *cobra.Command {
@@ -201,6 +208,9 @@ func writeServiceStatus(w io.Writer, st serviceStatus, asJSON bool, action strin
 	}
 	if st.ConflictingUnit != "" {
 		fmt.Fprintf(&b, "  conflict: the systemd user manager loads %s.service from %s, not from this file; its state is not shown here\n", st.Name, st.ConflictingUnit)
+	}
+	if st.OtherProgram {
+		fmt.Fprintf(&b, "  note: the service runs another ao, %s; run `ao service install` with this one to point it here\n", st.Program)
 	}
 	if st.SelfHostedService != "" {
 		fmt.Fprintf(&b, "  self-hosted host service: %s\n", st.SelfHostedService)
@@ -389,6 +399,48 @@ func renderSystemdUnit(spec serviceSpec) string {
 	b.WriteString("KillMode=process\nRestart=on-failure\nRestartSec=10\n\n[Install]\nWantedBy=default.target\n")
 	return b.String()
 }
+
+// installedServiceProgram reads the program a service file runs, undoing
+// the escaping renderLaunchdPlist and renderSystemdUnit apply.
+func installedServiceProgram(manager string, data []byte) (string, bool) {
+	if manager == serviceManagerSystemd {
+		m := systemdExecStartRE.FindSubmatch(data)
+		if m == nil {
+			return "", false
+		}
+		var b strings.Builder
+		escaped := false
+		for _, r := range string(m[1]) {
+			switch {
+			case escaped:
+				switch r {
+				case 'n':
+					b.WriteByte('\n')
+				case 'r':
+					b.WriteByte('\r')
+				default:
+					b.WriteRune(r)
+				}
+				escaped = false
+			case r == '\\':
+				escaped = true
+			default:
+				b.WriteRune(r)
+			}
+		}
+		return strings.ReplaceAll(strings.ReplaceAll(b.String(), "%%", "%"), "$$", "$"), true
+	}
+	m := launchdProgramRE.FindSubmatch(data)
+	if m == nil {
+		return "", false
+	}
+	return html.UnescapeString(string(m[1])), true
+}
+
+var (
+	systemdExecStartRE = regexp.MustCompile(`(?m)^ExecStart="((?:[^"\\]|\\.)*)"`)
+	launchdProgramRE   = regexp.MustCompile(`<key>ProgramArguments</key>\s*<array>\s*<string>([^<]*)</string>`)
+)
 
 func systemdQuote(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
@@ -1160,6 +1212,16 @@ func (c *commandContext) serviceStatus(ctx context.Context) (serviceStatus, erro
 		return serviceStatus{}, err
 	}
 	st := serviceStatus{Manager: spec.Manager, Name: spec.Name, File: spec.File, Installed: exists && owned}
+	if st.Installed {
+		data, err := os.ReadFile(spec.File)
+		if err != nil {
+			return serviceStatus{}, err
+		}
+		if program, ok := installedServiceProgram(spec.Manager, data); ok {
+			st.Program = program
+			st.OtherProgram = canonicalPath(program) != canonicalPath(spec.Args[0])
+		}
+	}
 	if st.Installed && spec.Manager == serviceManagerSystemd {
 		// The state is queried by name: first make sure that name is our
 		// file, or the flags would describe another unit.

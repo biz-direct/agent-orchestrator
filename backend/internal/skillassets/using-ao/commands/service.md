@@ -29,7 +29,8 @@ ao service uninstall [--json]
 
 ## Notes
 
-- The service runs `ao serve --foreground` with this shell's `PATH`, `AO_DATA_DIR`, `AO_RUN_FILE`, `AO_PORT`, `DO_NOT_TRACK` and `AO_TELEMETRY_*`. Run `install` again after changing them.
+- The service runs `ao serve --foreground` with this shell's `PATH`, `AO_DATA_DIR`, `AO_RUN_FILE`, `AO_PORT`, `DO_NOT_TRACK`, `AO_TELEMETRY_*` and, when set, the desktop app's tool settings (`AO_TMUX_BINARY`, `AO_TMUX_SOCKET_NAME`, `AO_CLOUDFLARED_PATH`, `AO_WAKE_HELPER`, `AO_ACP_RUNTIME_DIR`). Run `install` again after changing them.
+- The desktop app's **Settings → Remote hosts → This computer → Start at login** switch runs `install` and `uninstall` with the app's own environment and shows what `status` reports. `status` names the `ao` the service runs (`"program"` in `--json`) and sets `"otherProgram": true` when it is another `ao` than the one asked, after resolving symlinks (for example a copy of the app that was moved); run `install` from the right `ao` to point it there.
 - The service restarts the daemon after a crash, and when the desktop app's own daemon quits with the app. `ao stop` stops it until the next login.
 - If a daemon is already running when you install, the service watches it instead of starting a second one, and `install` says so.
 - Exception: when the watched daemon is the desktop app's own, the service cannot tell `ao stop` from the app quitting, so it starts its own daemon. To keep Orchestrator stopped in that case, run `ao service uninstall` first.

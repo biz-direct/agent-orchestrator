@@ -14,7 +14,7 @@ func TestScrubForDaemon(t *testing.T) {
 		"AO_TELEMETRY_REMOTE=off", "NOEQUALS",
 	}
 	got := ScrubForDaemon(in)
-	want := []string{"PATH=/bin", "CLAUDE_CODE_USE_BEDROCK=1", "AO_DATA_DIR=/d", "AO_RUN_FILE=/r", "AO_PORT=1", "AO_AGENT_BROWSER_URL=http://127.0.0.1:9", "AO_AGENT_BROWSER_TOKEN=t", "AO_TELEMETRY_REMOTE=off", "NOEQUALS"}
+	want := []string{"PATH=/bin", "CLAUDE_CODE_USE_BEDROCK=1", "AO_TMUX_SOCKET_NAME=s", "AO_DATA_DIR=/d", "AO_RUN_FILE=/r", "AO_PORT=1", "AO_AGENT_BROWSER_URL=http://127.0.0.1:9", "AO_AGENT_BROWSER_TOKEN=t", "AO_TELEMETRY_REMOTE=off", "NOEQUALS"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("ScrubForDaemon =\n%v\nwant\n%v", got, want)
 	}

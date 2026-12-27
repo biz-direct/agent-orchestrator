@@ -18,7 +18,7 @@ import (
 )
 
 func TestBuildServiceSpec(t *testing.T) {
-	env := map[string]string{"PATH": "/usr/bin", "HOME": "/h", "SECRET": "x", "AO_TELEMETRY_REMOTE": "off"}
+	env := map[string]string{"PATH": "/usr/bin", "HOME": "/h", "SECRET": "x", "AO_TELEMETRY_REMOTE": "off", "AO_TMUX_BINARY": "/h/.ao/data/runtime/tmux/1-darwin-arm64/tmux", "AO_TMUX_SOCKET_NAME": "ao"}
 	spec, err := buildServiceSpec("darwin", "/h", "/opt/ao", env, 4000, "")
 	if err != nil {
 		t.Fatal(err)
@@ -34,6 +34,9 @@ func TestBuildServiceSpec(t *testing.T) {
 	}
 	if spec.Env["PATH"] != "/usr/bin" || spec.Env["AO_TELEMETRY_REMOTE"] != "off" {
 		t.Fatalf("service env lost PATH or the analytics choice: %v", spec.Env)
+	}
+	if spec.Env["AO_TMUX_BINARY"] != env["AO_TMUX_BINARY"] || spec.Env["AO_TMUX_SOCKET_NAME"] != "ao" {
+		t.Fatalf("service env lost the desktop's tmux and socket, so the daemon would not see the app's sessions: %v", spec.Env)
 	}
 	if _, ok := spec.Env["SECRET"]; ok {
 		t.Fatalf("service env carried an unrelated variable: %v", spec.Env)
@@ -87,6 +90,19 @@ func TestRenderServiceFilesEscapeValues(t *testing.T) {
 type serviceCall struct {
 	name string
 	args []string
+}
+
+func serviceStatusJSON(t *testing.T, deps Deps) serviceStatus {
+	t.Helper()
+	out, _, err := executeCLI(t, deps, "service", "status", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st serviceStatus
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatalf("decode: %v\n%s", err, out)
+	}
+	return st
 }
 
 func serviceTestDeps(calls *[]serviceCall, fail map[string]bool) Deps {
@@ -180,6 +196,9 @@ func TestServiceLaunchdInstallStatusUninstall(t *testing.T) {
 	if !strings.Contains(out, "installed: true") || !strings.Contains(out, "loaded: true") || !strings.Contains(out, "daemon: stopped") {
 		t.Fatalf("status output:\n%s", out)
 	}
+	if st := serviceStatusJSON(t, deps); st.OtherProgram {
+		t.Fatalf("status of the ao that installed it = %#v, want otherProgram false", st)
+	}
 
 	calls = nil
 	if _, _, err := executeCLI(t, deps, "service", "uninstall"); err != nil {
@@ -194,6 +213,59 @@ func TestServiceLaunchdInstallStatusUninstall(t *testing.T) {
 	// A second uninstall is a no-op.
 	if _, _, err := executeCLI(t, deps, "service", "uninstall"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestServiceStatusComparesTheProgramNotItsSpelling(t *testing.T) {
+	for _, manager := range []string{serviceManagerLaunchd, serviceManagerSystemd} {
+		for _, path := range []string{"/opt/ao/bin/ao", "/Users/a b/O&rchestrator <1>.app/Contents/Resources/daemon/ao", `/home/u/100% "real"\\x/ao`} {
+			spec := serviceSpec{Manager: manager, Name: "n", Args: []string{path, "serve", "--foreground"}}
+			data := renderLaunchdPlist(spec)
+			if manager == serviceManagerSystemd {
+				data = renderSystemdUnit(spec)
+			}
+			if got, ok := installedServiceProgram(manager, []byte(data)); !ok || got != path {
+				t.Errorf("%s: read %q (ok %t) back from a file written for %q", manager, got, ok, path)
+			}
+		}
+	}
+
+	setConfigEnv(t)
+	setServiceHome(t)
+	old := serviceGOOS
+	serviceGOOS = "darwin"
+	t.Cleanup(func() { serviceGOOS = old })
+	dir := t.TempDir()
+	bundled := filepath.Join(dir, "Orchestrator.app", "ao")
+	linked := filepath.Join(dir, "bin", "ao")
+	for _, d := range []string{filepath.Dir(bundled), filepath.Dir(linked)} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(bundled, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(bundled, linked); err != nil {
+		t.Fatal(err)
+	}
+	var calls []serviceCall
+	runs := func(exe string) Deps {
+		deps := serviceTestDeps(&calls, nil)
+		deps.Executable = func() (string, error) { return exe, nil }
+		return deps
+	}
+	if _, _, err := executeCLI(t, runs(linked), "service", "install", "--no-wait"); err != nil {
+		t.Fatal(err)
+	}
+	for exe, want := range map[string]bool{linked: false, bundled: false, filepath.Join(dir, "Moved.app", "ao"): true} {
+		if st := serviceStatusJSON(t, runs(exe)); !st.Installed || st.OtherProgram != want {
+			t.Errorf("status from %s after install through the link: installed %t otherProgram %t, want otherProgram %t", exe, st.Installed, st.OtherProgram, want)
+		}
+	}
+	out, _, err := executeCLI(t, runs(filepath.Join(dir, "Moved.app", "ao")), "service", "status")
+	if err != nil || !strings.Contains(out, "runs another ao, "+linked) {
+		t.Fatalf("text status from another ao (err %v):\n%s", err, out)
 	}
 }
 
@@ -645,6 +717,9 @@ func TestServiceSystemdStatusSeparatesActiveFromEnabled(t *testing.T) {
 	}
 	if st.Loaded || st.Enabled == nil || !*st.Enabled {
 		t.Fatalf("loaded=%t enabled=%v; want loaded false (not active), enabled true", st.Loaded, st.Enabled)
+	}
+	if st.OtherProgram {
+		t.Fatal("status of the ao that installed the unit reports otherProgram")
 	}
 }
 
