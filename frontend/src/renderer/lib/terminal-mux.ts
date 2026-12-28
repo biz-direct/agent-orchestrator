@@ -6,7 +6,7 @@
 // raw JSON string cannot represent.
 //
 //   ch "terminal" — per-pane byte stream keyed by an opaque runtime handle id
-//     client → open{id,cols,rows,attach?} | data{id,data} | resize{id,cols,rows,force?} | close{id}
+//     client → open{id,cols,rows,attach?} | data{id,data} | resize{id,cols,rows,force?,claim?} | close{id}
 //     server → opened{id,replayBoundary?,attach?} | data{id,data} | replay-end{id,attach?} | exited{id} | error{id?,error}
 //   ch "system"   — ping/pong liveness
 //
@@ -51,14 +51,17 @@ export function dataFrame(id: string, bytes: Uint8Array): string {
 	return JSON.stringify({ ch: "terminal", type: "data", id, data: bytesToBase64(bytes) });
 }
 
-export function resizeFrame(id: string, cols: number, rows: number, force = false): string {
+/** "force" re-signals an unchanged grid for recovery; "claim" says the person is using this window, so its grid drives the PTY. */
+export type ResizeSignal = "force" | "claim";
+
+export function resizeFrame(id: string, cols: number, rows: number, signal?: ResizeSignal): string {
 	return JSON.stringify({
 		ch: "terminal",
 		type: "resize",
 		id,
 		cols,
 		rows,
-		...(force ? { force: true } : {}),
+		...(signal ? { [signal]: true } : {}),
 	});
 }
 
@@ -109,8 +112,8 @@ export type TerminalMux = {
 	open: (id: string, cols: number, rows: number) => void;
 	/** Forward user-originated keyboard/paste data to the pane. */
 	sendInput: (id: string, input: string) => void;
-	/** Resize normally, or explicitly re-signal an unchanged grid for recovery. */
-	resize: (id: string, cols: number, rows: number, force?: boolean) => void;
+	/** Resize normally, re-signal an unchanged grid for recovery, or claim the PTY's grid. */
+	resize: (id: string, cols: number, rows: number, signal?: ResizeSignal) => void;
 	close: (id: string) => void;
 	onData: (id: string, listener: DataListener) => () => void;
 	onExit: (id: string, listener: ExitListener) => () => void;
@@ -284,8 +287,8 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 				offset += MAX_INPUT_CHUNK_BYTES;
 			} while (offset < bytes.length);
 		},
-		resize: (id, cols, rows, force) => {
-			send(resizeFrame(id, cols, rows, force));
+		resize: (id, cols, rows, signal) => {
+			send(resizeFrame(id, cols, rows, signal));
 		},
 		close: (id) => {
 			currentAttach.delete(id);
@@ -390,9 +393,9 @@ export function createTerminalMuxPool(createMux: () => TerminalMux): TerminalMux
 			sendInput: (id, input) => {
 				if (!released && !connection.closed && !connection.disposed) connection.mux.sendInput(id, input);
 			},
-			resize: (id, cols, rows, force) => {
+			resize: (id, cols, rows, signal) => {
 				if (!released && !connection.closed && !connection.disposed) {
-					connection.mux.resize(id, cols, rows, force);
+					connection.mux.resize(id, cols, rows, signal);
 				}
 			},
 			close: (id) => {

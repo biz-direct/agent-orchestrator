@@ -1073,6 +1073,75 @@ func TestServePrimaryDrivesSharedGridSecondaryFollows(t *testing.T) {
 	}
 }
 
+// Two desktops share one PTY, as a host's own window and a remote computer do:
+// the one the person used last drives the grid, whatever its size, a size change
+// in the idle window does not take it back, and a phone only follows.
+func TestServeMostRecentlyUsedDesktopDrivesSharedGrid(t *testing.T) {
+	hostPTY, remotePTY, phonePTY := newFakePTY(), newFakePTY(), newFakePTY()
+	sp := &fakeSpawner{ptys: []*fakePTY{hostPTY, remotePTY, phonePTY}}
+	src := &fakeSource{alive: true, spawner: sp}
+	mgr := NewManager(src, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+
+	host, remote, phone := newFakeConn(), newFakeConn(), newFakeConn()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go mgr.Serve(ctx, host)
+	go mgr.Serve(ctx, remote)
+	go mgr.Serve(ctx, phone)
+
+	told := func(c *fakeConn, cols, rows uint16) {
+		t.Helper()
+		if r := recv(t, c, chTerminal, msgResize, time.Second); r.Cols != cols || r.Rows != rows {
+			t.Fatalf("grid = %dx%d, want %dx%d", r.Cols, r.Rows, cols, rows)
+		}
+	}
+	settled := func(c *fakeConn) {
+		t.Helper()
+		c.in <- clientMsg{Ch: chSystem, Type: msgPing}
+		recv(t, c, chSystem, msgPong, time.Second)
+	}
+	ptyAt := func(p *fakePTY, cols, rows uint16) {
+		t.Helper()
+		eventually(t, time.Second, func() bool {
+			rs := p.resizeCalls()
+			return len(rs) > 0 && rs[len(rs)-1] == [2]uint16{rows, cols}
+		})
+	}
+	typed := base64.StdEncoding.EncodeToString([]byte("x"))
+
+	host.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Cols: 200, Rows: 50}
+	told(host, 200, 50)
+	remote.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Cols: 100, Rows: 30}
+	told(host, 100, 30)
+	told(remote, 100, 30)
+
+	host.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgResize, Cols: 198, Rows: 50}
+	settled(host)
+	ptyAt(hostPTY, 100, 30)
+
+	host.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgData, Data: typed}
+	told(remote, 198, 50)
+	told(host, 198, 50)
+	ptyAt(remotePTY, 198, 50)
+
+	remote.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgResize, Cols: 100, Rows: 30, Claim: true}
+	told(host, 100, 30)
+	told(remote, 100, 30)
+
+	host.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgResize}
+	host.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgResize, Cols: 198, Rows: 50}
+	told(remote, 198, 50)
+	told(host, 198, 50)
+
+	phone.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Cols: 45, Rows: 30, Role: roleSecondary}
+	told(phone, 198, 50)
+	phone.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgData, Data: typed}
+	settled(phone)
+	ptyAt(hostPTY, 198, 50)
+	ptyAt(phonePTY, 198, 50)
+}
+
 // Manager.Close must kill every live attach PTY: a PTY left open keeps its
 // attach process running and deadlocks daemon shutdown.
 func TestManagerCloseKillsLiveAttachments(t *testing.T) {
@@ -1195,13 +1264,13 @@ func TestLargestGridFallsBackToSecondaryWhenNoPrimaryHasASize(t *testing.T) {
 		phone:         {cols: 45, rows: 30, primary: false},
 		parkedDesktop: {cols: 0, rows: 0, primary: true},
 	}
-	if cols, rows := largestGrid(members); cols != 45 || rows != 30 {
-		t.Fatalf("largestGrid = %dx%d, want the phone's 45x30", cols, rows)
+	if cols, rows := drivingGrid(members); cols != 45 || rows != 30 {
+		t.Fatalf("drivingGrid = %dx%d, want the phone's 45x30", cols, rows)
 	}
 
 	members[parkedDesktop].cols, members[parkedDesktop].rows = 151, 38
-	if cols, rows := largestGrid(members); cols != 151 || rows != 38 {
-		t.Fatalf("largestGrid once the desktop measures = %dx%d, want 151x38", cols, rows)
+	if cols, rows := drivingGrid(members); cols != 151 || rows != 38 {
+		t.Fatalf("drivingGrid once the desktop measures = %dx%d, want 151x38", cols, rows)
 	}
 }
 
