@@ -39,6 +39,7 @@ type FakeMux = {
 	mux: TerminalMux;
 	opens: Array<[string, number, number]>;
 	resizes: Array<[string, number, number]>;
+	claims: Array<[string, number, number]>;
 	inputs: Array<[string, string]>;
 	closes: string[];
 	events: string[];
@@ -69,6 +70,7 @@ function createFakeMux(): FakeMux {
 	const fake: FakeMux = {
 		opens: [],
 		resizes: [],
+		claims: [],
 		inputs: [],
 		closes: [],
 		events: [],
@@ -76,7 +78,7 @@ function createFakeMux(): FakeMux {
 		mux: {
 			open: (id, cols, rows) => fake.opens.push([id, cols, rows]),
 			sendInput: (id, input) => fake.inputs.push([id, input]),
-			resize: (id, cols, rows) => fake.resizes.push([id, cols, rows]),
+			resize: (id, cols, rows, signal) => (signal === "claim" ? fake.claims : fake.resizes).push([id, cols, rows]),
 			close: (id) => {
 				fake.closes.push(id);
 				fake.events.push(`close:${id}`);
@@ -473,6 +475,26 @@ describe("useTerminalSession", () => {
 		setWindowShown(false);
 		setWindowShown(true);
 		expect(muxes[0].resizes.slice(2)).toEqual([["handle-1", 0, 0]]);
+	});
+
+	it("claims the PTY's grid when its window gains focus or is clicked, but not while parked", () => {
+		const { view, muxes } = setup();
+		act(() => muxes[0].emitOpened("handle-1"));
+
+		act(() => void window.dispatchEvent(new Event("focus")));
+		act(() => void window.dispatchEvent(new Event("pointerdown")));
+		expect(muxes[0].claims).toEqual([
+			["handle-1", 80, 24],
+			["handle-1", 80, 24],
+		]);
+
+		view.rerender({ daemonReady: true, isVisible: false });
+		act(() => void window.dispatchEvent(new Event("focus")));
+		expect(muxes[0].claims).toHaveLength(2);
+
+		const cloud = setup({ attachedSession: { ...session, cloud: { orgId: "org-1" } } });
+		act(() => void window.dispatchEvent(new Event("focus")));
+		expect(cloud.muxes[0].claims).toEqual([]);
 	});
 
 	it("sends no parking frame for a pane that never claimed a grid, or to a cloud terminal", () => {

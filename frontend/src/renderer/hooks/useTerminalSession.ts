@@ -1257,6 +1257,34 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		return () => document.removeEventListener("visibilitychange", onWindowVisibility);
 	}, [parkOffScreen, syncVisibleSize]);
 
+	// Another computer may be driving the PTY's grid. When the person comes back
+	// to this window, claim it so the terminal fits the screen they are using.
+	useEffect(() => {
+		const claimGrid = () => {
+			const r = runtime.current;
+			const terminal = r.terminal;
+			if (
+				optionsRef.current.isVisible === false ||
+				r.detached ||
+				r.needsVisibleSizeSync ||
+				!r.mux ||
+				!r.handle ||
+				!terminal?.hasMeasuredGrid ||
+				sessionRef.current?.cloud
+			) {
+				return;
+			}
+			r.mux.resize(r.handle, terminal.cols, terminal.rows, "claim");
+			r.lastPublishedGrid = { cols: terminal.cols, rows: terminal.rows };
+		};
+		window.addEventListener("focus", claimGrid);
+		window.addEventListener("pointerdown", claimGrid, true);
+		return () => {
+			window.removeEventListener("focus", claimGrid);
+			window.removeEventListener("pointerdown", claimGrid, true);
+		};
+	}, []);
+
 	useEffect(() => {
 		const r = runtime.current;
 		const handle = session?.terminalHandleId ?? null;

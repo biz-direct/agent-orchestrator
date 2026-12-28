@@ -106,22 +106,34 @@ type inputFence struct {
 
 // sharedTerm tracks every client currently viewing one terminal id (one PTY) so
 // the daemon can pick a single authoritative grid for it. A PTY has exactly one
-// size; when several clients view it at once the largest eligible client wins and
-// the rest render that grid scaled — this is what keeps a small phone from
-// stripping down the desktop, and keeps every client's grid matched to the PTY so
-// full-screen TUIs don't mis-render.
+// size; when several clients view it at once the eligible client used most
+// recently wins, so the screen the person is looking at fits, and a phone (a
+// secondary) never strips down a desktop.
 type sharedTerm struct {
 	members            map[*connState]*termMember
 	authCols, authRows uint16 // last authoritative grid broadcast/applied
+	uses               uint64
 }
 
 // termMember is one client's contribution to a shared terminal: its own attach
-// Stream, the grid it last asked for, and whether it drives the size (primary).
+// Stream, the grid it last asked for, whether it drives the size (primary), and
+// when it was last used (see markUsed).
 type termMember struct {
 	att     *attachment
 	cols    uint16
 	rows    uint16
 	primary bool
+	usedAt  uint64
+}
+
+// markUsed records that the person is using this member's client: it opened the
+// terminal with a size, showed it again after parking it, claimed it, or typed.
+func (s *sharedTerm) markUsed(mem *termMember) {
+	if mem.cols == 0 || mem.rows == 0 {
+		return
+	}
+	s.uses++
+	mem.usedAt = s.uses
 }
 
 // Option configures a Manager.
@@ -352,7 +364,7 @@ func (m *Manager) TerminalOnScreen(terminalID string) bool {
 	if s == nil {
 		return false
 	}
-	cols, rows := largestGrid(s.members)
+	cols, rows := drivingGrid(s.members)
 	return cols > 0 && rows > 0
 }
 
@@ -450,7 +462,9 @@ func (m *Manager) joinTerminal(id string, c *connState, att *attachment, cols, r
 		m.shared[id] = s
 	}
 	previousCols, previousRows := s.authCols, s.authRows
-	s.members[c] = &termMember{att: att, cols: cols, rows: rows, primary: primary}
+	mem := &termMember{att: att, cols: cols, rows: rows, primary: primary}
+	s.members[c] = mem
+	s.markUsed(mem)
 	m.reconcileLocked(id, s, false)
 	// A follower joining a PTY that is already at its authoritative size wouldn't
 	// be touched by reconciliation. Apply the grid only to its new attachment and
@@ -465,7 +479,9 @@ func (m *Manager) joinTerminal(id string, c *connState, att *attachment, cols, r
 // updateTerminalSize records a client's newly requested grid and reconciles.
 // Identical normal updates are no-ops; force is reserved for an explicit
 // recovery re-signal when an attach client may have missed the prior SIGWINCH.
-func (m *Manager) updateTerminalSize(id string, c *connState, cols, rows uint16, force bool) {
+// A client that shows the terminal again after parking it, or claims it, is in
+// use; a size change alone (a layout shift in a window nobody is at) is not.
+func (m *Manager) updateTerminalSize(id string, c *connState, cols, rows uint16, force, claim bool) {
 	m.sharedMu.Lock()
 	defer m.sharedMu.Unlock()
 	s := m.shared[id]
@@ -476,11 +492,35 @@ func (m *Manager) updateTerminalSize(id string, c *connState, cols, rows uint16,
 	if mem == nil {
 		return
 	}
-	if !force && mem.cols == cols && mem.rows == rows {
+	unparked := mem.cols == 0 || mem.rows == 0
+	if !force && !claim && mem.cols == cols && mem.rows == rows {
 		return
 	}
 	mem.cols, mem.rows = cols, rows
+	if claim || unparked {
+		s.markUsed(mem)
+	}
 	m.reconcileLocked(id, s, force)
+}
+
+// noteTerminalInput marks the client that typed into a terminal as in use, so
+// the grid follows the person to the screen they are typing on.
+func (m *Manager) noteTerminalInput(id string, c *connState, raw []byte) {
+	if terminalReports.Match(raw) {
+		return
+	}
+	m.sharedMu.Lock()
+	defer m.sharedMu.Unlock()
+	s := m.shared[id]
+	if s == nil {
+		return
+	}
+	mem := s.members[c]
+	if mem == nil {
+		return
+	}
+	s.markUsed(mem)
+	m.reconcileLocked(id, s, false)
 }
 
 // leaveTerminal drops a client from a shared terminal and reconciles so the grid
@@ -508,7 +548,7 @@ func (m *Manager) leaveTerminal(id string, c *connState) {
 // a non-authoritative viewer's local resize from repainting the shared TUI at an
 // unchanged grid. Caller holds m.sharedMu.
 func (m *Manager) reconcileLocked(id string, s *sharedTerm, force bool) {
-	cols, rows := largestGrid(s.members)
+	cols, rows := drivingGrid(s.members)
 	if cols == 0 || rows == 0 {
 		return // no client has reported a usable size yet
 	}
@@ -525,12 +565,12 @@ func (m *Manager) reconcileLocked(id string, s *sharedTerm, force bool) {
 	}
 }
 
-// largestGrid chooses the authoritative grid for a set of viewers: the largest
-// (by area) among the PRIMARY clients if any primary has reported a size, else
-// the largest among all. Choosing one client's cols AND rows as a pair (never an
-// independent per-axis max) guarantees the grid matches a real client exactly, so
-// that client renders pixel-correct and only smaller ones scale.
-func largestGrid(members map[*connState]*termMember) (cols, rows uint16) {
+// drivingGrid chooses the authoritative grid for a set of viewers: that of the
+// PRIMARY client used most recently if any primary has reported a size, else of
+// the most recently used client among all; the larger grid breaks a tie. The
+// grid is one client's cols AND rows as a pair, so it matches a real client
+// exactly and that client renders pixel-correct.
+func drivingGrid(members map[*connState]*termMember) (cols, rows uint16) {
 	anyPrimary := false
 	for _, mem := range members {
 		if mem.primary && mem.cols > 0 && mem.rows > 0 {
@@ -538,7 +578,7 @@ func largestGrid(members map[*connState]*termMember) (cols, rows uint16) {
 			break
 		}
 	}
-	bestArea := 0
+	var best *termMember
 	for _, mem := range members {
 		if anyPrimary && !mem.primary {
 			continue
@@ -546,11 +586,15 @@ func largestGrid(members map[*connState]*termMember) (cols, rows uint16) {
 		if mem.cols == 0 || mem.rows == 0 {
 			continue
 		}
-		if a := int(mem.cols) * int(mem.rows); a > bestArea {
-			bestArea, cols, rows = a, mem.cols, mem.rows
+		if best == nil || mem.usedAt > best.usedAt ||
+			mem.usedAt == best.usedAt && int(mem.cols)*int(mem.rows) > int(best.cols)*int(best.rows) {
+			best = mem
 		}
 	}
-	return cols, rows
+	if best == nil {
+		return 0, 0
+	}
+	return best.cols, best.rows
 }
 
 // Serve runs the protocol loop for one client connection until it errors, the
@@ -729,12 +773,13 @@ func (c *connState) handleTerminal(msg clientMsg) {
 			release()
 			return
 		}
+		c.mgr.noteTerminalInput(msg.ID, c, raw)
 		c.queueInput(msg.ID, queuedInput{a: a, raw: raw, release: release})
 	case msgResize:
 		// The client reports the grid it fits to; the manager arbitrates the shared
 		// PTY's size across all viewers and resizes the attach Stream itself (see
 		// reconcileLocked), so we do not resize this attachment directly here.
-		c.mgr.updateTerminalSize(msg.ID, c, msg.Cols, msg.Rows, msg.Force)
+		c.mgr.updateTerminalSize(msg.ID, c, msg.Cols, msg.Rows, msg.Force, msg.Claim)
 	case msgClose:
 		c.closeTerminal(msg.ID)
 	}

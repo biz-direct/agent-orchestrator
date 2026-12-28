@@ -76,6 +76,9 @@ type clientMsg struct {
 	// Force explicitly re-signals an unchanged grid for attach recovery. Normal
 	// duplicate frames are ignored so they cannot trigger another TUI repaint.
 	Force bool `json:"force,omitempty"`
+	// Claim on a resize says the person is using this client now (its window
+	// gained focus or was clicked), so its grid drives the shared PTY.
+	Claim bool `json:"claim,omitempty"`
 	// Role is the client's role for a terminal "open" (see roleSecondary). Empty
 	// means primary.
 	Role string `json:"role,omitempty"`
