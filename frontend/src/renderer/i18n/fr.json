@@ -1850,6 +1850,8 @@
 	"newTask.routing.unreadablePreview": "Smart routing ne peut pas lire la politique de routage de ce projet : {{error}} La tâche démarre avec les valeurs par défaut du projet.",
 	"newTask.routing.manualRequired": "Smart routing ne peut pas démarrer cette tâche : {{reason}} Choisissez un agent, un modèle ou un effort pour continuer.",
 	"newTask.routing.reading": "Lecture de l'itinéraire…",
+	"newTask.routing.pool": "Le routage intelligent choisit l'agent et le modèle sur le serveur retenu par le pool, au démarrage de la tâche.",
+	"newTask.routing.onServer": "Sur {{server}} : {{text}}",
 	"newTask.routing.unrealNeedsBypass": "Un agent Unreal routé ne démarre qu'avec les approbations contournées.",
 	"newTask.routing.fastUnconfigured": "Fast n’a aucun choix approuvé dans ce projet, et le routage intelligent ne change jamais une catégorie que vous avez choisie. {{category}} a du quota : choisissez-la à la place.",
 	"newTask.routing.roomIn": "Ces catégories ont du quota : {{categories}}.",

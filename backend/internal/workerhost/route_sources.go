@@ -241,3 +241,16 @@ func routeUsage(d *domain.RoutePreviewResult) domain.RouteCandidateUsage {
 	}
 	return domain.RouteCandidateUsage{RoutePreviewCandidate: *d.Candidate}
 }
+
+// RouteOn runs route against server's accounts, usage and models, as a start
+// placed there would be routed.
+func (s *Service) RouteOn(ctx context.Context, server string, route ServerRoute) (*domain.RoutePreviewResult, error) {
+	c, host, err := s.clientFor(ctx, server)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireProtocol(ctx, c, host.Name); err != nil {
+		return nil, err
+	}
+	return s.dryRoute(ctx, SpawnInput{Route: route}, c, host)
+}

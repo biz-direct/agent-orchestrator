@@ -73,6 +73,7 @@ type Manager interface {
 	PreviewOrchestratorRulesFile(ctx context.Context, id domain.ProjectID, candidate string) (OrchestratorRulesFilePreview, error)
 	PreviewAgentRulesFile(ctx context.Context, id domain.ProjectID, candidate string) (OrchestratorRulesFilePreview, error)
 	PreviewRoute(ctx context.Context, id domain.ProjectID, input smartrouting.PreviewInput) (smartrouting.PreviewResult, error)
+	PreviewRouteOn(ctx context.Context, id domain.ProjectID, input smartrouting.PreviewInput, server *smartrouting.PreviewSources) (smartrouting.PreviewResult, error)
 	RoutingPolicy(ctx context.Context, id domain.ProjectID) (smartrouting.PolicyState, error)
 	EditRoutingPolicy(ctx context.Context, id domain.ProjectID, in smartrouting.EditInput) (smartrouting.EditResult, error)
 

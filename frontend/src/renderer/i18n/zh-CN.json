@@ -1812,6 +1812,8 @@
 	"newTask.routing.unreadablePreview": "智能路由无法读取此项目的路由策略：{{error}} 任务将以项目默认设置启动。",
 	"newTask.routing.manualRequired": "智能路由无法启动此任务：{{reason}} 请选择代理、模型或推理强度以继续。",
 	"newTask.routing.reading": "正在读取路由…",
+	"newTask.routing.pool": "任务启动时，智能路由会在池选择的服务器上选择代理和模型。",
+	"newTask.routing.onServer": "在 {{server}} 上：{{text}}",
 	"newTask.routing.unrealNeedsBypass": "路由选中的 Unreal 代理只能在绕过审批时启动。",
 	"newTask.routing.fastUnconfigured": "此项目的 Fast 没有已批准的选项，智能路由也不会自动更换你选择的类别。{{category}} 还有额度：请改选它。",
 	"newTask.routing.roomIn": "这些类别还有额度：{{categories}}。",

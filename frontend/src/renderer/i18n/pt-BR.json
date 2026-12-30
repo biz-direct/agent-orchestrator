@@ -1850,6 +1850,8 @@
 	"newTask.routing.unreadablePreview": "O Smart routing não consegue ler a política de roteamento deste projeto: {{error}} A tarefa começa com os padrões do projeto.",
 	"newTask.routing.manualRequired": "O Smart routing não consegue iniciar esta tarefa: {{reason}} Escolha um agente, modelo ou esforço para continuar.",
 	"newTask.routing.reading": "Lendo a rota…",
+	"newTask.routing.pool": "O roteamento inteligente escolhe o agente e o modelo no servidor que o pool escolher, quando a tarefa começar.",
+	"newTask.routing.onServer": "Em {{server}}: {{text}}",
 	"newTask.routing.unrealNeedsBypass": "Um agente Unreal roteado só inicia com as aprovações ignoradas.",
 	"newTask.routing.fastUnconfigured": "Fast não tem opções aprovadas neste projeto, e o roteamento inteligente nunca troca uma categoria que você escolheu. {{category}} tem cota: escolha-a no lugar.",
 	"newTask.routing.roomIn": "Estas categorias têm cota: {{categories}}.",

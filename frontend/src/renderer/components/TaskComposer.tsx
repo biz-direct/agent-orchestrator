@@ -63,6 +63,7 @@ import { autoCompactKind, ToggleRow } from "./chat/AgentSwitchPicker";
 import { PIPELINE_CHOICE_DEFAULT, PIPELINE_CHOICE_NORMAL } from "./chat/PipelinePicker";
 import { fallbackEffort } from "../lib/effort";
 import { useTaskRouting } from "./routing/useTaskRouting";
+import { useResolvedPlacement } from "./WorkerPlacement";
 import { TaskRoutingCategoryPicker, TaskRoutingNote } from "./routing/TaskRoutingControls";
 import {
 	buildRankedAgentOptions,
@@ -897,12 +898,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Smart Routing (#208): a local project task on this computer whose project
 	// routes new workers. Until the person picks an agent, model, effort or
 	// account, the launch leaves all four out so the daemon can route it.
+	const routedPlacement = useResolvedPlacement(!hostId && !isCloudProject && !isStandalone && projectId && workerHostPick === undefined ? { projectId } : undefined);
 	const routing = useTaskRouting({
 		projectId,
 		mode: projectQuery.data?.config?.smartRouting?.mode,
 		// The daemon does not route a workflow pipeline, picked or the project default.
-		applies: !hostId && !isCloudProject && !isStandalone && (workerHostPick === undefined || workerHostPick === "local") &&
-			!runsWorkflow,
+		applies: !hostId && !isCloudProject && !isStandalone && !runsWorkflow,
+		// A server-placed task is routed with that server's accounts, usage and models.
+		runsOn: workerHostPick ?? routedPlacement.data?.runsOn,
 		// The daemon also takes a Fast mode or compaction window the launch sends as a manual pin.
 		manual: agentTouched || modelTouched || effortTouched || Object.values(accountPicks).some(Boolean) || startSettingsSent,
 	});
@@ -924,7 +927,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const routingDefaults = routing !== undefined && !agentTouched && !modelTouched && !effortTouched;
 	// A project task waits for its project read; a routed one also waits for
 	// the route it will take, so the launch matches what the pickers show.
-	const routingSettled = !routing || routing.manual || routing.error !== undefined || routing.decision !== undefined;
+	const routingSettled = !routing || routing.manual || routing.pool || routing.error !== undefined || routing.decision !== undefined;
 	const { settings, error: settingsError } = useSettings(hostId);
 	// The composer preselects the agent and model a spawn would actually use
 	// instead of parking the controls on a "default" label the user has to

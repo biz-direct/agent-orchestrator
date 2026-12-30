@@ -21,6 +21,16 @@ func (m *Service) PreviewRoute(ctx context.Context, id domain.ProjectID, input s
 	return m.PreviewProjectRoute(ctx, row, input)
 }
 
+// PreviewRouteOn evaluates the policy at the registered project path against
+// a server's sources.
+func (m *Service) PreviewRouteOn(ctx context.Context, id domain.ProjectID, input smartrouting.PreviewInput, server *smartrouting.PreviewSources) (smartrouting.PreviewResult, error) {
+	row, err := m.activeProject(ctx, id)
+	if err != nil {
+		return smartrouting.PreviewResult{}, err
+	}
+	return m.PreviewProjectRouteOn(ctx, row, input, server)
+}
+
 // PreviewProjectRoute evaluates the registered project snapshot supplied by the caller.
 func (m *Service) PreviewProjectRoute(ctx context.Context, row domain.ProjectRecord, input smartrouting.PreviewInput) (smartrouting.PreviewResult, error) {
 	return m.PreviewProjectRouteOn(ctx, row, input, nil)

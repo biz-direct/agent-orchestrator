@@ -1850,6 +1850,8 @@
 	"newTask.routing.unreadablePreview": "Smart routing no puede leer la política de enrutamiento de este proyecto: {{error}} La tarea empieza con los valores predeterminados del proyecto.",
 	"newTask.routing.manualRequired": "Smart routing no puede iniciar esta tarea: {{reason}} Elige un agente, modelo o esfuerzo para continuar.",
 	"newTask.routing.reading": "Leyendo la ruta…",
+	"newTask.routing.pool": "El enrutamiento inteligente elige el agente y el modelo en el servidor que elija el pool, al iniciar la tarea.",
+	"newTask.routing.onServer": "En {{server}}: {{text}}",
 	"newTask.routing.unrealNeedsBypass": "Un agente Unreal enrutado solo se inicia con las aprobaciones omitidas.",
 	"newTask.routing.fastUnconfigured": "Fast no tiene opciones aprobadas en este proyecto y el enrutamiento inteligente nunca cambia una categoría que elegiste. {{category}} tiene cuota: elígela en su lugar.",
 	"newTask.routing.roomIn": "Estas categorías tienen cuota: {{categories}}.",

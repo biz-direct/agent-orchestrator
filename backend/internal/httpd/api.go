@@ -343,7 +343,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		codexAccounts: &controllers.CodexAccountsController{Svc: deps.CodexAccounts},
 		agentAccounts: newAgentAccountsController(deps),
 		projects: &controllers.ProjectsController{
-			Mgr: deps.Projects, RoutingLog: deps.RoutingLogReader,
+			Mgr: deps.Projects, RoutingLog: deps.RoutingLogReader, Servers: serverRoutePreviewer(deps.WorkerHosts),
 		},
 		pipelines:    &controllers.PipelinesController{Mgr: deps.Pipelines, Callers: pipelineCallers(deps)},
 		crews:        &controllers.CrewsController{Mgr: deps.Crews, Callers: pipelineCallers(deps)},
@@ -921,6 +921,13 @@ func hostAccountHandoff(deps APIDeps) *controllers.HostAccountHandoffController 
 func routinePauser(projects any) controllers.RoutinePauser {
 	if p, ok := projects.(controllers.RoutinePauser); ok {
 		return p
+	}
+	return nil
+}
+
+func serverRoutePreviewer(svc controllers.WorkerHostService) controllers.ServerRoutePreviewer {
+	if previewer, ok := svc.(controllers.ServerRoutePreviewer); ok {
+		return previewer
 	}
 	return nil
 }

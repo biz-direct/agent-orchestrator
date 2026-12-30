@@ -6381,6 +6381,25 @@ describe("TaskComposer Smart Routing", () => {
 		for (const pin of ["agent", "model", "effort", "accountId"]) expect(body).not.toHaveProperty(pin);
 	});
 
+	it("previews the route of the server the task is placed on, and leaves a pool's route to the server it picks", async () => {
+		routedProject("on");
+		let launch!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { launch = useTaskLaunch({ projectId: "proj-1" }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(launch.routing?.decision).toBeDefined());
+		act(() => launch.runsOn?.choose("build-box"));
+		await waitFor(() => expect(previewQueries.at(-1)).toEqual({ server: "build-box" }));
+		expect(launch.routing?.server).toBe("build-box");
+		act(() => launch.runsOn?.choose("pool"));
+		await waitFor(() => expect(launch.routing?.pool).toBe(true));
+		expect(launch.routing?.decision).toBeUndefined();
+		await waitFor(() => expect(launch.canSubmit).toBe(true));
+		await act(async () => { await launch.launch("Fix the build", { clientRequestId: "req-1" }); });
+		const body = delegated().at(-1);
+		expect(body).toMatchObject({ workerHost: "pool" });
+		for (const pin of ["agent", "model", "effort", "accountId"]) expect(body).not.toHaveProperty(pin);
+	});
+
 	it("sends the full selection once the person picks an agent, and says routing is skipped", async () => {
 		routedProject("on");
 		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);

@@ -54,6 +54,8 @@ export function TaskRoutingNote({ routing, className }: { routing: TaskRouting; 
 	} else if (routing.error !== undefined) {
 		alert = routing.mode === "on";
 		text = t(routing.mode === "on" ? "newTask.routing.unreadableOn" : "newTask.routing.unreadablePreview", { error: routing.error });
+	} else if (routing.pool) {
+		text = t("newTask.routing.pool");
 	} else if (!routing.decision) {
 		text = t("newTask.routing.reading");
 	} else {
@@ -81,6 +83,7 @@ export function TaskRoutingNote({ routing, className }: { routing: TaskRouting; 
 			: decision.candidate
 				? t(routing.mode === "on" ? "newTask.routing.on" : "newTask.routing.preview", { pick: routePickText(decision, t, agentLabel), reason })
 				: t(routing.mode === "on" ? "newTask.routing.onDefaults" : "newTask.routing.previewDefaults", { reason });
+		if (routing.server) text = t("newTask.routing.onServer", { server: routing.server, text });
 	}
 	return (
 		<div className={cn("min-w-0", className)}>

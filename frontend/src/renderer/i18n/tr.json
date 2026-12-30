@@ -1770,6 +1770,8 @@
 	"newTask.routing.unreadablePreview": "Akıllı yönlendirme bu projenin yönlendirme politikasını okuyamıyor: {{error}} Görev projenin varsayılanlarıyla başlar.",
 	"newTask.routing.manualRequired": "Akıllı yönlendirme bu görevi başlatamıyor: {{reason}} Devam etmek için bir ajan, model veya efor seçin.",
 	"newTask.routing.reading": "Rota okunuyor…",
+	"newTask.routing.pool": "Akıllı yönlendirme, görev başladığında havuzun seçtiği sunucuda ajanı ve modeli seçer.",
+	"newTask.routing.onServer": "{{server}} üzerinde: {{text}}",
 	"newTask.routing.unrealNeedsBypass": "Yönlendirilen Unreal ajanı yalnızca onaylar atlandığında başlar.",
 	"newTask.routing.fastUnconfigured": "Bu projede Fast için onaylı seçenek yok ve akıllı yönlendirme seçtiğiniz kategoriyi asla kendiliğinden değiştirmez. {{category}} içinde kota var: onun yerine onu seçin.",
 	"newTask.routing.roomIn": "Kotası olan kategoriler: {{categories}}.",

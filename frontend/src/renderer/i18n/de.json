@@ -1812,6 +1812,8 @@
 	"newTask.routing.unreadablePreview": "Smart Routing kann die Routing-Richtlinie dieses Projekts nicht lesen: {{error}} Die Aufgabe startet mit den Standards des Projekts.",
 	"newTask.routing.manualRequired": "Smart Routing kann diese Aufgabe nicht starten: {{reason}} Wähle einen Agenten, ein Modell oder einen Aufwand, um fortzufahren.",
 	"newTask.routing.reading": "Route wird gelesen…",
+	"newTask.routing.pool": "Smart Routing wählt Agent und Modell auf dem Server, den der Pool beim Start der Aufgabe auswählt.",
+	"newTask.routing.onServer": "Auf {{server}}: {{text}}",
 	"newTask.routing.unrealNeedsBypass": "Ein gerouteter Unreal-Agent startet nur mit umgangenen Freigaben.",
 	"newTask.routing.fastUnconfigured": "Fast hat in diesem Projekt keine freigegebenen Optionen, und Smart Routing wechselt nie eine von dir gewählte Kategorie. {{category}} hat Kontingent: wähle stattdessen diese.",
 	"newTask.routing.roomIn": "Diese Kategorien haben Kontingent: {{categories}}.",
