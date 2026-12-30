@@ -22,6 +22,11 @@ func (s *Service) SetRoutePreview(preview func(context.Context, domain.ProjectRe
 	s.routeAdmission = make(chan struct{}, 1)
 }
 
+// SetServerRoutePreview wires the selector that reads a server's accounts, usage and models.
+func (s *Service) SetServerRoutePreview(preview func(context.Context, domain.ProjectRecord, smartrouting.PreviewInput, *smartrouting.PreviewSources) (domain.RoutePreviewResult, error)) {
+	s.serverRoutePreview = preview
+}
+
 // SetRoutingLog wires the best-effort sink before the service starts.
 func (s *Service) SetRoutingLog(sink domain.RoutingLogSink) {
 	s.routingLog = sink
@@ -51,8 +56,12 @@ func (s *Service) prepareWorkerRouting(ctx context.Context, project domain.Proje
 }
 
 func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectRecord, cfg *ports.SpawnConfig) error {
+	return s.routeWorker(ctx, project, cfg, s.routePreview, "")
+}
+
+func (s *Service) routeWorker(ctx context.Context, project domain.ProjectRecord, cfg *ports.SpawnConfig, routePreview routePreviewFunc, server string) error {
 	request, setting := cfg.WorkerRouting, project.Config.SmartRouting
-	if request == nil || setting == nil || s.routePreview == nil ||
+	if request == nil || setting == nil || routePreview == nil ||
 		(setting.Mode != domain.SmartRoutingPreview && setting.Mode != domain.SmartRoutingOn) ||
 		cfg.Kind != domain.KindWorker || cfg.ProjectID == "" || !project.ArchivedAt.IsZero() || cfg.ControllerPlaced ||
 		cfg.AutomationRunID != nil || cfg.AutomationID != "" || cfg.CreatedBy.Valid() ||
@@ -109,7 +118,7 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 		cfg.RoutingDecision = &decision
 		if s.routingLog != nil {
 			snapshot := decision
-			preview, err := s.routePreview(ctx, project, smartrouting.PreviewInput{
+			preview, err := routePreview(ctx, project, smartrouting.PreviewInput{
 				CaptureLog: true, Category: input.Category, SuggestedCategory: input.SuggestedCategory,
 				EffortHint: input.EffortHint, WorkerDefaultHarness: input.WorkerDefaultHarness,
 			})
@@ -121,11 +130,11 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 			} else {
 				snapshot.Detail += " Could not evaluate the unpinned preview."
 			}
-			s.setRoutingPromptHook(cfg, setting.Mode, parent, input, snapshot)
+			s.setRoutingPromptHook(cfg, setting.Mode, parent, input, snapshot, server)
 		}
 		return nil
 	}
-	decision, err := s.routePreview(ctx, project, input)
+	decision, err := routePreview(ctx, project, input)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -142,7 +151,7 @@ func (s *Service) routeNewWorker(ctx context.Context, project domain.ProjectReco
 	}
 	cfg.RoutingDecision = &decision
 	if s.routingLog != nil {
-		s.setRoutingPromptHook(cfg, setting.Mode, parent, input, decision)
+		s.setRoutingPromptHook(cfg, setting.Mode, parent, input, decision, server)
 		cfg.RoutingDecision.LogCandidates = nil
 	}
 	if setting.Mode != domain.SmartRoutingOn || decision.Reason == "manual_override" {
@@ -232,9 +241,9 @@ func routingRefusalCause(requested string, d domain.RoutePreviewResult) string {
 	return strings.Join(parts, " ")
 }
 
-func (s *Service) setRoutingPromptHook(cfg *ports.SpawnConfig, mode domain.SmartRoutingMode, parent domain.SessionID, input smartrouting.PreviewInput, decision domain.RoutePreviewResult) {
+func (s *Service) setRoutingPromptHook(cfg *ports.SpawnConfig, mode domain.SmartRoutingMode, parent domain.SessionID, input smartrouting.PreviewInput, decision domain.RoutePreviewResult, server string) {
 	record := domain.RoutingLogRecord{
-		At: s.now().UTC(), ProjectID: cfg.ProjectID, Source: cfg.WorkerRouting.Source,
+		At: s.now().UTC(), ProjectID: cfg.ProjectID, Source: cfg.WorkerRouting.Source, WorkerHost: server,
 		OrchestratorSessionID: parent, TaskName: cfg.DisplayName, IssueID: cfg.IssueID,
 		Mode: mode, Category: decision.Category, Selection: decision.LogSelection,
 		Candidates: decision.LogCandidates, Reason: decision.Reason, Detail: decision.Detail,
@@ -264,4 +273,54 @@ func (s *Service) setRoutingPromptHook(cfg *ports.SpawnConfig, mode domain.Smart
 		row.Launch, row.Prompt = &launch, &prompt
 		s.routingLog(row)
 	}
+}
+
+type routePreviewFunc = func(context.Context, domain.ProjectRecord, smartrouting.PreviewInput) (domain.RoutePreviewResult, error)
+
+// ServerRoute is the routing of a new worker that will start on a server.
+type ServerRoute struct {
+	// Route routes the worker against one server's sources; nil when routing
+	// does not apply to it. Each call replaces the decision Record logs.
+	Route func(ctx context.Context, server string, sources smartrouting.PreviewSources) (*domain.RoutePreviewResult, error)
+	// Record logs the last decision for the worker the server started.
+	Record func(rec domain.SessionRecord, launch domain.RoutingLogChoice, prompt string)
+}
+
+// RouteOnServer applies the project's routing policy to a worker cfg asks
+// for, against the server it starts on, with the exceptions a local worker has.
+func (s *Service) RouteOnServer(ctx context.Context, cfg ports.SpawnConfig) (ServerRoute, error) {
+	project, found, err := s.store.GetProject(ctx, string(cfg.ProjectID))
+	if err != nil || !found {
+		return ServerRoute{}, err
+	}
+	setting := project.Config.SmartRouting
+	if s.serverRoutePreview == nil || cfg.WorkerRouting == nil || setting == nil ||
+		(setting.Mode != domain.SmartRoutingPreview && setting.Mode != domain.SmartRoutingOn) {
+		return ServerRoute{}, nil
+	}
+	var mu sync.Mutex
+	var last func(domain.SessionRecord, domain.RoutingLogChoice, string)
+	route := func(ctx context.Context, server string, sources smartrouting.PreviewSources) (*domain.RoutePreviewResult, error) {
+		attempt := cfg
+		attempt.RoutingDecision, attempt.OnRoutingPrompt = nil, nil
+		preview := func(ctx context.Context, row domain.ProjectRecord, input smartrouting.PreviewInput) (domain.RoutePreviewResult, error) {
+			return s.serverRoutePreview(ctx, row, input, &sources)
+		}
+		if err := s.routeWorker(ctx, project, &attempt, preview, server); err != nil {
+			return nil, err
+		}
+		mu.Lock()
+		last = attempt.OnRoutingPrompt
+		mu.Unlock()
+		return attempt.RoutingDecision, nil
+	}
+	record := func(rec domain.SessionRecord, launch domain.RoutingLogChoice, prompt string) {
+		mu.Lock()
+		hook := last
+		mu.Unlock()
+		if hook != nil {
+			hook(rec, launch, prompt)
+		}
+	}
+	return ServerRoute{Route: route, Record: record}, nil
 }

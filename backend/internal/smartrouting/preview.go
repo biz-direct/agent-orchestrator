@@ -9,11 +9,17 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // CatalogLookup reads a saved local model discovery result without refreshing it.
 type CatalogLookup func(context.Context, domain.AgentHarness) (ports.AgentModelCatalog, bool, error)
+
+// CatalogUnavailable is a CatalogLookup error whose text is shown as the reason the harness cannot be used.
+type CatalogUnavailable string
+
+func (c CatalogUnavailable) Error() string { return string(c) }
 
 // QuotaLookup returns saved subscription limits or a reason the harness is ineligible.
 type QuotaLookup func(context.Context, domain.AgentHarness) (limits *domain.AgentAccountLimits, unavailable string)
@@ -267,6 +273,10 @@ func assessCatalog(ctx context.Context, harness domain.AgentHarness, lookup Cata
 		return previewCatalog{unavailable: "no saved model catalog available"}
 	}
 	snapshot, found, err := lookup(ctx, harness)
+	var reason CatalogUnavailable
+	if errors.As(err, &reason) {
+		return previewCatalog{unavailable: string(reason)}
+	}
 	if err != nil {
 		return previewCatalog{unavailable: "saved model catalog could not be read"}
 	}

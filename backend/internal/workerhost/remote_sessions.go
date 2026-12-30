@@ -64,6 +64,8 @@ type RemoteSession struct {
 	// Account is the server account this computer chose for the worker;
 	// nil when the server used its own default.
 	Account *SpawnAccount
+	// RoutingDecision is how Smart Routing chose the worker's start, when it ran.
+	RoutingDecision *domain.RoutePreviewResult
 }
 
 // sessionFacts are the fields of a host's session view this package reads.
@@ -616,6 +618,8 @@ type SpawnInput struct {
 	Account string
 	// AccountUsage says what a start on an account with no usage left does.
 	AccountUsage domain.AccountUsagePolicy
+	// Route, when set, routes the worker against the server it starts on.
+	Route ServerRoute `json:"-"`
 }
 
 // SpawnRemoteSession starts a worker on the host. On first use for a project
@@ -646,7 +650,7 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 	defer func() { release(started) }()
 	// The account is chosen, and a start on one with no usage left refused,
 	// before anything is cloned or started on the server.
-	account, settleAccount, err := s.chooseServerAccount(ctx, c, host, in)
+	account, decision, settleAccount, err := s.chooseServerAccount(ctx, c, host, &in)
 	if err != nil {
 		return RemoteSession{}, true, err
 	}
@@ -735,7 +739,7 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 	if err != nil {
 		return RemoteSession{}, false, err
 	}
-	rs.Account = account
+	rs.Account, rs.RoutingDecision = account, decision
 	return rs, false, nil
 }
 

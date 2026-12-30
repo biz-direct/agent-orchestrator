@@ -164,6 +164,7 @@ type Service struct {
 	// accountPicks are the server accounts this computer recently chose for
 	// workers, so back-to-back starts spread over a server's accounts.
 	accountPicks serverAccountPicks
+	catalogs     serverCatalogs
 
 	liveTransport http.RoundTripper
 	live          liveViews

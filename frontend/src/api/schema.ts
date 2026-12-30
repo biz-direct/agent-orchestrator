@@ -17866,7 +17866,7 @@ export interface components {
             resetsAt?: null | string;
             server: string;
             /** @enum {string} */
-            source: "requested" | "most_usage" | "server_default" | "unchecked";
+            source: "requested" | "routed" | "most_usage" | "server_default" | "unchecked";
             window?: string;
         };
         WorkspaceBranchResponse: {

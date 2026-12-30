@@ -245,6 +245,8 @@ type Service struct {
 	routingLog     domain.RoutingLogSink
 	routePreview   func(context.Context, domain.ProjectRecord, smartrouting.PreviewInput) (domain.RoutePreviewResult, error)
 	routeAdmission chan struct{}
+	// serverRoutePreview is routePreview with a server's sources.
+	serverRoutePreview func(context.Context, domain.ProjectRecord, smartrouting.PreviewInput, *smartrouting.PreviewSources) (domain.RoutePreviewResult, error)
 	// standaloneAgent is the Settings default agent for a session without a
 	// project whose spawn names none; "" when unset.
 	standaloneAgent func(context.Context) domain.AgentHarness

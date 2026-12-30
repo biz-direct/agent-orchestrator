@@ -288,6 +288,11 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	pins := smartrouting.LogPins(in.Harness != "" && in.Harness != in.DefaultHarness, in.Model != "", in.Effort != "", strings.TrimSpace(in.AccountID) != "", in.FastMode, in.AutoCompactWindow != "")
+	route, err := c.serverRoute(r.Context(), spawnConfigFor(in, strings.TrimSpace(in.DisplayName), nil, "", false, spawnRouting(in.WorkerRoutingRequest, in.Pipeline, in.DefaultHarness)))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
 	if in.Harness == "" {
 		in.Harness = in.DefaultHarness
 	}
@@ -296,7 +301,9 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		envelope.WriteError(w, r, err)
 		return
 	}
-	rs, err := c.Remote.SpawnRemoteSession(r.Context(), remoteSpawnInput(in, host, pool, approval))
+	input := remoteSpawnInput(in, host, pool, approval)
+	input.Route = route.Route
+	rs, err := c.Remote.SpawnRemoteSession(r.Context(), input)
 	if err != nil {
 		if queue != nil && queue(err) {
 			return
@@ -305,7 +312,7 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	view := c.remoteSessionView(rs)
-	view.RoutingDecision = c.recordRemoteRouting(r.Context(), view, in.WorkerRoutingRequest, domain.RoutingLogRecord{
+	view.RoutingDecision = c.recordServerRoute(r.Context(), view, rs, route, in.Prompt, in.WorkerRoutingRequest, domain.RoutingLogRecord{
 		ProjectID: in.ProjectID, Source: "cli", OrchestratorSessionID: in.ParentSessionID,
 		TaskName: strings.TrimSpace(in.DisplayName), IssueID: in.IssueID, Pins: pins, Prompt: &in.Prompt,
 	})
@@ -429,7 +436,14 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	prompt := domain.SanitizeControlChars(in.Brief)
-	rs, err := c.Remote.SpawnRemoteSession(r.Context(), remoteDelegateInput(in, host, pool, approval))
+	route, err := c.serverRoute(r.Context(), delegateRouteConfig(in))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	input := remoteDelegateInput(in, host, pool, approval)
+	input.Route = route.Route
+	rs, err := c.Remote.SpawnRemoteSession(r.Context(), input)
 	if err != nil {
 		if queue != nil && queue(err) {
 			return
@@ -437,7 +451,7 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		envelope.WriteError(w, r, err)
 		return
 	}
-	decision := c.recordRemoteRouting(r.Context(), c.remoteSessionView(rs), in.WorkerRoutingRequest, domain.RoutingLogRecord{
+	decision := c.recordServerRoute(r.Context(), c.remoteSessionView(rs), rs, route, prompt, in.WorkerRoutingRequest, domain.RoutingLogRecord{
 		ProjectID: in.ProjectID, Source: "ui", Prompt: &prompt,
 		Pins: smartrouting.LogPins(in.Agent != "", in.Model != "", in.Effort != nil, strings.TrimSpace(in.AccountID) != "", in.FastMode, in.AutoCompactWindow != ""),
 	})
@@ -464,8 +478,13 @@ func (c *SessionsController) recordRemoteRouting(ctx context.Context, view Sessi
 	if record.Mode != domain.SmartRoutingOff {
 		record.CategorySource = smartrouting.CategorySource(strings.TrimSpace(routing.Category), strings.TrimSpace(routing.SuggestedCategory))
 	}
+	c.writeRemoteRouting(view, record)
+	return decision
+}
+
+func (c *SessionsController) writeRemoteRouting(view SessionView, record domain.RoutingLogRecord) {
 	if c.RoutingLog == nil {
-		return decision
+		return
 	}
 	record.At, record.SessionID = time.Now().UTC(), view.ID
 	record.WorkerHost = view.WorkerHost.Name
@@ -479,7 +498,52 @@ func (c *SessionsController) recordRemoteRouting(ctx context.Context, view Sessi
 		RoutePreviewCandidate: domain.RoutePreviewCandidate{Harness: view.Harness, Model: view.Model}, Effort: view.Effort,
 	}
 	c.RoutingLog(record)
-	return decision
+}
+
+type serverRouter interface {
+	RouteOnServer(ctx context.Context, cfg ports.SpawnConfig) (sessionsvc.ServerRoute, error)
+}
+
+func (c *SessionsController) serverRoute(ctx context.Context, cfg ports.SpawnConfig) (sessionsvc.ServerRoute, error) {
+	router, ok := c.Svc.(serverRouter)
+	if !ok {
+		return sessionsvc.ServerRoute{}, nil
+	}
+	return router.RouteOnServer(ctx, cfg)
+}
+
+func delegateRouteConfig(in DelegateTaskRequest) ports.SpawnConfig {
+	effort := ""
+	if in.Effort != nil {
+		effort = strings.TrimSpace(*in.Effort)
+	}
+	return ports.SpawnConfig{
+		ProjectID: in.ProjectID, Kind: domain.KindWorker, Harness: in.Agent, Prompt: domain.SanitizeControlChars(in.Brief),
+		AgentConfig:    ports.AgentConfig{Model: strings.TrimSpace(in.Model), Effort: effort, Permissions: in.ApprovalMode},
+		EffortOverride: in.Effort != nil, AgentAccountID: strings.TrimSpace(in.AccountID), FastMode: in.FastMode,
+		AutoCompactWindow: in.AutoCompactWindow, WorkerRouting: delegateRouting(in.WorkerRoutingRequest, in.Pipeline), Pipeline: in.Pipeline,
+	}
+}
+
+func (c *SessionsController) recordServerRoute(ctx context.Context, view SessionView, rs workerhost.RemoteSession, route sessionsvc.ServerRoute, prompt string, routing WorkerRoutingRequest, record domain.RoutingLogRecord) *domain.RoutePreviewResult {
+	if route.Route == nil {
+		return c.recordRemoteRouting(ctx, view, routing, record)
+	}
+	if rs.RoutingDecision == nil {
+		record.Mode = c.projectRoutingMode(ctx, record.ProjectID)
+		record.Reason = "remote_placement"
+		record.Detail = "Smart Routing does not apply to this start."
+		c.writeRemoteRouting(view, record)
+		return nil
+	}
+	launch := domain.RoutingLogChoice{RoutePreviewCandidate: domain.RoutePreviewCandidate{Harness: view.Harness, Model: view.Model}, Effort: view.Effort}
+	if rs.Account != nil {
+		launch.AccountID = rs.Account.ID
+	}
+	if route.Record != nil {
+		route.Record(domain.SessionRecord{ID: view.ID, DisplayName: view.DisplayName}, launch, prompt)
+	}
+	return rs.RoutingDecision
 }
 
 func serverPlacementDetail(server, category string) string {

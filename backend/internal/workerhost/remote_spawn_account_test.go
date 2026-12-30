@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/accountusage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 )
 
 // serverAccount is a signed-in Codex subscription account on the fake server
@@ -461,5 +464,144 @@ func TestRemoteSpawnKeepsAStaleUsedUpServerWindowUsedUp(t *testing.T) {
 	_, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Harness: "codex", Account: "work", AccountUsage: domain.AccountUsageGuard})
 	if apiCode(err) != accountusage.Code {
 		t.Fatalf("err = %v, want the usage refusal for a stale used-up window", err)
+	}
+}
+
+func claudeServerAccount(id string, used float64, isDefault bool) remoteCodexAccount {
+	row := serverAccount(id, used, isDefault)
+	row.Provider = domain.AgentAccountProviderClaude
+	if row.Limits != nil {
+		row.Limits.Windows[0].ID = "seven_day"
+	}
+	return row
+}
+
+// testServerRoute routes with policy as a project's On mode does: an applied
+// choice, or a refusal naming the server when none can run there.
+func testServerRoute(t *testing.T, policy string) ServerRoute {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".ao"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".ao", "routing.yaml"), []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return func(ctx context.Context, server string, sources smartrouting.PreviewSources) (*domain.RoutePreviewResult, error) {
+		decision, err := smartrouting.Preview(ctx, root, smartrouting.PreviewInput{CaptureLog: true, VerifyLaunchAccount: true}, sources)
+		if err != nil {
+			return nil, err
+		}
+		if decision.Candidate == nil {
+			return &decision, apierr.Conflict("ROUTING_MANUAL_CHOICE_REQUIRED", "no approved choice can run on "+server+": "+decision.Detail, nil)
+		}
+		decision.Applied = true
+		return &decision, nil
+	}
+}
+
+const codexThenClaude = `version: 1
+categories:
+  - id: general
+    choices:
+      - harness: codex
+        model: gpt-sol
+      - harness: claude-code
+        model: opus
+`
+
+func skippedReasons(d *domain.RoutePreviewResult) string {
+	var out []string
+	for _, c := range d.LogCandidates {
+		if c.Skipped != "" {
+			out = append(out, string(c.Harness)+": "+c.Skipped)
+		}
+	}
+	return strings.Join(out, "; ")
+}
+
+func spawnedRequest(t *testing.T, host *fakeHost, i int) map[string]any {
+	t.Helper()
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if len(host.spawned) <= i {
+		t.Fatalf("spawned %d workers, want more than %d", len(host.spawned), i)
+	}
+	return host.spawned[i]
+}
+
+// A routed worker on a server takes the policy's choice with the server's
+// account that has the most room, and skips a choice the server cannot run.
+func TestRemoteSpawnRoutesWithTheServersAccountsAndModels(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name                 string
+		codex                bool
+		codexUsed            float64
+		oldServer            bool
+		harness, account     string
+		skipped              string
+		wantNoRoutableChoice bool
+	}{
+		{name: "first choice", codex: true, codexUsed: 10, harness: "codex", account: "cx-spare"},
+		{name: "server without codex", harness: "claude-code", account: "cl-main", skipped: "codex is not installed on vm"},
+		{name: "first choice used up there", codex: true, codexUsed: 100, harness: "claude-code", account: "cl-main", skipped: "codex"},
+		{name: "older server", oldServer: true, wantNoRoutableChoice: true, skipped: "update vm to route its workers"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, host := roomyServer(t)
+			host.set(func(h *fakeHost) {
+				h.models = map[string][]string{"claude-code": {"opus"}}
+				h.noModelRoute = tc.oldServer
+				if tc.codex {
+					h.codexAuth = "authorized"
+					h.models["codex"] = []string{"gpt-sol"}
+				}
+			})
+			svc.CheckAll(ctx)
+			setServerAccounts(host, serverAccount("cx-main", 100, true), serverAccount("cx-spare", tc.codexUsed, false), claudeServerAccount("cl-main", 40, true))
+			rs, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", AccountUsage: domain.AccountUsageGuard, Route: testServerRoute(t, codexThenClaude)})
+			if tc.wantNoRoutableChoice {
+				if apiCode(err) != "ROUTING_MANUAL_CHOICE_REQUIRED" || !strings.Contains(apiMessage(err), tc.skipped) {
+					t.Fatalf("err = %v, want a refusal that says %q", err, tc.skipped)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			sent := spawnedRequest(t, host, 0)
+			if sent["harness"] != tc.harness || sent["accountId"] != tc.account {
+				t.Fatalf("sent harness=%v account=%v, want %s on %s", sent["harness"], sent["accountId"], tc.harness, tc.account)
+			}
+			if rs.RoutingDecision == nil || !rs.RoutingDecision.Applied || rs.Account == nil || rs.Account.Source != SpawnAccountRouted {
+				t.Fatalf("decision=%+v account=%+v", rs.RoutingDecision, rs.Account)
+			}
+			if tc.skipped != "" && !strings.Contains(skippedReasons(rs.RoutingDecision), tc.skipped) {
+				t.Fatalf("skipped = %q, want it to mention %q", skippedReasons(rs.RoutingDecision), tc.skipped)
+			}
+		})
+	}
+}
+
+// A pool moves on from a server where no approved choice can run.
+func TestPoolSkipsAServerWithNoRoutableChoice(t *testing.T) {
+	ctx := context.Background()
+	svc, hosts := newPool(t, map[string]int{"a": 3, "b": 3})
+	for name, ready := range map[string]bool{"a": false, "b": true} {
+		hosts[name].fake.set(func(h *fakeHost) {
+			h.models = map[string][]string{}
+			if ready {
+				h.codexAuth = "authorized"
+				h.models["codex"] = []string{"gpt-sol"}
+			}
+		})
+		setServerAccounts(hosts[name].fake, serverAccount("cx", 10, true))
+	}
+	svc.CheckAll(ctx)
+	codexOnly := "version: 1\ncategories:\n  - id: general\n    choices:\n      - harness: codex\n        model: gpt-sol\n"
+	rs, err := svc.SpawnRemoteSession(ctx, SpawnInput{Pool: []string{"a", "b"}, LocalProjectID: "app", AccountUsage: domain.AccountUsageGuard, Route: testServerRoute(t, codexOnly)})
+	if err != nil || rs.Host != "b" || rs.RoutingDecision == nil || rs.RoutingDecision.Candidate.Harness != domain.HarnessCodex {
+		t.Fatalf("rs=%+v err=%v, want codex on b", rs, err)
 	}
 }

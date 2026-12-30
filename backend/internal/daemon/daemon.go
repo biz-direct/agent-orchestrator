@@ -1196,6 +1196,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// start fills them once an agent is installed.
 	sessionSvc.SetPreferredProjectAgent(preferredProjectAgent(agentSvc))
 	sessionSvc.SetRoutePreview(projectSvc.PreviewProjectRoute)
+	sessionSvc.SetServerRoutePreview(projectSvc.PreviewProjectRouteOn)
 	sessionSvc.SetRoutingLog(routingLog)
 	sessionSvc.SetStandaloneDefaultAgent(func(ctx context.Context) domain.AgentHarness {
 		return settingsSvc.StandaloneDefault(ctx).Agent
