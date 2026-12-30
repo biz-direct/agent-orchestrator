@@ -21,8 +21,24 @@ func (m *Service) PreviewRoute(ctx context.Context, id domain.ProjectID, input s
 	return m.PreviewProjectRoute(ctx, row, input)
 }
 
+// PreviewRouteOn evaluates the policy at the registered project path against
+// a server's sources.
+func (m *Service) PreviewRouteOn(ctx context.Context, id domain.ProjectID, input smartrouting.PreviewInput, server *smartrouting.PreviewSources) (smartrouting.PreviewResult, error) {
+	row, err := m.activeProject(ctx, id)
+	if err != nil {
+		return smartrouting.PreviewResult{}, err
+	}
+	return m.PreviewProjectRouteOn(ctx, row, input, server)
+}
+
 // PreviewProjectRoute evaluates the registered project snapshot supplied by the caller.
 func (m *Service) PreviewProjectRoute(ctx context.Context, row domain.ProjectRecord, input smartrouting.PreviewInput) (smartrouting.PreviewResult, error) {
+	return m.PreviewProjectRouteOn(ctx, row, input, nil)
+}
+
+// PreviewProjectRouteOn evaluates the policy against a server's accounts,
+// usage and models when server is set, and this computer's otherwise.
+func (m *Service) PreviewProjectRouteOn(ctx context.Context, row domain.ProjectRecord, input smartrouting.PreviewInput, server *smartrouting.PreviewSources) (smartrouting.PreviewResult, error) {
 	switch input.EffortHint {
 	case "", "normal", "higher":
 	default:
@@ -54,6 +70,14 @@ func (m *Service) PreviewProjectRoute(ctx context.Context, row domain.ProjectRec
 			config.Worker.Harness = harness
 			tuning := sessionmanager.EffectiveSpawnAgentConfig(ports.SpawnConfig{Kind: domain.KindWorker, Harness: harness}, config)
 			return smartrouting.Choice{Harness: harness, Model: tuning.Model}
+		}
+	}
+	if server != nil {
+		workerDefault := sources.WorkerDefault
+		sources = *server
+		sources.WorkerDefault = workerDefault
+		if !input.VerifyLaunchAccount {
+			sources.ValidateAccount = nil
 		}
 	}
 	result, err := smartrouting.Preview(ctx, row.Path, input, sources)

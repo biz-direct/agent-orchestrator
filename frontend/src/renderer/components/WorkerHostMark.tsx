@@ -64,6 +64,8 @@ function poolSkipLabel(skip: WorkerPoolChoice["skipped"][number], t: TFunction):
 			return t("workerHost.poolChoice.skip.needsSignIn", { host: skip.host });
 		case "WORKER_HOST_NEEDS_UPDATE":
 			return t("workerHost.poolChoice.skip.needsUpdate", { host: skip.host });
+		case "ROUTING_MANUAL_CHOICE_REQUIRED":
+			return t("workerHost.poolChoice.skip.noChoice", { host: skip.host });
 		default:
 			return t("workerHost.poolChoice.skip.other", { host: skip.host });
 	}
@@ -76,7 +78,8 @@ function poolSkipLabel(skip: WorkerPoolChoice["skipped"][number], t: TFunction):
 export function workerHostPoolChoiceText(choice: WorkerPoolChoice, t: TFunction, locale?: string): string {
 	const params = { pool: choice.pool.join(", "), free: choice.freeSlots, limit: choice.workerLimit };
 	const tied = choice.rule === "round_robin";
-	const picked = choice.headroomGB == null
+	const picked = choice.rule === "most_usage" ? t("workerHost.poolChoice.mostUsage", { pool: params.pool })
+		: choice.headroomGB == null
 		? t(tied ? "workerHost.poolChoice.roundRobin" : "workerHost.poolChoice.leastLoaded", params)
 		: t(tied ? "workerHost.poolChoice.roundRobinMemory" : "workerHost.poolChoice.leastLoadedMemory", {
 			pool: params.pool,

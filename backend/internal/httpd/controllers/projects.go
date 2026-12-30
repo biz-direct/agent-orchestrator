@@ -5,19 +5,23 @@
 package controllers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
 // ProjectsController owns the /projects routes. The controller depends only on
@@ -25,6 +29,13 @@ import (
 type ProjectsController struct {
 	Mgr        projectsvc.Manager
 	RoutingLog RoutingLogReader
+	// Servers previews a route on a paired server; nil refuses a server preview.
+	Servers ServerRoutePreviewer
+}
+
+// ServerRoutePreviewer runs a route against a paired server's sources.
+type ServerRoutePreviewer interface {
+	RouteOn(ctx context.Context, server string, route workerhost.ServerRoute) (*domain.RoutePreviewResult, error)
 }
 
 // Register mounts the project routes on the supplied router.
@@ -99,17 +110,23 @@ func (c *ProjectsController) previewRoute(w http.ResponseWriter, r *http.Request
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_ROUTING_QUERY", "Invalid route preview query", nil)
 		return
 	}
-	for _, key := range []string{"category", "suggestedCategory", "effortHint", "harness", "model", "effort", "accountId"} {
+	for _, key := range []string{"category", "suggestedCategory", "effortHint", "harness", "model", "effort", "accountId", "server"} {
 		if len(query[key]) > 1 {
 			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_ROUTING_QUERY", "Specify each route preview input at most once", nil)
 			return
 		}
 	}
-	result, err := c.Mgr.PreviewRoute(r.Context(), projectID(r), smartrouting.PreviewInput{
+	input := smartrouting.PreviewInput{
 		Category: query.Get("category"), SuggestedCategory: query.Get("suggestedCategory"),
 		EffortHint: query.Get("effortHint"), Harness: query.Get("harness"), Model: query.Get("model"),
 		Effort: query.Get("effort"), AccountID: query.Get("accountId"),
-	})
+	}
+	var result smartrouting.PreviewResult
+	if server := strings.TrimSpace(query.Get("server")); server != "" && server != "local" {
+		result, err = c.previewOnServer(r.Context(), projectID(r), server, input)
+	} else {
+		result, err = c.Mgr.PreviewRoute(r.Context(), projectID(r), input)
+	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -540,4 +557,18 @@ func (c *ProjectsController) setIdentity(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, ProjectResponse{Project: p})
+}
+
+func (c *ProjectsController) previewOnServer(ctx context.Context, id domain.ProjectID, server string, input smartrouting.PreviewInput) (smartrouting.PreviewResult, error) {
+	if c.Servers == nil {
+		return smartrouting.PreviewResult{}, apierr.Invalid("WORKER_HOSTS_UNAVAILABLE", "Servers are not available on this computer", nil)
+	}
+	decision, err := c.Servers.RouteOn(ctx, server, func(ctx context.Context, _ string, sources smartrouting.PreviewSources) (*domain.RoutePreviewResult, error) {
+		result, err := c.Mgr.PreviewRouteOn(ctx, id, input, &sources)
+		return &result, err
+	})
+	if err != nil || decision == nil {
+		return smartrouting.PreviewResult{}, err
+	}
+	return *decision, nil
 }

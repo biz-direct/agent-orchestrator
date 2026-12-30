@@ -97,6 +97,10 @@ type RemoteWorker struct {
 	// PoolChoice says why the controller chose this server, for a worker
 	// placed from a pool; nil otherwise.
 	PoolChoice *WorkerPoolChoice
+	// RoutingDecision is how Smart Routing chose the worker's start; nil when it did not run.
+	RoutingDecision *RoutePreviewResult
+	// AccountKey is the SubscriptionKey of the server account it started on.
+	AccountKey string
 }
 
 // Pool choice rules.
@@ -107,6 +111,9 @@ const (
 	// PoolRuleRoundRobin broke a tie between equally loaded servers by
 	// rotating past the one picked last.
 	PoolRuleRoundRobin = "round_robin"
+	// PoolRuleMostUsage picked, among servers with a free slot, the one
+	// where Smart Routing's choice has the most usage left.
+	PoolRuleMostUsage = "most_usage"
 )
 
 // WorkerPoolChoice is how a worker's server was picked from a pool.

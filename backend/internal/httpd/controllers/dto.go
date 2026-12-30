@@ -205,6 +205,7 @@ type RoutePreviewQuery struct {
 	Model             string `query:"model,omitempty" description:"Manual model pin; bypasses routing."`
 	Effort            string `query:"effort,omitempty" description:"Manual effort pin; bypasses routing."`
 	AccountID         string `query:"accountId,omitempty" description:"Manual account ID pin; bypasses routing."`
+	Server            string `query:"server,omitempty" description:"A paired server's name: preview the route a start placed there would get, with that server's accounts, usage and models."`
 }
 
 // ProjectRepoParam addresses one repo of a project.

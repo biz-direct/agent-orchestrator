@@ -372,6 +372,10 @@ func (f *fakeProjectManager) PreviewRoute(context.Context, domain.ProjectID, sma
 	return smartrouting.PreviewResult{}, nil
 }
 
+func (f *fakeProjectManager) PreviewRouteOn(context.Context, domain.ProjectID, smartrouting.PreviewInput, *smartrouting.PreviewSources) (smartrouting.PreviewResult, error) {
+	return smartrouting.PreviewResult{}, nil
+}
+
 func (f *fakeProjectManager) ForgetPermissions(_ context.Context, id domain.ProjectID) (projectsvc.Project, error) {
 	return projectsvc.Project{ID: id, Config: &domain.ProjectConfig{}}, nil
 }

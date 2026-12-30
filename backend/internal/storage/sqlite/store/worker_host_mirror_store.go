@@ -14,7 +14,7 @@ func mirroredRemoteWorkerFromRow(row gen.WorkerHostSession) domain.MirroredRemot
 		RemoteWorker: domain.RemoteWorker{
 			Host: row.HostName, SessionID: row.SessionID, RemoteProjectID: row.RemoteProjectID,
 			LocalProjectID: row.LocalProjectID, DisplayName: row.DisplayName, CreatedAt: row.CreatedAt,
-			PoolChoice: poolChoiceFromRow(row.PoolChoice),
+			PoolChoice: fromJSONColumn[domain.WorkerPoolChoice](row.PoolChoice), RoutingDecision: fromJSONColumn[domain.RoutePreviewResult](row.RoutingDecision), AccountKey: row.AccountKey,
 		},
 		Mirror: domain.RemoteWorkerMirror{Gone: row.Gone != 0, GoneReason: row.GoneReason},
 	}

@@ -30,6 +30,7 @@ import (
 const (
 	// SpawnAccountRequested is the account the caller named.
 	SpawnAccountRequested = "requested"
+	SpawnAccountRouted    = "routed"
 	// SpawnAccountMostUsage is the account with the most usage left.
 	SpawnAccountMostUsage = "most_usage"
 	// SpawnAccountServerDefault is the server's default: usage was unknown,
@@ -61,11 +62,12 @@ type SpawnAccount struct {
 	ID               string     `json:"accountId,omitempty"`
 	Name             string     `json:"accountName,omitempty"`
 	Server           string     `json:"server"`
-	Source           string     `json:"source" enum:"requested,most_usage,server_default,unchecked"`
+	Source           string     `json:"source" enum:"requested,routed,most_usage,server_default,unchecked"`
 	Window           string     `json:"window,omitempty"`
 	RemainingPercent *float64   `json:"remainingPercent,omitempty"`
 	ResetsAt         *time.Time `json:"resetsAt,omitempty"`
 	LiveWorkers      int        `json:"liveWorkers"`
+	subscription     string
 }
 
 // serverAccountPick is an account this computer chose for a worker on a
@@ -178,29 +180,52 @@ func (s *Service) spawnAgent(ctx context.Context, in SpawnInput) (domain.AgentHa
 // own default: the agent has no accounts, or the server's accounts cannot be
 // read (unknown usage never blocks a start). settle records the session the
 // start made, "" when none.
-func (s *Service) chooseServerAccount(ctx context.Context, c *client, host domain.WorkerHost, in SpawnInput) (account *SpawnAccount, settle func(sessionID string), err error) {
+func (s *Service) chooseServerAccount(ctx context.Context, c *client, host domain.WorkerHost, in *SpawnInput) (account *SpawnAccount, decision *domain.RoutePreviewResult, settle func(sessionID string), err error) {
 	settle = func(string) {}
-	selector := strings.TrimSpace(in.Account)
-	harness, model := s.spawnAgent(ctx, in)
-	provider, ok := domain.AgentAccountProviderFor(harness)
-	if !ok {
-		if selector != "" {
-			return nil, settle, apierr.Invalid("WORKER_HOST_ACCOUNT_AGENT_REQUIRED",
-				"Name the agent (--agent) to start on one of server "+host.Name+"'s accounts", map[string]any{"server": host.Name})
-		}
-		return nil, settle, nil
-	}
 	picks := s.accountPicks.host(host.Name)
 	picks.choose.Lock()
 	defer picks.choose.Unlock()
-
-	accounts, clock, err := s.listServerAccountsTimed(ctx, c, host.Name)
-	if err != nil {
+	var accounts []remoteCodexAccount
+	var clock serverClock
+	var listErr error
+	read := false
+	readAccounts := func() {
+		if !read {
+			accounts, clock, listErr = s.listServerAccountsTimed(ctx, c, host.Name)
+			read = true
+		}
+	}
+	routed := false
+	if in.Route != nil {
+		readAccounts()
+		decision, err = in.Route(ctx, host.Name, s.routeSources(c, host, accounts, clock, listErr, picks))
+		if err != nil {
+			return nil, nil, settle, err
+		}
+		if decision != nil && decision.Applied && decision.Candidate != nil {
+			in.Harness, in.Model, in.Effort = string(decision.Candidate.Harness), decision.Candidate.Model, decision.EffectiveEffort
+			if decision.Candidate.AccountID != "" {
+				in.Account, routed = decision.Candidate.AccountID, true
+			}
+		}
+	}
+	selector := strings.TrimSpace(in.Account)
+	harness, model := s.spawnAgent(ctx, *in)
+	provider, ok := domain.AgentAccountProviderFor(harness)
+	if !ok {
 		if selector != "" {
-			return nil, settle, err
+			return nil, decision, settle, apierr.Invalid("WORKER_HOST_ACCOUNT_AGENT_REQUIRED",
+				"Name the agent (--agent) to start on one of server "+host.Name+"'s accounts", map[string]any{"server": host.Name})
+		}
+		return nil, decision, settle, nil
+	}
+	readAccounts()
+	if err := listErr; err != nil {
+		if selector != "" && !routed {
+			return nil, decision, settle, err
 		}
 		s.log.Warn("worker hosts: cannot read the server's accounts; starting on its default", "host", host.Name, "error", err)
-		return &SpawnAccount{Server: host.Name, Source: SpawnAccountUnchecked}, settle, nil
+		return &SpawnAccount{Server: host.Name, Source: SpawnAccountUnchecked}, decision, settle, nil
 	}
 	now := s.now()
 	var candidates []accountusage.Candidate
@@ -212,7 +237,7 @@ func (s *Service) chooseServerAccount(ctx context.Context, c *client, host domai
 			ID: a.ID, Name: serverAccountName(a), Default: a.Default, Limits: serverLimits(provider, a.Limits, clock), Plan: a.Plan,
 		})
 	}
-	loads := s.serverAccountLoads(ctx, c, host.Name, provider, candidates, picks, now)
+	loads := s.serverAccountLoads(ctx, c, host.Name, harness, provider, accounts, candidates, picks, now)
 	for i := range candidates {
 		candidates[i].LiveWorkers = loads[candidates[i].ID]
 	}
@@ -223,18 +248,21 @@ func (s *Service) chooseServerAccount(ctx context.Context, c *client, host domai
 	if selector != "" {
 		id, err := s.matchServerAccount(ctx, accounts, host.Name, selector, provider)
 		if err != nil {
-			return nil, settle, err
+			return nil, decision, settle, err
 		}
 		for _, a := range accounts {
 			if a.ID == id && a.Provider != provider {
-				return nil, settle, apierr.Invalid("WORKER_HOST_ACCOUNT_AGENT_MISMATCH",
+				return nil, decision, settle, apierr.Invalid("WORKER_HOST_ACCOUNT_AGENT_MISMATCH",
 					"Account "+serverAccountName(a)+" on server "+host.Name+" is not a "+providerLabel(provider)+" account", map[string]any{"server": host.Name, "accountId": id})
 			}
 		}
 		source = SpawnAccountRequested
+		if routed {
+			source = SpawnAccountRouted
+		}
 		if in.AccountUsage == domain.AccountUsageGuard {
 			if exhausted := accountusage.CheckRanked(harness, model, host.Name, id, ranked); exhausted != nil {
-				return nil, settle, exhausted.Error()
+				return nil, decision, settle, exhausted.Error()
 			}
 		}
 		target = accountusage.Option{AccountID: id}
@@ -252,7 +280,7 @@ func (s *Service) chooseServerAccount(ctx context.Context, c *client, host domai
 		}
 	} else {
 		if len(ranked) == 0 {
-			return nil, settle, nil
+			return nil, decision, settle, nil
 		}
 		best, ok := accountusage.Best(ranked)
 		if !ok {
@@ -264,7 +292,7 @@ func (s *Service) chooseServerAccount(ctx context.Context, c *client, host domai
 				}
 			}
 			if in.AccountUsage == domain.AccountUsageGuard {
-				return nil, settle, accountusage.CheckRanked(harness, model, host.Name, fallback.AccountID, ranked).Error()
+				return nil, decision, settle, accountusage.CheckRanked(harness, model, host.Name, fallback.AccountID, ranked).Error()
 			}
 			best, source = fallback, SpawnAccountServerDefault
 		} else if best.Default && best.RemainingPercent == nil {
@@ -278,15 +306,16 @@ func (s *Service) chooseServerAccount(ctx context.Context, c *client, host domai
 	return &SpawnAccount{
 		ID: target.AccountID, Name: target.AccountName, Server: host.Name, Source: source, Window: target.Window,
 		RemainingPercent: target.RemainingPercent, ResetsAt: target.ResetsAt, LiveWorkers: target.LiveWorkers,
-	}, func(sessionID string) { picks.settle(key, sessionID) }, nil
+		subscription: subscriptionOf(accounts, target.AccountID),
+	}, decision, func(sessionID string) { picks.settle(key, sessionID) }, nil
 }
 
 // serverAccountLoads counts, per server account of provider, the live workers
 // this computer placed there, and the starts whose usage the account's
 // reading cannot show yet. The server reports each live worker's account; a
 // worker it does not report counts on the account this computer picked.
-func (s *Service) serverAccountLoads(ctx context.Context, c *client, host string, provider domain.AgentAccountProvider, candidates []accountusage.Candidate, picks *hostAccountPicks, now time.Time) map[string]int {
-	loads := map[string]int{}
+func (s *Service) serverAccountLoads(ctx context.Context, c *client, host string, harness domain.AgentHarness, provider domain.AgentAccountProvider, accounts []remoteCodexAccount, candidates []accountusage.Candidate, picks *hostAccountPicks, now time.Time) map[string]int {
+	loads := s.sharedLoads(ctx, host, harness, accounts)
 	live, err := s.LiveRemoteWorkers(ctx, host)
 	if err != nil {
 		s.log.Debug("worker hosts: cannot list live workers for account loads", "host", host, "error", err)
@@ -578,6 +607,11 @@ func accountUsedUp(err error) bool {
 	return errors.As(err, &api) && api.Code == accountusage.Code
 }
 
+func routingRefused(err error) bool {
+	var api *apierr.Error
+	return errors.As(err, &api) && api.Code == "ROUTING_MANUAL_CHOICE_REQUIRED"
+}
+
 // serverSubscription reports a server account of provider that a start may
 // run on without one being named: a subscription allowance. API keys,
 // per-token sign-ins and usage-based plans bill by use, so they are never
@@ -585,4 +619,63 @@ func accountUsedUp(err error) bool {
 func serverSubscription(a remoteCodexAccount, provider domain.AgentAccountProvider) bool {
 	return a.Provider == provider && a.Kind != domain.AgentAccountKindAPIKey && a.Kind != domain.AgentAccountKindMetered &&
 		!smartrouting.MeteredPlan(a.Plan)
+}
+
+func subscriptionOf(accounts []remoteCodexAccount, id string) string {
+	for _, a := range accounts {
+		if a.ID == id {
+			return domain.SubscriptionKey(a.Provider, a.Email)
+		}
+	}
+	return ""
+}
+
+// sharedLoads counts, per account of host, the live workers that run on the
+// same subscription elsewhere: on this computer and on the other servers.
+func (s *Service) sharedLoads(ctx context.Context, host string, harness domain.AgentHarness, accounts []remoteCodexAccount) map[string]int {
+	loads := map[string]int{}
+	elsewhere := s.SubscriptionLoads(ctx, host)
+	if s.localSubscriptionLoads != nil {
+		local, err := s.localSubscriptionLoads(ctx, harness)
+		if err != nil {
+			s.log.Debug("worker hosts: cannot count this computer's workers by subscription", "error", err)
+		}
+		for key, n := range local {
+			elsewhere[key] += n
+		}
+	}
+	for _, a := range accounts {
+		if key := domain.SubscriptionKey(a.Provider, a.Email); key != "" {
+			loads[a.ID] += elsewhere[key]
+		}
+	}
+	return loads
+}
+
+// SubscriptionLoads counts the live server workers per subscription key,
+// leaving out those on except.
+func (s *Service) SubscriptionLoads(ctx context.Context, except string) map[string]int {
+	loads := map[string]int{}
+	store, err := s.mirrorStore()
+	if err != nil {
+		return loads
+	}
+	workers, err := store.ListMirroredRemoteWorkers(ctx)
+	if err != nil {
+		s.log.Debug("worker hosts: cannot count server workers by subscription", "error", err)
+		return loads
+	}
+	for _, worker := range workers {
+		if worker.AccountKey != "" && worker.Host != except && !worker.Mirror.Gone && !factsOf(worker.Mirror.Snapshot).IsTerminated {
+			loads[worker.AccountKey]++
+		}
+	}
+	return loads
+}
+
+func (a *SpawnAccount) subscriptionKey() string {
+	if a == nil {
+		return ""
+	}
+	return a.subscription
 }

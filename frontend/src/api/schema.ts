@@ -11792,10 +11792,10 @@ export interface components {
             /** @description The pool's servers. */
             pool: string[];
             /**
-             * @description least_loaded: the server with the largest share of free slots; round_robin: a tie between equally loaded servers, broken by rotating past the one picked last.
+             * @description least_loaded: the server with the largest share of free slots; round_robin: a tie between equally loaded servers, broken by rotating past the one picked last; most_usage: among servers with a free slot, the one where Smart Routing's choice has the most usage left.
              * @enum {string}
              */
-            rule: "least_loaded" | "round_robin";
+            rule: "least_loaded" | "round_robin" | "most_usage";
             /** @description Pool servers that could not take the worker, with why. */
             skipped: components["schemas"]["ControllersWorkerPoolSkipView"][];
             /** @description The chosen server's worker limit. */
@@ -17866,7 +17866,7 @@ export interface components {
             resetsAt?: null | string;
             server: string;
             /** @enum {string} */
-            source: "requested" | "most_usage" | "server_default" | "unchecked";
+            source: "requested" | "routed" | "most_usage" | "server_default" | "unchecked";
             window?: string;
         };
         WorkspaceBranchResponse: {
@@ -32340,6 +32340,8 @@ export interface operations {
                 effort?: string;
                 /** @description Manual account ID pin; bypasses routing. */
                 accountId?: string;
+                /** @description A paired server's name: preview the route a start placed there would get, with that server's accounts, usage and models. */
+                server?: string;
             };
             header?: never;
             path: {

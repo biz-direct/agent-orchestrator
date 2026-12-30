@@ -82,24 +82,24 @@ func (s *Store) ClearWorkerHostPlacement(ctx context.Context, projectID string) 
 	return nil
 }
 
-func poolChoiceColumn(choice *domain.WorkerPoolChoice) string {
-	if choice == nil {
+func jsonColumn[T any](value *T) string {
+	if value == nil {
 		return ""
 	}
-	encoded, err := json.Marshal(choice)
+	encoded, err := json.Marshal(value)
 	if err != nil {
 		return ""
 	}
 	return string(encoded)
 }
 
-func poolChoiceFromRow(column string) *domain.WorkerPoolChoice {
+func fromJSONColumn[T any](column string) *T {
 	if column == "" {
 		return nil
 	}
-	var choice domain.WorkerPoolChoice
-	if err := json.Unmarshal([]byte(column), &choice); err != nil {
+	var value T
+	if err := json.Unmarshal([]byte(column), &value); err != nil {
 		return nil
 	}
-	return &choice
+	return &value
 }

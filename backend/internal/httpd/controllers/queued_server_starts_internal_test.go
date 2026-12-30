@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	rules "github.com/aoagents/agent-orchestrator/backend/internal/queuedstart"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
@@ -348,5 +349,29 @@ func TestAPlacedRequestIsHeldWhileItIsHandled(t *testing.T) {
 		if len(svc.held) != 1 || svc.held[0] != placed || inFlight.Has("req-9") {
 			t.Fatalf("placed %v: held during the spawn %v, held after %v", placed, svc.held, inFlight.Has("req-9"))
 		}
+	}
+}
+
+type routeRecorder struct {
+	SessionService
+	routed *ports.SpawnConfig
+}
+
+func (r routeRecorder) RouteOnServer(_ context.Context, cfg ports.SpawnConfig) (sessionsvc.ServerRoute, error) {
+	*r.routed = cfg
+	return sessionsvc.ServerRoute{}, nil
+}
+
+// A queued server start that names only the project's default agent, as the
+// CLI sends it, is routed like the same start sent straight away.
+func TestAQueuedServerStartWithTheDefaultAgentIsRouted(t *testing.T) {
+	var routed ports.SpawnConfig
+	s := QueuedStarter{C: &SessionsController{Svc: routeRecorder{routed: &routed}}}
+	request := []byte(`{"kind":"worker","projectId":"ao","harness":"claude-code","defaultHarness":"claude-code","workerHost":"vm","prompt":"Raw task","category":"general"}`)
+	if _, logged := s.queuedRoute(context.Background(), domain.QueuedStart{Kind: domain.QueuedStartSpawn}, request); logged == nil || len(logged.Pins) != 0 {
+		t.Fatalf("logged = %+v, want a record with no pins", logged)
+	}
+	if routed.Harness != "" || routed.WorkerRouting == nil || routed.WorkerRouting.Category != "general" {
+		t.Fatalf("routed harness=%q routing=%+v, want no harness pin and the category", routed.Harness, routed.WorkerRouting)
 	}
 }

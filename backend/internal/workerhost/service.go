@@ -70,7 +70,10 @@ type Orchestrators interface {
 // Deps configures a Service.
 type Deps struct {
 	LocalAccounts func(context.Context) ([]domain.AgentAccount, error)
-	Registry      Registry
+	// LocalSubscriptionLoads counts this computer's live routed workers of
+	// harness per subscription key.
+	LocalSubscriptionLoads func(context.Context, domain.AgentHarness) (map[string]int, error)
+	Registry               Registry
 	// CredentialsPath is the owner-only file holding each host's scoped
 	// credential.
 	CredentialsPath string
@@ -158,12 +161,14 @@ type Service struct {
 	refreshing  map[string]*refreshCall
 	refreshedAt map[string]time.Time
 
-	localAccounts func(context.Context) ([]domain.AgentAccount, error)
-	accountMu     sync.Mutex
-	accountAdds   map[string]*accountAdd
+	localAccounts          func(context.Context) ([]domain.AgentAccount, error)
+	localSubscriptionLoads func(context.Context, domain.AgentHarness) (map[string]int, error)
+	accountMu              sync.Mutex
+	accountAdds            map[string]*accountAdd
 	// accountPicks are the server accounts this computer recently chose for
 	// workers, so back-to-back starts spread over a server's accounts.
 	accountPicks serverAccountPicks
+	catalogs     serverCatalogs
 
 	liveTransport http.RoundTripper
 	live          liveViews
@@ -183,7 +188,7 @@ func New(d Deps) *Service {
 		d.Log = slog.Default()
 	}
 	return &Service{
-		registry: d.Registry, localAccounts: d.LocalAccounts, credentials: &credentials{path: d.CredentialsPath}, localHostID: d.LocalHostID,
+		registry: d.Registry, localAccounts: d.LocalAccounts, localSubscriptionLoads: d.LocalSubscriptionLoads, credentials: &credentials{path: d.CredentialsPath}, localHostID: d.LocalHostID,
 		version: d.Version, projects: d.Projects, orchestrators: d.Orchestrators, workerRules: d.WorkerRules, userTimeZone: d.UserTimeZone, terminateDefault: d.TerminateOnPRMergeDefault, http: d.HTTP, now: d.Now, log: d.Log,
 		updatePoll: updatePoll, releasePublished: hostupdate.ReleasePublished, unpackagedBuild: d.UnpackagedBuild, liveTransport: newLiveTransport(d.HTTP.Transport, d.Live),
 	}

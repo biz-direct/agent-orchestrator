@@ -1166,6 +1166,24 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if githubRepos != nil {
 		sessionSvc.SetGitHubRepositoryResolver(githubRepos)
 	}
+	var serverSubscriptionLoads atomic.Pointer[func(context.Context) map[string]int]
+	subscriptionLoads := func(ctx context.Context, harness domain.AgentHarness) (map[string]int, error) {
+		loads, err := store.CountLiveRoutedWorkersByAccount(ctx, harness)
+		if err != nil || len(loads) == 0 {
+			return nil, err
+		}
+		keys, err := agentAccountSvc.SubscriptionKeys(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]int{}
+		for id, n := range loads {
+			if key := keys[id]; key != "" {
+				out[key] += n
+			}
+		}
+		return out, nil
+	}
 	projectSvc := projectsvc.NewWithDeps(projectsvc.Deps{
 		Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent),
 		PreferredAgent: preferredProjectAgent(agentSvc), Telemetry: telemetrySink, Milestones: installMilestones(cfg),
@@ -1183,6 +1201,17 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			for i := range accounts {
 				accounts[i].LiveWorkers = loads[accounts[i].ID]
 			}
+			if remoteLoads := serverSubscriptionLoads.Load(); remoteLoads != nil {
+				if remote := (*remoteLoads)(ctx); len(remote) > 0 {
+					keys, err := agentAccountSvc.SubscriptionKeys(ctx)
+					if err != nil {
+						return nil, "", err
+					}
+					for i := range accounts {
+						accounts[i].LiveWorkers += remote[keys[accounts[i].ID]]
+					}
+				}
+			}
 			return accounts, "", nil
 		},
 		RoutingQuota: func(ctx context.Context, harness domain.AgentHarness, projectEnv map[string]string) (*domain.AgentAccountLimits, string) {
@@ -1196,6 +1225,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// start fills them once an agent is installed.
 	sessionSvc.SetPreferredProjectAgent(preferredProjectAgent(agentSvc))
 	sessionSvc.SetRoutePreview(projectSvc.PreviewProjectRoute)
+	sessionSvc.SetServerRoutePreview(projectSvc.PreviewProjectRouteOn)
 	sessionSvc.SetRoutingLog(routingLog)
 	sessionSvc.SetStandaloneDefaultAgent(func(ctx context.Context) domain.AgentHarness {
 		return settingsSvc.StandaloneDefault(ctx).Agent
@@ -1840,9 +1870,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// Devices are a Developer mode preview: the desktop turns them on through
 	// PUT /devices/availability, and only then do new sessions hear of them.
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
-	workerHosts := startWorkerHosts(ctx, cfg.DataDir, store, store.ListAgentAccounts, hostIdentity.HostID, cfg.Telemetry.AppVersion, projectSvc, sessionSvc, settingsSvc, cfg.TerminateOnPRMerge, cfg.UnpackagedBuild,
+	workerHosts := startWorkerHosts(ctx, cfg.DataDir, store, store.ListAgentAccounts, subscriptionLoads, hostIdentity.HostID, cfg.Telemetry.AppVersion, projectSvc, sessionSvc, settingsSvc, cfg.TerminateOnPRMerge, cfg.UnpackagedBuild,
 		cfg.WorkerHostLiveDialTimeout, cfg.WorkerHostLiveResponseTimeout, log)
 	if workerHosts != nil {
+		remoteLoads := func(ctx context.Context) map[string]int { return workerHosts.SubscriptionLoads(ctx, "") }
+		serverSubscriptionLoads.Store(&remoteLoads)
 		if queuedStarts != nil {
 			// A start sent to a server that is removed or paired again never moves.
 			workerHosts.SetHostResetHook(queuedStarts.HostReset)

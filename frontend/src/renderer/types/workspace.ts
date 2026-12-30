@@ -185,7 +185,7 @@ export type WorkerHostState = "unknown" | "connected" | "unreachable" | "needs_s
 /** How a remote worker's server was picked from a pool of servers. */
 export type WorkerPoolChoice = {
 	pool: string[];
-	rule: "least_loaded" | "round_robin";
+	rule: "least_loaded" | "round_robin" | "most_usage";
 	freeSlots: number;
 	workerLimit: number;
 	headroomGB?: number | null;

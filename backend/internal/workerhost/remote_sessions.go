@@ -64,6 +64,8 @@ type RemoteSession struct {
 	// Account is the server account this computer chose for the worker;
 	// nil when the server used its own default.
 	Account *SpawnAccount
+	// RoutingDecision is how Smart Routing chose the worker's start, when it ran.
+	RoutingDecision *domain.RoutePreviewResult
 }
 
 // sessionFacts are the fields of a host's session view this package reads.
@@ -101,7 +103,7 @@ func (s *Service) remoteSessionOf(worker domain.MirroredRemoteWorker, host domai
 	if hostState(host) == domain.WorkerHostStateUnreachable {
 		capacity = nil
 	}
-	return RemoteSession{ID: worker.SessionID, Host: worker.Host, HostState: hostState(host), Capacity: capacity, LocalProjectID: worker.LocalProjectID, Session: snapshot, PoolChoice: worker.PoolChoice}
+	return RemoteSession{ID: worker.SessionID, Host: worker.Host, HostState: hostState(host), Capacity: capacity, LocalProjectID: worker.LocalProjectID, Session: snapshot, PoolChoice: worker.PoolChoice, RoutingDecision: worker.RoutingDecision}
 }
 
 // OwnsSession reports whether this daemon placed the session on a worker
@@ -616,6 +618,8 @@ type SpawnInput struct {
 	Account string
 	// AccountUsage says what a start on an account with no usage left does.
 	AccountUsage domain.AccountUsagePolicy
+	// Route, when set, routes the worker against the server it starts on.
+	Route ServerRoute `json:"-"`
 }
 
 // SpawnRemoteSession starts a worker on the host. On first use for a project
@@ -646,7 +650,7 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 	defer func() { release(started) }()
 	// The account is chosen, and a start on one with no usage left refused,
 	// before anything is cloned or started on the server.
-	account, settleAccount, err := s.chooseServerAccount(ctx, c, host, in)
+	account, decision, settleAccount, err := s.chooseServerAccount(ctx, c, host, &in)
 	if err != nil {
 		return RemoteSession{}, true, err
 	}
@@ -731,17 +735,17 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 		return RemoteSession{}, false, &SpawnUnknownError{Host: host.Name, Err: apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The server did not return a session")}
 	}
 	started = facts.ID
-	rs, err = s.adoptSpawned(ctx, c, host, choice, in.LocalProjectID, in.DisplayName, remoteProjectID, spawned.Session)
+	rs, err = s.adoptSpawned(ctx, c, host, choice, decision, account.subscriptionKey(), in.LocalProjectID, in.DisplayName, remoteProjectID, spawned.Session)
 	if err != nil {
 		return RemoteSession{}, false, err
 	}
-	rs.Account = account
+	rs.Account, rs.RoutingDecision = account, decision
 	return rs, false, nil
 }
 
 // adoptSpawned records a worker a server made for this computer and starts
 // following it. One already recorded is returned as it is.
-func (s *Service) adoptSpawned(ctx context.Context, c *client, host domain.WorkerHost, choice *domain.WorkerPoolChoice, localProjectID, displayName, remoteProjectID string, session json.RawMessage) (RemoteSession, error) {
+func (s *Service) adoptSpawned(ctx context.Context, c *client, host domain.WorkerHost, choice *domain.WorkerPoolChoice, decision *domain.RoutePreviewResult, accountKey, localProjectID, displayName, remoteProjectID string, session json.RawMessage) (RemoteSession, error) {
 	facts := factsOf(session)
 	if facts.ID == "" {
 		return RemoteSession{}, apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The server did not return a session")
@@ -752,7 +756,7 @@ func (s *Service) adoptSpawned(ctx context.Context, c *client, host domain.Worke
 	worker := domain.MirroredRemoteWorker{RemoteWorker: domain.RemoteWorker{
 		Host: host.Name, SessionID: facts.ID, RemoteProjectID: remoteProjectID,
 		LocalProjectID: localProjectID, DisplayName: displayName, CreatedAt: s.now().UTC(),
-		PoolChoice: choice,
+		PoolChoice: choice, RoutingDecision: decision, AccountKey: accountKey,
 	}}
 	if err := s.registry.AddRemoteWorker(ctx, worker.RemoteWorker); err != nil {
 		return RemoteSession{}, err

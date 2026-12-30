@@ -58,8 +58,11 @@ func runsOnLabel(runsOn string, pool ...string) string {
 // poolChoiceLine says how a server was picked from a pool.
 func poolChoiceLine(choice *poolChoiceView) string {
 	rule := "least loaded"
-	if choice.Rule == "round_robin" {
+	switch choice.Rule {
+	case "round_robin":
 		rule = "tied, next in turn"
+	case "most_usage":
+		rule = "most usage left for Smart Routing's choice"
 	}
 	line := fmt.Sprintf("%s of pool %s: %d of %d slots were free", rule, strings.Join(choice.Pool, ", "), choice.FreeSlots, choice.WorkerLimit)
 	if choice.HeadroomGB != nil {
@@ -85,6 +88,10 @@ func poolSkipLabel(code string) string {
 		return "needs sign-in"
 	case "WORKER_HOST_NEEDS_UPDATE":
 		return "needs update"
+	case "ROUTING_MANUAL_CHOICE_REQUIRED":
+		return "no approved choice can run there"
+	case "AGENT_ACCOUNT_USAGE_EXHAUSTED":
+		return "usage used up"
 	}
 	return "unavailable"
 }

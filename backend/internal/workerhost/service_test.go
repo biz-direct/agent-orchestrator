@@ -97,9 +97,14 @@ type fakeHost struct {
 	// signInMethods records each agent sign-in started on the host, signInStatus
 	// is what reading it answers (running by default), and probed lists the
 	// agents re-checked.
-	signInMethods   []string
-	signInStatus    string
-	savedAccounts   fakeSavedAccounts
+	signInMethods []string
+	signInStatus  string
+	savedAccounts fakeSavedAccounts
+	// models lists each agent's model IDs for its catalog route; noModelRoute
+	// answers that route as a server without it does.
+	models          map[string][]string
+	noModelRoute    bool
+	modelRouteFails bool
 	sessionAccounts fakeSessionAccounts
 	probed          []string
 	// identityCalls counts identity probes, one per health check;
@@ -281,6 +286,29 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 			return
 		}
 		write(w, http.StatusOK, map[string]any{"connected": false, "login": "octo"})
+	}))
+	mux.HandleFunc("GET /api/v1/agents/{agent}/models", authed(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.noModelRoute {
+			write(w, http.StatusNotFound, map[string]any{"code": "NOT_FOUND", "message": "not found"})
+			return
+		}
+		if f.modelRouteFails {
+			write(w, http.StatusInternalServerError, map[string]any{"code": "INTERNAL", "message": "busy"})
+			return
+		}
+		ids, ok := f.models[r.PathValue("agent")]
+		if !ok {
+			write(w, http.StatusNotFound, map[string]any{"code": "AGENT_NOT_FOUND", "message": "Unknown agent adapter"})
+			return
+		}
+		models := make([]map[string]any, 0, len(ids))
+		for _, id := range ids {
+			models = append(models, map[string]any{"id": id, "label": id})
+		}
+		write(w, http.StatusOK, map[string]any{"agentId": r.PathValue("agent"), "selectionMode": "catalog", "models": models,
+			"customModelEntry": "none", "source": "discovered", "lastSuccessAt": time.Now().UTC()})
 	}))
 	mux.HandleFunc("POST /api/v1/agents/readiness/ensure", authed(func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()

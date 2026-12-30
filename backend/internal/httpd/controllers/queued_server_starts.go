@@ -13,6 +13,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	rules "github.com/aoagents/agent-orchestrator/backend/internal/queuedstart"
 	queuedstartsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/queuedstart"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/smartrouting"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
 
@@ -34,13 +36,58 @@ func (s QueuedStarter) StartOnServer(ctx context.Context, q domain.QueuedStart, 
 	if err != nil {
 		return "", err
 	}
+	route, logged := s.queuedRoute(ctx, q, request)
+	input.Route = route.Route
 	input.Sending = func(host domain.WorkerHost, body []byte) error { return record(host.Name, host.HostID, body) }
 	input.Unsent = func(string) error { return unsent() }
 	rs, err := c.Remote.SpawnRemoteSession(ctx, input)
 	if err != nil {
 		return "", serverAttemptOf(q, err, false)
 	}
+	if logged != nil {
+		c.recordServerRoute(ctx, c.remoteSessionView(rs), rs, route, *logged.Prompt, logged.routing, logged.RoutingLogRecord)
+	}
 	return domain.SessionID(rs.ID), nil
+}
+
+type queuedRouteLog struct {
+	domain.RoutingLogRecord
+	routing WorkerRoutingRequest
+}
+
+func (s QueuedStarter) queuedRoute(ctx context.Context, q domain.QueuedStart, request []byte) (sessionsvc.ServerRoute, *queuedRouteLog) {
+	var cfg ports.SpawnConfig
+	var logged queuedRouteLog
+	switch q.Kind {
+	case domain.QueuedStartSpawn:
+		var in SpawnSessionRequest
+		if json.Unmarshal(request, &in) != nil {
+			return sessionsvc.ServerRoute{}, nil
+		}
+		cfg = spawnRouteConfig(in)
+		logged = queuedRouteLog{routing: in.WorkerRoutingRequest, RoutingLogRecord: domain.RoutingLogRecord{
+			ProjectID: in.ProjectID, Source: "cli", OrchestratorSessionID: in.ParentSessionID, TaskName: strings.TrimSpace(in.DisplayName), IssueID: in.IssueID, Prompt: &in.Prompt,
+			Pins: smartrouting.LogPins(in.Harness != "" && in.Harness != in.DefaultHarness, in.Model != "", in.Effort != "", strings.TrimSpace(in.AccountID) != "", in.FastMode, in.AutoCompactWindow != ""),
+		}}
+	case domain.QueuedStartDelegate:
+		var in DelegateTaskRequest
+		if json.Unmarshal(request, &in) != nil {
+			return sessionsvc.ServerRoute{}, nil
+		}
+		cfg = delegateRouteConfig(in)
+		prompt := domain.SanitizeControlChars(in.Brief)
+		logged = queuedRouteLog{routing: in.WorkerRoutingRequest, RoutingLogRecord: domain.RoutingLogRecord{
+			ProjectID: in.ProjectID, Source: "ui", Prompt: &prompt,
+			Pins: smartrouting.LogPins(in.Agent != "", in.Model != "", in.Effort != nil, strings.TrimSpace(in.AccountID) != "", in.FastMode, in.AutoCompactWindow != ""),
+		}}
+	default:
+		return sessionsvc.ServerRoute{}, nil
+	}
+	route, err := s.C.serverRoute(ctx, cfg)
+	if err != nil {
+		route = sessionsvc.ServerRoute{}
+	}
+	return route, &logged
 }
 
 // serverInput is the server start q's stored request asks for, under q's own

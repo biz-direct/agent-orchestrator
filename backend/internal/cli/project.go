@@ -589,7 +589,7 @@ func newProjectRoutePreviewCommand(ctx *commandContext) *cobra.Command {
 			query := url.Values{}
 			for _, flag := range []struct{ name, query string }{
 				{"category", "category"}, {"suggested-category", "suggestedCategory"}, {"effort-hint", "effortHint"},
-				{"harness", "harness"}, {"model", "model"}, {"effort", "effort"}, {"account", "accountId"},
+				{"harness", "harness"}, {"model", "model"}, {"effort", "effort"}, {"account", "accountId"}, {"server", "server"},
 			} {
 				value, _ := cmd.Flags().GetString(flag.name)
 				if value != "" {
@@ -662,6 +662,7 @@ func newProjectRoutePreviewCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().String("model", "", "Manual model pin (bypasses routing)")
 	cmd.Flags().String("effort", "", "Manual effort pin (bypasses routing)")
 	cmd.Flags().String("account", "", "Manual account ID pin (bypasses routing)")
+	cmd.Flags().String("server", "", "Preview the route on this paired server, with its accounts, usage and models")
 	markJSON(cmd).Flags().BoolVar(&asJSON, "json", false, "Output the route preview as JSON")
 	return cmd
 }
