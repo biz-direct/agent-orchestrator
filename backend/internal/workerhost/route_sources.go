@@ -88,6 +88,7 @@ func (s *Service) agentUnusableOn(host string, harness domain.AgentHarness) stri
 }
 
 func (s *Service) routeSources(c *client, host domain.WorkerHost, accounts []remoteCodexAccount, clock serverClock, readErr error, picks *hostAccountPicks) smartrouting.PreviewSources {
+	unread := readErr != nil
 	now := s.now()
 	signedIn := func(harness domain.AgentHarness) []remoteCodexAccount {
 		provider, ok := domain.AgentAccountProviderFor(harness)
@@ -109,7 +110,7 @@ func (s *Service) routeSources(c *client, host domain.WorkerHost, accounts []rem
 		},
 		Accounts: func(ctx context.Context, harness domain.AgentHarness) ([]smartrouting.RoutingAccount, string, error) {
 			provider, ok := domain.AgentAccountProviderFor(harness)
-			if !ok || readErr != nil || (provider != domain.AgentAccountProviderClaude && provider != domain.AgentAccountProviderCodex) {
+			if !ok || unread || (provider != domain.AgentAccountProviderClaude && provider != domain.AgentAccountProviderCodex) {
 				return []smartrouting.RoutingAccount{{}}, "", nil
 			}
 			eligible := signedIn(harness)
@@ -131,7 +132,7 @@ func (s *Service) routeSources(c *client, host domain.WorkerHost, accounts []rem
 		},
 		Quota: func(_ context.Context, harness domain.AgentHarness) (*domain.AgentAccountLimits, string) {
 			provider, ok := domain.AgentAccountProviderFor(harness)
-			if !ok || readErr != nil {
+			if !ok || unread {
 				return nil, ""
 			}
 			eligible := signedIn(harness)
@@ -147,7 +148,7 @@ func (s *Service) routeSources(c *client, host domain.WorkerHost, accounts []rem
 			return serverLimits(provider, chosen.Limits, clock), ""
 		},
 		ValidateAccount: func(_ context.Context, _ domain.AgentHarness, id string) error {
-			if readErr != nil || id == "" {
+			if unread || id == "" {
 				return nil
 			}
 			for _, a := range accounts {
@@ -221,11 +222,12 @@ func bestRouted(candidates []*poolCandidate, routes map[string]*domain.RoutePrev
 		}
 		return smartrouting.CompareUsage(routeUsage(ra), routeUsage(rb))
 	}
-	best := []*poolCandidate{candidates[0]}
+	best := make([]*poolCandidate, 1, len(candidates))
+	best[0] = candidates[0]
 	for _, candidate := range candidates[1:] {
 		switch order := compare(candidate, best[0]); {
 		case order < 0:
-			best = []*poolCandidate{candidate}
+			best = append(best[:0], candidate)
 		case order == 0:
 			best = append(best, candidate)
 		}
