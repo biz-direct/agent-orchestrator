@@ -97,6 +97,8 @@ type RemoteWorker struct {
 	// PoolChoice says why the controller chose this server, for a worker
 	// placed from a pool; nil otherwise.
 	PoolChoice *WorkerPoolChoice
+	// RoutingDecision is how Smart Routing chose the worker's start; nil when it did not run.
+	RoutingDecision *RoutePreviewResult
 }
 
 // Pool choice rules.

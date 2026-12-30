@@ -103,7 +103,7 @@ func (s *Service) remoteSessionOf(worker domain.MirroredRemoteWorker, host domai
 	if hostState(host) == domain.WorkerHostStateUnreachable {
 		capacity = nil
 	}
-	return RemoteSession{ID: worker.SessionID, Host: worker.Host, HostState: hostState(host), Capacity: capacity, LocalProjectID: worker.LocalProjectID, Session: snapshot, PoolChoice: worker.PoolChoice}
+	return RemoteSession{ID: worker.SessionID, Host: worker.Host, HostState: hostState(host), Capacity: capacity, LocalProjectID: worker.LocalProjectID, Session: snapshot, PoolChoice: worker.PoolChoice, RoutingDecision: worker.RoutingDecision}
 }
 
 // OwnsSession reports whether this daemon placed the session on a worker
@@ -735,7 +735,7 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 		return RemoteSession{}, false, &SpawnUnknownError{Host: host.Name, Err: apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The server did not return a session")}
 	}
 	started = facts.ID
-	rs, err = s.adoptSpawned(ctx, c, host, choice, in.LocalProjectID, in.DisplayName, remoteProjectID, spawned.Session)
+	rs, err = s.adoptSpawned(ctx, c, host, choice, decision, in.LocalProjectID, in.DisplayName, remoteProjectID, spawned.Session)
 	if err != nil {
 		return RemoteSession{}, false, err
 	}
@@ -745,7 +745,7 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 
 // adoptSpawned records a worker a server made for this computer and starts
 // following it. One already recorded is returned as it is.
-func (s *Service) adoptSpawned(ctx context.Context, c *client, host domain.WorkerHost, choice *domain.WorkerPoolChoice, localProjectID, displayName, remoteProjectID string, session json.RawMessage) (RemoteSession, error) {
+func (s *Service) adoptSpawned(ctx context.Context, c *client, host domain.WorkerHost, choice *domain.WorkerPoolChoice, decision *domain.RoutePreviewResult, localProjectID, displayName, remoteProjectID string, session json.RawMessage) (RemoteSession, error) {
 	facts := factsOf(session)
 	if facts.ID == "" {
 		return RemoteSession{}, apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The server did not return a session")
@@ -756,7 +756,7 @@ func (s *Service) adoptSpawned(ctx context.Context, c *client, host domain.Worke
 	worker := domain.MirroredRemoteWorker{RemoteWorker: domain.RemoteWorker{
 		Host: host.Name, SessionID: facts.ID, RemoteProjectID: remoteProjectID,
 		LocalProjectID: localProjectID, DisplayName: displayName, CreatedAt: s.now().UTC(),
-		PoolChoice: choice,
+		PoolChoice: choice, RoutingDecision: decision,
 	}}
 	if err := s.registry.AddRemoteWorker(ctx, worker.RemoteWorker); err != nil {
 		return RemoteSession{}, err

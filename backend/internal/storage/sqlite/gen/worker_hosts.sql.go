@@ -160,8 +160,8 @@ func (q *Queries) InsertWorkerHostRelayedReport(ctx context.Context, arg InsertW
 }
 
 const insertWorkerHostSession = `-- name: InsertWorkerHostSession :exec
-INSERT INTO worker_host_sessions (host_name, session_id, remote_project_id, local_project_id, display_name, created_at, pool_choice)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+INSERT INTO worker_host_sessions (host_name, session_id, remote_project_id, local_project_id, display_name, created_at, pool_choice, routing_decision)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
 ON CONFLICT (host_name, session_id) DO NOTHING
 `
 
@@ -173,6 +173,7 @@ type InsertWorkerHostSessionParams struct {
 	DisplayName     string
 	CreatedAt       time.Time
 	PoolChoice      string
+	RoutingDecision string
 }
 
 func (q *Queries) InsertWorkerHostSession(ctx context.Context, arg InsertWorkerHostSessionParams) error {
@@ -184,6 +185,7 @@ func (q *Queries) InsertWorkerHostSession(ctx context.Context, arg InsertWorkerH
 		arg.DisplayName,
 		arg.CreatedAt,
 		arg.PoolChoice,
+		arg.RoutingDecision,
 	)
 	return err
 }
@@ -243,7 +245,7 @@ func (q *Queries) ListWorkerHostRelayedReports(ctx context.Context, hostName str
 }
 
 const listWorkerHostSessions = `-- name: ListWorkerHostSessions :many
-SELECT host_name, session_id, remote_project_id, local_project_id, display_name, created_at, snapshot, synced_at, gone, pool_choice, gone_reason FROM worker_host_sessions ORDER BY host_name, created_at, session_id
+SELECT host_name, session_id, remote_project_id, local_project_id, display_name, created_at, snapshot, synced_at, gone, pool_choice, gone_reason, routing_decision FROM worker_host_sessions ORDER BY host_name, created_at, session_id
 `
 
 func (q *Queries) ListWorkerHostSessions(ctx context.Context) ([]WorkerHostSession, error) {
@@ -267,6 +269,7 @@ func (q *Queries) ListWorkerHostSessions(ctx context.Context) ([]WorkerHostSessi
 			&i.Gone,
 			&i.PoolChoice,
 			&i.GoneReason,
+			&i.RoutingDecision,
 		); err != nil {
 			return nil, err
 		}

@@ -76,6 +76,7 @@ func (c *SessionsController) remoteSessionView(rs workerhost.RemoteSession) Sess
 		view.PRs = []SessionPRFacts{}
 	}
 	view.WorkerHost = &SessionWorkerHost{Name: rs.Host, State: rs.HostState, Capacity: rs.Capacity, PoolChoice: poolChoiceView(rs.PoolChoice)}
+	view.RoutingDecision = rs.RoutingDecision
 	return view
 }
 

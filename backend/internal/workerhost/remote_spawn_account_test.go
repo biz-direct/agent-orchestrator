@@ -580,6 +580,9 @@ func TestRemoteSpawnRoutesWithTheServersAccountsAndModels(t *testing.T) {
 			if tc.skipped != "" && !strings.Contains(skippedReasons(rs.RoutingDecision), tc.skipped) {
 				t.Fatalf("skipped = %q, want it to mention %q", skippedReasons(rs.RoutingDecision), tc.skipped)
 			}
+			if again, err := svc.GetRemoteSession(ctx, rs.ID); err != nil || again.RoutingDecision == nil || again.RoutingDecision.Candidate.Harness != domain.AgentHarness(tc.harness) {
+				t.Fatalf("read back %+v, %v: the decision was not kept with the worker", again.RoutingDecision, err)
+			}
 		})
 	}
 }
