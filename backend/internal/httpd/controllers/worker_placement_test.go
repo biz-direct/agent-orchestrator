@@ -18,7 +18,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
@@ -355,5 +357,38 @@ func TestRemotePlacementRecordsHostAndPromptOnController(t *testing.T) {
 				t.Fatal("the controller did not record remote placement")
 			}
 		})
+	}
+}
+
+type serverRouteSessions struct {
+	*fakeSessionService
+	routed chan ports.SpawnConfig
+}
+
+func (s serverRouteSessions) RouteOnServer(_ context.Context, cfg ports.SpawnConfig) (sessionsvc.ServerRoute, error) {
+	s.routed <- cfg
+	return sessionsvc.ServerRoute{}, nil
+}
+
+// The CLI sends the project's default agent with a server start; that is no
+// pin, so the start is still routed with the server's sources.
+func TestServerStartWithTheDefaultAgentIsRouted(t *testing.T) {
+	routed := make(chan ports.SpawnConfig, 1)
+	deps := httpd.APIDeps{
+		Sessions: serverRouteSessions{newFakeSessionService(), routed}, RemoteSessions: &fakeRemoteSpawner{}, Projects: routingModeProjects{mode: domain.SmartRoutingOn},
+	}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, deps, httpd.ControlDeps{}))
+	defer srv.Close()
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions", `{"kind":"worker","projectId":"ao","harness":"claude-code","defaultHarness":"claude-code","workerHost":"vm-ci-1","prompt":"Raw task","category":"general"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("remote spawn: %d %s", status, body)
+	}
+	select {
+	case cfg := <-routed:
+		if cfg.Harness != "" || cfg.WorkerRouting == nil || cfg.WorkerRouting.Category != "general" {
+			t.Fatalf("routed config harness=%q routing=%+v, want no harness pin and the category", cfg.Harness, cfg.WorkerRouting)
+		}
+	default:
+		t.Fatal("the server start was not routed")
 	}
 }

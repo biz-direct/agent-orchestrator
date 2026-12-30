@@ -289,7 +289,11 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	pins := smartrouting.LogPins(in.Harness != "" && in.Harness != in.DefaultHarness, in.Model != "", in.Effort != "", strings.TrimSpace(in.AccountID) != "", in.FastMode, in.AutoCompactWindow != "")
-	route, err := c.serverRoute(r.Context(), spawnConfigFor(in, strings.TrimSpace(in.DisplayName), nil, "", false, spawnRouting(in.WorkerRoutingRequest, in.Pipeline, in.DefaultHarness)))
+	routed := in
+	if routed.Harness == routed.DefaultHarness {
+		routed.Harness = ""
+	}
+	route, err := c.serverRoute(r.Context(), spawnConfigFor(routed, strings.TrimSpace(in.DisplayName), nil, "", false, spawnRouting(in.WorkerRoutingRequest, in.Pipeline, in.DefaultHarness)))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
