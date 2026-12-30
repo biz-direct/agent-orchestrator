@@ -54,6 +54,7 @@ func newProjectRoutingLogCommand(ctx *commandContext) *cobra.Command {
 				var row struct {
 					At                                          time.Time
 					TaskName, Mode, Category, Source, SessionID string
+					Reason                                      string
 					WorkerHost, OrchestratorSessionID           string
 					Chosen, Launch                              *choice
 				}
@@ -68,6 +69,10 @@ func newProjectRoutingLogCommand(ctx *commandContext) *cobra.Command {
 				if selected != nil {
 					label = strings.TrimSpace(strings.Join([]string{selected.Harness, selected.Model, selected.Effort}, " "))
 				}
+				mode := row.Mode
+				if row.Reason == "server_placement" {
+					mode += " (skipped: server placement)"
+				}
 				source := row.Source
 				if row.OrchestratorSessionID != "" {
 					source += " (" + row.OrchestratorSessionID + ")"
@@ -76,7 +81,7 @@ func newProjectRoutingLogCommand(ctx *commandContext) *cobra.Command {
 					source += " @ " + row.WorkerHost
 				}
 				if _, err := fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-					row.At.Local().Format(time.RFC3339), strings.Join(strings.Fields(row.TaskName), " "), row.Mode, row.Category, label, source, row.SessionID); err != nil {
+					row.At.Local().Format(time.RFC3339), strings.Join(strings.Fields(row.TaskName), " "), mode, row.Category, label, source, row.SessionID); err != nil {
 					return err
 				}
 			}

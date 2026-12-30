@@ -45018,6 +45018,7 @@ components:
           - approved_choice
           - subscription_headroom
           - balanced_choice
+          - server_placement
           type: string
         roomInCategories:
           items:

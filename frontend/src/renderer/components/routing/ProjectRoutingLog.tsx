@@ -72,7 +72,8 @@ export function ProjectRoutingLog({ projectId, agentLabel, routingEnabled }: {
 											<span className="block break-words text-foreground">{row.taskName || row.sessionId || t("settings.routing.log.untitled")}</span>
 											<span className="block break-words text-muted-foreground">
 												{[
-													row.mode === "preview" ? t("settings.routing.log.wouldChoose", { choice: label(row.chosen) }) : label(pick),
+													row.reason === "server_placement" ? t("settings.routing.log.skippedServer") : "",
+													row.mode === "preview" && row.reason !== "server_placement" ? t("settings.routing.log.wouldChoose", { choice: label(row.chosen) }) : label(pick),
 													row.category ? routingCategoryName(row.category, t) : "",
 													used.length ? t("settings.routing.log.used", { value: percent(Math.max(...used)) }) : "",
 													source,

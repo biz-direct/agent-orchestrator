@@ -15422,7 +15422,7 @@ export interface components {
             effectiveEffort?: string;
             pins?: string[];
             /** @enum {string} */
-            reason: "manual_override" | "unknown_explicit_category" | "project_defaults" | "no_eligible_choice" | "approved_choice" | "subscription_headroom" | "balanced_choice";
+            reason: "manual_override" | "unknown_explicit_category" | "project_defaults" | "no_eligible_choice" | "approved_choice" | "subscription_headroom" | "balanced_choice" | "server_placement";
             roomInCategories?: string[];
         };
         RoutineResponse: {

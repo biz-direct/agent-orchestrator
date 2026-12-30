@@ -57,7 +57,9 @@ Project settings use `smartRouting.mode`: **Off** (the default) leaves task crea
 ao spawn --project my-project --name "Tighten onboarding" --suggested-category visual-ui --effort-hint higher
 ```
 
-Use `--category` to request a category explicitly. Unknown suggestions use General. In On mode, an explicit specialty that cannot be honored asks for a manual choice instead; a harness, model, effort, or account pin takes precedence. Routing applies to ordinary local workers, including orchestrator delegation, not to pipelines, crews, scheduled tasks, reviewer launches, standalone sessions, transfers, imports, restores, forks, or workers placed on another host. It does not change the agent mid-task.
+Use `--category` to request a category explicitly. Unknown suggestions use General. In On mode, an explicit specialty that cannot be honored asks for a manual choice instead; a harness, model, effort, or account pin takes precedence. Routing applies to ordinary local workers, including orchestrator delegation, not to pipelines, crews, scheduled tasks, reviewer launches, standalone sessions, transfers, imports, restores, forks, or workers placed on a server. It does not change the agent mid-task.
+
+When routing is Preview or On and a worker is placed on a server, the server starts it with the usual settings. The spawn result says routing was skipped for server placement and names any requested category that was not applied, and `ao project routing-log` shows the project's real mode with `(skipped: server placement)`. Run the task on this computer (`--local`) to route it.
 
 Explicit Chat Fast mode or an auto-compaction window also keeps the usual launch. If configured General choices are unavailable, Smart Routing can keep the project default when its subscription has verified room. An unreadable policy still asks for a manual choice in On and reports the policy error.
 
