@@ -604,4 +604,11 @@ func TestPoolSkipsAServerWithNoRoutableChoice(t *testing.T) {
 	if err != nil || rs.Host != "b" || rs.RoutingDecision == nil || rs.RoutingDecision.Candidate.Harness != domain.HarnessCodex {
 		t.Fatalf("rs=%+v err=%v, want codex on b", rs, err)
 	}
+	if svc.rotation.coolingDown("a", "app", svc.now()) {
+		t.Fatal("a healthy server with no routable choice is cooled down as failing")
+	}
+	_, err = svc.SpawnRemoteSession(ctx, SpawnInput{Pool: []string{"a"}, LocalProjectID: "app", AccountUsage: domain.AccountUsageGuard, Route: testServerRoute(t, codexOnly)})
+	if apiCode(err) != "ROUTING_MANUAL_CHOICE_REQUIRED" {
+		t.Fatalf("err = %v, want the routing refusal when no server can run a choice", err)
+	}
 }

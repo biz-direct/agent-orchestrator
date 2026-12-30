@@ -605,6 +605,11 @@ func accountUsedUp(err error) bool {
 	return errors.As(err, &api) && api.Code == accountusage.Code
 }
 
+func routingRefused(err error) bool {
+	var api *apierr.Error
+	return errors.As(err, &api) && api.Code == "ROUTING_MANUAL_CHOICE_REQUIRED"
+}
+
 // serverSubscription reports a server account of provider that a start may
 // run on without one being named: a subscription allowance. API keys,
 // per-token sign-ins and usage-based plans bill by use, so they are never

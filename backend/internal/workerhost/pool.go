@@ -140,10 +140,10 @@ func (s *Service) spawnInPool(ctx context.Context, in SpawnInput) (RemoteSession
 		if request != nil {
 			request.host = ""
 		}
-		if accountUsedUp(err) {
+		if accountUsedUp(err) || routingRefused(err) {
 			// The server is healthy: its accounts for this agent are used up,
-			// and other agents may still have room there, so it is not
-			// rotated away from as a failing server.
+			// or no approved choice can run there, so it is not rotated away
+			// from as a failing server.
 			if usedUp == nil {
 				usedUp = err
 			}
