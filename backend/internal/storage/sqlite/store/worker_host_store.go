@@ -263,7 +263,7 @@ func (s *Store) ListRemoteWorkers(ctx context.Context) ([]domain.RemoteWorker, e
 		out = append(out, domain.RemoteWorker{
 			Host: row.HostName, SessionID: row.SessionID, RemoteProjectID: row.RemoteProjectID,
 			LocalProjectID: row.LocalProjectID, DisplayName: row.DisplayName, CreatedAt: row.CreatedAt,
-			PoolChoice: fromJSONColumn[domain.WorkerPoolChoice](row.PoolChoice), RoutingDecision: fromJSONColumn[domain.RoutePreviewResult](row.RoutingDecision),
+			PoolChoice: fromJSONColumn[domain.WorkerPoolChoice](row.PoolChoice), RoutingDecision: fromJSONColumn[domain.RoutePreviewResult](row.RoutingDecision), AccountKey: row.AccountKey,
 		})
 	}
 	return out, nil
@@ -280,7 +280,7 @@ func (s *Store) AddRemoteWorker(ctx context.Context, worker domain.RemoteWorker)
 	err := s.qw.InsertWorkerHostSession(ctx, gen.InsertWorkerHostSessionParams{
 		HostName: worker.Host, SessionID: worker.SessionID, RemoteProjectID: worker.RemoteProjectID,
 		LocalProjectID: worker.LocalProjectID, DisplayName: worker.DisplayName, CreatedAt: createdAt,
-		PoolChoice: jsonColumn(worker.PoolChoice), RoutingDecision: jsonColumn(worker.RoutingDecision),
+		PoolChoice: jsonColumn(worker.PoolChoice), RoutingDecision: jsonColumn(worker.RoutingDecision), AccountKey: worker.AccountKey,
 	})
 	if err != nil {
 		return errors.Errorf("add remote worker %s/%s: %w", worker.Host, worker.SessionID, err)

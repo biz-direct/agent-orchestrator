@@ -99,6 +99,8 @@ type RemoteWorker struct {
 	PoolChoice *WorkerPoolChoice
 	// RoutingDecision is how Smart Routing chose the worker's start; nil when it did not run.
 	RoutingDecision *RoutePreviewResult
+	// AccountKey is the SubscriptionKey of the server account it started on.
+	AccountKey string
 }
 
 // Pool choice rules.

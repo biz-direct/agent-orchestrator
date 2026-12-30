@@ -120,7 +120,7 @@ func (s *Service) routeSources(c *client, host domain.WorkerHost, accounts []rem
 			for _, a := range eligible {
 				candidates = append(candidates, accountusage.Candidate{ID: a.ID, Limits: serverLimits(provider, a.Limits, clock)})
 			}
-			loads := s.serverAccountLoads(ctx, c, host.Name, provider, candidates, picks, now)
+			loads := s.serverAccountLoads(ctx, c, host.Name, harness, provider, accounts, candidates, picks, now)
 			out := make([]smartrouting.RoutingAccount, 0, len(eligible))
 			for i, a := range eligible {
 				out = append(out, smartrouting.RoutingAccount{

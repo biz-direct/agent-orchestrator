@@ -639,3 +639,34 @@ func TestPoolPicksTheServerWithTheMostUsageForTheRoute(t *testing.T) {
 		t.Fatalf("an unrouted start: rs=%+v choice=%+v err=%v, want the least loaded", rs, rs.PoolChoice, err)
 	}
 }
+
+// A subscription signed in on this computer and on several servers counts
+// its live workers on all of them when a server account is chosen.
+func TestServerAccountCountsWorkersOnTheSameSubscriptionElsewhere(t *testing.T) {
+	ctx := context.Background()
+	svc, hosts := newPool(t, map[string]int{"a": 4, "b": 4})
+	for _, name := range []string{"a", "b"} {
+		hosts[name].fake.set(func(h *fakeHost) { h.codexAuth = "authorized" })
+		setServerAccounts(hosts[name].fake, serverAccount("cx1", 40, name == "a"), serverAccount("cx2", 40, name == "b"))
+	}
+	svc.CheckAll(ctx)
+	svc.localSubscriptionLoads = func(context.Context, domain.AgentHarness) (map[string]int, error) {
+		return map[string]int{domain.SubscriptionKey(domain.AgentAccountProviderCodex, "CX1@example.test"): 1}, nil
+	}
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "a", LocalProjectID: "app", Harness: "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := spawnedAccount(t, hosts["a"].fake, 0); id != "cx2" {
+		t.Fatalf("on a: started on %q, want cx2: cx1 runs a worker on this computer", id)
+	}
+	if loads := svc.SubscriptionLoads(ctx, ""); loads["codex:cx2@example.test"] != 1 {
+		t.Fatalf("subscription loads = %v, want the worker on a counted for cx2", loads)
+	}
+	svc.localSubscriptionLoads = nil
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "b", LocalProjectID: "app", Harness: "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := spawnedAccount(t, hosts["b"].fake, 0); id != "cx1" {
+		t.Fatalf("on b: started on %q, want cx1: cx2 runs a worker on server a", id)
+	}
+}

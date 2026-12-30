@@ -1808,6 +1808,7 @@ type WorkerHostSession struct {
 	PoolChoice      string
 	GoneReason      string
 	RoutingDecision string
+	AccountKey      string
 }
 
 type WorkerTurn struct {

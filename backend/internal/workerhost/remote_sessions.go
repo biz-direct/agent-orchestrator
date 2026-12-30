@@ -735,7 +735,7 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 		return RemoteSession{}, false, &SpawnUnknownError{Host: host.Name, Err: apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The server did not return a session")}
 	}
 	started = facts.ID
-	rs, err = s.adoptSpawned(ctx, c, host, choice, decision, in.LocalProjectID, in.DisplayName, remoteProjectID, spawned.Session)
+	rs, err = s.adoptSpawned(ctx, c, host, choice, decision, account.subscriptionKey(), in.LocalProjectID, in.DisplayName, remoteProjectID, spawned.Session)
 	if err != nil {
 		return RemoteSession{}, false, err
 	}
@@ -745,7 +745,7 @@ func (s *Service) startWorker(ctx context.Context, c *client, host domain.Worker
 
 // adoptSpawned records a worker a server made for this computer and starts
 // following it. One already recorded is returned as it is.
-func (s *Service) adoptSpawned(ctx context.Context, c *client, host domain.WorkerHost, choice *domain.WorkerPoolChoice, decision *domain.RoutePreviewResult, localProjectID, displayName, remoteProjectID string, session json.RawMessage) (RemoteSession, error) {
+func (s *Service) adoptSpawned(ctx context.Context, c *client, host domain.WorkerHost, choice *domain.WorkerPoolChoice, decision *domain.RoutePreviewResult, accountKey, localProjectID, displayName, remoteProjectID string, session json.RawMessage) (RemoteSession, error) {
 	facts := factsOf(session)
 	if facts.ID == "" {
 		return RemoteSession{}, apierr.Unavailable("WORKER_HOST_SPAWN_FAILED", "The server did not return a session")
@@ -756,7 +756,7 @@ func (s *Service) adoptSpawned(ctx context.Context, c *client, host domain.Worke
 	worker := domain.MirroredRemoteWorker{RemoteWorker: domain.RemoteWorker{
 		Host: host.Name, SessionID: facts.ID, RemoteProjectID: remoteProjectID,
 		LocalProjectID: localProjectID, DisplayName: displayName, CreatedAt: s.now().UTC(),
-		PoolChoice: choice, RoutingDecision: decision,
+		PoolChoice: choice, RoutingDecision: decision, AccountKey: accountKey,
 	}}
 	if err := s.registry.AddRemoteWorker(ctx, worker.RemoteWorker); err != nil {
 		return RemoteSession{}, err

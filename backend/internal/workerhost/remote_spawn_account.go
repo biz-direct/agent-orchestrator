@@ -67,6 +67,7 @@ type SpawnAccount struct {
 	RemainingPercent *float64   `json:"remainingPercent,omitempty"`
 	ResetsAt         *time.Time `json:"resetsAt,omitempty"`
 	LiveWorkers      int        `json:"liveWorkers"`
+	subscription     string
 }
 
 // serverAccountPick is an account this computer chose for a worker on a
@@ -236,7 +237,7 @@ func (s *Service) chooseServerAccount(ctx context.Context, c *client, host domai
 			ID: a.ID, Name: serverAccountName(a), Default: a.Default, Limits: serverLimits(provider, a.Limits, clock), Plan: a.Plan,
 		})
 	}
-	loads := s.serverAccountLoads(ctx, c, host.Name, provider, candidates, picks, now)
+	loads := s.serverAccountLoads(ctx, c, host.Name, harness, provider, accounts, candidates, picks, now)
 	for i := range candidates {
 		candidates[i].LiveWorkers = loads[candidates[i].ID]
 	}
@@ -305,6 +306,7 @@ func (s *Service) chooseServerAccount(ctx context.Context, c *client, host domai
 	return &SpawnAccount{
 		ID: target.AccountID, Name: target.AccountName, Server: host.Name, Source: source, Window: target.Window,
 		RemainingPercent: target.RemainingPercent, ResetsAt: target.ResetsAt, LiveWorkers: target.LiveWorkers,
+		subscription: subscriptionOf(accounts, target.AccountID),
 	}, decision, func(sessionID string) { picks.settle(key, sessionID) }, nil
 }
 
@@ -312,8 +314,8 @@ func (s *Service) chooseServerAccount(ctx context.Context, c *client, host domai
 // this computer placed there, and the starts whose usage the account's
 // reading cannot show yet. The server reports each live worker's account; a
 // worker it does not report counts on the account this computer picked.
-func (s *Service) serverAccountLoads(ctx context.Context, c *client, host string, provider domain.AgentAccountProvider, candidates []accountusage.Candidate, picks *hostAccountPicks, now time.Time) map[string]int {
-	loads := map[string]int{}
+func (s *Service) serverAccountLoads(ctx context.Context, c *client, host string, harness domain.AgentHarness, provider domain.AgentAccountProvider, accounts []remoteCodexAccount, candidates []accountusage.Candidate, picks *hostAccountPicks, now time.Time) map[string]int {
+	loads := s.sharedLoads(ctx, host, harness, accounts)
 	live, err := s.LiveRemoteWorkers(ctx, host)
 	if err != nil {
 		s.log.Debug("worker hosts: cannot list live workers for account loads", "host", host, "error", err)
@@ -617,4 +619,63 @@ func routingRefused(err error) bool {
 func serverSubscription(a remoteCodexAccount, provider domain.AgentAccountProvider) bool {
 	return a.Provider == provider && a.Kind != domain.AgentAccountKindAPIKey && a.Kind != domain.AgentAccountKindMetered &&
 		!smartrouting.MeteredPlan(a.Plan)
+}
+
+func subscriptionOf(accounts []remoteCodexAccount, id string) string {
+	for _, a := range accounts {
+		if a.ID == id {
+			return domain.SubscriptionKey(a.Provider, a.Email)
+		}
+	}
+	return ""
+}
+
+// sharedLoads counts, per account of host, the live workers that run on the
+// same subscription elsewhere: on this computer and on the other servers.
+func (s *Service) sharedLoads(ctx context.Context, host string, harness domain.AgentHarness, accounts []remoteCodexAccount) map[string]int {
+	loads := map[string]int{}
+	elsewhere := s.SubscriptionLoads(ctx, host)
+	if s.localSubscriptionLoads != nil {
+		local, err := s.localSubscriptionLoads(ctx, harness)
+		if err != nil {
+			s.log.Debug("worker hosts: cannot count this computer's workers by subscription", "error", err)
+		}
+		for key, n := range local {
+			elsewhere[key] += n
+		}
+	}
+	for _, a := range accounts {
+		if key := domain.SubscriptionKey(a.Provider, a.Email); key != "" {
+			loads[a.ID] += elsewhere[key]
+		}
+	}
+	return loads
+}
+
+// SubscriptionLoads counts the live server workers per subscription key,
+// leaving out those on except.
+func (s *Service) SubscriptionLoads(ctx context.Context, except string) map[string]int {
+	loads := map[string]int{}
+	store, err := s.mirrorStore()
+	if err != nil {
+		return loads
+	}
+	workers, err := store.ListMirroredRemoteWorkers(ctx)
+	if err != nil {
+		s.log.Debug("worker hosts: cannot count server workers by subscription", "error", err)
+		return loads
+	}
+	for _, worker := range workers {
+		if worker.AccountKey != "" && worker.Host != except && !worker.Mirror.Gone && !factsOf(worker.Mirror.Snapshot).IsTerminated {
+			loads[worker.AccountKey]++
+		}
+	}
+	return loads
+}
+
+func (a *SpawnAccount) subscriptionKey() string {
+	if a == nil {
+		return ""
+	}
+	return a.subscription
 }

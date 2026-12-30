@@ -140,7 +140,7 @@ func (s *Service) ResendRemoteSession(ctx context.Context, to SentTarget, body [
 		}
 		return RemoteSession{}, answer
 	}
-	return s.adoptSpawned(ctx, c, host, nil, nil, to.LocalProjectID, to.DisplayName, sent.ProjectID, spawned.Session)
+	return s.adoptSpawned(ctx, c, host, nil, nil, "", to.LocalProjectID, to.DisplayName, sent.ProjectID, spawned.Session)
 }
 
 // RequestLookup is what a server said about a session request id.
@@ -199,7 +199,7 @@ func (s *Service) LookupRemoteRequest(ctx context.Context, to SentTarget, client
 			ProjectID string `json:"projectId"`
 		}
 		_ = json.Unmarshal(out.Session, &project)
-		rs, err := s.adoptSpawned(ctx, c, host, nil, nil, to.LocalProjectID, to.DisplayName, project.ProjectID, out.Session)
+		rs, err := s.adoptSpawned(ctx, c, host, nil, nil, "", to.LocalProjectID, to.DisplayName, project.ProjectID, out.Session)
 		if err != nil {
 			return RequestLookup{}, err
 		}

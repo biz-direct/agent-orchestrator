@@ -925,6 +925,26 @@ func (s *Service) accounts(ctx context.Context) ([]domain.AgentAccount, error) {
 	return out, nil
 }
 
+// SubscriptionKeys maps each account to its subscription key, from saved
+// accounts and cached sign-in readings; it reads nothing again.
+func (s *Service) SubscriptionKeys(ctx context.Context) (map[string]string, error) {
+	accounts, err := s.accounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	keys := make(map[string]string, len(accounts))
+	for _, account := range accounts {
+		email := account.Email
+		if r := s.cachedReading(account.ID); r != nil && r.identity.Email != "" {
+			email = r.identity.Email
+		}
+		if key := domain.SubscriptionKey(account.Provider, email); key != "" {
+			keys[account.ID] = key
+		}
+	}
+	return keys, nil
+}
+
 func (s *Service) find(ctx context.Context, id string) (domain.AgentAccount, error) {
 	accounts, err := s.accounts(ctx)
 	if err != nil {

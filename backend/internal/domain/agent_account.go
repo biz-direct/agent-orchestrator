@@ -19,6 +19,16 @@ const (
 // AgentAccountProviders lists every provider in display order.
 var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy}
 
+// SubscriptionKey identifies the subscription a login uses, the same on every
+// computer it is signed in on; "" when the email is unknown.
+func SubscriptionKey(p AgentAccountProvider, email string) string {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return ""
+	}
+	return string(p) + ":" + email
+}
+
 // AgentAccountProviderFor reports the account provider behind a harness, or
 // false when the harness has no accounts.
 func AgentAccountProviderFor(h AgentHarness) (AgentAccountProvider, bool) {
