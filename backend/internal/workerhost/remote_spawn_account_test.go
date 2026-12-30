@@ -615,3 +615,27 @@ func TestPoolSkipsAServerWithNoRoutableChoice(t *testing.T) {
 		t.Fatalf("err = %v, want the routing refusal when no server can run a choice", err)
 	}
 }
+
+// Among pool servers with a free slot, the one where the routed choice has
+// the most usage left wins over the least loaded one.
+func TestPoolPicksTheServerWithTheMostUsageForTheRoute(t *testing.T) {
+	ctx := context.Background()
+	svc, hosts := newPool(t, map[string]int{"a": 5, "b": 2})
+	for name, used := range map[string]float64{"a": 80, "b": 10} {
+		hosts[name].fake.set(func(h *fakeHost) {
+			h.codexAuth = "authorized"
+			h.models = map[string][]string{"codex": {"gpt-sol"}}
+		})
+		setServerAccounts(hosts[name].fake, serverAccount("cx", used, true))
+	}
+	svc.CheckAll(ctx)
+	codexOnly := "version: 1\ncategories:\n  - id: general\n    choices:\n      - harness: codex\n        model: gpt-sol\n"
+	rs, err := svc.SpawnRemoteSession(ctx, SpawnInput{Pool: []string{"a", "b"}, LocalProjectID: "app", AccountUsage: domain.AccountUsageGuard, Route: testServerRoute(t, codexOnly)})
+	if err != nil || rs.Host != "b" || rs.PoolChoice == nil || rs.PoolChoice.Rule != domain.PoolRuleMostUsage {
+		t.Fatalf("rs=%+v choice=%+v err=%v, want b picked for most usage", rs, rs.PoolChoice, err)
+	}
+	rs, err = svc.SpawnRemoteSession(ctx, SpawnInput{Pool: []string{"a", "b"}, LocalProjectID: "app", Harness: "codex", AccountUsage: domain.AccountUsageGuard})
+	if err != nil || rs.Host != "a" || rs.PoolChoice.Rule != domain.PoolRuleLeastLoaded {
+		t.Fatalf("an unrouted start: rs=%+v choice=%+v err=%v, want the least loaded", rs, rs.PoolChoice, err)
+	}
+}

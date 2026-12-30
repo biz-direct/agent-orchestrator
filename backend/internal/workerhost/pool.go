@@ -218,6 +218,14 @@ func (s *Service) claimFromPool(ctx context.Context, in SpawnInput, failed []dom
 	if len(candidates) == 0 {
 		return nil, domain.WorkerHost{}, nil, nil, poolRefusal(pool, skipped)
 	}
+	var routes map[string]*domain.RoutePreviewResult
+	if in.Route != nil {
+		kept, routed, refusal := s.routePool(ctx, in, candidates, skip)
+		if refusal != nil {
+			return nil, domain.WorkerHost{}, nil, nil, refusal
+		}
+		candidates, routes = kept, routed
+	}
 	// The project checks do not depend on the server: a failure refuses the
 	// spawn on every one of them.
 	if err := s.preflightProject(ctx, candidates[0].host.Name, in); err != nil {
@@ -272,12 +280,15 @@ func (s *Service) claimFromPool(ctx context.Context, in SpawnInput, failed []dom
 		eligible = fresh
 	}
 	key := strings.Join(pool, ",")
+	rule := domain.PoolRuleLeastLoaded
+	if best := bestRouted(eligible, routes); len(routes) > 0 && len(best) < len(eligible) {
+		eligible, rule = best, domain.PoolRuleMostUsage
+	}
 	chosen, tied := pickLeastLoaded(eligible, s.rotation.lastOf(key))
 	release := chosen.claims.admit("", chosen.holders, chosen.footprintGB)
 	unlock()
 	s.rotation.record(key, chosen.host.Name)
-	rule := domain.PoolRuleLeastLoaded
-	if tied {
+	if tied && rule == domain.PoolRuleLeastLoaded {
 		rule = domain.PoolRuleRoundRobin
 	}
 	choice := &domain.WorkerPoolChoice{Pool: pool, Rule: rule, FreeSlots: chosen.free, WorkerLimit: chosen.limit, Skipped: skipped}

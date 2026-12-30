@@ -162,3 +162,82 @@ func (s *Service) routeSources(c *client, host domain.WorkerHost, accounts []rem
 		},
 	}
 }
+
+func (s *Service) dryRoute(ctx context.Context, in SpawnInput, c *client, host domain.WorkerHost) (*domain.RoutePreviewResult, error) {
+	accounts, clock, listErr := s.listServerAccountsTimed(ctx, c, host.Name)
+	return in.Route(ctx, host.Name, s.routeSources(c, host, accounts, clock, listErr, s.accountPicks.host(host.Name)))
+}
+
+func (s *Service) routePool(ctx context.Context, in SpawnInput, candidates []*poolCandidate, skip func(string, error)) ([]*poolCandidate, map[string]*domain.RoutePreviewResult, error) {
+	decisions := make([]*domain.RoutePreviewResult, len(candidates))
+	errs := make([]error, len(candidates))
+	var wg sync.WaitGroup
+	for i, candidate := range candidates {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			decisions[i], errs[i] = s.dryRoute(ctx, in, candidate.client, candidate.host)
+		}()
+	}
+	wg.Wait()
+	routes := map[string]*domain.RoutePreviewResult{}
+	var kept []*poolCandidate
+	var refusal error
+	for i, candidate := range candidates {
+		if err := errs[i]; err != nil && (routingRefused(err) || accountUsedUp(err)) {
+			skip(candidate.host.Name, err)
+			if refusal == nil {
+				refusal = err
+			}
+			continue
+		}
+		if errs[i] == nil && decisions[i] != nil && decisions[i].Applied && decisions[i].Candidate != nil {
+			routes[candidate.host.Name] = decisions[i]
+		}
+		kept = append(kept, candidate)
+	}
+	if len(kept) == 0 {
+		return nil, nil, refusal
+	}
+	return kept, routes, nil
+}
+
+func bestRouted(candidates []*poolCandidate, routes map[string]*domain.RoutePreviewResult) []*poolCandidate {
+	compare := func(a, b *poolCandidate) int {
+		ra, rb := routes[a.host.Name], routes[b.host.Name]
+		switch {
+		case ra == nil && rb == nil:
+			return 0
+		case ra == nil:
+			return 1
+		case rb == nil:
+			return -1
+		}
+		if fa, fb := ra.Reason == "subscription_headroom", rb.Reason == "subscription_headroom"; fa != fb {
+			if fa {
+				return 1
+			}
+			return -1
+		}
+		return smartrouting.CompareUsage(routeUsage(ra), routeUsage(rb))
+	}
+	best := []*poolCandidate{candidates[0]}
+	for _, candidate := range candidates[1:] {
+		switch order := compare(candidate, best[0]); {
+		case order < 0:
+			best = []*poolCandidate{candidate}
+		case order == 0:
+			best = append(best, candidate)
+		}
+	}
+	return best
+}
+
+func routeUsage(d *domain.RoutePreviewResult) domain.RouteCandidateUsage {
+	for _, usage := range d.Candidates {
+		if usage.Harness == d.Candidate.Harness && usage.Model == d.Candidate.Model && usage.AccountID == d.Candidate.AccountID {
+			return usage
+		}
+	}
+	return domain.RouteCandidateUsage{RoutePreviewCandidate: *d.Candidate}
+}

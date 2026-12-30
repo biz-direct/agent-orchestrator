@@ -70,7 +70,7 @@ type SpawnPlacement struct {
 // WorkerPoolChoiceView is how a worker's server was picked from a pool.
 type WorkerPoolChoiceView struct {
 	Pool        []string             `json:"pool" description:"The pool's servers."`
-	Rule        string               `json:"rule" enum:"least_loaded,round_robin" description:"least_loaded: the server with the largest share of free slots; round_robin: a tie between equally loaded servers, broken by rotating past the one picked last."`
+	Rule        string               `json:"rule" enum:"least_loaded,round_robin,most_usage" description:"least_loaded: the server with the largest share of free slots; round_robin: a tie between equally loaded servers, broken by rotating past the one picked last; most_usage: among servers with a free slot, the one where Smart Routing's choice has the most usage left."`
 	FreeSlots   int                  `json:"freeSlots" description:"The chosen server's free slots before this worker."`
 	WorkerLimit int                  `json:"workerLimit" description:"The chosen server's worker limit."`
 	HeadroomGB  *float64             `json:"headroomGB,omitempty" description:"Available memory within the auto limit, after reservations and before this worker."`

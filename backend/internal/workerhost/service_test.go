@@ -97,13 +97,13 @@ type fakeHost struct {
 	// signInMethods records each agent sign-in started on the host, signInStatus
 	// is what reading it answers (running by default), and probed lists the
 	// agents re-checked.
-	signInMethods   []string
-	signInStatus    string
-	savedAccounts   fakeSavedAccounts
+	signInMethods []string
+	signInStatus  string
+	savedAccounts fakeSavedAccounts
 	// models lists each agent's model IDs for its catalog route; noModelRoute
 	// answers that route as a server without it does.
-	models       map[string][]string
-	noModelRoute bool
+	models          map[string][]string
+	noModelRoute    bool
 	sessionAccounts fakeSessionAccounts
 	probed          []string
 	// identityCalls counts identity probes, one per health check;
