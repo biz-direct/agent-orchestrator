@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -286,7 +287,7 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 	if refuseRemoteSpawn(w, r, remoteTarget(host, pool), remoteSpawnUnsupported(in.Kind, len(in.Attachments) > 0 || referencesStagedAttachments(in.Prompt), runsPipeline(in.Pipeline), in.RequestedOutput)) {
 		return
 	}
-	pins := smartrouting.LogPins(in.Harness != "" && in.Harness != in.DefaultHarness, in.Model != "", in.Effort != "", false, in.FastMode, in.AutoCompactWindow != "")
+	pins := smartrouting.LogPins(in.Harness != "" && in.Harness != in.DefaultHarness, in.Model != "", in.Effort != "", strings.TrimSpace(in.AccountID) != "", in.FastMode, in.AutoCompactWindow != "")
 	if in.Harness == "" {
 		in.Harness = in.DefaultHarness
 	}
@@ -304,7 +305,7 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	view := c.remoteSessionView(rs)
-	c.recordRemoteRouting(view, domain.RoutingLogRecord{
+	view.RoutingDecision = c.recordRemoteRouting(r.Context(), view, in.WorkerRoutingRequest, domain.RoutingLogRecord{
 		ProjectID: in.ProjectID, Source: "cli", OrchestratorSessionID: in.ParentSessionID,
 		TaskName: strings.TrimSpace(in.DisplayName), IssueID: in.IssueID, Pins: pins, Prompt: &in.Prompt,
 	})
@@ -436,16 +437,35 @@ func (c *SessionsController) delegateRemote(w http.ResponseWriter, r *http.Reque
 		envelope.WriteError(w, r, err)
 		return
 	}
-	c.recordRemoteRouting(c.remoteSessionView(rs), domain.RoutingLogRecord{
+	decision := c.recordRemoteRouting(r.Context(), c.remoteSessionView(rs), in.WorkerRoutingRequest, domain.RoutingLogRecord{
 		ProjectID: in.ProjectID, Source: "ui", Prompt: &prompt,
-		Pins: smartrouting.LogPins(in.Agent != "", in.Model != "", in.Effort != nil, false, in.FastMode, in.AutoCompactWindow != ""),
+		Pins: smartrouting.LogPins(in.Agent != "", in.Model != "", in.Effort != nil, strings.TrimSpace(in.AccountID) != "", in.FastMode, in.AutoCompactWindow != ""),
 	})
-	envelope.WriteJSON(w, http.StatusAccepted, DelegateTaskResponse{OK: true, WorkerID: domain.SessionID(rs.ID), Placement: placedFromPool(placement, rs), Account: rs.Account})
+	envelope.WriteJSON(w, http.StatusAccepted, DelegateTaskResponse{OK: true, WorkerID: domain.SessionID(rs.ID), Placement: placedFromPool(placement, rs), Account: rs.Account, RoutingDecision: decision})
 }
 
-func (c *SessionsController) recordRemoteRouting(view SessionView, record domain.RoutingLogRecord) {
+func (c *SessionsController) recordRemoteRouting(ctx context.Context, view SessionView, routing WorkerRoutingRequest, record domain.RoutingLogRecord) *domain.RoutePreviewResult {
+	record.Mode = c.projectRoutingMode(ctx, record.ProjectID)
+	record.Category = strings.TrimSpace(cmp.Or(routing.Category, routing.SuggestedCategory))
+	var decision *domain.RoutePreviewResult
+	switch {
+	case record.Mode == domain.SmartRoutingOff:
+		record.Reason = "remote_placement"
+		record.Detail = "The worker host chose the launch configuration; local Smart Routing did not select a subscription."
+	case len(record.Pins) != 0:
+		record.Reason = "manual_override"
+		record.Detail = "Routing skipped (manual pin)."
+		decision = &domain.RoutePreviewResult{Reason: record.Reason, Detail: record.Detail, Pins: record.Pins, Category: record.Category}
+	default:
+		record.Reason = "server_placement"
+		record.Detail = serverPlacementDetail(view.WorkerHost.Name, strings.TrimSpace(routing.Category))
+		decision = &domain.RoutePreviewResult{Reason: record.Reason, Detail: record.Detail, Category: record.Category}
+	}
+	if record.Mode != domain.SmartRoutingOff {
+		record.CategorySource = smartrouting.CategorySource(strings.TrimSpace(routing.Category), strings.TrimSpace(routing.SuggestedCategory))
+	}
 	if c.RoutingLog == nil {
-		return
+		return decision
 	}
 	record.At, record.SessionID = time.Now().UTC(), view.ID
 	record.WorkerHost = view.WorkerHost.Name
@@ -455,13 +475,34 @@ func (c *SessionsController) recordRemoteRouting(view SessionView, record domain
 	if record.TaskName == "" {
 		record.TaskName = view.DisplayName
 	}
-	record.Mode = domain.SmartRoutingOff
-	record.Reason = "remote_placement"
-	record.Detail = "The worker host chose the launch configuration; local Smart Routing did not select a subscription."
 	record.Launch = &domain.RoutingLogChoice{
 		RoutePreviewCandidate: domain.RoutePreviewCandidate{Harness: view.Harness, Model: view.Model}, Effort: view.Effort,
 	}
 	c.RoutingLog(record)
+	return decision
+}
+
+func serverPlacementDetail(server, category string) string {
+	detail := "Smart Routing skipped: server placement. It routes only workers on this computer, so " + cmp.Or(server, "the server") + " started this task with the usual settings."
+	if category != "" {
+		detail += " The " + category + " category was not applied."
+	}
+	return detail + " Run the task on this computer to route it."
+}
+
+func (c *SessionsController) projectRoutingMode(ctx context.Context, id domain.ProjectID) domain.SmartRoutingMode {
+	if c.Projects == nil || id == "" {
+		return domain.SmartRoutingOff
+	}
+	result, err := c.Projects.Get(ctx, id)
+	if err != nil || result.Project == nil || result.Project.Config == nil || result.Project.Config.SmartRouting == nil {
+		return domain.SmartRoutingOff
+	}
+	switch mode := result.Project.Config.SmartRouting.Mode; mode {
+	case domain.SmartRoutingPreview, domain.SmartRoutingOn:
+		return mode
+	}
+	return domain.SmartRoutingOff
 }
 
 // stagedAttachmentPath is a file the composer staged into a prepared worktree

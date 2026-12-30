@@ -14,6 +14,7 @@ const REASON_KEYS = {
 	approved_choice: "settings.routing.reason.approvedChoice",
 	subscription_headroom: "settings.routing.reason.subscriptionHeadroom",
 	balanced_choice: "settings.routing.reason.balancedChoice",
+	server_placement: "settings.routing.reason.serverPlacement",
 } as const satisfies Record<RouteDecision["reason"], string>;
 
 const CATEGORY_REASON_KEYS = {

@@ -30,7 +30,7 @@ type RoutePreviewResult struct {
 	Candidate       *RoutePreviewCandidate `json:"candidate,omitempty"`
 	Candidates      []RouteCandidateUsage  `json:"candidates,omitempty"`
 	EffectiveEffort string                 `json:"effectiveEffort,omitempty"`
-	Reason          string                 `json:"reason" enum:"manual_override,unknown_explicit_category,project_defaults,no_eligible_choice,approved_choice,subscription_headroom,balanced_choice"`
+	Reason          string                 `json:"reason" enum:"manual_override,unknown_explicit_category,project_defaults,no_eligible_choice,approved_choice,subscription_headroom,balanced_choice,server_placement"`
 	Detail          string                 `json:"detail"`
 	// EarliestResetAt is when the first used-up approved account has room
 	// again; set only when no choice was picked because every one is used up.

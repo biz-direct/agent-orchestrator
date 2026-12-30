@@ -1,6 +1,7 @@
 package controllers_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workerhost"
 )
@@ -293,25 +295,65 @@ func TestDelegateRouteKeepsABriefWithStagedFilesHere(t *testing.T) {
 	}
 }
 
+type routingModeProjects struct {
+	projectsvc.Manager
+	mode domain.SmartRoutingMode
+}
+
+func (p routingModeProjects) Get(_ context.Context, id domain.ProjectID) (projectsvc.GetResult, error) {
+	return projectsvc.GetResult{Project: &projectsvc.Project{ID: id, Config: &domain.ProjectConfig{SmartRouting: &domain.SmartRoutingConfig{Mode: p.mode}}}}, nil
+}
+
 func TestRemotePlacementRecordsHostAndPromptOnController(t *testing.T) {
-	records := make(chan domain.RoutingLogRecord, 1)
-	deps := httpd.APIDeps{
-		Sessions: newFakeSessionService(), RemoteSessions: &fakeRemoteSpawner{},
-		RoutingLogSink: func(row domain.RoutingLogRecord) { records <- row },
-	}
-	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, deps, httpd.ControlDeps{}))
-	defer srv.Close()
-	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions", `{"kind":"worker","projectId":"ao","harness":"codex","workerHost":"vm-ci-1","prompt":"Raw task\n","displayName":"Test host"}`)
-	if status != http.StatusCreated {
-		t.Fatalf("remote spawn: %d %s", status, body)
-	}
-	select {
-	case row := <-records:
-		if row.WorkerHost != "vm-ci-1" || row.ProjectID != "ao" || row.SessionID != "vm-ci-1-ao-1" ||
-			row.Prompt == nil || *row.Prompt != "Raw task\n" || row.TaskName != "Test host" {
-			t.Fatalf("remote placement record = %+v", row)
-		}
-	default:
-		t.Fatal("the controller did not record remote placement")
+	for _, tc := range []struct {
+		mode               domain.SmartRoutingMode
+		path, body, reason string
+		decision           bool
+	}{
+		{mode: domain.SmartRoutingOff, path: "/api/v1/sessions", body: `{"kind":"worker","projectId":"ao","harness":"codex","workerHost":"vm-ci-1","prompt":"Raw task\n","displayName":"Test host","category":"general"}`, reason: "remote_placement"},
+		{mode: domain.SmartRoutingOn, path: "/api/v1/sessions", body: `{"kind":"worker","projectId":"ao","defaultHarness":"claude-code","workerHost":"vm-ci-1","prompt":"Raw task\n","displayName":"Test host","category":"general"}`, reason: "server_placement", decision: true},
+		{mode: domain.SmartRoutingPreview, path: "/api/v1/sessions", body: `{"kind":"worker","projectId":"ao","defaultHarness":"claude-code","workerHost":"vm-ci-1","prompt":"Raw task\n","displayName":"Test host","category":"general"}`, reason: "server_placement", decision: true},
+		{mode: domain.SmartRoutingOn, path: "/api/v1/orchestrators/delegate", body: `{"projectId":"ao","brief":"Raw task\n","workerHost":"vm-ci-1","category":"general"}`, reason: "server_placement", decision: true},
+		{mode: domain.SmartRoutingOn, path: "/api/v1/orchestrators/delegate", body: `{"projectId":"ao","brief":"Raw task\n","workerHost":"vm-ci-1","agent":"codex"}`, reason: "manual_override", decision: true},
+	} {
+		t.Run(string(tc.mode)+" "+tc.reason+" "+tc.path, func(t *testing.T) {
+			records := make(chan domain.RoutingLogRecord, 1)
+			deps := httpd.APIDeps{
+				Sessions: newFakeSessionService(), RemoteSessions: &fakeRemoteSpawner{}, Projects: routingModeProjects{mode: tc.mode},
+				RoutingLogSink: func(row domain.RoutingLogRecord) { records <- row },
+			}
+			srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, deps, httpd.ControlDeps{}))
+			defer srv.Close()
+			body, status, _ := doRequest(t, srv, "POST", tc.path, tc.body)
+			if status != http.StatusCreated && status != http.StatusAccepted {
+				t.Fatalf("remote spawn: %d %s", status, body)
+			}
+			var resp struct {
+				Session         struct{ RoutingDecision *domain.RoutePreviewResult } `json:"session"`
+				RoutingDecision *domain.RoutePreviewResult
+			}
+			if err := json.Unmarshal(body, &resp); err != nil {
+				t.Fatal(err)
+			}
+			decision := cmp.Or(resp.Session.RoutingDecision, resp.RoutingDecision)
+			if (decision != nil) != tc.decision || decision != nil && decision.Reason != tc.reason {
+				t.Fatalf("routing decision %+v in %s", decision, body)
+			}
+			if tc.reason == "server_placement" && (!strings.Contains(decision.Detail, "skipped: server placement") || !strings.Contains(decision.Detail, "general category was not applied")) {
+				t.Fatalf("the spawn does not say routing was skipped: %q", decision.Detail)
+			}
+			select {
+			case row := <-records:
+				if row.WorkerHost != "vm-ci-1" || row.ProjectID != "ao" || row.SessionID != "vm-ci-1-ao-1" ||
+					row.Prompt == nil || *row.Prompt != "Raw task\n" || row.Mode != tc.mode || row.Reason != tc.reason {
+					t.Fatalf("remote placement record = %+v", row)
+				}
+				if tc.path == "/api/v1/sessions" && row.TaskName != "Test host" {
+					t.Fatalf("task name = %q", row.TaskName)
+				}
+			default:
+				t.Fatal("the controller did not record remote placement")
+			}
+		})
 	}
 }
