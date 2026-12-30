@@ -289,11 +289,7 @@ func (c *SessionsController) spawnRemote(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	pins := smartrouting.LogPins(in.Harness != "" && in.Harness != in.DefaultHarness, in.Model != "", in.Effort != "", strings.TrimSpace(in.AccountID) != "", in.FastMode, in.AutoCompactWindow != "")
-	routed := in
-	if routed.Harness == routed.DefaultHarness {
-		routed.Harness = ""
-	}
-	route, err := c.serverRoute(r.Context(), spawnConfigFor(routed, strings.TrimSpace(in.DisplayName), nil, "", false, spawnRouting(in.WorkerRoutingRequest, in.Pipeline, in.DefaultHarness)))
+	route, err := c.serverRoute(r.Context(), spawnRouteConfig(in))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -583,4 +579,13 @@ var stagedAttachmentPath = regexp.MustCompile(`(?:^|[\s(])\.ao/attachments/(?:at
 // counts as one with attachments and stays here.
 func referencesStagedAttachments(brief string) bool {
 	return stagedAttachmentPath.MatchString(brief)
+}
+
+// spawnRouteConfig is the config a server start is routed with. The CLI sends
+// the project's default agent with a server start; that is no pin.
+func spawnRouteConfig(in SpawnSessionRequest) ports.SpawnConfig {
+	if in.Harness == in.DefaultHarness {
+		in.Harness = ""
+	}
+	return spawnConfigFor(in, strings.TrimSpace(in.DisplayName), nil, "", false, spawnRouting(in.WorkerRoutingRequest, in.Pipeline, in.DefaultHarness))
 }

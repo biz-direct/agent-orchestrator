@@ -54,9 +54,11 @@ func (s *Service) serverCatalog(ctx context.Context, c *client, host string, har
 	switch {
 	case errors.As(err, &remote) && remote.Status == http.StatusNotFound && remote.Code == "AGENT_NOT_FOUND":
 		entry.err = smartrouting.CatalogUnavailable(string(harness) + " is not available on " + host)
+	case errors.As(err, &remote) && remote.Status == http.StatusNotFound:
+		entry.err = smartrouting.CatalogUnavailable("the model list on " + host + " could not be read; update " + host + " to route its workers")
 	case err != nil:
 		s.log.Debug("worker hosts: cannot read the server's model catalog", "host", host, "agent", harness, "error", err)
-		entry.err = smartrouting.CatalogUnavailable("the model list on " + host + " could not be read; update " + host + " to route its workers")
+		return ports.AgentModelCatalog{}, false, smartrouting.CatalogUnavailable("the model list on " + host + " could not be read just now")
 	}
 	s.catalogs.mu.Lock()
 	if s.catalogs.entries == nil {

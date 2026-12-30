@@ -64,7 +64,7 @@ func (s QueuedStarter) queuedRoute(ctx context.Context, q domain.QueuedStart, re
 		if json.Unmarshal(request, &in) != nil {
 			return sessionsvc.ServerRoute{}, nil
 		}
-		cfg = spawnConfigFor(in, strings.TrimSpace(in.DisplayName), nil, "", false, spawnRouting(in.WorkerRoutingRequest, in.Pipeline, in.DefaultHarness))
+		cfg = spawnRouteConfig(in)
 		logged = queuedRouteLog{routing: in.WorkerRoutingRequest, RoutingLogRecord: domain.RoutingLogRecord{
 			ProjectID: in.ProjectID, Source: "cli", OrchestratorSessionID: in.ParentSessionID, TaskName: strings.TrimSpace(in.DisplayName), IssueID: in.IssueID, Prompt: &in.Prompt,
 			Pins: smartrouting.LogPins(in.Harness != "" && in.Harness != in.DefaultHarness, in.Model != "", in.Effort != "", strings.TrimSpace(in.AccountID) != "", in.FastMode, in.AutoCompactWindow != ""),

@@ -104,6 +104,7 @@ type fakeHost struct {
 	// answers that route as a server without it does.
 	models          map[string][]string
 	noModelRoute    bool
+	modelRouteFails bool
 	sessionAccounts fakeSessionAccounts
 	probed          []string
 	// identityCalls counts identity probes, one per health check;
@@ -291,6 +292,10 @@ func (f *fakeHost) handler(t *testing.T) http.Handler {
 		defer f.mu.Unlock()
 		if f.noModelRoute {
 			write(w, http.StatusNotFound, map[string]any{"code": "NOT_FOUND", "message": "not found"})
+			return
+		}
+		if f.modelRouteFails {
+			write(w, http.StatusInternalServerError, map[string]any{"code": "INTERNAL", "message": "busy"})
 			return
 		}
 		ids, ok := f.models[r.PathValue("agent")]

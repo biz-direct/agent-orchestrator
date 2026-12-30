@@ -670,3 +670,28 @@ func TestServerAccountCountsWorkersOnTheSameSubscriptionElsewhere(t *testing.T) 
 		t.Fatalf("on b: started on %q, want cx1: cx2 runs a worker on server a", id)
 	}
 }
+
+// A model list that could not be read for a passing reason is not kept: the
+// next start routes as soon as the server answers again.
+func TestAPassingModelListFailureIsNotKept(t *testing.T) {
+	ctx := context.Background()
+	svc, host := roomyServer(t)
+	host.set(func(h *fakeHost) {
+		h.codexAuth = "authorized"
+		h.models = map[string][]string{"codex": {"gpt-sol"}, "claude-code": {"opus"}}
+		h.modelRouteFails = true
+	})
+	svc.CheckAll(ctx)
+	setServerAccounts(host, serverAccount("cx-main", 10, true), claudeServerAccount("cl-main", 40, true))
+	_, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Route: testServerRoute(t, codexThenClaude)})
+	if apiCode(err) != "ROUTING_MANUAL_CHOICE_REQUIRED" || !strings.Contains(apiMessage(err), "could not be read just now") || strings.Contains(apiMessage(err), "update vm") {
+		t.Fatalf("err = %v, want a refusal that the list could not be read just now, without asking for an update", err)
+	}
+	host.set(func(h *fakeHost) { h.modelRouteFails = false })
+	if _, err := svc.SpawnRemoteSession(ctx, SpawnInput{Host: "vm", LocalProjectID: "app", Route: testServerRoute(t, codexThenClaude)}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := spawnedRequest(t, host, 0); sent["harness"] != "codex" {
+		t.Fatalf("sent harness %v, want codex once the server answers", sent["harness"])
+	}
+}
