@@ -428,3 +428,62 @@ func TestWorkerRoutingRefusalSaysWhyAndWhereThereIsRoom(t *testing.T) {
 		})
 	}
 }
+
+// A worker started on a server is routed with the server's sources, with the
+// same exceptions as one here, and its log row names the server.
+func TestRouteOnServerUsesTheServersSourcesAndKeepsExceptions(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mode    domain.SmartRoutingMode
+		cfg     ports.SpawnConfig
+		reason  string
+		applied bool
+	}{
+		{name: "on", mode: domain.SmartRoutingOn, reason: "approved_choice", applied: true},
+		{name: "preview", mode: domain.SmartRoutingPreview, reason: "approved_choice"},
+		{name: "pinned", mode: domain.SmartRoutingOn, cfg: ports.SpawnConfig{AgentConfig: ports.AgentConfig{Model: "opus"}}, reason: "manual_override"},
+		{name: "off", mode: domain.SmartRoutingOff},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newFakeStore()
+			store.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{SmartRouting: &domain.SmartRoutingConfig{Mode: tc.mode}}}
+			rows := make(chan domain.RoutingLogRecord, 1)
+			svc := &Service{store: store}
+			svc.SetRoutingLog(func(row domain.RoutingLogRecord) { rows <- row })
+			var gotSources *smartrouting.PreviewSources
+			svc.SetServerRoutePreview(func(_ context.Context, _ domain.ProjectRecord, in smartrouting.PreviewInput, sources *smartrouting.PreviewSources) (domain.RoutePreviewResult, error) {
+				gotSources = sources
+				return domain.RoutePreviewResult{Reason: "approved_choice", Candidate: &domain.RoutePreviewCandidate{Harness: domain.HarnessCodex, Model: "sol", AccountID: "server-acct"}}, nil
+			})
+			cfg := tc.cfg
+			cfg.ProjectID, cfg.Kind, cfg.WorkerRouting = "mer", domain.KindWorker, &ports.WorkerRoutingInput{Category: "general"}
+			route, err := svc.RouteOnServer(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.mode == domain.SmartRoutingOff {
+				if route.Route != nil {
+					t.Fatal("Off must not route a server worker")
+				}
+				return
+			}
+			marker := time.Unix(42, 0)
+			decision, err := route.Route(t.Context(), "vm", smartrouting.PreviewSources{Now: marker})
+			if err != nil || decision == nil || decision.Reason != tc.reason || decision.Applied != tc.applied {
+				t.Fatalf("decision = %+v, err = %v; want %s applied=%t", decision, err, tc.reason, tc.applied)
+			}
+			if tc.reason == "approved_choice" && (gotSources == nil || !gotSources.Now.Equal(marker)) {
+				t.Fatal("the route did not use the server's sources")
+			}
+			route.Record(domain.SessionRecord{ID: "vm-1", DisplayName: "Task"}, domain.RoutingLogChoice{}, "brief")
+			select {
+			case row := <-rows:
+				if row.WorkerHost != "vm" || row.Mode != tc.mode || row.Reason != tc.reason || row.SessionID != "vm-1" {
+					t.Fatalf("log row = %+v", row)
+				}
+			default:
+				t.Fatal("no log row")
+			}
+		})
+	}
+}

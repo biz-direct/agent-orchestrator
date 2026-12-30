@@ -170,6 +170,8 @@ func accountLine(a *spawnAccountView) string {
 	switch a.Source {
 	case "requested":
 		return line + ", as requested; " + room
+	case "routed":
+		return line + ", chosen by Smart Routing; " + room
 	case "server_default":
 		return line + ", the server's default; " + room
 	}
