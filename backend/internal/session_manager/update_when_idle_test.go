@@ -102,7 +102,7 @@ func TestResumeAfterUpdateDeliversWhatQueuedWhileStopped(t *testing.T) {
 }
 
 func TestFailedResumeAfterUpdateIsRetriedWithoutTheUser(t *testing.T) {
-	providerErr := errors.New("provider failed to start")
+	providerErr := errors.Join(ports.ErrChatHistoryUnsettled, errors.New("thread/read"), context.DeadlineExceeded)
 	launcher := &recordingLauncher{startErr: providerErr}
 	launcher.afterReady = func() { launcher.live = true }
 	mgr, store, _ := newChatManager(t, launcher)
@@ -112,11 +112,19 @@ func TestFailedResumeAfterUpdateIsRetriedWithoutTheUser(t *testing.T) {
 	rec.HibernatedAt = &at
 	store.sessions[rec.ID] = rec
 
+	launcher.beforeStart = func(ChatStart) {
+		claimed := store.sessions[rec.ID]
+		claimed.Metadata.ControllerGeneration = "attempt"
+		store.sessions[rec.ID] = claimed
+	}
 	if err := mgr.ResumeHarnessSessions(context.Background(), []domain.SessionID{rec.ID}); !errors.Is(err, providerErr) {
 		t.Fatalf("resume error = %v, want the provider failure", err)
 	}
 	if pending := mgr.versionRetries.pending(); len(pending) != 1 || pending[0] != rec.ID {
 		t.Fatalf("retries = %v, want the session enrolled", pending)
+	}
+	if stopped := store.sessions[rec.ID]; stopped.HibernatedAt == nil && stopped.Activity.State != domain.ActivityExited {
+		t.Fatalf("failed wake left a worker without a controller in %s", stopped.Activity.State)
 	}
 	// The provider recovers; the retry sweep starts it again.
 	launcher.startErr = nil
@@ -184,5 +192,35 @@ func TestTerminalResumeProbePassesTheSessionEnvironment(t *testing.T) {
 	}
 	if got := agent.lastRestore.Env[EnvBrowserCapability]; got != "" {
 		t.Fatalf("probe environment carries a browser capability %q", got)
+	}
+}
+
+func TestParkedChatSurvivesUpdateRecovery(t *testing.T) {
+	ctx := context.Background()
+	launcher := &recordingLauncher{startErr: context.DeadlineExceeded}
+	mgr, base, _ := newChatManager(t, launcher)
+	rec := seedChatResumeSession(base, domain.ActivityIdle)
+	store := &versionRecoveryStore{refreshTestStore: &refreshTestStore{fakeStore: base}}
+	mgr.store = store
+	if err := mgr.beginVersionMove(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now()
+	rec.HibernatedAt = &at
+	base.sessions[rec.ID] = rec
+	if err := mgr.versionMoveStage(ctx, rec.ID, domain.VersionMoveRetry); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Park(ctx, rec.ID, domain.ParkReasonIdle, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.resumeAfterUpdate(ctx, rec.ID); err != nil {
+		t.Error(err)
+	}
+	if err := mgr.RetryVersionMoves(ctx); err != nil {
+		t.Error(err)
+	}
+	if parked, err := mgr.IsParked(ctx, rec.ID); err != nil || !parked || len(launcher.started) != 0 || len(store.moves) != 0 {
+		t.Fatalf("parked=%t err=%v starts=%d moves=%d", parked, err, len(launcher.started), len(store.moves))
 	}
 }

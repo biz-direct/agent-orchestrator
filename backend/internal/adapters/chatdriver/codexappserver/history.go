@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -97,6 +98,63 @@ func asRefusal(err error) error {
 type providerTurn struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
+}
+
+type silentTurnCheck struct {
+	running  bool
+	terminal notification
+}
+
+// Read off the notification pump: a busy provider must still be able to stream.
+func (c *conversation) checkSilentTurn(turnID string) <-chan silentTurnCheck {
+	result := make(chan silentTurnCheck, 1)
+	go func() {
+		defer close(result)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var response struct {
+			Thread struct {
+				ID     string                  `json:"id"`
+				Status codexproto.ThreadStatus `json:"status"`
+				Turns  []struct {
+					ID          string                `json:"id"`
+					Status      codexproto.TurnStatus `json:"status"`
+					CompletedAt *int64                `json:"completedAt,omitempty"`
+					Error       *codexproto.TurnError `json:"error,omitempty"`
+				} `json:"turns"`
+			} `json:"thread"`
+		}
+		include := true
+		if err := c.conn.request(ctx, codexproto.MethodThreadRead, codexproto.ThreadReadParams{
+			ThreadID: c.threadID, IncludeTurns: &include,
+		}, &response); err != nil {
+			c.log.Warn("could not verify silent Codex turn", "error", err)
+			return
+		}
+		thread := response.Thread
+		if thread.ID != c.threadID || len(thread.Turns) == 0 {
+			return
+		}
+		turn := thread.Turns[len(thread.Turns)-1]
+		if turn.ID != turnID {
+			return
+		}
+		if thread.Status.Type == codexproto.ThreadStatusTypeActive || turn.Status == codexproto.TurnStatusInProgress {
+			result <- silentTurnCheck{running: true}
+			return
+		}
+		if thread.Status.Type != codexproto.ThreadStatusTypeIdle {
+			return
+		}
+		switch turn.Status {
+		case codexproto.TurnStatusCompleted, codexproto.TurnStatusInterrupted, codexproto.TurnStatusFailed:
+			params, err := json.Marshal(map[string]any{"threadId": thread.ID, "turn": turn})
+			if err == nil {
+				result <- silentTurnCheck{terminal: notification{Method: codexproto.MethodTurnCompleted, Params: params}}
+			}
+		}
+	}()
+	return result
 }
 
 // ReadHistory returns a settled, provider-neutral replay of the native Codex

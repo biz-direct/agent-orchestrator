@@ -2591,7 +2591,7 @@ func mapSessionError(err error) error {
 		// A chat session whose controller stopped or never started. Same answer
 		// steer-or-send gives, so clients can offer a resume instead of a 500.
 		return apierr.Conflict("CHAT_CONTROLLER_NOT_READY",
-			"the agent controller for this session is not running", nil)
+			"The agent controller stopped or failed to start. Resume the agent with `ao session resume-agent <id>` before sending again.", nil)
 	case errors.Is(err, sessionmanager.ErrSessionMovedToHost):
 		return apierr.Conflict("SESSION_MOVED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrTransferPending):

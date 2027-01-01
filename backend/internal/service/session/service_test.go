@@ -4466,7 +4466,7 @@ func TestSendWithoutChatControllerIsControllerNotReady(t *testing.T) {
 					t.Fatal(err)
 				}
 				if rec.Code != http.StatusConflict || body.Code != "CHAT_CONTROLLER_NOT_READY" ||
-					body.Message != "the agent controller for this session is not running" {
+					body.Message != "The agent controller stopped or failed to start. Resume the agent with `ao session resume-agent <id>` before sending again." {
 					t.Fatalf("status=%d body=%s, want 409 CHAT_CONTROLLER_NOT_READY", rec.Code, rec.Body)
 				}
 			})

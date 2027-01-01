@@ -2870,3 +2870,84 @@ func TestNoFileEditsRunsMCPToolsWithoutAsking(t *testing.T) {
 		t.Fatalf("tool call = %#v, %v, pending = %#v", result, err, conv.pending)
 	}
 }
+
+func TestSilentTurnRecoversMissingCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		replies []string
+		notices int
+	}{
+		{"confirmed work stays quiet", []string{
+			`{"thread":{"id":"thread-1","status":{"type":"active"},"turns":[{"id":"turn-1","status":"inProgress"}]}}`,
+			`{"thread":{"id":"thread-1","status":{"type":"idle"},"turns":[{"id":"turn-1","status":"inProgress"}]}}`,
+			`{"thread":{"id":"thread-1","status":{"type":"active"},"turns":[{"id":"turn-1","status":"completed"}]}}`,
+		}, 0},
+		{"unverified work gets one notice", []string{
+			`{"thread":{"id":"thread-1","status":{"type":"idle"},"turns":[{"id":"other","status":"completed"}]}}`, `{}`,
+		}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			driver, server := newTestDriver(t)
+			driver.onConversation = func(c *conversation) { c.turnCheckInterval = 15 * time.Millisecond }
+			conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conv.Close() }()
+			server.respondSequence("thread/read", tc.replies...)
+			server.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"idle"},"turns":[{"id":"turn-1","status":"completed"}]}}`)
+			ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "work"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			server.push(`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}}`)
+			nextEvent(t, conv.Events(), ports.ChatEventTurnStarted)
+			events := collectUntil(t, conv.Events(), func(ev ports.ChatEvent) bool {
+				return ev.Kind == ports.ChatEventTurnCompleted
+			})
+			if len(events) != tc.notices+1 {
+				t.Fatalf("want %d notices then completion, got %+v", tc.notices, events)
+			}
+			if tc.notices != 0 {
+				notice := events[0]
+				if notice.Kind != ports.ChatEventActivityCompleted || notice.ProviderTurnID != ref.ProviderTurnID ||
+					notice.ActivityKind != domain.ActivityKindSystem || notice.ActivityStatus != domain.ActivityStatusCompleted ||
+					notice.Err != nil || notice.Summary == "" {
+					t.Fatalf("expected informational notice, got %+v", notice)
+				}
+			}
+			server.mu.Lock()
+			reads := 0
+			for _, f := range server.seen {
+				if f.Method == "thread/read" {
+					reads++
+				}
+			}
+			server.mu.Unlock()
+
+			if reads < len(tc.replies)+1 {
+				t.Fatal("settled before the provider confirmed completion")
+			}
+			got := events[len(events)-1]
+			if got.ProviderTurnID != ref.ProviderTurnID || got.TurnState != domain.TurnStateCompleted {
+				t.Fatalf("wrong completion: %+v", got)
+			}
+		})
+	}
+}
+
+func TestSilentTurnChildActivityDefersCheck(t *testing.T) {
+	c, server := openConversation(t)
+	server.push(`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"root-turn","status":"inProgress"}}}`)
+	server.push(`{"method":"item/completed","params":` + spawnCompletedParams + `}`)
+	nextEvent(t, c.Events(), ports.ChatEventActivityCompleted)
+	before := time.Now()
+	server.push(`{"method":"turn/started","params":{"threadId":"child-1","turn":{"id":"child-turn","status":"inProgress"}}}`)
+	server.push(`{"method":"item/started","params":{"threadId":"child-1","turnId":"child-turn","item":{"type":"commandExecution","id":"child-cmd","command":"build","status":"inProgress"}}}`)
+	collectUntil(t, c.Events(), func(ev ports.ChatEvent) bool { return ev.ProviderItemID == "child-cmd" })
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.activeTurn != "root-turn" || c.lastTurnActivity.Before(before) {
+		t.Fatal("child work did not refresh the root turn")
+	}
+}
