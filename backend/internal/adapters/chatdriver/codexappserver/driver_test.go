@@ -2870,3 +2870,32 @@ func TestNoFileEditsRunsMCPToolsWithoutAsking(t *testing.T) {
 		t.Fatalf("tool call = %#v, %v, pending = %#v", result, err, conv.pending)
 	}
 }
+
+func TestSilentTurnRecoversMissingCompletion(t *testing.T) {
+	driver, server := newTestDriver(t)
+	driver.onConversation = func(c *conversation) { c.turnCheckInterval = 15 * time.Millisecond }
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.Close() }()
+	server.respondSequence("thread/read",
+		`{"thread":{"id":"thread-1","status":{"type":"idle"},"turns":[{"id":"other","status":"completed"}]}}`,
+		`{"thread":{"id":"thread-1","status":{"type":"active"},"turns":[{"id":"turn-1","status":"completed"}]}}`)
+	server.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"active"},"turns":[{"id":"turn-1","status":"inProgress"}]}}`)
+	ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.push(`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}}`)
+	nextEvent(t, conv.Events(), ports.ChatEventTurnStarted)
+	warning := nextEvent(t, conv.Events(), ports.ChatEventError)
+	if warning.ProviderTurnID != ref.ProviderTurnID || warning.Err == nil {
+		t.Fatal("silent active work was not reported")
+	}
+	server.reply("thread/read", `{"thread":{"id":"thread-1","status":{"type":"idle"},"turns":[{"id":"turn-1","status":"completed"}]}}`)
+	got := nextEvent(t, conv.Events(), ports.ChatEventTurnCompleted)
+	if got.ProviderTurnID != ref.ProviderTurnID || got.TurnState != domain.TurnStateCompleted {
+		t.Fatalf("wrong completion: %+v", got)
+	}
+}

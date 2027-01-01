@@ -126,6 +126,8 @@ type conversation struct {
 	// activeTurn is the most recent provider turn id, used when a caller asks to
 	// interrupt without naming one.
 	activeTurn               string
+	turnCheckInterval        time.Duration
+	lastTurnActivity         time.Time
 	lastCompletedTurn        string
 	reloadAfterTurn          bool
 	staleAOMCP               bool
@@ -256,9 +258,40 @@ func (c *conversation) pump() {
 	recoveries := make(chan subagentRecovery)
 	recoveryTried := map[string]bool{}
 	notifs := c.conn.notifs()
+	interval := cmp.Or(c.turnCheckInterval, 10*time.Minute)
+	checks := time.NewTicker(interval)
+	defer checks.Stop()
+	var checking <-chan notification
+	var checkedID, warnedID string
+	var checkedActivity time.Time
 	next := func() (notification, bool) {
 		for {
 			select {
+			case now := <-checks.C:
+				c.mu.Lock()
+				turn := c.activeTurn
+				last := c.lastTurnActivity
+				c.mu.Unlock()
+				if turn != "" && now.Sub(last) >= interval && checking == nil {
+					checkedID, checkedActivity = turn, last
+					checking = c.checkSilentTurn(turn)
+				}
+			case terminal := <-checking:
+				checking = nil
+				c.mu.Lock()
+				current := c.activeTurn == checkedID && c.lastTurnActivity.Equal(checkedActivity)
+				c.mu.Unlock()
+				if !current {
+					continue
+				}
+				if terminal.Method != "" {
+					return terminal, true
+				}
+				if warnedID != checkedID {
+					warnedID = checkedID
+					c.emit(ports.ChatEvent{Kind: ports.ChatEventError, ProviderTurnID: checkedID,
+						Err: errors.New("Codex has not reported progress. Check for pending requests or stop the turn if it is stuck. New messages will wait until it ends.")})
+				}
 			case found := <-recoveries:
 				subagents.recovered(found)
 				c.emitRouted(subagents, subagents.release())
@@ -381,9 +414,17 @@ func (c *conversation) pump() {
 			if ev.Kind == ports.ChatEventTurnStarted && ev.ProviderTurnID != "" && rootConversation {
 				c.mu.Lock()
 				c.activeTurn = ev.ProviderTurnID
+				c.lastTurnActivity = now
 				// Snapshot the context position this turn starts from. Cheap on every
 				// turn, and the only way to know what a compaction reclaimed.
 				c.contextAtTurnStart = c.contextTokens
+				c.mu.Unlock()
+			}
+			if rootConversation && ev.ProviderTurnID != "" && ev.Kind != ports.ChatEventTurnStarted && ev.Kind != ports.ChatEventTurnCompleted {
+				c.mu.Lock()
+				if c.activeTurn == ev.ProviderTurnID {
+					c.lastTurnActivity = now
+				}
 				c.mu.Unlock()
 			}
 			if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID != "" && rootConversation {
@@ -519,6 +560,13 @@ func (c *conversation) deliver(ev ports.ChatEvent, droppable bool) {
 		return
 	}
 
+	if ev.Kind == ports.ChatEventTurnCompleted && c.conn != nil {
+		select {
+		case c.events <- ev:
+		case <-c.conn.wait():
+		}
+		return
+	}
 	select {
 	case c.events <- ev:
 	case <-time.After(5 * time.Second):
@@ -655,6 +703,7 @@ func (c *conversation) recordTurnReply(id string) {
 	// The notification pump can finish a turn before its start or steer call resumes.
 	if id != c.lastCompletedTurn {
 		c.activeTurn = id
+		c.lastTurnActivity = time.Now()
 	}
 }
 
