@@ -256,11 +256,11 @@ func (m *Manager) RetryVersionMoves(ctx context.Context) error {
 		}
 		parked := false
 		if err == nil && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-			if _, isParked, readErr := m.currentParking(ctx, rec); readErr != nil {
+			var readErr error
+			_, parked, readErr = m.currentParking(ctx, rec)
+			if readErr != nil {
 				errs = append(errs, readErr)
 				continue
-			} else {
-				parked = isParked
 			}
 		}
 		if err != nil || rec.IsTerminated || parked {

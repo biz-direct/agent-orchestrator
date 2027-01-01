@@ -290,7 +290,7 @@ func (c *conversation) pump() {
 				if warnedID != checkedID {
 					warnedID = checkedID
 					c.emit(ports.ChatEvent{Kind: ports.ChatEventError, ProviderTurnID: checkedID,
-						Err: errors.New("Codex has not reported progress. Check for pending requests or stop the turn if it is stuck. New messages will wait until it ends.")})
+						Err: errors.New("the Codex turn is silent; messages remain queued until it ends. Check for pending requests or stop the turn if it is stuck")})
 				}
 			case found := <-recoveries:
 				subagents.recovered(found)
