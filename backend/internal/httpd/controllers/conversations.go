@@ -1521,7 +1521,7 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, chatsvc.ErrNoController), errors.Is(err, chatsvc.ErrNotProvisioning):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_CONTROLLER_NOT_READY",
-			"the agent controller for this session is not running", nil)
+			"The agent controller stopped or failed to start. Resume the agent with `ao session resume-agent <id>` before sending again.", nil)
 
 	case errors.Is(err, chatsvc.ErrContinuationUnavailable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",

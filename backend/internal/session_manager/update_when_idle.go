@@ -283,6 +283,7 @@ func (m *Manager) ResumeHarnessSessions(ctx context.Context, ids []domain.Sessio
 
 func (m *Manager) resumeAfterUpdate(ctx context.Context, id domain.SessionID) error {
 	defer m.updateStops.release(id)
+	defer m.parks.lock(id)()
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
 		return err
@@ -291,6 +292,9 @@ func (m *Manager) resumeAfterUpdate(ctx context.Context, id domain.SessionID) er
 		return nil
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		if _, parked, err := m.currentParking(ctx, rec); err != nil || parked {
+			return err
+		}
 		// A wake that failed during the install cleared the hibernation mark
 		// but started nothing, so only a live provider is already resumed.
 		if rec.HibernatedAt == nil && m.chat != nil && m.chat.HasLiveChatController(id) {

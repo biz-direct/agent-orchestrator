@@ -873,8 +873,8 @@ func TestRestoreTerminatedChatOrchestratorPassesProvenProviderBoundary(t *testin
 	}
 }
 
-func seedChatResumeSession(store *fakeStore, state domain.ActivityState) {
-	store.sessions["mer-1"] = domain.SessionRecord{
+func seedChatResumeSession(store *fakeStore, state domain.ActivityState) domain.SessionRecord {
+	rec := domain.SessionRecord{
 		ID:        "mer-1",
 		ProjectID: chatTestProject,
 		Kind:      domain.KindWorker,
@@ -887,6 +887,8 @@ func seedChatResumeSession(store *fakeStore, state domain.ActivityState) {
 			ProviderConversationID: "thread-existing",
 		},
 	}
+	store.sessions[rec.ID] = rec
+	return rec
 }
 
 type recordingHibernator struct {

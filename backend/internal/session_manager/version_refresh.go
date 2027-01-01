@@ -254,7 +254,16 @@ func (m *Manager) RetryVersionMoves(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		if err != nil || rec.IsTerminated {
+		parked := false
+		if err == nil && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+			if _, isParked, readErr := m.currentParking(ctx, rec); readErr != nil {
+				errs = append(errs, readErr)
+				continue
+			} else {
+				parked = isParked
+			}
+		}
+		if err != nil || rec.IsTerminated || parked {
 			m.versionRetries.done(id)
 			if err := m.completeVersionMove(ctx, id); err != nil {
 				errs = append(errs, err)
@@ -353,9 +362,8 @@ func (m *Manager) RetryVersionMoves(ctx context.Context) error {
 }
 
 // versionMoveStopped reports whether a failed version move left rec without
-// its agent. A terminal agent exits. A Chat provider that failed to wake keeps
-// its idle activity, since hibernation suppresses the stop, so it counts as
-// stopped while no controller runs it.
+// its agent. Hibernation suppresses the Chat exit signal, so a Chat restart
+// needs a live controller regardless of the activity state.
 func versionMoveStopped(rec domain.SessionRecord, chat ChatLauncher) bool {
 	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
 		return rec.Activity.State == domain.ActivityExited

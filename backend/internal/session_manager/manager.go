@@ -5228,6 +5228,9 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 			releaseHarness()
 		}
 	}()
+	if len(expectedMoves) > 0 {
+		defer m.parks.lock(id)()
+	}
 	if err := m.beginAgentResume(ctx, id); err != nil {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, err)
 	}
@@ -5250,6 +5253,9 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrNotFound)
 	}
 	if len(expectedMoves) > 0 {
+		if _, parked, err := m.currentParking(ctx, rec); err != nil || parked {
+			return RestoreResult{}, errors.Join(ErrResumeInProgress, err)
+		}
 		current, expected := domain.NewSessionVersionMove(rec), expectedMoves[0]
 		if current.Mode != expected.Mode || current.Harness != expected.Harness ||
 			current.NativeID != expected.NativeID || current.SourceLaunch != expected.SourceLaunch {
@@ -5349,7 +5355,8 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 		}
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrAgentNotExited)
 	}
-	if rec.HibernatedAt != nil {
+	waking := rec.HibernatedAt != nil
+	if waking {
 		store, ok := m.store.(interface {
 			SetSessionHibernated(context.Context, domain.SessionID, int64, *time.Time) (bool, error)
 		})
@@ -5380,6 +5387,13 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 	}
 	result, err = m.resumeAgentRecordWithPolicy(ctx, "resume agent", rec,
 		requireNativeHistory || (rec.StaleBinary != nil && rec.StaleBinary.SwitchFailedAt != nil))
+	if err != nil && (waking || requireNativeHistory) && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat &&
+		!errors.Is(err, ports.ErrChatRecoveryInconclusive) && m.chat != nil && !m.chat.HasLiveChatController(id) {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_, exitErr := m.preserveFailedReconcileRelaunch(cleanup, rec)
+		err = errors.Join(err, exitErr)
+	}
 	if err == nil && m.chat != nil && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat &&
 		rec.StaleBinary != nil && rec.StaleBinary.SwitchFailedAt != nil {
 		// A failed move to a new release kept the user's queued messages for
