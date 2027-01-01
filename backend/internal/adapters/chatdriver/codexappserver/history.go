@@ -100,9 +100,14 @@ type providerTurn struct {
 	Status string `json:"status"`
 }
 
+type silentTurnCheck struct {
+	running  bool
+	terminal notification
+}
+
 // Read off the notification pump: a busy provider must still be able to stream.
-func (c *conversation) checkSilentTurn(turnID string) <-chan notification {
-	result := make(chan notification, 1)
+func (c *conversation) checkSilentTurn(turnID string) <-chan silentTurnCheck {
+	result := make(chan silentTurnCheck, 1)
 	go func() {
 		defer close(result)
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -127,18 +132,25 @@ func (c *conversation) checkSilentTurn(turnID string) <-chan notification {
 			return
 		}
 		thread := response.Thread
-		if thread.ID != c.threadID || len(thread.Turns) == 0 || thread.Status.Type != codexproto.ThreadStatusTypeIdle {
+		if thread.ID != c.threadID || len(thread.Turns) == 0 {
 			return
 		}
 		turn := thread.Turns[len(thread.Turns)-1]
 		if turn.ID != turnID {
 			return
 		}
+		if thread.Status.Type == codexproto.ThreadStatusTypeActive || turn.Status == codexproto.TurnStatusInProgress {
+			result <- silentTurnCheck{running: true}
+			return
+		}
+		if thread.Status.Type != codexproto.ThreadStatusTypeIdle {
+			return
+		}
 		switch turn.Status {
 		case codexproto.TurnStatusCompleted, codexproto.TurnStatusInterrupted, codexproto.TurnStatusFailed:
 			params, err := json.Marshal(map[string]any{"threadId": thread.ID, "turn": turn})
 			if err == nil {
-				result <- notification{Method: codexproto.MethodTurnCompleted, Params: params}
+				result <- silentTurnCheck{terminal: notification{Method: codexproto.MethodTurnCompleted, Params: params}}
 			}
 		}
 	}()

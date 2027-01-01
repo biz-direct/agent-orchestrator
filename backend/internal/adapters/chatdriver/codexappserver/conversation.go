@@ -261,7 +261,7 @@ func (c *conversation) pump() {
 	interval := cmp.Or(c.turnCheckInterval, 10*time.Minute)
 	checks := time.NewTicker(interval)
 	defer checks.Stop()
-	var checking <-chan notification
+	var checking <-chan silentTurnCheck
 	var checkedID, warnedID string
 	var checkedActivity time.Time
 	next := func() (notification, bool) {
@@ -276,21 +276,24 @@ func (c *conversation) pump() {
 					checkedID, checkedActivity = turn, last
 					checking = c.checkSilentTurn(turn)
 				}
-			case terminal := <-checking:
+			case check := <-checking:
 				checking = nil
 				c.mu.Lock()
 				current := c.activeTurn == checkedID && c.lastTurnActivity.Equal(checkedActivity)
 				c.mu.Unlock()
-				if !current {
+				if !current || check.running {
 					continue
 				}
-				if terminal.Method != "" {
-					return terminal, true
+				if check.terminal.Method != "" {
+					return check.terminal, true
 				}
 				if warnedID != checkedID {
 					warnedID = checkedID
-					c.emit(ports.ChatEvent{Kind: ports.ChatEventError, ProviderTurnID: checkedID,
-						Err: errors.New("the Codex turn is silent; messages remain queued until it ends. Check for pending requests or stop the turn if it is stuck")})
+					c.emit(ports.ChatEvent{
+						Kind: ports.ChatEventActivityCompleted, ProviderTurnID: checkedID,
+						ActivityKind: domain.ActivityKindSystem, ActivityStatus: domain.ActivityStatusCompleted,
+						Summary: "Codex could not confirm the turn's status. Messages remain queued until it ends.",
+					})
 				}
 			case found := <-recoveries:
 				subagents.recovered(found)
@@ -319,6 +322,7 @@ func (c *conversation) pump() {
 		// envelope so child-thread recovery cannot settle the root's retry.
 		var scope struct {
 			ThreadID string `json:"threadId"`
+			TurnID   string `json:"turnId"`
 		}
 		_ = json.Unmarshal(n.Params, &scope)
 		switch n.Method {
@@ -346,6 +350,13 @@ func (c *conversation) pump() {
 		}
 		citations.observeNotification(n, c.threadID)
 		subagents.observe(n, c.threadID)
+		if scope.ThreadID == c.threadID || subagents.placed(scope.ThreadID) || (scope.ThreadID == "" && scope.TurnID != "") {
+			c.mu.Lock()
+			if c.activeTurn != "" && (scope.ThreadID != "" || scope.TurnID == c.activeTurn) {
+				c.lastTurnActivity = now
+			}
+			c.mu.Unlock()
+		}
 		if c.proc.reconnected && scope.ThreadID != "" && scope.ThreadID != c.threadID && !subagents.placed(scope.ThreadID) &&
 			!recoveryTried[scope.ThreadID] && len(recoveryTried) < maxSubagentRecoveries {
 			recoveryTried[scope.ThreadID] = true
@@ -418,13 +429,6 @@ func (c *conversation) pump() {
 				// Snapshot the context position this turn starts from. Cheap on every
 				// turn, and the only way to know what a compaction reclaimed.
 				c.contextAtTurnStart = c.contextTokens
-				c.mu.Unlock()
-			}
-			if rootConversation && ev.ProviderTurnID != "" && ev.Kind != ports.ChatEventTurnStarted && ev.Kind != ports.ChatEventTurnCompleted {
-				c.mu.Lock()
-				if c.activeTurn == ev.ProviderTurnID {
-					c.lastTurnActivity = now
-				}
 				c.mu.Unlock()
 			}
 			if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID != "" && rootConversation {
